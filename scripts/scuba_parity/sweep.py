@@ -223,9 +223,11 @@ def _kind_of(ids: list[str], kinds: dict[str, str]) -> str:
 
 def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[str, Theirs],
           entries: list[dict[str, Any]], kinds: dict[str, str], aggregate: dict[str, Any],
-          export: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+          export: dict[str, Any] | None = None, *,
+          by_policy: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
     """Classify every policy of one tenant; counts go into ``aggregate`` and the rows to keep are returned. A
-    divergence entry with a condition applies only when this tenant (its model or its ``export``) meets it."""
+    divergence entry with a condition applies only when this tenant (its model or its ``export``) meets it. A sweep
+    passes ``by_policy``, the index of ``entries`` (``compare.divergences_by_policy``), so no judgement scans them all."""
     rows = []
 
     def holds(condition: str, policy_id: str) -> bool:
@@ -238,8 +240,8 @@ def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[s
         if their.klass == "manual":
             category, ids = "manual", []
         else:
-            category, ids = compare.classify(policy, their.klass, mine["verdict"], mine["reason_code"], entries,
-                                             holds=holds)
+            category, ids = compare.classify(policy, their.klass, mine["verdict"], mine["reason_code"],
+                                             entries if by_policy is None else by_policy.get(policy, []), holds=holds)
         counted = category
         if category == DOCUMENTED:
             counted = f"{DOCUMENTED}:{_kind_of(ids, kinds)}"
@@ -306,7 +308,7 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                 registry: pmodel.Registry = pmodel.REGISTRY) -> tuple[dict[str, Any], list[dict[str, Any]], Timer]:
     """Judge the given tenant indexes. Returns the aggregate, the rows to keep and the stage timings."""
     pools = pools or load_pools(spec.provider)
-    kinds = compare.divergence_kinds(entries)
+    kinds, by_policy = compare.divergence_kinds(entries), compare.divergences_by_policy(entries)
     aggregate, rows, timer = new_aggregate(), [], Timer()
     pending = list(indexes)
     with backends.context():
@@ -353,7 +355,8 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                         rows.append(_harness(backends.provider, model.seed, model.index, "upstream", result.error))
                     continue
                 aggregate["rendered"] += 1
-                rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate, views.export))
+                rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate, views.export,
+                                  by_policy=by_policy))
                 if backends.other_path is not None and model.index % max(other_every, 1) == 0:
                     BUNDLE_ISSUES.clear()
                     try:

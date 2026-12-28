@@ -47,23 +47,23 @@ def cluster_id(sig: dict[str, Any]) -> str:
 
 
 def cluster(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples."""
+    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples. No row is kept,
+    only its tenant's key, so ``rows`` may be a stream."""
     found: dict[str, dict[str, Any]] = {}
     for row in rows:
         sig = signature(row)
         key = cluster_id(sig)
         item = found.setdefault(key, {"id": key, "signature": sig, "count": 0, "categories": {}, "kinds": {},
-                                      "tenants": set(), "examples": {}})
+                                      "tenants": set()})
         item["count"] += 1
         label = row.get("category", row["kind"])
         item["categories"][label] = item["categories"].get(label, 0) + 1
         for did in row.get("divergences", []):
             item["kinds"][did] = row.get("divergence_kinds", {}).get(did, "intended")
         item["tenants"].add((row["seed"], row["index"]))
-        item["examples"].setdefault((row["seed"], row["index"]), row)
     out = []
     for item in found.values():
-        examples = [{"seed": s, "index": i} for s, i in sorted(item["examples"])[:EXAMPLES]]
+        examples = [{"seed": s, "index": i} for s, i in sorted(item["tenants"])[:EXAMPLES]]
         out.append({"id": item["id"], "signature": item["signature"], "count": item["count"],
                     "categories": dict(sorted(item["categories"].items())),
                     "documented": dict(sorted(item["kinds"].items())), "tenants": len(item["tenants"]),

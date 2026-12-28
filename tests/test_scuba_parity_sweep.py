@@ -6,7 +6,9 @@ import importlib
 import importlib.util
 import json
 import os
+import random
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
@@ -97,6 +99,112 @@ def test_planted_rule_change_is_caught_clustered_and_minimised() -> None:
     assert set(result["sections"]["alpha"]) == {"mode", "size"}
     assert result["removed"]["beta"] == "section" and result["removed"]["alpha"] == 1
     assert result["evidence"]["ours"]["cell"] == "not_met/planted_flip" and result["evidence"]["upstream"]["class"] == "pass"
+
+
+def _entry(policy: str, did: str, cisa: list[str], auditex: list[str], **extra) -> dict:
+    return {"policy_id": policy, "id": did, "cite": f"toy {did}", "cisa": cisa, "auditex": auditex, **extra}
+
+
+def test_the_divergence_index_gives_the_answers_of_the_full_list(monkeypatch) -> None:
+    def ours(model, views):  # P1 is always the opposite of upstream; P2 differs on small tenants only
+        truth = _truth(model.sections)
+        flip = {"met": "not_met", "not_met": "met"}
+        return {P1: {"verdict": flip[truth[P1]], "reason_code": "toy"},
+                P2: {"verdict": flip[truth[P2]] if model.sections["beta"]["size"] < 3 else truth[P2], "reason_code": "toy"}}
+
+    entries = [
+        _entry("GWS.TOY.9.1v1", "D9", ["pass", "fail"], ["met", "not_met"]),  # another policy
+        _entry(P1, "D12", ["pass"], ["not_met"], kind="upstream_bug"),  # overlaps D3 and sorts after it
+        _entry(P1, "D3", ["pass"], ["not_met"], reason_codes=["toy"]),
+        _entry(P1, "D4", ["pass"], ["not_met"], reason_codes=["other"]),
+        _entry(P1, "D5", ["fail"], ["met"], condition="null_power_bi_denial_reason"),  # holds on some tenants
+    ]  # P2 has no entry
+    monkeypatch.setattr(sweep.conditions, "holds", lambda name, policy, sections, export: sections["alpha"]["size"] > 5)
+    seen: list[set[str]] = []
+    classify = compare.classify
+
+    def watched(policy, cisa, auditex, reason, given, *args, **kwargs):
+        seen.append({entry["policy_id"] for entry in given} - {policy})
+        return classify(policy, cisa, auditex, reason, given, *args, **kwargs)
+
+    def run():
+        aggregate, rows, _ = sweep.run_indexes(SPEC, range(SPEC.count), _backends(ours=ours), entries=entries,
+                                               pools=POOLS, registry=_registry())
+        return aggregate, rows
+
+    monkeypatch.setattr(compare, "classify", watched)
+    aggregate, rows = run()
+    assert len(seen) == 2 * SPEC.count and not any(seen)  # no judgement is handed another policy's entries
+
+    class FullList(dict):
+        def get(self, key, default=None):
+            return entries
+
+    monkeypatch.setattr(compare, "divergences_by_policy", lambda given: FullList())
+    assert run() == (aggregate, rows)
+
+    sections = [pmodel.build_model(SPEC, index, POOLS, _registry()).sections for index in range(SPEC.count)]
+    strict = sum(s["alpha"]["mode"] == "strict" for s in sections)
+    held = sum(s["alpha"]["mode"] == "loose" and s["alpha"]["size"] > 5 for s in sections)
+    small = sum(s["beta"]["size"] < 3 for s in sections)
+    found = [(r["policy"], r["category"], tuple(r["divergences"])) for r in rows]
+    assert {key: found.count(key) for key in found} == {
+        (P1, "documented_divergence", ("D3", "D12")): strict, (P1, "documented_divergence", ("D5",)): held,
+        (P1, "disagreement", ()): SPEC.count - strict - held, (P2, "disagreement", ()): small}
+    assert 0 < held < SPEC.count - strict and strict and small
+
+
+def _judgement(index: int, cell: str, category: str = "disagreement", divergences: tuple[str, ...] = ()) -> dict:
+    return {"kind": "judgement", "provider": "gws", "seed": 77, "index": index, "policy": P1, "category": category,
+            "divergences": list(divergences), "divergence_kinds": {d: "upstream_bug" for d in divergences}, "cell": cell,
+            "cited": ["alpha"], "theirs": {"result": "Pass", "class": "pass", "template": "tmpl"}}
+
+
+def test_streamed_shards_cluster_as_the_same_rows_in_memory(tmp_path) -> None:
+    rows = [_judgement(index, "not_met/toy") for index in range(40)]
+    rows += [_judgement(index, "not_met/known", "documented_divergence", ("D3", "D12")) for index in range(0, 40, 2)]
+    rows += [_judgement(index, "met/toy") for index in range(20, 40)]
+    rows += [{"kind": "harness", "provider": "gws", "seed": 77, "index": index, "stage": "render", "error": f"E: {index}"}
+             for index in (31, 8, 8)]  # two rows of one tenant: one example
+    expected = cluster.cluster(rows)
+    assert [(c["count"], c["tenants"]) for c in expected] == [(40, 40), (20, 20), (20, 20), (3, 2)]
+    assert expected[-1]["examples"] == [{"seed": 77, "index": 8}, {"seed": 77, "index": 31}]
+    assert [e["index"] for e in expected[0]["examples"]] == [0, 1, 2, 3, 4]
+    for seed in range(4):
+        shuffled = random.Random(seed).sample(rows, len(rows))
+        parts = [shuffled[:7], [], shuffled[7:50], shuffled[50:]]
+        for shard, part in enumerate(parts):
+            directory = tmp_path / str(seed) / f"shard-{shard}-of-{len(parts)}"
+            directory.mkdir(parents=True)
+            (directory / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in part), encoding="utf-8")
+        assert list(cli._rows(tmp_path / str(seed))) == shuffled
+        assert cluster.cluster(cli._rows(tmp_path / str(seed))) == expected
+
+
+def test_report_rows_are_read_one_at_a_time_and_not_kept(tmp_path) -> None:
+    (tmp_path / "shard-0-of-1").mkdir()
+    (tmp_path / "shard-0-of-1" / "rows.jsonl").write_text('{"n": 1}\n\n{"n": 2}\nnot json\n', encoding="utf-8")
+    stream = cli._rows(tmp_path)
+    assert [next(stream), next(stream)] == [{"n": 1}, {"n": 2}]  # read before the broken line is reached
+    with pytest.raises(ValueError):
+        next(stream)
+
+    class Row(dict):  # a plain dict takes no weak reference
+        __hash__ = object.__hash__
+
+    alive: weakref.WeakSet = weakref.WeakSet()
+    most = 0
+
+    def rows():
+        nonlocal most
+        for index in range(200):
+            row = Row(_judgement(index, "not_met/toy"))
+            alive.add(row)
+            most = max(most, len(alive))
+            yield row
+
+    assert cluster.cluster(rows())[0]["tenants"] == 200
+    assert most <= 2  # the row in hand and the one before it
 
 
 def test_crashes_become_harness_rows_and_never_abort() -> None:

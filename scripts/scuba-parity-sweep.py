@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -200,11 +201,13 @@ def run_command(args: argparse.Namespace) -> int:
     return 0
 
 
-def _rows(directory: Path) -> list[dict[str, Any]]:
-    out = []
+def _rows(directory: Path) -> Iterator[dict[str, Any]]:
+    """The rows of every shard, one at a time: a full sweep keeps more of them than should sit in memory."""
     for path in sorted(directory.glob("shard-*/rows.jsonl")):
-        out.extend(json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line)
-    return out
+        with path.open(encoding="utf-8") as lines:
+            for line in lines:
+                if line != "\n":
+                    yield json.loads(line)
 
 
 def shards_complete(directory: Path) -> bool:
