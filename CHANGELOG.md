@@ -88,6 +88,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   set-up installs version 3.11.1 and PowerShell asks before it uses the gallery.
 - `auditex probe live --surface windows365` reads Cloud PCs, provisioning policies and user settings from Microsoft Graph
   v1.0 instead of beta, so `raw/windows365.json` no longer holds the fields that only beta has.
+- The three commands spend less time identifying Unicode marks at start-up. They use the same set of marks.
 - Internal helpers that nothing called are gone, the module `azure_tenant_audit.catalog` among them. No command, option,
   output file or MCP tool changes. Code that imports Auditex as a library may need a change.
 - The GitHub notification asks for REST API version 2026-03-10 on github.com and ghe.com. A GitHub Enterprise Server
