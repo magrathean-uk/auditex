@@ -118,7 +118,8 @@ def test_the_verifier_reads_the_plans_of_the_workload_folder_and_not_older_ones(
     checks, _ = verify_lab.run()  # these plans lie in the run folder itself and are complete
     assert {checks[name] for name in names} == {"pass"}
 
-    current = tmp_path.parent / f"{tmp_path.name}-workload"
+    run_dir = getattr(verify_lab, "run_dir", tmp_path)  # the fixture may name its own run folder
+    current = run_dir.with_name(f"{run_dir.name}-workload")
     current.mkdir()
     (current / "enterprise-policy-artifact-plan.json").write_text(
         json.dumps({"counts": {"exchange": 1, "entra": 1, "intune": 1}}), encoding="utf-8")
