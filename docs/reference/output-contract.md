@@ -2429,7 +2429,8 @@ Application audit changes add six filtered activities to the same GET. `Consent 
 `new_credentials[]` entries with `federated_identity_id` and `issuer_host`. An unrelated update has state `no_change`.
 The same two activities, `Update application - Certificates and secrets management` and `Add service principal
 credentials` project `KeyDescription` onto `key_credential_diffs[]`: `object_id`, `old_key_ids` and `new_keys[]`
-entries with `key_id` and `key_type`. The secrets activity is read under two spellings, because Microsoft's reference
+entries with `key_id` and `key_type`. When one id is listed twice, as a signing certificate and the password that
+protects it are, `key_type` is that of the certificate. The secrets activity is read under two spellings, because Microsoft's reference
 writes it with a hyphen and the log with an en dash and a trailing space.
 An unreadable grant or credential diff has state `unparsable`. Raw targets carry the corresponding
 `consent_grant`, `federated_credential_diff` or `key_credential_diff` object. The raw and normalised evidence retain no actor

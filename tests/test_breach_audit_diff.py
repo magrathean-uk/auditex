@@ -107,6 +107,26 @@ def test_recent_consent_uses_granted_scopes(permission_names, severity, risky): 
     assert "raw actor name" not in json.dumps(hit)
 
 
+@pytest.mark.parametrize("types", [("X509CertAndPassword", "Password"), ("AsymmetricX509Cert", "X509CertAndPassword")])
+@pytest.mark.parametrize("swapped", [False, True])
+def test_a_key_listed_twice_reads_the_same_in_either_order(types, swapped):  # noqa: ANN001
+    # A SAML signing certificate and the password that protects it share one id; the public half has its own.
+    entries = [f"[KeyIdentifier={CRED_1},KeyType={kind},KeyUsage=Sign,DisplayName=x]" for kind in types]
+    entries.append(f"[KeyIdentifier={CRED_2},KeyType=AsymmetricX509Cert,KeyUsage=Verify,DisplayName=x]")
+    change = {"displayName": "KeyDescription", "oldValue": "[]", "newValue": json.dumps(entries[::-1] if swapped else entries)}
+    snap = snapshot(event("Update service principal", PRINCIPAL, [change]))
+
+    hits = [row["returned_value"] for row in findings(snap, "breach.app_credential_added")]
+    assert sorted((hit["key_id"], hit["key_type"]) for hit in hits) == sorted([(CRED_1, types[0]), (CRED_2, "AsymmetricX509Cert")])
+
+
+def test_a_password_with_an_id_of_its_own_is_still_a_password() -> None:
+    entry = f"[KeyIdentifier={CRED_1},KeyType=Password,KeyUsage=Verify,DisplayName=x]"
+    change = {"displayName": "KeyDescription", "oldValue": "[]", "newValue": json.dumps([entry, entry])}
+    hit, = findings(snapshot(event("Update service principal", PRINCIPAL, [change])), "breach.app_credential_added")
+    assert hit["returned_value"]["key_type"] == "Password"
+
+
 @pytest.mark.parametrize(("activity", "target"), [("Update application", APP_OBJECT), ("Update service principal", PRINCIPAL)])
 def test_fic_diff_compares_credential_ids(activity, target):  # noqa: ANN001
     old = [credential(CRED_1)]
