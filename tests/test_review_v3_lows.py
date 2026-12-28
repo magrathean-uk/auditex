@@ -413,6 +413,30 @@ def test_a_call_outside_the_declared_set_is_a_gate_and_a_validation_warning(tmp_
     assert report["valid"] is True
 
 
+@pytest.mark.parametrize("kind", ["graph", "commands", "teams_admin_rest", "sharepoint_admin_rest"])
+def test_six_undeclared_calls_of_one_kind_are_counted_and_five_are_shown_without_blocking(tmp_path: Path, kind: str) -> None:
+    rows = [{"adapter": "powershell_graph", "command": f"Get-Undeclared{index}"} if kind == "commands" else
+            {"method": "GET", "endpoint": f"https://{{tenant}}-admin.sharepoint.com/_api/Undeclared{index}"} for index in range(6)]
+    run_dir = offline_run(tmp_path)
+    inventory_path = run_dir / "api-inventory.json"
+    inventory = read_json(inventory_path)
+    kinds = ("graph", "commands", "teams_admin_rest", "sharepoint_admin_rest")
+    inventory["observed_ledger"]["outside_declared"] = {**{name: [] for name in kinds}, kind: rows, "count": 6}
+    inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
+    rehash(run_dir)
+
+    report = build_validation_report(run_dir=run_dir, read_only=True)
+    (issue,) = [item for item in report["issues"] if item["code"] == "observed_call_outside_declared"]
+    assert issue["details"] == {**{name: [] for name in kinds}, kind: rows[:5], "count": 6}
+    assert issue["severity"] == "warning" and report["valid"] is True
+
+    result = gate_findings(run_dir=str(run_dir), fail_on="critical")
+    (warning,) = [item for item in result["warnings"] if "outside the declared set" in item]
+    assert result["status"] == "pass"
+    assert "6 call(s)" in warning and "and 3 more" in warning
+    assert all(f"Undeclared{index}" in warning for index in range(3)) and "Undeclared3" not in warning
+
+
 @pytest.mark.parametrize("count", [1, 7])
 def test_teams_only_outside_declaration_names_gate_and_contract_details(tmp_path: Path, count: int) -> None:
     run_dir = offline_run(tmp_path)
