@@ -268,14 +268,7 @@ def _load_expected_definitions(cfg: dict, scripts_dir: Path, policy_root: Path) 
         },
         "expectedUpns": expected_user_upns,
         "tenantDomain": all_users_domain,
-        "expectedTeamSourceGroups": cfg.get(
-            "teamGroups",
-            [
-                cfg["groupNames"]["itM365"],
-                cfg["groupNames"]["salesM365"],
-                cfg["groupNames"]["financeM365"],
-            ],
-        ),
+        "expectedTeamSourceGroups": identity_module.team_group_names(cfg),
         "expectedCaDisplayNames": [
             _read_json(path).get("displayName", path.stem)
             for path in sorted(ca_files)

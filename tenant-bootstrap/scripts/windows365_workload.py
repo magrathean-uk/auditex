@@ -505,6 +505,17 @@ def emit_windows365_blocker_artifact(run_dir: Path, logger, payload: dict) -> st
     return str(artifact)
 
 
+def _member_count(reply: object) -> int | None:
+    """The number in a Graph $count reply: a bare number, or one wrapped in a dictionary. None when there is none to read."""
+    if isinstance(reply, dict):
+        # "raw" is the client's own wrapper around a reply that was not JSON, such as a number after a byte order mark.
+        reply = next((reply[key] for key in ("@odata.count", "value", "raw") if key in reply), None)
+    if isinstance(reply, str):
+        text = reply.strip("\ufeff \r\n")
+        reply = int(text) if text.isascii() and text.isdigit() else None
+    return reply if type(reply) is int and reply >= 0 else None  # a bool is an int too, but never a count
+
+
 def _ensure_directory_object_member(
     client,
     logger,
@@ -521,9 +532,12 @@ def _ensure_directory_object_member(
             "GET",
             f"/groups/{group_id}/members/$count?$filter=id eq '{object_id}'",
         )
-        if member_check.get("@odata.count") == 1 or member_check.get("value") == 1:
+        count = _member_count(member_check)
+        if count:
             logger.event("device.group_member.exists", "success", group=group_name, objectId=object_id)
             return
+        if count is None and not dry_run:
+            logger.event("device.group_member.check.skipped", "warn", group=group_name, objectId=object_id, reason="no-count-in-reply")
     except Exception as exc:  # noqa: BLE001
         logger.event("device.group_member.check.skipped", "warn", group=group_name, objectId=object_id, reason=str(exc)[:200])
 

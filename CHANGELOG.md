@@ -912,6 +912,12 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: populator app. It asks for `Application.Read.All` instead of `Application.ReadWrite.All`, and its client
   secret lasts 14 days instead of a year. Remove the old permission and secrets from an existing app by hand.
 - Lab kit: logs. Run folders and logs can be read only by the account that made them.
+- Lab kit: identities. With `enterpriseScale.enabled` off, groups that an earlier run made for the scale get no more
+  members. The PowerShell route invites the guests at the addresses, domains and redirect URL of `guestSeed`, as the
+  Azure CLI route does. It no longer asks Microsoft to send them a message (#544).
+- Lab kit: teams, devices and counts. Without `teamGroups`, the three core collaboration groups get their team owners
+  too. Android devices join their platform group and are in the device totals. A device that is already in its group is
+  recognised, and a member whose account was not found counts as skipped (#544).
 
 #### Local answer and secrets
 

@@ -933,12 +933,8 @@ def build_team_body(group_id: str) -> dict:
 
 
 def seed_teams(client: GraphClient, logger: JsonlLogger, cfg: dict, group_ids: dict[str, str], dry_run: bool) -> list[str]:
-    team_groups = cfg.get(
-        "teamGroups",
-        [cfg["groupNames"]["itM365"], cfg["groupNames"]["salesM365"], cfg["groupNames"]["financeM365"]],
-    )
     team_ids: list[str] = []
-    for group_name in team_groups:
+    for group_name in tenant_guard.team_group_names(cfg):
         group_id = group_ids.get(group_name)
         if not group_id:
             logger.event("team.skip", "warn", reason="group-missing", group=group_name)
@@ -1638,9 +1634,12 @@ def _ensure_directory_object_member(
             "GET",
             f"/groups/{group_id}/members/$count?$filter=id eq '{object_id}'",
         )
-        if member_check.get("@odata.count") == 1 or member_check.get("value") == 1:
+        count = windows365_workload._member_count(member_check)
+        if count:
             logger.event("device.group_member.exists", "success", group=group_name, objectId=object_id)
             return
+        if count is None and not dry_run:
+            logger.event("device.group_member.check.skipped", "warn", group=group_name, objectId=object_id, reason="no-count-in-reply")
     except RuntimeError as exc:
         msg = str(exc).lower()
         # In some tenants / counts endpoints can be denied. Fall back to permissive behavior.
@@ -2145,12 +2144,7 @@ def seed_devices(
         logger.event("device.skip", "warn", reason="no-devices-configured")
         return
 
-    device_group_ids = {
-        DEVICE_GROUPS["all"]: ensure_device_group(client, logger, DEVICE_GROUPS["all"]),
-        DEVICE_GROUPS["windows"]: ensure_device_group(client, logger, DEVICE_GROUPS["windows"]),
-        DEVICE_GROUPS["macos"]: ensure_device_group(client, logger, DEVICE_GROUPS["macos"]),
-        DEVICE_GROUPS["ios"]: ensure_device_group(client, logger, DEVICE_GROUPS["ios"]),
-    }
+    device_group_ids = {name: ensure_device_group(client, logger, name) for name in DEVICE_GROUPS.values()}
     device_group_id_lookup = {name: (entry.get("id") if isinstance(entry, dict) else None) for name, entry in device_group_ids.items()}
     logger.event("device_group.plan", "success", groups=list(DEVICE_GROUPS.values()), count=len(DEVICE_GROUPS))
 
@@ -2161,6 +2155,7 @@ def seed_devices(
         windows=sum(1 for d in devices if d["platform"] == "windows11"),
         macos=sum(1 for d in devices if d["platform"] == "macos"),
         ios=sum(1 for d in devices if d["platform"] == "ios"),
+        android=sum(1 for d in devices if d["platform"] == "android"),
     )
     logger.event("device.inventory", "success", devices=devices)
 
@@ -2246,6 +2241,7 @@ def seed_devices(
         windowsProfiles=len([d for d in devices if d["platform"] == "windows11"]),
         macProfiles=len([d for d in devices if d["platform"] == "macos"]),
         iosProfiles=len([d for d in devices if d["platform"] == "ios"]),
+        androidProfiles=len([d for d in devices if d["platform"] == "android"]),
         compliancePolicies=len(compliance_policies),
         configurationPolicies=len(config_policies),
     )
@@ -2255,6 +2251,7 @@ def _build_mdm_enrollment_plan(cfg: dict, devices: list[dict]) -> dict:
     windows_count = sum(1 for device in devices if device["platform"] == "windows11")
     macos_count = sum(1 for device in devices if device["platform"] == "macos")
     ios_count = sum(1 for device in devices if device["platform"] == "ios")
+    android_count = sum(1 for device in devices if device["platform"] == "android")
     tenant_domain = cfg.get("tenant", {}).get("tenantDomain", "tenant")
     tenant_name = cfg.get("tenant", {}).get("tenantName", tenant_domain)
     windows365_plan = build_windows365_plan(cfg)
@@ -2268,6 +2265,7 @@ def _build_mdm_enrollment_plan(cfg: dict, devices: list[dict]) -> dict:
             "windows11": windows_count,
             "macos": macos_count,
             "ios": ios_count,
+            "android": android_count,
             "deviceGroups": list(DEVICE_GROUPS.values()),
             "managedTargets": windows365_plan["managedDeviceTargets"],
         },
@@ -2293,6 +2291,7 @@ def _build_mdm_enrollment_plan(cfg: dict, devices: list[dict]) -> dict:
                         f"Get-MgGroup -Filter \"displayName eq '{DEVICE_GROUPS['windows']}'\"",
                         f"Get-MgGroup -Filter \"displayName eq '{DEVICE_GROUPS['macos']}'\"",
                         f"Get-MgGroup -Filter \"displayName eq '{DEVICE_GROUPS['ios']}'\"",
+                        f"Get-MgGroup -Filter \"displayName eq '{DEVICE_GROUPS['android']}'\"",
                     ],
                     "notes": "Use for pre-enrollment validation before endpoint connectivity is active.",
                 }
