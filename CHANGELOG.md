@@ -611,6 +611,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Commands and runs
 
+- A command that is given an empty run folder, as an unset variable in a script does, refuses it with exit status 2. It read the
+  current directory instead: `report analyze ""` gave a score, and `report render ""` wrote a report, with no run there.
 - Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
   `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
   probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.
