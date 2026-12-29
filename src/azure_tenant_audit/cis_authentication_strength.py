@@ -42,6 +42,10 @@ FINDING_RULES = {
 _SYNC_ROLES = frozenset({"d29b2b05-8046-44ba-8758-1e26182fcf32", "a92aed5d-d78a-4d16-b381-09adb37eb3b0"})
 _GRANT_LIST_FIELDS = ("builtInControls", "termsOfUse", "customAuthenticationFactors")
 _GRANT_FIELDS = frozenset({*_GRANT_LIST_FIELDS, "operator", "authenticationStrength"})
+_KNOWN_BUILT_IN_GRANTS = frozenset({
+    "block", "mfa", "compliantdevice", "domainjoineddevice", "approvedapplication", "compliantapplication", "passwordchange",
+    "riskremediation",
+})
 _SPECIAL_CONDITION_FIELDS = {
     "users": {"includeGuestsOrExternalUsers", "excludeGuestsOrExternalUsers"},
     "applications": {"applicationFilter"},
@@ -158,8 +162,11 @@ def _grant_reason(policy: Mapping[str, Any]) -> tuple[str | None, bool]:
     controls = {item.lower() for item in grant.get("builtInControls") or []}
     if "block" in controls:
         return "block_grant", False
-    if "unknownfuturevalue" in controls:
+    # Graph forbids combining the ordinary MFA grant with an authentication strength, even with AND.
+    if "mfa" in controls or controls - _KNOWN_BUILT_IN_GRANTS:
         return "policy_grant_unread", True
+    if controls & {"passwordchange", "riskremediation"}:
+        return "grant_requires_risk_condition", False
     operator = grant.get("operator")
     if operator is not None and not _text(operator):
         return "policy_grant_unread", True
