@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,7 +50,9 @@ def test_x1_collector_records_a_bad_endpoint_as_a_config_error_not_a_crash(resol
     assert "pw" not in json.dumps(row)
 
 
-def _fake_dns_run(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+def _fake_dns_run(
+    monkeypatch: pytest.MonkeyPatch, *, on_collect: Callable[[], None] | None = None,
+) -> list[dict[str, Any]]:
     from azure_tenant_audit.collectors.base import CollectorResult
 
     contexts: list[dict[str, Any]] = []
@@ -59,6 +62,8 @@ def _fake_dns_run(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
         required_scopes = ("scope://domains",)
 
         def run(self, context: dict[str, Any]) -> CollectorResult:
+            if on_collect is not None:
+                on_collect()
             contexts.append(dict(context))
             return CollectorResult(self.name, "ok", {}, 0, coverage=[{"collector": self.name, "name": "x", "status": "ok", "item_count": 0}])
 

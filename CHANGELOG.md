@@ -426,6 +426,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- Live runs print the DNS resolver disclosure before collection and withhold customer IDs from the notice.
+- Probes report unread coverage when Google dependencies are missing or the sample provides no Gmail settings.
+  A successful Google API read still verifies access when it returns zero records.
 - The organisation's two-step verification status and finding use the highest-ranked enforcement policy per unit and
   group. Conflicting top ranks remain unknown. Repeated domain rows retain all listed aliases, and an unreadable device
   date leaves its normalized date unknown without interrupting the rest of the inventory.

@@ -388,6 +388,18 @@ def _authenticated_google_read(row: dict[str, Any]) -> bool:
     return bool(row.get("authenticated_read")) or int(row.get("item_count") or 0) > 0
 
 
+def _probe_no_read_reason(rows: list[dict[str, Any]]) -> str | None:
+    if not rows:
+        return "no_live_read"
+    if any(row.get("live_read") is not False for row in rows):
+        return None
+    if all(row.get("type") == "dns" for row in rows):
+        return "dns_only_not_verified"
+    if all(row.get("not_applicable") == GMAIL_NOT_APPLICABLE_REASON for row in rows):
+        return GMAIL_NOT_APPLICABLE_REASON
+    return "no_live_read"
+
+
 def build_google_capability_rows(
     selected: list[str],
     *,
@@ -446,9 +458,8 @@ def build_google_capability_rows(
                     else "runtime_endpoint_block"
                 )
         seen = seen_by_collector.get(name, [])
-        if seen and not failures and all(item.get("live_read") is False for item in seen):
-            # Only a DNS readiness note: nothing was looked up and no Google request was made.
-            row_reason = "dns_only_not_verified"
+        if seen and not failures and (no_read_reason := _probe_no_read_reason(seen)):
+            row_reason = no_read_reason
         if auth_mode == "offline" and not failures:
             # A replay observed nothing on a tenant: it is an offline sample, not an exact-scope read.
             row_status = "offline_sample"
@@ -614,14 +625,15 @@ def _gmail_preflight_status(row: dict[str, Any], check: Any) -> dict[str, Any]:
 
     A probed mailbox whose user has no Gmail service (:func:`gmail_mail_service_not_enabled`) read no settings: the
     row keeps status ``ok`` with ``item_count`` 0 and ``not_applicable``, and it proves no scope
-    (``authenticated_read`` false), so the capability matrix never reports an exact-scope proof from it.
+    (``authenticated_read`` false), so the capability matrix never reports an exact-scope proof from it. A mailbox
+    with no Gmail service or an empty sample is also marked ``live_read`` false for readiness and coverage.
     """
     if row.get("status") != "ok":
         return {}
     payloads = [payload for payload in getattr(check, "payloads", None) or [] if isinstance(payload, dict)]
     if not payloads:
         # No mailbox was sampled (an empty Directory sample): nothing was read, so no scope is proven.
-        return {"item_count": 0, "authenticated_read": False}
+        return {"item_count": 0, "authenticated_read": False, "live_read": False}
     for payload in payloads:
         status, error_class, error = gmail_settings_status(payload)
         if status != "ok":
@@ -631,7 +643,10 @@ def _gmail_preflight_status(row: dict[str, Any], check: Any) -> dict[str, Any]:
             return update
     read = [payload for payload in payloads if not gmail_mail_service_not_enabled(payload)]
     if payloads and not read:
-        return {"item_count": 0, "not_applicable": GMAIL_NOT_APPLICABLE_REASON, "authenticated_read": False}
+        return {
+            "item_count": 0, "not_applicable": GMAIL_NOT_APPLICABLE_REASON,
+            "authenticated_read": False, "live_read": False,
+        }
     if payloads and len(read) < len(payloads):
         return {"item_count": len(read)}
     return {}
@@ -1180,12 +1195,13 @@ def _resolver_label(doh_endpoint: str) -> str:
     return doh_resolver_disclosure(doh_endpoint)
 
 
-def google_dns_notice(doh_endpoint: str) -> str:
+def google_dns_notice(doh_endpoint: str, ids: CustomerIds | None = None) -> str:
     """The data-handling notice for the Google DNS posture lookups, with how to turn them off."""
+    resolver = (ids or CustomerIds()).resolver_text(_resolver_label(doh_endpoint))
     return (
         "Selected Google DNS posture collection sends the customer's verified domain and alias names, "
         "and may send their parent DNS names for DMARC, to "
-        f"{_resolver_label(doh_endpoint)}. Only domain names, no user data, are sent to the resolver. "
+        f"{resolver}. Only domain names, no user data, are sent to the resolver. "
         "Deselect it with --exclude google_dns_posture (the identity and collaboration presets omit it); "
         f"use --doh-endpoint or set {DOH_ENDPOINT_ENV} to use another DNS-over-HTTPS resolver."
     )
@@ -1288,6 +1304,8 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         forget_cached_workspace(auth_config)
         print(json.dumps({"error": "workspace_domain_mismatch", "message": WORKSPACE_MISMATCH_MESSAGE}, indent=2), file=sys.stderr)
         return 2
+    if doh_endpoint is not None:
+        print(f"Collection notice: {ids.text(google_dns_notice(doh_endpoint, ids))}", file=sys.stderr, flush=True)
     # One collector can disclose the ID of a customer another already mentioned in free text.
     # Buffer the runner's events and results in memory until all reads have supplied their IDs.
     events: list[tuple[str, str, dict[str, Any] | None]] = []
@@ -1365,11 +1383,12 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         writer.log_event("run.notice", identity_notice, {"workspace_identity": domain_state})
     notices = []
     if doh_endpoint is not None:
-        notice = ids.text(google_dns_notice(doh_endpoint))
+        notice = ids.text(google_dns_notice(doh_endpoint, ids))
         notices.append(notice)
         LOG.info("%s", notice)
-        print(f"Collection notice: {notice}", file=sys.stderr)
-        writer.log_event("run.notice", notice, {"collector": "google_dns_posture", "resolver": ids.text(_resolver_label(doh_endpoint))})
+        writer.log_event("run.notice", notice, {
+            "collector": "google_dns_posture", "resolver": ids.resolver_text(_resolver_label(doh_endpoint)),
+        })
     for event, message, detail in events:
         writer.log_event(event, ids.text(message), ids.scrub(detail))
     if interrupted:
@@ -1432,7 +1451,7 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
         command_line=ids.scrub(scrub_google_command_line(command_line or [])),
         waiver_rows=ids.scrub(waiver_rows),
         data_handling_notices=notices,
-        doh_endpoint=ids.scrub(doh_endpoint),
+        doh_endpoint=ids.resolver_text(doh_endpoint) if doh_endpoint is not None else None,
     )
 
 
@@ -1474,7 +1493,9 @@ def google_doctor(config: GoogleRunConfig | None = None) -> dict[str, Any]:
     return CustomerIds(config.customer_id).scrub(payload) if config is not None else payload
 
 
-def _google_probe_summary_rows(selected: list[str], preflight_rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _google_probe_summary_rows(
+    selected: list[str], preflight_rows: list[dict[str, Any]], *, dependency_available: bool = True,
+) -> list[dict[str, Any]]:
     rows_by_collector: dict[str, list[dict[str, Any]]] = {}
     for row in preflight_rows:
         rows_by_collector.setdefault(str(row.get("collector") or ""), []).append(row)
@@ -1490,13 +1511,20 @@ def _google_probe_summary_rows(selected: list[str], preflight_rows: list[dict[st
             "message": "preflight ok" if not failures else "preflight blocked",
             "coverage_rows": len(rows),
         }
-        if rows and not failures and all(row.get("live_read") is False for row in rows):
-            # Only a readiness note, no lookup or Google request: the probe verified nothing for this collector.
+        if not dependency_available:
             summary.update({
+                "status": "skipped",
                 "live_read": False,
-                "reason": "dns_only_not_verified",
-                "message": "DNS-only readiness; nothing was looked up or verified",
+                "reason": "missing_google_dependencies",
+                "message": "Google dependencies are missing; no preflight was run",
             })
+        elif not failures and (reason := _probe_no_read_reason(rows)):
+            message = "Preflight completed without a live read"
+            if reason == "dns_only_not_verified":
+                message = "DNS-only readiness; nothing was looked up or verified"
+            elif reason == GMAIL_NOT_APPLICABLE_REASON:
+                message = "Gmail service is not enabled for the sampled mailbox; no settings were read"
+            summary.update({"live_read": False, "reason": reason, "message": message})
         summary_rows.append(summary)
     return summary_rows
 
@@ -1538,7 +1566,9 @@ def _write_google_probe_bundle(
         "Google Workspace probe started",
         {"platform": "google_workspace", "domain": config.domain, "customer_id": bundle_customer_id(config.customer_id)},
     )
-    for row in _google_probe_summary_rows(selected, preflight_rows):
+    for row in _google_probe_summary_rows(
+        selected, preflight_rows, dependency_available=bool(dependency_status.get("available")),
+    ):
         writer.write_summary(row)
     auth_context_path = writer.write_json_artifact(
         "auth-context.json",

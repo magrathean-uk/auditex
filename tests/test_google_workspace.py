@@ -459,6 +459,58 @@ def test_google_probe_without_reads_does_not_claim_live_verification(tmp_path: P
     assert plan["quality_gate"]["trusted_gate_count"] == 0
     assert plan["quality_gate"]["status"] == "complete"
     assert plan["evidence_gates"] == readiness["evidence_gates"]
+    [ledger] = json.loads((run_dir / "normalized/coverage_ledger.json").read_text())["records"]
+    assert (ledger["coverage_status"], ledger["coverage_reason"]) == ("not_run", "no_live_read")
+
+
+@pytest.mark.parametrize(("case", "count", "trust", "coverage", "reason"), [
+    ("empty", 0, "setup_only", "not_run", "no_live_read"),
+    ("inactive", 0, "setup_only", "not_run", "no_live_read"),
+    ("no-gmail", 0, "setup_only", "not_run", "mail_service_not_enabled"),
+    ("settings", 1, "live_verified", "complete_exact_scope", "runtime_success_with_expected_scope"),
+])
+def test_google_gmail_probe_records_only_settings_it_read(tmp_path: Path, monkeypatch, capsys, case, count, trust, coverage, reason) -> None:
+    from auditex.google_workspace import run as google_run
+
+    mailbox_reads = []
+
+    class Client:
+        def list_directory(self, resource, *, top):
+            assert resource == "users"
+            if case == "empty":
+                return []
+            if case == "inactive":
+                users = [{"primaryEmail": "a@example.com", "suspended": True},
+                         {"primaryEmail": "b@example.com", "archived": True}]
+                return users[:top]
+            return [{"primaryEmail": "c@example.com"}]
+
+        def get_gmail_settings_for_user(self, email):
+            mailbox_reads.append(email)
+            if case == "no-gmail":
+                return {"userEmail": email, "mailService": "not_enabled"}
+            return {"userEmail": email, "imap": {"enabled": False}}
+
+    monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
+    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
+    monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: Client())
+    config = google_run.GoogleRunConfig(
+        tenant_name="Example", out=tmp_path, run_name="gmail-probe", domain="example.com",
+        subject="admin@example.com", collectors="google_gmail_settings",
+    )
+
+    assert google_run.run_google_probe(config) == 0
+    payload = json.loads(capsys.readouterr().out)
+    [preflight] = payload["preflight"]
+    assert (preflight["status"], preflight["item_count"], preflight["authenticated_read"]) == ("ok", count, bool(count))
+    assert mailbox_reads == (["c@example.com"] if case in {"no-gmail", "settings"} else [])
+    run = tmp_path / "Example-gmail-probe"
+    readiness = json.loads((run / "live-readiness.json").read_text())
+    assert readiness["trust_level"] == trust
+    assert readiness["trusted_collectors"] == (["google_gmail_settings"] if count else [])
+    [ledger] = json.loads((run / "normalized/coverage_ledger.json").read_text())["records"]
+    assert (ledger["coverage_status"], ledger["coverage_reason"]) == (coverage, reason)
+    assert preflight.get("live_read") is (None if count else False)
 
 
 def test_google_live_classifies_query_only_gmail_filter_without_writing_query(tmp_path: Path, monkeypatch) -> None:

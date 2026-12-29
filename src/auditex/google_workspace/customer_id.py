@@ -30,6 +30,7 @@ _MISSING_CUSTOMER = re.compile(r"(?i:\bcustomer\s+)(C[0-9][A-Za-z0-9_-]*)(?=\s+w
 _CUSTOMER_ID_SHAPE = re.compile(
     r"(?:(?<![A-Za-z0-9])|(?<=%[0-9A-Fa-f]{2})|(?<=\\u[0-9A-Fa-f]{4})|(?<=\\[nrt]))C[0-9][A-Za-z0-9]{6,10}(?![A-Za-z0-9])"
 )
+_RESOLVER_CUSTOMER_ID_SHAPE = re.compile(_CUSTOMER_ID_SHAPE.pattern, re.IGNORECASE | re.ASCII)
 _ENCODED_CUSTOMER_FILTER = re.compile(r"customer%3D(?:%3D)?%22customers%2F[A-Za-z0-9_%+-]+", re.IGNORECASE)
 
 
@@ -312,6 +313,11 @@ class CustomerIds:
         else:
             text = self._request_text(text, learn=False)
         return _CUSTOMER_ID_SHAPE.sub(WITHHELD, self.text(text))
+
+    def resolver_text(self, text: str) -> str:
+        """Mask configured or learned IDs after DNS hostname casing and before other collectors disclose their IDs."""
+        lower_ids = CustomerIds(*(value.lower() for value in self.values))
+        return _RESOLVER_CUSTOMER_ID_SHAPE.sub(WITHHELD, lower_ids.text(self.text(text)))
 
     def learn_error(self, text: str) -> str:
         for match in _MISSING_CUSTOMER.finditer(text):
