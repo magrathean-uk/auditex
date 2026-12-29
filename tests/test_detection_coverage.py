@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit import normalize
+from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.collectors.identity_protection import (
     IdentityProtectionCollector,
@@ -86,10 +87,29 @@ def test_mailbox_audit_default_and_bypass() -> None:
     assert empty["mailbox_audit_bypass_clear"]["status"] == "unknown"
 
 
-@pytest.mark.parametrize("row", [{}, {"Count": None}, {"Count": ""}, {"Count": -1}, {"Count": True}])
-def test_a_bypass_reply_without_a_count_is_unknown(row: dict[str, Any]) -> None:
+@pytest.mark.parametrize("row", [{}, {"Count": None}, {"Count": ""}, {"Count": -1}, {"Count": True}, {"Count": "²"}, None])
+def test_a_bypass_reply_without_a_count_is_unknown(row: Any) -> None:
     signal = _signals(_exchange(mailboxAuditBypass={"value": [row]}))["mailbox_audit_bypass_clear"]
     assert (signal["status"], signal["reason"]) == ("unknown", "property_missing")
+
+
+@pytest.mark.parametrize(("rows", "status", "reason", "score", "value"), [
+    ([{"Count": 0}, {"Count": 3}], "unknown", "conflicting_counts", None, None),
+    ([{"Count": 3}, {"Count": 0}], "unknown", "conflicting_counts", None, None),
+    ([{"Count": 0}, {"Count": "0"}], "on", "no_bypass_associations", 100, 0),
+    ([{"Count": 3}, {"Count": 3}], "off", "bypass_associations_present", 0, 3),
+    ([{"Count": 0}, {}], "unknown", "property_missing", None, None),
+    ([], "unknown", "empty_output", None, None),
+])
+def test_mailbox_bypass_counts_must_agree_to_be_eligible(rows, status, reason, score, value) -> None:
+    payloads = _exchange(mailboxAuditBypass={"value": rows})
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads=payloads)
+    signal = next(row for row in snapshot["detection_signal_objects"]["records"] if row["name"] == "mailbox_audit_bypass_clear")
+    assert (signal["status"], signal["reason"], signal.get("observed_value")) == (status, reason, value)
+    assert summarize_detection_coverage([signal])["score"] == score
+    rule_id = "detection.mailbox_audit_bypass"
+    assert rule_inputs_gap(rule_id, snapshot) == (f"signal_unknown:{reason}" if status == "unknown" else None)
+    assert any(row["rule_id"] == rule_id for row in build_findings([], normalized_snapshot=snapshot)) is (status == "off")
 
 
 def test_alert_policies_without_a_readable_state_are_unknown() -> None:
@@ -142,18 +162,24 @@ def test_risk_based_conditional_access_requires_enabled_risk_condition() -> None
     assert truncated["risk_based_conditional_access"]["status"] == "unknown"
 
 
-def test_risk_based_conditional_access_with_unreadable_risk_levels_is_unknown_not_off() -> None:
-    """M18-T03c: a risk level list that is a number, or holds lists, raised TypeError; it is unreadable, never off."""
+@pytest.mark.parametrize("malformed", [7, [[]], [[["high"]]], {"high": True}, 0, False, "", {}, [" "], ["high", 2], ["unknownFutureValue"]])
+@pytest.mark.parametrize("field", ["signInRiskLevels", "userRiskLevels"])
+def test_risk_based_conditional_access_with_unreadable_risk_levels_is_unknown_not_off(malformed, field) -> None:
     risk_policy = {"displayName": "Block high sign-in risk", "state": "enabled",
                    "conditions": {"signInRiskLevels": ["high"], "userRiskLevels": []}}
-    for sign_in, user in ((7, []), ([[]], []), ([], [[["high"]]]), ([], {"high": True})):
-        unreadable = {"displayName": "Risk", "state": "enabled",
-                      "conditions": {"signInRiskLevels": sign_in, "userRiskLevels": user}}
+    unreadable = {"displayName": "Risk", "state": "enabled", "conditions": {field: malformed}}
+    row = _signals(_ca([unreadable]))["risk_based_conditional_access"]
+    assert (row["status"], row["reason"]) == ("unknown", "policy_risk_levels_unreadable")
+    # A separate readable policy still establishes the signal.
+    observed = _signals(_ca([unreadable, risk_policy]))["risk_based_conditional_access"]
+    assert observed["observed_value"] == {"policy_count": 1, "policies": ["Block high sign-in risk"]}
+    assert observed["status"] == "on"
 
-        row = _signals(_ca([unreadable]))["risk_based_conditional_access"]
-        assert (row["status"], row["reason"]) == ("unknown", "policy_risk_levels_unreadable"), (sign_in, user)
-        # A readable risk policy beside it is still read as on.
-        assert _signals(_ca([unreadable, risk_policy]))["risk_based_conditional_access"]["status"] == "on"
+
+@pytest.mark.parametrize("conditions", [{}, None, {"signInRiskLevels": [], "userRiskLevels": None}, {"signInRiskLevels": ["none", "hidden"]}])
+def test_unset_conditional_access_risk_levels_keep_the_no_risk_result(conditions) -> None:
+    row = _signals(_ca([{"state": "enabled", "conditions": conditions}]))["risk_based_conditional_access"]
+    assert (row["status"], row["reason"]) == ("off", "no_enabled_risk_policies")
 
 
 def test_signin_logs_license_blocker_is_off_but_permission_blocker_is_unknown() -> None:
@@ -164,6 +190,17 @@ def test_signin_logs_license_blocker_is_off_but_permission_blocker_is_unknown() 
     collected = _signals({"security": {"signIns": {"value": []}, "directoryAudits": {"value": []}}})
     assert collected["signin_logs"]["status"] == "on"
     assert collected["directory_audit_logs"]["status"] == "on"
+
+
+@pytest.mark.parametrize(("error_class", "status", "reason"), [
+    ("license_required", "off", "license_required"), ("insufficient_permissions", "unknown", "source_blocked"),
+])
+def test_signin_error_class_without_error_text_still_names_a_failed_read(error_class, status, reason) -> None:
+    payloads = {"security": {"signIns": {"value": [], "error_class": error_class}}}
+    diagnostics = [{"collector": "security", "item": "signIns", "error_class": error_class, "status": "failed"}]
+    for diag in (None, diagnostics):
+        signal = _signals(payloads, diag)["signin_logs"]
+        assert (signal["status"], signal["reason"]) == (status, reason)
 
 
 def test_identity_protection_signal() -> None:
@@ -212,6 +249,26 @@ def test_defender_alert_signal_is_on_only_with_evidence_that_defender_produces_a
     assert blocked["defender_alert_api"]["status"] == "unknown" and blocked["defender_alert_api"]["reason"] == "source_blocked"
     unlicensed = _signals({}, [{"collector": "defender", "item": "securityAlerts", "error_class": "license_required"}])
     assert unlicensed["defender_alert_api"]["status"] == "off"
+
+
+@pytest.mark.parametrize("malformed", [3, {"servicePlanName": "WINDEFATP"}, [{"servicePlanName": []}], [{"servicePlanName": {}}]])
+def test_defender_skips_unreadable_plan_details_and_preserves_valid_witnesses(malformed) -> None:
+    answering = {"defender": {"securityAlerts": {"value": []}}}
+    malformed_sku = {"servicePlans": malformed}
+    usable = _licences("WINDEFATP")["licensing"]["subscribedSkus"]["value"][0]
+    disabled = _licences("WINDEFATP", status="Disabled")["licensing"]["subscribedSkus"]["value"][0]
+
+    def licences(rows):
+        return {"licensing": {"subscribedSkus": {"value": rows}}}
+
+    unknown = _signals({**answering, **licences([malformed_sku, disabled])})["defender_alert_api"]
+    assert (unknown["status"], unknown["reason"]) == ("unknown", "alerts_api_answered_no_defender_evidence")
+    for rows in ([malformed_sku, usable], [usable, malformed_sku]):
+        observed = _signals({**answering, **licences(rows)})["defender_alert_api"]
+        assert observed["observed_value"] == {"service_plans": ["WINDEFATP"]} and observed["status"] == "on"
+    answering["defender"]["securityAlerts"]["value"] = [{"serviceSource": "microsoftDefenderForEndpoint"}]
+    observed = _signals({**answering, **licences([malformed_sku])})["defender_alert_api"]
+    assert (observed["status"], observed["reason"]) == ("on", "defender_alerts_observed")
 
 
 def test_summary_score_ignores_unknown_signals() -> None:

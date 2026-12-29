@@ -95,7 +95,7 @@ def section_state(
     """Return ``(state, section)``; state is collected | license | blocked | not_collected."""
     payload = collector_payloads.get(collector)
     section = payload.get(key) if isinstance(payload, dict) else None
-    if isinstance(section, dict) and section.get("error"):
+    if isinstance(section, dict) and (section.get("error") or section.get("error_class")):
         error_class = str(section.get("error_class") or _diagnostic_class(diagnostics, collector, key) or "")
         return ("license" if error_class in _LICENSE_CLASSES else "blocked"), section
     if isinstance(section, dict):
@@ -151,14 +151,30 @@ def _mailbox_audit_bypass(payloads: dict[str, Any], diagnostics: list[dict[str, 
     state, section = section_state(payloads, diagnostics, "exchange_policy", "mailboxAuditBypass")
     if state != "collected":
         return (*_unknown(state), None)
-    rows = _rows(section)
+    rows = section.get("value")
     if not rows:
         # Measure-Object always yields a Count row, so an empty payload is not proof of zero.
         return "unknown", "empty_output", None
-    text = str(rows[0].get("Count")).strip()
-    if not (text.isascii() and text.isdigit()):
+    if not isinstance(rows, list):
         return "unknown", "property_missing", None
-    count = int(text)
+    counts: set[int] = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            return "unknown", "property_missing", None
+        raw_count = row.get("Count")
+        if type(raw_count) is int and raw_count >= 0:
+            counts.add(raw_count)
+            continue
+        text = raw_count.strip() if isinstance(raw_count, str) else ""
+        if not (text.isascii() and text.isdigit()):
+            return "unknown", "property_missing", None
+        try:
+            counts.add(int(text))
+        except ValueError:
+            return "unknown", "property_missing", None
+    if len(counts) != 1:
+        return "unknown", "conflicting_counts", None
+    (count,) = counts
     return ("off", "bypass_associations_present", count) if count > 0 else ("on", "no_bypass_associations", 0)
 
 
@@ -175,6 +191,30 @@ def _alert_policies(payloads: dict[str, Any], diagnostics: list[dict[str, Any]])
     return ("on", "enabled_alert_policies", value) if enabled else ("off", "no_enabled_alert_policies", value)
 
 
+_CONDITION_RISK_LEVELS = frozenset({"low", "medium", "high"})
+_READABLE_RISK_LEVELS = _CONDITION_RISK_LEVELS | {"none", "hidden"}
+
+
+def _policy_targets_risk(conditions: Any) -> bool | None:
+    if conditions is None:
+        return False
+    if not isinstance(conditions, dict):
+        return None
+    targets_risk = False
+    for key in ("signInRiskLevels", "userRiskLevels"):
+        levels = conditions.get(key)
+        if levels is None:
+            continue
+        if not isinstance(levels, list):
+            return None
+        for level in levels:
+            text = level.strip().casefold() if isinstance(level, str) else ""
+            if text not in _READABLE_RISK_LEVELS:
+                return None
+            targets_risk |= text in _CONDITION_RISK_LEVELS
+    return targets_risk
+
+
 def _risk_based_ca(payloads: dict[str, Any], diagnostics: list[dict[str, Any]]) -> tuple[str, str, Any]:
     state, section = section_state(payloads, diagnostics, "conditional_access", "conditionalAccessPolicies")
     if state != "collected":
@@ -184,16 +224,10 @@ def _risk_based_ca(payloads: dict[str, Any], diagnostics: list[dict[str, Any]]) 
     for policy in _rows(section):
         if str(policy.get("state") or "") != "enabled":
             continue
-        conditions = policy.get("conditions") if isinstance(policy.get("conditions"), dict) else {}
-        # https://learn.microsoft.com/en-us/graph/api/resources/conditionalaccessconditionset?view=graph-rest-1.0
-        levels = [conditions.get("signInRiskLevels") or [], conditions.get("userRiskLevels") or []]
-        # A risk level list that is not a list of strings cannot be read (M18-T03c): with no readable risk policy
-        # beside it the signal is unknown, never off.
-        if any(not isinstance(value, list) or not all(isinstance(lvl, str) for lvl in value) for value in levels):
+        targets_risk = _policy_targets_risk(policy.get("conditions"))
+        if targets_risk is None:
             unreadable = True
-        risky = [lvl for value in levels if isinstance(value, list) for lvl in value
-                 if isinstance(lvl, str) and lvl not in {"none", "hidden"}]
-        if risky:
+        elif targets_risk:
             matches.append(str(policy.get("displayName") or policy.get("id") or "policy"))
     if matches:
         return "on", "enabled_risk_policies", {"policy_count": len(matches), "policies": sorted(matches)[:10]}
@@ -247,24 +281,27 @@ _INACTIVE_PROVISIONING_STATUSES = frozenset({"disabled", "deleted"})
 def _defender_alert_sources(sections: list[Any]) -> set[str]:
     """``serviceSource`` values of alerts that a Defender service raised (Entra ID Protection and the like do not count)."""
     return {
-        str(row.get("serviceSource"))
+        source
         for section in sections
         for row in _rows(section)
-        if "defender" in str(row.get("serviceSource") or "").lower()
+        if isinstance(source := row.get("serviceSource"), str) and "defender" in source.lower()
     }
 
 
-def _defender_service_plans(payloads: dict[str, Any]) -> set[str]:
-    licensing = payloads.get("licensing")
+def _defender_service_plans(licensing: Any) -> set[str]:
     plans: set[str] = set()
-    for sku in _rows(licensing.get("subscribedSkus") if isinstance(licensing, dict) else None):
+    for sku in _rows(licensing):
         if str(sku.get("capabilityStatus") or "Enabled").lower() not in _ACTIVE_CAPABILITY_STATUSES:
             continue
-        for plan in sku.get("servicePlans") or []:
-            if not isinstance(plan, dict) or plan.get("servicePlanName") not in _DEFENDER_SERVICE_PLANS:
+        service_plans = sku.get("servicePlans")
+        if not isinstance(service_plans, list):
+            continue
+        for plan in service_plans:
+            name = plan.get("servicePlanName") if isinstance(plan, dict) else None
+            if not isinstance(name, str) or name not in _DEFENDER_SERVICE_PLANS:
                 continue
             if str(plan.get("provisioningStatus") or "").lower() not in _INACTIVE_PROVISIONING_STATUSES:
-                plans.add(str(plan["servicePlanName"]))
+                plans.add(name)
     return plans
 
 
@@ -285,12 +322,12 @@ def _defender_alerts(payloads: dict[str, Any], diagnostics: list[dict[str, Any]]
     sources = _defender_alert_sources([section for state, section in results if state == "collected"])
     if sources:
         return "on", "defender_alerts_observed", {"service_sources": sorted(sources)}
-    licensing_state, _licensing = section_state(payloads, diagnostics, "licensing", "subscribedSkus")
-    plans = _defender_service_plans(payloads)
-    if plans:
-        return "on", "defender_service_plan_present", {"service_plans": sorted(plans)}
+    licensing_state, licensing = section_state(payloads, diagnostics, "licensing", "subscribedSkus")
     if licensing_state != "collected":
         return "unknown", "alerts_api_answered_licensing_not_read", None
+    plans = _defender_service_plans(licensing)
+    if plans:
+        return "on", "defender_service_plan_present", {"service_plans": sorted(plans)}
     return "unknown", "alerts_api_answered_no_defender_evidence", None
 
 
