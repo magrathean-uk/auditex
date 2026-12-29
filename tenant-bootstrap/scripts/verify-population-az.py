@@ -704,6 +704,9 @@ def verify(
             run_dir, str(cfg.get("tenant", {}).get("tenantId") or ""), run_started_at
         )
         windows365_evidence = _resolve_windows365_managed_device_evidence(windows365_dir)
+        if windows365_dir and not windows365_evidence["provisioningArtifactPresent"]:
+            # The workload manifest names this file, so its absence or damage is a gap and not a run without a Cloud PC.
+            windows365_unavailable = "cloud-pc-evidence-unreadable"
         if windows365_unavailable:
             windows365_evidence["unavailableReason"] = windows365_unavailable
             logger.event("verification.windows365_evidence.skipped", "warn", reason=windows365_unavailable)

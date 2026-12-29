@@ -752,6 +752,20 @@ def test_verifier_ignores_a_cloud_pc_file_without_a_workload_manifest(verify_lab
     assert verify_lab.check("devices.managed")["status"] == "warn"
 
 
+@pytest.mark.parametrize("content", [None, "", '{"cloudPc": {"cloudPc": {"id"', "[]", "{}"])
+def test_verifier_says_when_the_recorded_cloud_pc_file_cannot_be_read(content, verify_lab, tmp_path):
+    verify_lab.cloud_pc()
+    path = verify_lab.run_dir.with_name("lab-workload") / "windows365-provisioning-manifest.json"
+    path.unlink() if content is None else path.write_text(content, encoding="utf-8")
+    manifest, _ = verify_lab.run_manifest()
+    checks = {check["name"]: check["status"] for check in manifest["checks"]}
+    assert checks["devices.managed"] == "warn" and "devices.w365Managed" not in checks
+    assert manifest["observed"]["windows365"]["unavailableReason"] == "cloud-pc-evidence-unreadable"
+    events = [json.loads(line) for line in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    skipped = [event for event in events if "verification.windows365_evidence.skipped" in event.values()]
+    assert len(skipped) == 1 and "cloud-pc-evidence-unreadable" in json.dumps(skipped[0])
+
+
 def test_verifier_prefers_the_newest_workload_run_even_when_it_recorded_no_cloud_pc(verify_lab):
     verify_lab.cloud_pc("")
     verify_lab.cloud_pc("-workload", completedAt="2026-12-28T11:00:00+00:00", artifacts={})
