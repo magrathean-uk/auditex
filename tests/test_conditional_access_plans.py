@@ -397,6 +397,10 @@ def _block_legacy() -> dict[str, Any]:
     return policy
 
 
+def _phishing_resistant() -> dict[str, Any]:
+    return _policy(grantControls={"authenticationStrength": {"id": "00000000-0000-0000-0000-000000000004"}})
+
+
 def _excluding(user: str) -> dict[str, Any]:
     policy = _policy()
     policy["conditions"]["users"]["excludeUsers"] = [user]
@@ -468,7 +472,9 @@ def test_a_negative_verdict_stays_without_an_enabled_rule(plans: dict[str, Any])
     snapshot = _snapshot(plans)
     verdicts = _verdicts(snapshot)
 
+    cis_v8 = "unknown" if plans == OLD_RUN else "not_enforced"
     assert {name: row["verdict"] for name, row in verdicts.items()} == {
+        "cis_v8_mfa_strength": cis_v8, "cis_v8_phishing_resistant_mfa": cis_v8,
         "effective_mfa": "not_enforced", "administrator_mfa": "not_enforced", "legacy_authentication_block": "not_blocked"}
     assert not any("policies_only_verdict" in row for row in verdicts.values())
     raised = _rules_of(snapshot)
@@ -487,9 +493,10 @@ def test_an_old_run_says_that_the_plans_were_not_read_and_a_new_one_does_not() -
 def test_a_positive_verdict_stays_whatever_the_plans_hold(plans: dict[str, Any]) -> None:
     risk = _policy("ca-risk")
     risk["conditions"]["signInRiskLevels"] = ["high"]
-    snapshot = _snapshot(plans, _policy(), _block_legacy(), risk)
+    snapshot = _snapshot(plans, _phishing_resistant(), _block_legacy(), risk)
 
     assert {name: row["verdict"] for name, row in _verdicts(snapshot).items()} == {
+        "cis_v8_mfa_strength": "enforced", "cis_v8_phishing_resistant_mfa": "enforced",
         "effective_mfa": "enforced", "administrator_mfa": "enforced", "legacy_authentication_block": "blocked"}
     assert not _rules_of(snapshot) & NEGATIVE_RULES
     for rule in ("ca.mfa_not_enforced", "ca.admin_mfa_not_enforced", "ca.legacy_auth_not_blocked", "ca.mfa_split_across_policies",
@@ -500,7 +507,9 @@ def test_a_positive_verdict_stays_whatever_the_plans_hold(plans: dict[str, Any])
 def test_security_defaults_stay_a_positive_answer() -> None:
     verdicts = _verdicts(_snapshot(ENABLED, defaults=True))
 
-    assert {row["verdict"] for row in verdicts.values()} == {"enforced", "blocked"}
+    assert {name: row["verdict"] for name, row in verdicts.items()} == {
+        "cis_v8_mfa_strength": "unknown", "cis_v8_phishing_resistant_mfa": "unknown",
+        "effective_mfa": "enforced", "administrator_mfa": "enforced", "legacy_authentication_block": "blocked"}
 
 
 def test_a_verdict_with_exclusions_is_negative_too() -> None:
@@ -936,7 +945,7 @@ def test_the_gate_counts_a_withheld_answer_only_at_its_severity(tmp_path: Path) 
 
 def test_the_gate_keeps_its_answers_when_nothing_is_withheld(tmp_path: Path) -> None:
     missing = gate_findings(run_dir=str(_sealed(tmp_path, "missing", CLEAR)), fail_on="high")
-    met = gate_findings(run_dir=str(_sealed(tmp_path, "met", _failed("graph_http_429"), _policy(), _block_legacy())), fail_on="high")
+    met = gate_findings(run_dir=str(_sealed(tmp_path, "met", _failed("graph_http_429"), _phishing_resistant(), _block_legacy())), fail_on="high")
 
     assert missing["status"] == "fail" and "withheld_answers" not in missing
     assert met["status"] == "pass" and "withheld_answers" not in met

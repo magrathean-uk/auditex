@@ -274,6 +274,8 @@ def read_policy_plans(payload: Any) -> PolicyPlans:
 # The rules a withheld main verdict leaves open: control -> (the rule the policies alone would raise, the narrower rules
 # that rest on the same verdict). The severities are those the finding would have had (``findings.py``).
 _MAIN_RULES: Mapping[str, tuple[str, tuple[str, ...]]] = {
+    "cis_v8_mfa_strength": ("ca.cis_v8_mfa_strength_not_enforced", ()),
+    "cis_v8_phishing_resistant_mfa": ("ca.cis_v8_phishing_resistant_mfa_not_enforced", ()),
     "effective_mfa": ("ca.mfa_not_enforced", ("ca.mfa_split_across_policies",)),
     "administrator_mfa": (
         "ca.admin_mfa_not_enforced",

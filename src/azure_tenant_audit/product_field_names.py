@@ -769,6 +769,8 @@ cisaruapresent
 cisascuba
 cism365v3
 cism365v7
+cisv8mfastrength
+cisv8phishingresistantmfa
 citation
 citationcount
 citations
@@ -3227,6 +3229,7 @@ policyrisklevelsunreadable
 policyrowvalidation
 policysampletruncated
 policyscope
+policyscopeunread
 policyscopeunusable
 policysections
 policysettings
