@@ -400,25 +400,41 @@ def test_a_successful_call_that_creates_no_run_reports_none_even_when_another_fo
 def test_two_overlapping_calls_each_report_their_own_run(tmp_path, monkeypatch):
     # rev-ids H2: both runs exist in the shared out folder before either call returns.
     import threading
+    from concurrent.futures import Future
+
+    from auditex.command_runner import COMMAND_TIMEOUT_ENV
 
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    monkeypatch.setenv(COMMAND_TIMEOUT_ENV, "12")
     (tmp_path / "out").mkdir()
-    gate = tmp_path / "both-started"
-    wait = f'n=0; until [ -e "{gate}" ] || [ $n -ge 200 ]; do sleep 0.05; n=$((n+1)); done'
-    first = _command_tool(f'set -- "$1" acme-run_a; {_RECORD} && {wait}')
-    second = _command_tool(f'set -- "$1" acme-run_b; {_RECORD} && until [ -d "$1/acme-run_a" ]; do sleep 0.05; done'
-                           f' && touch "{gate}"')
-    results: dict[str, dict] = {}
-    thread = threading.Thread(target=lambda: results.__setitem__("first", first(out_dir="out")))
-    thread.start()
-    results["second"] = second(out_dir="out")
-    thread.join(30)
+    wait = ('{ n=0; until [ -f "$1/$3/started" ]; do '
+            '[ "$n" -lt 100 ] || exit 19; sleep 0.05; n=$((n+1)); done; }')
+    signal = 'touch "$1/$2/started"'
+    first = _command_tool(f'set -- "$1" acme-run_a acme-run_b; {_RECORD} && {signal} && {wait}')
+    second = _command_tool(f'set -- "$1" acme-run_b acme-run_a; {_RECORD} && {wait} && {signal}')
+    pending: Future[dict] = Future()
 
-    assert results["first"]["returncode"] == 0 and results["second"]["returncode"] == 0
-    assert results["first"]["run_dir"] == "out/acme-run_a"
-    assert results["second"]["run_dir"] == "out/acme-run_b"
-    assert _reader()(run_dir=results["first"]["run_dir_ref"]) == {"opened": [ord(char) for char in "acme-run_a"]}
-    assert _reader()(run_dir=results["second"]["run_dir_ref"]) == {"opened": [ord(char) for char in "acme-run_b"]}
+    def run_first() -> None:
+        try:
+            pending.set_result(first(out_dir="out"))
+        except BaseException as exc:
+            pending.set_exception(exc)
+
+    thread = threading.Thread(target=run_first, daemon=True)
+    thread.start()
+    try:
+        right = second(out_dir="out")
+    finally:
+        thread.join(timeout=20)
+        assert not thread.is_alive(), "first command did not finish"
+    left = pending.result()
+
+    assert left["returncode"] == 0 and right["returncode"] == 0, (left, right)
+    assert left["run_dir"] == "out/acme-run_a"
+    assert right["run_dir"] == "out/acme-run_b"
+    assert left["run_dir_ref"] != right["run_dir_ref"]
+    assert _reader()(run_dir=left["run_dir_ref"]) == {"opened": [ord(char) for char in "acme-run_a"]}
+    assert _reader()(run_dir=right["run_dir_ref"]) == {"opened": [ord(char) for char in "acme-run_b"]}
 
 
 def test_the_engine_writer_reports_the_run_folder_it_made(tmp_path, monkeypatch):

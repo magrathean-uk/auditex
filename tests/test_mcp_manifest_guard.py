@@ -500,12 +500,18 @@ def test_mcp_rejects_unsafe_manifest_selected_index(tmp_path: Path, kind: str) -
         assert outcome.get("error") == "UnsafeRunFileError", outcome
 
 
-@pytest.mark.parametrize("kind", ("fifo", "symlink", "directory", "oversize"))
-@pytest.mark.parametrize("source", ("hash_manifest", "evidence_ref"))
-def test_handoff_rejects_unsafe_referenced_artifact(tmp_path: Path, kind: str, source: str) -> None:
+@pytest.mark.parametrize(("kind", "source"), [
+    (kind, source) for kind in ("fifo", "symlink", "directory", "oversize") for source in ("hash_manifest", "evidence_ref")
+] + [("valid", "evidence_ref")])
+def test_handoff_rejects_unsafe_artifacts_and_supports_an_admitted_reference(tmp_path: Path, kind: str, source: str) -> None:
     (tmp_path / "run-manifest.json").write_text("{}", encoding="utf-8")
     relative = "custom/evidence.json"
-    _plant_bad_file(tmp_path / relative, kind)
+    if kind == "valid":
+        path = tmp_path / relative
+        path.parent.mkdir()
+        path.write_text(json.dumps({"records": [{"key": "item-1", "id": "item-1"}]}), encoding="utf-8")
+    else:
+        _plant_bad_file(tmp_path / relative, kind)
     if source == "hash_manifest":
         (tmp_path / "bundle-hashes.json").write_text(json.dumps({
             "artifacts": [{"path": relative, "sha256": "a" * 64}],
@@ -527,8 +533,11 @@ def test_handoff_rejects_unsafe_referenced_artifact(tmp_path: Path, kind: str, s
             assert relative not in outcome["result"]["integrity"]["missing_paths"], outcome
         else:
             assert relative in outcome["result"]["integrity"]["missing_paths"], outcome
+    elif kind == "valid":
+        counts = outcome["result"]["counts"]
+        assert (counts["findings"], counts["proof_rows"], counts["supported_proof_rows"]) == (1, 1, 1)
     else:
-        assert outcome.get("error") in (None, "UnsafeRunFileError"), outcome
+        assert outcome == {"error": "UnsafeRunFileError", "message": "Refusing run-file: unsafe input."}
 
 
 @pytest.mark.parametrize("kind", ("fifo", "symlink", "directory", "oversize"))
