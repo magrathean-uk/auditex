@@ -27,11 +27,13 @@ from azure_tenant_audit.output_redaction import (
     snapshot_run,
 )
 
+from .collector_scope import PROBE_RESULT
 from .run_bundle import RunBundle
 
 # Notifications use the customer-pack profile for every transport. Under D3 it
 # has the same redaction rules as the shareable and explainer profiles.
 NOTIFY_PROFILE = PROFILE_CUSTOMER_PACK
+_PROBE_NOTICE = PROBE_RESULT[0].upper() + PROBE_RESULT[1:]
 
 
 # E4 redaction: any token-shaped string in an outbound webhook body gets
@@ -290,6 +292,7 @@ def _build_payload(run_dir: str | Path) -> dict[str, Any]:
     contract_issue_count = manifest.get("contract_issue_count")
     if contract_issue_count is None and isinstance(validation, dict):
         contract_issue_count = validation.get("issue_count")
+    probe_mode = manifest.get("probe_mode")
     return {
         "run_dir": str(run_dir),
         "tenant_name": report_summary.get("tenant_name") or manifest.get("tenant_name"),
@@ -310,6 +313,7 @@ def _build_payload(run_dir: str | Path) -> dict[str, Any]:
         "action_plan": action_plan,
         "report_pack_path": str(report_pack_path) if report_pack_path is not None else None,
         "action_plan_path": str(action_plan_path) if action_plan_path is not None else None,
+        **({"probe_mode": probe_mode, "scope_notice": _PROBE_NOTICE} if probe_mode else {}),
     }
 
 
@@ -416,7 +420,10 @@ def _summary_facts(payload: dict[str, Any]) -> dict[str, str]:
     """The key facts of a short summary, in reading order, as plain strings shared by every destination."""
     status = _clean(payload.get("overall_status") or "not recorded")
     facts = {"tenant": _clean(payload.get("tenant_name") or "tenant", 120), "status": status}
-    facts["coverage"] = "LIMITED - results do not cover everything" if _coverage_limited(payload) else "no limitation recorded"
+    if payload.get("probe_mode"):
+        facts["coverage"] = _PROBE_NOTICE.removesuffix(".")
+    else:
+        facts["coverage"] = "LIMITED - results do not cover everything" if _coverage_limited(payload) else "no limitation recorded"
     recorded = _recorded_date(payload)
     if recorded:
         facts["recorded"] = recorded
@@ -428,10 +435,10 @@ def _summary_facts(payload: dict[str, Any]) -> dict[str, str]:
     facts["blockers"] = _count_label(_recorded_count(payload, "blocker_count"))
     facts["findings"] = _count_label(_recorded_count(payload, "finding_count"))
     facts["open"] = _count_label(_recorded_count(payload, "open_count"))
-    plan = [row for row in payload.get("action_plan") or [] if isinstance(row, dict)]
+    first_action = next((row for row in payload.get("action_plan") or [] if isinstance(row, dict)), {})
     if payload.get("pseudonym_notice"):
         facts["notice"] = _clean(payload["pseudonym_notice"])
-    facts["action"] = _clean(plan[0].get("title") or plan[0].get("id") or "n/a", 160) if plan else "n/a"
+    facts["action"] = _clean(first_action.get("title") or first_action.get("id") or "n/a", 160)
     return facts
 
 
@@ -456,6 +463,8 @@ def _ticket_title(payload: dict[str, Any], suffix: str = "") -> str:
     gaps = "" if facts["gaps"] in ("0", "not recorded") else f", {facts['gaps']} coverage gaps"
     tenant = _clean(payload.get("tenant_name") or "tenant", _TITLE_TENANT_LIMIT)
     lead = "INVALID RUN: " if _run_invalid(payload) else ""
+    if payload.get("probe_mode"):
+        return f"[Auditex] {lead}{tenant} access check \u2013 {facts['status']}{gaps}{suffix}"
     return f"[Auditex] {lead}{tenant} run \u2013 {facts['status']}{gaps}, {facts['findings']} findings{suffix}"
 
 
@@ -470,7 +479,7 @@ def _payload_text(payload: dict[str, Any], sink: str) -> str:
     facts = _summary_facts(payload)
     lines = [
         *([_INVALID_NOTICE] if _run_invalid(payload) else []),
-        f"Auditex {sink} notification",
+        f"Auditex {sink} access check notification" if payload.get("probe_mode") else f"Auditex {sink} notification",
         f"Tenant: {shown(payload.get('tenant_name') or 'unknown')}",
         f"Status: {shown(payload.get('overall_status') or 'unknown')}",
         f"Coverage: {facts['coverage']}",
@@ -594,7 +603,8 @@ def _send_smtp(payload: dict[str, Any]) -> dict[str, Any]:
 
     message = EmailMessage()
     lead = "INVALID RUN: " if _run_invalid(payload) else ""
-    message["Subject"] = f"{lead}Auditex report for {payload.get('tenant_name') or 'tenant'}"
+    kind = "access check" if payload.get("probe_mode") else "report"
+    message["Subject"] = f"{lead}Auditex {kind} for {payload.get('tenant_name') or 'tenant'}"
     message["From"] = from_addr
     message["To"] = to_addr
     message.set_content(_payload_text(payload, "smtp") + "\n\n" + json.dumps(payload, indent=2))
@@ -652,7 +662,8 @@ def _ticket_summary_text(payload: dict[str, Any]) -> str:
     """The short summary for a Markdown destination (GitHub): the same facts as the plain text, labels in bold."""
     facts = _summary_facts(payload)
     lead = f"**{_INVALID_NOTICE}.** " if _run_invalid(payload) else ""
-    head = f"{lead}Auditex audit for **{_issue_text(facts['tenant'])}**."
+    kind = "access check" if payload.get("probe_mode") else "audit"
+    head = f"{lead}Auditex {kind} for **{_issue_text(facts['tenant'])}**."
     body = " ".join(f"**{label}:** {_issue_text(value)}." for label, value in _summary_sentences(facts))
     return f"{head} {body}"
 
@@ -662,7 +673,8 @@ def _ticket_summary_plain(payload: dict[str, Any]) -> str:
     facts = _summary_facts(payload)
     body = " ".join(f"{label}: {value}." for label, value in _summary_sentences(facts))
     lead = f"{_INVALID_NOTICE}. " if _run_invalid(payload) else ""
-    return f"{lead}Auditex audit for {facts['tenant']}. {body}"
+    kind = "access check" if payload.get("probe_mode") else "audit"
+    return f"{lead}Auditex {kind} for {facts['tenant']}. {body}"
 
 
 # A dot before a letter can be part of a host name (``www.contoso.example``, ``contoso.example/x``).

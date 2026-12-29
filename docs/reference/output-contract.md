@@ -397,7 +397,8 @@ above are additive under this version.
 Added in `2026-12-25` (older bundles still load and validate). `gate-drift` gains `worsened_count_at_or_above_threshold` and `worsened_at_or_above_threshold` (see "Drift
 gate: findings that got worse"). A handoff gains the limitation `run_status` when the run status is not `ok`, a CSV
 export can end with more than one `row_source` row, and an entry of `omitted_sections` can carry `artifact` in place of
-`read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. In the MFA
+`read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. Notifications
+from a probe carry `probe_mode` and a `scope_notice`, and label the result an access check. In the MFA
 verdicts of `identity_control_verdicts.json`, `excluded_locations` stays but is always empty (see "MFA verdicts:
 conditions that leave a sign-in out"). `probe`'s `evidence_gates` and `can_trust` judge a collector by all its reads; a read skipped as
 `m365_cli_not_used` makes it partial, any other skipped section does not.
