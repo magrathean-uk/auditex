@@ -891,14 +891,17 @@ def test_max_map_with_many_keys_reduces_in_linear_time():
 def test_many_distinct_ranks_reduce_in_linear_time():
     """Eight times the ranks may cost at most 24 times the test thread's CPU time."""
     def best_time(count):
-        policies = [_p("ou:root", "gmail_service_status", rank, {"serviceState": "ENABLED"}) for rank in range(count)]
+        ranks = list(range(count - 1))
+        ranks.insert(count // 2, count - 1)
+        policies = [_p("ou:root", "gmail_service_status", rank,
+                       {"serviceState": "ENABLED" if rank == count - 1 else "DISABLED"}) for rank in ranks]
         best = None
-        for _ in range(3):
+        for ordered in (policies, policies[::-1], policies):
             started = time.thread_time()
-            units = _root_only(policies, ["gmail_service_status"])
+            units = _root_only(ordered, ["gmail_service_status"])
             elapsed = time.thread_time() - started
             best = elapsed if best is None else min(best, elapsed)
-        assert units.values["ou:root"]["gmail_service_status"] == {"serviceState": "ENABLED"}
+            assert units.values["ou:root"]["gmail_service_status"] == {"serviceState": "ENABLED"}
         return best
 
     small, large = best_time(2000), best_time(16000)
