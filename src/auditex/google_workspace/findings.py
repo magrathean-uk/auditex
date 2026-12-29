@@ -12,7 +12,12 @@ from azure_tenant_audit.google_policy_schema import policy_enforced_at
 from . import breach_rules  # noqa: F401  (registers the google.breach_* rules)
 from .collectors import SUBJECT_SCOPE_ADMIN, SUBJECT_SCOPED_COLLECTORS
 from .drive_scope import owned_outside
-from .normalize import COMPROMISED, UNKNOWN_COMPROMISE, compromised_state
+from .normalize import (
+    COMPROMISED,
+    UNKNOWN_COMPROMISE,
+    compromised_state,
+    effective_two_step_enforcement,
+)
 
 # Days without a login before an active account is reported by google.stale_user. Admin accounts keep the
 # 365-day google.admin_stale_login threshold; this one is the default for everyone and is configurable.
@@ -1518,16 +1523,17 @@ def build_google_findings(
     policy_status = snapshot.get("two_step_policy_status")
     if policy_status in {"not_enforced", "partial"}:
         policy_records = _records(normalized_snapshot, "google_two_step_policies")
+        effective = effective_two_step_enforcement(policy_records) or []
+        organisation_policy = next((row for row in effective if row.get("policy_scope") == "organisation"), None)
         if policy_records:
-            policy_section, policy_collector, policy_record = "google_two_step_policies", "google_policies", policy_records[0]
+            policy_section, policy_collector, policy_record = "google_two_step_policies", "google_policies", organisation_policy or policy_records[0]
         else:
             policy_section, policy_collector = "coverage_ledger", "google_policies"
             policy_record = {"id": "google_policies:policySettings", "key": "coverage_ledger:google_policies"}
         enforcing = [
             record
-            for record in policy_records
-            if record.get("setting_type") == "security.two_step_verification_enforcement"
-            and policy_enforced_at(record.get("enforced_from"), now)
+            for record in effective
+            if policy_enforced_at(record.get("enforced_from"), now)
         ]
         partial = policy_status == "partial"
         findings.append(

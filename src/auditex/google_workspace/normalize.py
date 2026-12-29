@@ -120,17 +120,14 @@ def _epoch_text(value: Any) -> str | None:
     text = str(value or "").strip()
     if not text.isdigit():
         return None
-    number = int(text)
-    if number <= 0:
-        return None
-    if len(text) == 8:
-        # An Android patch level is sometimes a YYYYMMDD date rather than an epoch.
-        try:
-            return _utc_text(datetime.strptime(text, "%Y%m%d").replace(tzinfo=UTC))
-        except ValueError:
-            return None
-    seconds = number / 1000 if number > 10**11 else number
     try:
+        number = int(text)
+        if number <= 0:
+            return None
+        if len(text) == 8:
+            # An Android patch level is sometimes a YYYYMMDD date rather than an epoch.
+            return _utc_text(datetime.strptime(text, "%Y%m%d").replace(tzinfo=UTC))
+        seconds = number / 1000 if number > 10**11 else number
         return _utc_text(datetime.fromtimestamp(seconds, tz=UTC))
     except (OverflowError, OSError, ValueError):
         return None
@@ -140,7 +137,10 @@ def _auto_update_expiration(item: dict[str, Any]) -> tuple[str | None, str | Non
     """ChromeOS auto-update expiration as UTC text, and which API field it came from."""
     through = _parse_timestamp(item.get("autoUpdateThrough"))
     if through is not None:
-        return _utc_text(through), "autoUpdateThrough"
+        try:
+            return _utc_text(through), "autoUpdateThrough"
+        except OverflowError:
+            pass  # an offset can put the timestamp outside the UTC-supported range
     legacy = _epoch_text(item.get("autoUpdateExpiration"))
     return (legacy, "autoUpdateExpiration") if legacy else (None, None)
 
@@ -286,9 +286,12 @@ def row_content_key(row: Any) -> str:
     return json.dumps(row, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
 
 
+_OrgUnitTopology = tuple[bool, dict[str, str], set[str], int]
+
+
 def _org_unit_topology(
     directory: dict[str, Any] | None, coverage_rows: list[dict[str, Any]]
-) -> tuple[bool, dict[str, str], set[str], int] | None:
+) -> _OrgUnitTopology | None:
     """The Directory org unit read as (complete, parents, root ids, malformed count); ``None`` without an ``orgUnits``.
 
     Every listed row counts, including ones that are not objects (``null``): the tree is checked on the list as read,
@@ -304,17 +307,6 @@ def _org_unit_topology(
         malformed += 1
     complete = malformed == 0 and _read_complete("google_directory", section, None, coverage_rows, names=("orgUnits",))
     return complete, parents, roots, malformed
-
-
-def _policy_unit_tree(
-    directory: dict[str, Any] | None, coverage_rows: list[dict[str, Any]]
-) -> tuple[set[str], set[str]]:
-    """Root and child IDs from a complete Directory tree. An empty tree supplies no root ID."""
-    topology = _org_unit_topology(directory, coverage_rows)
-    if topology is None or not topology[0]:
-        return set(), set()
-    _, parents, roots, _ = topology
-    return roots, set(parents)
 
 
 def _org_unit_id(value: Any) -> str:
@@ -692,8 +684,8 @@ def unplaced_policy_count(payloads: dict[str, dict[str, Any]], coverage_rows: li
     topology = _org_unit_topology(payloads.get("google_directory"), coverage_rows)
     if topology is None or not topology[0]:
         return 0
-    roots, units = _policy_unit_tree(payloads.get("google_directory"), coverage_rows)
-    known_units = roots | units
+    _, parents, roots, _ = topology
+    known_units = roots | parents.keys()
     return sum(
         1 for policy in _values(payload, name)
         if not _unrecognised_system_alert(policy.get("setting"))
@@ -919,16 +911,13 @@ def _policy_settings_read(
     return records, transport_complete and unattributed == 0 and not two_step_affected
 
 
-def _org_unit_records(
-    directory: dict[str, Any] | None, coverage_rows: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
+def _org_unit_records(topology: _OrgUnitTopology | None) -> list[dict[str, Any]]:
     """``google_org_units``: ``id``, ``parent_id`` and ``is_root`` per unit plus one read-state record.
 
     The OU path and name are never kept (they can be personal). The Directory list supplies the root row, or
     for a legacy read, the parent of the top-level units. Absent when the run holds no ``orgUnits`` section.
     A unit tree that does not hang from one root (see :func:`_org_unit_tree`) is not a complete read.
     """
-    topology = _org_unit_topology(directory, coverage_rows)
     if topology is None:
         return []
     complete, parents, roots, malformed = topology
@@ -953,6 +942,29 @@ def _org_unit_records(
         }
     )
     return records
+
+
+def effective_two_step_enforcement(records: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """The highest-ranked enforcement row per unit and group, or ``None`` for unresolved scope or precedence."""
+    enforcement = [row for row in records if row.get("setting_type") == "security.two_step_verification_enforcement"]
+    if any(row.get("policy_scope") == "unclassified" for row in enforcement):
+        return None
+    roots = {_org_unit_key(row.get("org_unit")) for row in enforcement if row.get("policy_scope") == "organisation"}
+    by_target: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in enforcement:
+        group = row.get("group") or None
+        unit = _canonical_target(_org_unit_key(row.get("org_unit")) or None, group, roots)
+        by_target[unit, group or ""].append(row)
+    effective = []
+    for candidates in by_target.values():
+        if all(finite_policy_number(row.get("sort_order")) for row in candidates):
+            rank = max(row["sort_order"] for row in candidates)
+            candidates = [row for row in candidates if row["sort_order"] == rank]
+        winner = candidates[0]
+        if any(row.get("enforced_from") != winner.get("enforced_from") for row in candidates[1:]):
+            return None
+        effective.append(winner)
+    return effective
 
 
 def _two_step_policy_status(
@@ -989,10 +1001,8 @@ def _two_step_policy_status(
     if not _read_complete("google_policies", section, None, coverage_rows, names=names):
         return "unknown"
 
-    enforcement = [record for record in records if record.get("setting_type") == "security.two_step_verification_enforcement"]
-    if any(record.get("policy_scope") == "unclassified" for record in enforcement):
-        return "unknown"
-    if not any(record.get("policy_scope") == "organisation" for record in enforcement):
+    enforcement = effective_two_step_enforcement(records)
+    if enforcement is None or not any(record.get("policy_scope") == "organisation" for record in enforcement):
         return "unknown"
     in_force = [record for record in enforcement if policy_enforced_at(record.get("enforced_from"), now)]
     if any(record.get("policy_scope") == "organisation" for record in in_force):
@@ -1189,20 +1199,21 @@ def build_google_normalized_snapshot(
     seen_domains: set[str] = set()
     for item in _values(collector_payloads.get("google_directory", {}), "domains"):
         domain_name = str(item.get("domainName") or item.get("domain") or "").strip().lower()
-        if not domain_name or domain_name in seen_domains:
+        if not domain_name:
             continue
-        seen_domains.add(domain_name)
-        domain_records.append(
-            _record(
-                "google_domain",
-                "google_directory.domains",
-                domain_name,
-                domain_name=domain_name,
-                domain_kind="primary" if item.get("isPrimary") else "secondary",
-                is_primary=bool(item.get("isPrimary")),
-                verified=item.get("verified"),
+        if domain_name not in seen_domains:
+            seen_domains.add(domain_name)
+            domain_records.append(
+                _record(
+                    "google_domain",
+                    "google_directory.domains",
+                    domain_name,
+                    domain_name=domain_name,
+                    domain_kind="primary" if item.get("isPrimary") else "secondary",
+                    is_primary=bool(item.get("isPrimary")),
+                    verified=item.get("verified"),
+                )
             )
-        )
         # An alias list of the wrong type (true, a string, a mapping) is read as no aliases here, never iterated; the
         # domain set is then partial through tenant_domain_names below (LIVE-FIX-7, as LIVE-FIX-6 L1a).
         aliases = item.get("domainAliases")
@@ -1252,7 +1263,8 @@ def build_google_normalized_snapshot(
     else:
         internal_domains_status = "unknown"
         internal_domains_source = "none"
-    root_ids, unit_ids = _policy_unit_tree(collector_payloads.get("google_directory"), coverage_rows)
+    topology = _org_unit_topology(collector_payloads.get("google_directory"), coverage_rows)
+    root_ids, unit_ids = (topology[2], set(topology[1])) if topology is not None and topology[0] else (set(), set())
     policy_records = _two_step_records(collector_payloads.get("google_policies"))
     for record in policy_records:
         # organisation (root unit, no group), org_unit, group, or unclassified when it cannot be placed
@@ -1260,7 +1272,7 @@ def build_google_normalized_snapshot(
     policy_setting_records, two_step_widened = _policy_settings_read(
         collector_payloads.get("google_policies"), result_rows, coverage_rows, root_ids | unit_ids, root_ids,
     )
-    org_unit_records = _org_unit_records(collector_payloads.get("google_directory"), coverage_rows)
+    org_unit_records = _org_unit_records(topology)
     groups = [
         _record(
             "google_group",
@@ -1449,13 +1461,14 @@ def build_google_normalized_snapshot(
             platform_version=item.get("platformVersion"),
             boot_mode=item.get("bootMode"),
             org_unit_path=item.get("orgUnitPath"),
-            auto_update_expiration=_auto_update_expiration(item)[0],
-            auto_update_source=_auto_update_expiration(item)[1],
+            auto_update_expiration=expiration,
+            auto_update_source=expiration_source,
             support_end_date=item.get("supportEndDate"),
             last_sync=item.get("lastSync"),
         )
         for item in _values(collector_payloads.get("google_devices", {}), "chromeosDevices")
         if item.get("deviceId") or item.get("serialNumber")
+        for expiration, expiration_source in (_auto_update_expiration(item),)
     ]
     drive_files = [
         _record(

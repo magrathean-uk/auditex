@@ -528,6 +528,25 @@ def test_the_domain_label_joins_the_directory_set_and_never_replaces_it() -> Non
     assert snapshot["snapshot"]["internal_domains_source"] == "directory+label"
 
 
+def test_repeated_primary_domain_rows_keep_every_alias_in_either_order() -> None:
+    domains = [
+        {"domainName": "example.com", "isPrimary": True, "domainAliases": [{"domainAliasName": alias}]}
+        for alias in ("alias-one.example.net", "alias-two.example.net")
+    ]
+    for rows in (domains, domains[::-1]):
+        snapshot = _snapshot(domain=None, domains=rows, group_members=[
+            {"groupEmail": "staff@example.com", "id": "m1", "email": "a@alias-one.example.net"},
+            {"groupEmail": "staff@example.com", "id": "m2", "email": "b@alias-two.example.net"},
+            {"groupEmail": "staff@example.com", "id": "m3", "email": "c@outside.example"},
+        ])
+        expected = ["alias-one.example.net", "alias-two.example.net", "example.com"]
+        assert snapshot["snapshot"]["internal_domains"] == expected
+        assert snapshot["snapshot"]["internal_domains_status"] == "known"
+        assert sorted(row["id"] for row in snapshot["google_domains"]["records"]) == expected
+        (finding,) = _by_rule(build_google_findings(snapshot), "google.group_external_member")
+        assert finding["returned_value"]["member"] == "c@outside.example"
+
+
 def test_external_principal_checks_treat_every_internal_domain_as_internal() -> None:
     snapshot = _snapshot(
         domain=None,
@@ -1158,6 +1177,38 @@ def test_chromeos_auto_update_expiration_comes_from_the_current_field_then_the_d
     assert rows["c1"]["platform_version"] == "15000.1" and rows["c1"]["model"] == "Chromebook"
     assert rows["c2"]["auto_update_expiration"] == "2023-06-01T00:00:00Z" and rows["c2"]["auto_update_source"] == "autoUpdateExpiration"
     assert "auto_update_expiration" not in rows["c3"] and "auto_update_expiration" not in rows["c4"]
+
+
+def test_device_date_errors_stay_local_and_chromeos_expiration_is_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from auditex.google_workspace import normalize
+
+    expiration = normalize._auto_update_expiration
+    calls = []
+
+    def count_expiration(row: dict[str, Any]) -> tuple[str | None, str | None]:
+        calls.append(row["deviceId"])
+        return expiration(row)
+
+    monkeypatch.setattr(normalize, "_auto_update_expiration", count_expiration)
+    snapshot = _snapshot(
+        mobile=[{"resourceId": name, "securityPatchLevel": date}
+                for name, date in (("first", "20200105"), ("bad", "²"), ("last", "1760000000"))],
+        chromeos=[
+            {"deviceId": "first", "autoUpdateThrough": "2023-06-01T00:00:00Z", "autoUpdateExpiration": "²"},
+            {"deviceId": "bad", "autoUpdateThrough": "0001-01-01T00:00:00+01:00", "autoUpdateExpiration": "9" * 400},
+            {"deviceId": "last", "autoUpdateThrough": "0001-01-01T00:00:00+01:00", "autoUpdateExpiration": "1685577600000"},
+        ],
+    )
+    assert calls == ["first", "bad", "last"]
+    assert [(row["id"], row.get("security_patch_date")) for row in snapshot["google_mobile_devices"]["records"]] == [
+        ("first", "2020-01-05T00:00:00Z"), ("bad", None), ("last", "2025-10-09T08:53:20Z"),
+    ]
+    rows = snapshot["google_chromeos_devices"]["records"]
+    assert [(row["id"], row.get("auto_update_expiration"), row.get("auto_update_source")) for row in rows] == [
+        ("first", "2023-06-01T00:00:00Z", "autoUpdateThrough"), ("bad", None, None),
+        ("last", "2023-06-01T00:00:00Z", "autoUpdateExpiration"),
+    ]
+    assert {"auto_update_expiration", "auto_update_source"}.isdisjoint(rows[1])
 
 
 def test_a_chromeos_device_past_aue_is_high_and_an_inactive_one_is_left_to_its_own_rule() -> None:
