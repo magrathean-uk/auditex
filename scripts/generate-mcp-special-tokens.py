@@ -154,7 +154,8 @@ def _generate(cache: Path, *, accept_changed_files: bool) -> int:
         print("files differ from the SHA-256 recorded in the generated module:\n  " + "\n  ".join(unexpected),
               file=sys.stderr)
         if not accept_changed_files:
-            print("nothing was written; check them, then pass --accept-changed-files", file=sys.stderr)
+            print("nothing was written; run with --cache DIR, which keeps the files, check them there, then add "
+                  "--accept-changed-files with the same DIR", file=sys.stderr)
             return 1
     sources = {(repo, revision, name) for _, repo, revision, _, name, _ in records}
     templates = [(*key[:2], digest, key[2]) for key, digest in read.items() if key not in sources]
@@ -195,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     from azure_tenant_audit.argument_parser import build_argument_parser
 
     parser = build_argument_parser(prog="generate-mcp-special-tokens", description=__doc__.splitlines()[0])
-    parser.add_argument("--cache", type=Path, default=None)
+    parser.add_argument("--cache", type=Path, default=None,
+                        help="Directory that keeps the files; without it they are removed when the run ends.")
     parser.add_argument("--accept-changed-files", action="store_true",
                         help="Record the SHA-256 of files that differ from the generated module's record.")
     args = parser.parse_args(argv)

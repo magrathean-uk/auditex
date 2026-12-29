@@ -65,7 +65,7 @@ def test_a_cached_file_that_differs_from_its_record_stops_the_run(generator, cap
 
 
 @pytest.mark.parametrize("outcome", ["success", "refused", "failed-download", "broken-file"])
-def test_only_the_implicit_cache_is_removed_after_the_run(generator, tmp_path, monkeypatch, outcome) -> None:
+def test_only_the_implicit_cache_is_removed_after_the_run(generator, tmp_path, monkeypatch, capsys, outcome) -> None:
     module, folder, argv = generator
     assert module.main(argv) == 0
     expected = module.OUTPUT.read_text()
@@ -99,7 +99,10 @@ def test_only_the_implicit_cache_is_removed_after_the_run(generator, tmp_path, m
         assert module.OUTPUT.read_text() == expected
         assert list(scratch.iterdir()) == []
 
+    capsys.readouterr()
     run([])
+    # The files are gone, so the refusal says how to keep the ones to check.
+    assert ("run with --cache DIR" in capsys.readouterr().err) == (outcome == "refused")
     assert served == ["tokenizer_config.json", "chat_template.jinja"] and held == [1, 1]
     # A cache that the caller names stays, whether the run succeeds or fails.
     named = tmp_path / "named"
