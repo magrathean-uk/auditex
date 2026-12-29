@@ -457,7 +457,13 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
         principal_index.setdefault(target_id.lower(), target)
         graph.add_edge(owner, target, "owns", evidence_ref("app_owner_edges", item, str(item.get("collector") or "app_consent")))
 
-    for item in _records(snapshot, "directory_relationship_objects"):
+    directory_edges = _records(snapshot, "directory_relationship_objects")
+    observed_types: dict[str, set[str]] = {}
+    for item in directory_edges:
+        object_type = item.get("object_type")
+        if item.get("object_id") and isinstance(object_type, str) and object_type.strip():
+            observed_types.setdefault(str(item["object_id"]).lower(), set()).add(object_type.strip().lower())
+    for item in directory_edges:
         parent_id, object_id = str(item.get("parent_id") or ""), str(item.get("object_id") or "")
         parent_type, relation = item.get("parent_type"), item.get("relationship")
         if not parent_id or not object_id or (parent_type, relation) not in {("group", "members"), ("group", "owners"), ("application", "owners")}:
@@ -471,7 +477,8 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
             graph.nodes[parent].setdefault("app_id", item["parent_app_id"])
         member = principal_index.get(object_id.lower())
         if member is None:
-            object_type = str(item.get("object_type") or "").lower()
+            types = observed_types.get(object_id.lower(), ())
+            object_type = next(iter(types)) if len(types) == 1 else ""
             prefix, kind = ({"#microsoft.graph.user": ("user", "user"),
                              "#microsoft.graph.group": ("group", "group"),
                              "#microsoft.graph.serviceprincipal": ("sp", "service_principal")}

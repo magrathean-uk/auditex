@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import pytest
 from catalog_check import load_catalog
 
 from azure_tenant_audit.attack_graph import analyze_attack_graph, build_attack_graph
@@ -10,6 +11,7 @@ from azure_tenant_audit.collectors.directory_relationships import (
 )
 from azure_tenant_audit.directory_relationships import normalize_directory_relationships
 from azure_tenant_audit.graph import GraphError
+from azure_tenant_audit.normalize import build_normalized_snapshot
 from azure_tenant_audit.scope_catalog import load_m365_scope_catalog
 
 
@@ -82,6 +84,52 @@ def test_unreadable_owner_list_is_unknown_and_not_zero():
     assert result.status == "partial"
     record = next(row for row in normalize_directory_relationships(result.payload)["directory_relationship_coverage"]["records"] if row["parent_type"] == "application")
     assert record["status"] == "failed" and record["count"] is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_repeated_relationships_combine_complementary_fields_and_keep_evidence(reverse):
+    identity = {"parentId": uid(1), "parentType": "group", "relation": "members", "objectId": uid(2)}
+    typed = {**identity, "objectType": "#microsoft.graph.user"}
+    named = {**identity, "displayName": "Synthetic member", "parentDisplayName": "Synthetic group"}
+    rows = [typed, named, typed, identity]
+    snapshot = normalize_directory_relationships({"directoryRelationships": {"value": list(reversed(rows)) if reverse else rows}})
+    (record,) = snapshot["directory_relationship_objects"]["records"]
+    assert record["key"] == f"directory_relationship:group:members:{uid(1)}:{uid(2)}"
+    assert record["object_type"] == "#microsoft.graph.user"
+    assert record["object_display_name"] == "Synthetic member" and record["parent_display_name"] == "Synthetic group"
+    graph = build_attack_graph(snapshot)
+    (edge,) = graph.edges
+    assert edge.source == f"user:{uid(2)}" and edge.target == f"group:{uid(1)}" and edge.edge == "member_of"
+    assert edge.evidence_ref["record_key"] == record["key"]
+
+
+def test_contradictory_relationship_types_keep_stable_separate_records():
+    identity = {"parentId": uid(1), "parentType": "group", "relation": "members", "objectId": uid(2)}
+    rows = [{**identity, "objectType": f"#microsoft.graph.{kind}"} for kind in ("user", "servicePrincipal")]
+    snapshots = [
+        normalize_directory_relationships({"directoryRelationships": {"value": ordered}})
+        for ordered in (rows, list(reversed(rows)))
+    ]
+    assert snapshots[0] == snapshots[1]
+    records = snapshots[0]["directory_relationship_objects"]["records"]
+    assert len({row["key"] for row in records}) == 2
+    assert {row["object_type"] for row in records} == {"#microsoft.graph.user", "#microsoft.graph.servicePrincipal"}
+    (edge,) = build_attack_graph(snapshots[0]).edges
+    assert edge.source == f"principal:{uid(2)}"
+    assert edge.evidence_ref["record_key"] in {row["key"] for row in records}
+
+
+def test_incomplete_relationship_coverage_survives_replay_with_unknown_counts():
+    entries = [{"status": "ok", "count": 0}, {"status": "ok", "count": 3}, {"status": "failed"},
+               {"count": 0}, {"status": "ok"}, {"status": "ok", "count": True}, {"status": "partial", "count": 2}]
+    raw = {"relationshipCoverage": {"value": [
+        {"parentId": uid(i), "parentType": "group", "relation": "owners", **entry}
+        for i, entry in enumerate(entries)
+    ]}}
+    snapshot = build_normalized_snapshot(tenant_name="synthetic", run_id="replay", collector_payloads={"directory_relationships": raw})
+    by_parent = {row["parent_id"]: (row["status"], row["count"]) for row in snapshot["directory_relationship_coverage"]["records"]}
+    expected = [("ok", 0), ("ok", 3), ("failed", None), ("unknown", None), ("unknown", None), ("unknown", None), ("partial", 2)]
+    assert by_parent == {uid(i): value for i, value in enumerate(expected)}
 
 
 def test_invalid_parent_id_is_not_interpolated_into_a_request():
