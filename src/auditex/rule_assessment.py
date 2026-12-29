@@ -403,9 +403,9 @@ def _assess_m365_run(root: Path, selected: list[str], catalogue: dict[str, Any],
     records = _assess_policies(projection, selected, catalogue, generated_at, baseline=baseline,
                                explainer_context=explainer_context, explainer_context_error=explainer_context_error)
     if MANUAL_POLICY_ID in selected:
-        return {**_envelope(projection, records, scope.summary, generated_at=generated_at, run_id=run_id,
+        return {**_envelope(projection, records, scope, generated_at=generated_at, run_id=run_id,
                             schema_version=BASELINE_SCHEMA_VERSION), "baseline": M365_BASELINE}
-    return _envelope(projection, records, scope.summary, generated_at=generated_at, run_id=run_id)
+    return _envelope(projection, records, scope, generated_at=generated_at, run_id=run_id)
 
 
 def _export_view(export_path: str | Path, output_dir: str | Path, *, results_path: str | Path | None,
@@ -511,7 +511,7 @@ def assess_scubagear_export(export_path: str | Path, output_dir: str | Path, *,
     sidecar = _export_sidecar(view, scope, verdict_map)
     loaded = view["loaded"]
     envelope_options = ({"schema_version": BASELINE_SCHEMA_VERSION} if MANUAL_POLICY_ID in view["selected"] else {})
-    result = _envelope(projection, records, scope.summary, generated_at=view["generated_at"],
+    result = _envelope(projection, records, scope, generated_at=view["generated_at"],
                        run_id="scubagear-" + (loaded.report_uuid or loaded.sha256[:16]), **envelope_options)
     if MANUAL_POLICY_ID in view["selected"]:
         result["baseline"] = M365_BASELINE
