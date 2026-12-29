@@ -200,7 +200,7 @@ def test_guard_keeps_words_and_reports_reasons_without_names() -> None:
     for name, _upn, _reason in GUARDED:
         assert redact_output(f"x {name} y", context=context) == f"x {name} y", name
     structured = redact_output({"records": users}, context=context)["records"]
-    for row, (name, _upn, _reason) in zip(structured, GUARDED, strict=False):
+    for row, (name, _upn, _reason) in zip(structured, GUARDED, strict=True):
         assert row["display_name"] == _prose(name=name)
     expected: dict[str, int] = {}
     for _name, _upn, reason in GUARDED:
@@ -474,7 +474,9 @@ def test_every_builtin_exporter_masks_names(run: Path, tmp_path: Path, name: str
     report.write_text(json.dumps(payload))
     target = tmp_path / f"export.{name}"
     run_exporter(name=name, run_dir=str(run), output_path=str(target))
-    assert _no_tokens(target.read_text()), name
+    exported = target.read_text()
+    assert f"Mailbox of {_prose(_key(run))} forwards" in exported, name
+    assert _no_tokens(exported), name
 
 
 def test_customer_pack_contains_no_person_token(tmp_path: Path) -> None:
@@ -482,17 +484,30 @@ def test_customer_pack_contains_no_person_token(tmp_path: Path) -> None:
     from test_auditex_product import _build_customer_pack_run
 
     from auditex import cli as auditex_cli
+    from auditex.reporting import verify_enterprise_handoff_pack
 
     run_dir = _build_customer_pack_run(tmp_path)
     (run_dir / "normalized").mkdir(exist_ok=True)
     (run_dir / "normalized" / "users.json").write_text(json.dumps({"records": [_user(), _user("Bo", "bo@contoso.example")]}))
+    report = run_dir / "reports" / "report-pack.json"
+    payload = json.loads(report.read_text())
+    payload.setdefault("executive_summary", {})["narrative"] = f"Mailbox of {NAME} was shared"
+    report.write_text(json.dumps(payload))
+    ensure_pseudonym_key(run_dir)
     (run_dir / "bundle-hashes.json").unlink(missing_ok=True)
     make_contract_valid(run_dir)
     output_dir = tmp_path / "customer-pack"
     assert auditex_cli.main(["report", "customer-pack", str(run_dir), "--output-dir", str(output_dir)]) == 0
-    texts = [path.read_text(errors="replace") for path in output_dir.rglob("*") if path.is_file()]
+    contents = {path.relative_to(output_dir).as_posix(): path.read_text(errors="replace")
+                for path in output_dir.rglob("*") if path.is_file()}
+    texts = list(contents.values())
     assert texts and all(_no_tokens(text) for text in texts)
     assert any("Name masking: 1 directory people" in text for text in texts)
+    witness = f"Mailbox of {_prose(_key(run_dir))} was shared"
+    assert witness in contents["report.md"]
+    packed_report = json.loads(contents["source-artifacts/reports/report-pack.json"])
+    assert packed_report["executive_summary"]["narrative"] == witness
+    assert verify_enterprise_handoff_pack(output_dir)["valid"]
 
 
 # 13. notification and MCP payloads
@@ -724,15 +739,26 @@ def test_initial_title_and_mapping_key_pseudonyms_come_from_the_matcher_key(monk
 # 19. product field names, derived forms and recorded spellings (M04-T04 repair)
 
 
-def test_every_product_field_name_is_exempt_from_whole_key_masking(capsys: pytest.CaptureFixture[str]) -> None:
+def test_every_product_field_name_is_exempt_from_whole_key_masking(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch,
+) -> None:
     generator = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts" / "generate-field-names.py"))
+    scans: list[set[str]] = []
+
+    def scanned() -> set[str]:
+        names = generator["scanned_field_names"]()
+        scans.append(names)
+        return names
+
+    monkeypatch.setitem(generator["main"].__globals__, "scanned_field_names", scanned)
     assert generator["main"](["--check"]) == 0, capsys.readouterr().out
+    [names] = scans
     exempt = redaction._D5_FIELD_NAMES
     assert all(redaction._norm(name) == name for name in exempt)
     assert "partnerlistunreadable" not in exempt  # An error value does not protect a matching tenant key.
     assert "newer" not in exempt  # A Gmail search operator does not protect a matching tenant key.
     assert exempt.isdisjoint(generator["MASKABLE"])
-    assert generator["KEPT"].isdisjoint(generator["scanned_field_names"]())  # a name the scan finds needs no line there
+    assert generator["KEPT"].isdisjoint(names)  # a name the scan finds needs no line there
 
 
 @pytest.mark.parametrize("field", ["alias", "domainAliases", "domainAliasName", "query_name"])
