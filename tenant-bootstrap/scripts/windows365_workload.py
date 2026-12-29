@@ -12,12 +12,6 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _truncate(value: str, limit: int = 8000) -> str:
-    if len(value) <= limit:
-        return value
-    return value[: limit - 20] + "...[truncated]"
-
-
 def _safe_graph_filter_value(value: str) -> str:
     return str(value).replace("'", "''")
 

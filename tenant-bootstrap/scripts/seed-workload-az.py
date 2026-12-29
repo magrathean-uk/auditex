@@ -54,12 +54,12 @@ DEFAULT_INTERACTIVE_SCOPES = [
 ]
 
 
-def _safe_graph_filter_value(value: str) -> str:
-    return str(value).replace("'", "''")
-
-
-def utc_now() -> str:
-    return datetime.now(UTC).isoformat()
+# Helpers that windows365_workload.py also uses live there, because it cannot import this script.
+_safe_graph_filter_value = windows365_workload._safe_graph_filter_value
+utc_now = windows365_workload._utc_now
+mail_nickname = windows365_workload._safe_graph_mail_nickname
+first_value = windows365_workload._first_value
+resolve_managed_device_target = windows365_workload._resolve_windows365_device_target
 
 
 def _truncate(value: str, limit: int = 8000) -> str:
@@ -76,11 +76,6 @@ def normalize_top(path: str, top: int | None) -> str:
     if "?" in path:
         return f"{path}&$top={top}"
     return f"{path}?$top={top}"
-
-
-def mail_nickname(display_name: str) -> str:
-    value = "".join(ch for ch in display_name.lower() if ch.isalnum())
-    return (value or f"group{datetime.now().strftime('%Y%m%d%H%M%S')}")[:56]
 
 
 def _drop_empty_values(value):
@@ -619,34 +614,9 @@ def resolve_users_in_group(
     return users
 
 
-def first_value(client: GraphClient, path: str) -> dict | None:
-    body = client.request("GET", path)
-    values = body.get("value", [])
-    return values[0] if values else None
-
-
 def resolve_sku_map(client: GraphClient) -> dict[str, dict]:
     skus = client.request("GET", "/subscribedSkus").get("value", [])
     return {str(sku["skuPartNumber"]).lower(): sku for sku in skus}
-
-
-def resolve_managed_device_target(cfg: dict, *, phase: str = "phase1") -> int:
-    devices_cfg = cfg.get("devices", {})
-    key_map = {
-        "phase1": "managedTargetPhase1",
-        "phase2": "managedTargetPhase2",
-        "final": "managedTargetFinal",
-    }
-    key = key_map.get(phase, key_map["phase1"])
-    fallback = {
-        "managedTargetPhase1": 1,
-        "managedTargetPhase2": 10,
-        "managedTargetFinal": int(devices_cfg.get("windows11Seed", 0))
-        + int(devices_cfg.get("macosSeed", 0))
-        + int(devices_cfg.get("iosSeed", 0))
-        + int(devices_cfg.get("androidSeed", 0)),
-    }
-    return int(devices_cfg.get(key, fallback[key]))
 
 
 def _decode_jwt_payload(token: str) -> dict:

@@ -179,6 +179,32 @@ def test_windows365_entry_points_have_one_implementation():
     assert not names.intersection(local)
 
 
+def test_shared_helpers_have_one_implementation():
+    script = ROOT / "scripts" / "seed-workload-az.py"
+    workload = load_module(script)
+    shared = {
+        "_safe_graph_filter_value": "_safe_graph_filter_value",
+        "utc_now": "_utc_now",
+        "mail_nickname": "_safe_graph_mail_nickname",
+        "first_value": "_first_value",
+        "resolve_managed_device_target": "_resolve_windows365_device_target",
+    }
+    for name, source in shared.items():
+        assert getattr(workload, name) is getattr(workload.windows365_workload, source)
+
+    # No copy of a helper may stay behind in either script, under the same or another name.
+    def bodies(path: Path) -> dict[str, str]:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        return {
+            "\n".join(ast.dump(statement) for statement in node.body): node.name
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef)
+        }
+
+    entry, windows365 = bodies(script), bodies(ROOT / "scripts" / "windows365_workload.py")
+    assert [(entry[body], windows365[body]) for body in entry.keys() & windows365.keys()] == []
+
+
 def test_windows365_policy_payload_targets_azure_ad_join_region():
     workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
     cfg = json.loads((ROOT / "config.enterprise-lab-max.json").read_text(encoding="utf-8"))
