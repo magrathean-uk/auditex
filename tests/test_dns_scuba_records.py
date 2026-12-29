@@ -595,6 +595,44 @@ def test_collector_coexistence_unverified_and_blank():
     assert result.payload['dmarc_records']['value'] == []
 
 
+# ----- Only a domain that Graph calls verified is looked up -----
+
+
+@pytest.mark.parametrize('flag', [{}, {'isVerified': None}, {'isVerified': 'true'}, {'isVerified': 'false'}, {'isVerified': 1},
+                                  {'isVerified': 0}, {'isVerified': []}])
+@pytest.mark.parametrize('accepted', [False, True])
+def test_a_domain_without_a_readable_verification_flag_is_a_gap(flag, accepted, tmp_path):
+    entries = [{'id': 'good.invalid', 'isVerified': True}, {'id': 'claimed.invalid', **flag}, {'id': 'pending.invalid', 'isVerified': False}]
+    fetched = []
+
+    class Fetcher:
+        def get_text(self, url, *_args, **_options):
+            fetched.append(url)
+            return None, '', 'no network'
+
+    resolver = Resolver({'good.invalid': ['v=spf1 -all'], 'accepted.invalid': ['v=spf1 -all'], '_mta-sts.claimed.invalid': ['v=STSv1; id=1']})
+    context = {'exchange_accepted_domains': {'value': [{'DomainName': 'accepted.invalid', 'IsCoexistenceDomain': False}]}} if accepted else {}
+    result = run(resolver, client=Graph(entries), public_lookups=True, https_fetcher=Fetcher(), **context)
+
+    assert not [name for name, _ in resolver.calls if 'claimed' in name or 'pending' in name]
+    assert not [url for url in fetched if 'claimed' in url or 'pending' in url]
+    assert [row['domain'] for row in result.payload['domainPosture']['value']] == ['good.invalid']
+    row = next(row for row in result.coverage if row['name'] == 'domains')
+    assert (result.status, row['status'], row['error_class'], row['item_count']) == ('partial', 'partial', 'malformed_response', 3)
+    replayed = [row for row in replay_coverage_rows('dns_posture', result.payload) if row['name'] == 'domains']
+    assert [(row['status'] != 'ok', row['error_class']) for row in replayed] == [(True, 'malformed_response')]
+    projection, _ = bundle(tmp_path, result.payload, result.coverage)
+    if accepted:
+        # The accepted domains come from Exchange, so a gap in the Graph list does not touch their records.
+        assert [r['domain'] for r in result.payload['spf_records']['value']] == ['accepted.invalid']
+        assert projection.rule_sections['spf_records'] != NOT_COLLECTED
+    else:
+        # Nobody knows whether the mail domains are all there, so their records are no whole evidence.
+        for operation in OPERATIONS:
+            assert (result.payload[operation]['status'], result.payload[operation]['error_class']) == ('failed', 'malformed_response')
+            assert projection.rule_sections[operation] == NOT_COLLECTED
+
+
 def test_collector_fanout_limit(monkeypatch, tmp_path):
     monkeypatch.setattr(collector, 'MAX_RECORD_DOMAINS', 1)
     result = run(Resolver(), domains=('a.invalid', 'b.invalid'))
@@ -820,41 +858,3 @@ def test_exchange_domain_spelling_matches_dkim_config(monkeypatch, tmp_path):
         assert [row['domain'] for row in result.payload[operation]['value']] == ['Contoso.com']
         # The product's DKIM rule joins these exact strings.
         assert projection.rule_sections[operation][0]['domain'] == projection.rule_sections['dkim_config'][0]['Domain']
-
-
-# ----- Only a domain that Graph calls verified is looked up -----
-
-
-@pytest.mark.parametrize('flag', [{}, {'isVerified': None}, {'isVerified': 'true'}, {'isVerified': 'false'}, {'isVerified': 1},
-                                  {'isVerified': 0}, {'isVerified': []}])
-@pytest.mark.parametrize('accepted', [False, True])
-def test_a_domain_without_a_readable_verification_flag_is_a_gap(flag, accepted, tmp_path):
-    entries = [{'id': 'good.invalid', 'isVerified': True}, {'id': 'claimed.invalid', **flag}, {'id': 'pending.invalid', 'isVerified': False}]
-    fetched = []
-
-    class Fetcher:
-        def get_text(self, url, *_args, **_options):
-            fetched.append(url)
-            return None, '', 'no network'
-
-    resolver = Resolver({'good.invalid': ['v=spf1 -all'], 'accepted.invalid': ['v=spf1 -all'], '_mta-sts.claimed.invalid': ['v=STSv1; id=1']})
-    context = {'exchange_accepted_domains': {'value': [{'DomainName': 'accepted.invalid', 'IsCoexistenceDomain': False}]}} if accepted else {}
-    result = run(resolver, client=Graph(entries), public_lookups=True, https_fetcher=Fetcher(), **context)
-
-    assert not [name for name, _ in resolver.calls if 'claimed' in name or 'pending' in name]
-    assert not [url for url in fetched if 'claimed' in url or 'pending' in url]
-    assert [row['domain'] for row in result.payload['domainPosture']['value']] == ['good.invalid']
-    row = next(row for row in result.coverage if row['name'] == 'domains')
-    assert (result.status, row['status'], row['error_class'], row['item_count']) == ('partial', 'partial', 'malformed_response', 3)
-    replayed = [row for row in replay_coverage_rows('dns_posture', result.payload) if row['name'] == 'domains']
-    assert [(row['status'] != 'ok', row['error_class']) for row in replayed] == [(True, 'malformed_response')]
-    projection, _ = bundle(tmp_path, result.payload, result.coverage)
-    if accepted:
-        # The accepted domains come from Exchange, so a gap in the Graph list does not touch their records.
-        assert [r['domain'] for r in result.payload['spf_records']['value']] == ['accepted.invalid']
-        assert projection.rule_sections['spf_records'] != NOT_COLLECTED
-    else:
-        # Nobody knows whether the mail domains are all there, so their records are no whole evidence.
-        for operation in OPERATIONS:
-            assert (result.payload[operation]['status'], result.payload[operation]['error_class']) == ('failed', 'malformed_response')
-            assert projection.rule_sections[operation] == NOT_COLLECTED

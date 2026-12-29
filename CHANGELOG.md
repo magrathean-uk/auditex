@@ -203,9 +203,6 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### DNS and mail records
 
-- Only a domain that Microsoft Graph or the Google Directory calls verified, with a true value, is looked up in DNS and over
-  HTTPS. A domain whose flag is missing or is no yes or no could be looked up before. It now makes the domain list partial, so
-  the DNS controls read not assessed.
 - A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
   and no longer reported as having no DMARC.
 - New high finding `dns_posture.dmarc_policy_invalid`: a published DMARC record whose `p=` is missing or misspelt
@@ -269,6 +266,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   instead of counting as published.
 - When two collectors read the authorization policy or the SharePoint settings and one read fails, the complete copy
   is used.
+- Only a domain that Microsoft Graph or the Google Directory calls verified, with a true value, is looked up in DNS and over
+  HTTPS. A domain whose flag is missing or is no yes or no could be looked up before. It now makes the domain list partial, so
+  the DNS controls read not assessed.
 
 #### SharePoint, mailboxes and Conditional Access
 
