@@ -22,11 +22,14 @@ Text a user or administrator wrote that a settings read still receives (inventor
 from __future__ import annotations
 
 import ast
+import gc
 import json
 import re
-from collections.abc import Iterator
+import weakref
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -411,6 +414,9 @@ class _Module:
         # name -> the origin of each binding of it, in any scope and form (None unless an import or a module-level
         # definition); "*" -> [None] for a star import, which may bind any name.
         self._binders: dict[str, list[str | None]] | None = None
+        # What each resolver found for this module's expressions. Kept here, not in the resolvers, which live as long as
+        # the test process: a synthetic module is then released with everything resolved for it when its test ends.
+        self.resolved: dict[_Resolver, dict[ast.AST, tuple[list[Value], bool]]] = {}
         for node in ast.walk(self.tree):
             if isinstance(node, (ast.Global, ast.Nonlocal)):
                 block = _enclosing(node, self.parents, (*_FUNCTION_NODES, ast.ClassDef))
@@ -922,13 +928,13 @@ class _Resolver:
         self.strict = strict
         self.budget = budget  # steps per top-level query; past it a value is unresolved (and not memoised)
         self._spent = 0
-        self._memo: dict[tuple[_Module, ast.AST], tuple[list[Value], bool]] = {}  # keys hold the objects
         self._active: set[tuple[_Module, ast.AST]] = set()
         self._cycles = 0
 
     def values(self, module: _Module, expr: ast.AST, depth: int = 0) -> tuple[list[Value], bool]:
-        """Memoised per expression. A re-entered expression (a binding cycle) adds nothing new on that path;
-        a result computed across a cycle or at the depth limit is not memoised, so it cannot be reused short."""
+        """Memoised per expression, in the module it belongs to. A re-entered expression (a binding cycle) adds
+        nothing new on that path; a result computed across a cycle or at the depth limit is not memoised, so it cannot
+        be reused short."""
         if self.budget is not None:
             self._spent = 0 if depth == 0 else self._spent + 1
             if self._spent > self.budget:
@@ -936,9 +942,10 @@ class _Resolver:
                 return [], False
         if not isinstance(expr, (ast.Name, ast.Attribute, ast.Subscript, ast.Call)):
             return self._values(module, expr, depth)
+        memo = module.resolved.setdefault(self, {})
+        if expr in memo:
+            return memo[expr]
         key = (module, expr)
-        if key in self._memo:
-            return self._memo[key]
         if key in self._active:
             self._cycles += 1
             return [], True
@@ -954,7 +961,7 @@ class _Resolver:
         if self._cycles == before:
             unique = list({(id(owner), id(node)): (owner, node) for owner, node in result[0]}.values())
             result = (unique, result[1])
-            self._memo[key] = result
+            memo[expr] = result
         return result
 
     def _values(self, module: _Module, expr: ast.AST, depth: int) -> tuple[list[Value], bool]:
@@ -1377,13 +1384,15 @@ def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int
     for owner_module, site, candidates, params_expr in _request_associations(module):
         params, params_complete = _resolved_params(owner_module, params_expr)
         endpoints: list[tuple[_Module, ast.AST]] = []
-        endpoint_complete = False
+        endpoint_complete = True
         for candidate in candidates:
             values, complete = _RESOLVER.values(owner_module, candidate)
             found = [(owner, node) for owner, node in values if _endpoint_text(owner, node) is not None]
             if found:
                 endpoints.extend(found)
-                endpoint_complete = complete if not endpoint_complete else endpoint_complete and complete
+                # An argument that shows an endpoint and may be something else too leaves the request unresolved. One that
+                # shows none (a client, a label) cannot be told from an argument that is no endpoint, and is not counted.
+                endpoint_complete &= complete
         for owner, node in endpoints:
             reads.append((module.label, site.lineno, str(_endpoint_text(owner, node)), params))
         if not (endpoints and endpoint_complete and params_complete):
@@ -1408,7 +1417,7 @@ def _config_endpoints() -> list[tuple[str, str]]:
     return found
 
 
-def _content_reason(url: str, params: dict[str, str]) -> str | None:
+def _content_reason(url: str, params: Mapping[str, str]) -> str | None:
     template, _ = api_inventory.endpoint_template(url)
     return api_inventory._content_reason(template, api_inventory._request_params(url, params))
 
@@ -1429,18 +1438,31 @@ def test_classifier_flags_the_content_shapes_it_must_refuse() -> None:
     assert _content_reason("/admin/serviceAnnouncement/messages", {}) is None
 
 
-def _engine_endpoint_scan() -> tuple[list[Read], list[tuple[str, str, int, dict[str, str]]]]:
-    reads: list[Read] = []
-    unresolved: list[tuple[str, str, int, dict[str, str]]] = []
-    for path in _python_files(ENGINE / "collectors", ENGINE / "adapters"):
+class EndpointInventory(NamedTuple):
+    """Every endpoint read of the collectors and adapters, and every request the scan could not resolve."""
+
+    reads: tuple[tuple[str, int, str, Mapping[str, str]], ...]
+    unresolved: tuple[tuple[str, str, int, Mapping[str, str]], ...]
+
+
+def _scan_endpoints(files: list[Path]) -> EndpointInventory:
+    reads: list[tuple[str, int, str, Mapping[str, str]]] = []
+    unresolved: list[tuple[str, str, int, Mapping[str, str]]] = []
+    for path in files:
         found, open_requests = _endpoints_in(_module_for(path))
-        reads += found
-        unresolved += open_requests
-    return reads, unresolved
+        reads += [(file, line, url, MappingProxyType(params)) for file, line, url, params in found]
+        unresolved += [(file, qualname, line, MappingProxyType(params)) for file, qualname, line, params in open_requests]
+    return EndpointInventory(tuple(reads), tuple(unresolved))
 
 
-def test_no_collector_or_adapter_endpoint_reads_content() -> None:
-    endpoints, unresolved = _engine_endpoint_scan()
+@pytest.fixture(scope="module")
+def engine_endpoints() -> EndpointInventory:
+    """Shared by the tests of the repository's own source, so it is read-only; a synthetic module never enters it."""
+    return _scan_endpoints(_python_files(ENGINE / "collectors", ENGINE / "adapters"))
+
+
+def test_no_collector_or_adapter_endpoint_reads_content(engine_endpoints: EndpointInventory) -> None:
+    endpoints, unresolved = engine_endpoints
     templates = {api_inventory.endpoint_template(url)[0] for _, _, url, _ in endpoints}
     # The scan must see the reads it is meant to judge, so an extraction failure cannot pass as a clean result.
     assert len(endpoints) > 100
@@ -1448,24 +1470,29 @@ def test_no_collector_or_adapter_endpoint_reads_content() -> None:
     assert sum(1 for *_, params in endpoints if params) > 40  # parameters reach the endpoints they are sent with
 
     violations = [
-        f"{file}:{line} {url} {params}: {reason}"
+        f"{file}:{line} {url} {dict(params)}: {reason}"
         for file, line, url, params in endpoints
         if (reason := _content_reason(url, params))
     ]
     # An unresolved request is still judged on the parameters that are visible.
     violations += [
-        f"{file}:{line} {qualname} {params}: {reason}"
+        f"{file}:{line} {qualname} {dict(params)}: {reason}"
         for file, qualname, line, params in unresolved
         if (reason := _content_reason(_UNRESOLVED_ENDPOINT, params))
     ]
     assert violations == []
 
 
-def test_the_role_assignment_schedule_instance_read_is_scanned_and_reads_no_content() -> None:
+def test_the_role_assignment_schedule_instance_read_is_scanned_and_reads_no_content(
+    engine_endpoints: EndpointInventory,
+) -> None:
     """The privileged roles' Assignments source (DEC-096) is seen by the scan and judged a metadata read."""
     instances = "/roleManagement/directory/roleAssignmentScheduleInstances"
-    endpoints, _ = _engine_endpoint_scan()
-    reads = [(file, params) for file, _, url, params in endpoints if api_inventory.endpoint_template(url)[0] == instances]
+    reads = [
+        (file, params)
+        for file, _, url, params in engine_endpoints.reads
+        if api_inventory.endpoint_template(url)[0] == instances
+    ]
     # The literal in the collector, and every request site the scan traces it to.
     assert "src/azure_tenant_audit/collectors/identity_governance.py" in {file for file, _ in reads}
     assert all(_content_reason(instances, params) is None for _, params in reads)
@@ -1482,9 +1509,8 @@ def test_cross_tenant_partner_sync_is_scanned_as_a_metadata_read() -> None:
     assert not unresolved
 
 
-def test_unresolved_requests_are_exactly_the_reviewed_ones() -> None:
-    _, unresolved = _engine_endpoint_scan()
-    assert {(file, qualname) for file, qualname, _, _ in unresolved} == set(_UNRESOLVED_REQUESTS)
+def test_unresolved_requests_are_exactly_the_reviewed_ones(engine_endpoints: EndpointInventory) -> None:
+    assert {(file, qualname) for file, qualname, _, _ in engine_endpoints.unresolved} == set(_UNRESOLVED_REQUESTS)
 
 
 def _synthetic(source: str) -> _Module:
@@ -1540,6 +1566,26 @@ def test_an_unresolved_request_is_reported_not_passed() -> None:
     # A visible content query on an unresolved endpoint is still refused.
     reads, open_requests = _endpoints_in(_synthetic('def run(client, path):\n    client.get_all(path, params={"$expand": "messages"})\n'))
     assert [_content_reason(_UNRESOLVED_ENDPOINT, params) for *_, params in open_requests] == ["$expand requests content"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "endpoints", "unresolved"),
+    [
+        # An argument that shows an endpoint may also be a value the scan cannot see: unresolved in either order.
+        ('first="/users" if known else build(), second="/groups"', {"/users", "/groups"}, ["run"]),
+        ('second="/groups", first="/users" if known else build()', {"/users", "/groups"}, ["run"]),
+        # Controls: every endpoint argument literal, and none of them visible.
+        ('first="/users", second="/groups"', {"/users", "/groups"}, []),
+        ("first=build(), second=known", set(), ["run"]),
+    ],
+)
+def test_a_partly_visible_endpoint_argument_is_reported_in_any_order(
+    arguments: str, endpoints: set[str], unresolved: list[str]
+) -> None:
+    source = f"def run(client, known):\n    return client.get_all({arguments}, params={{'$top': '5'}})\n"
+    reads, open_requests = _endpoints_in(_synthetic(source))
+    assert {url for _, _, url, params in reads if params} == endpoints
+    assert [qualname for _, qualname, _, _ in open_requests] == unresolved
 
 
 def test_graph_request_methods_take_params_by_keyword() -> None:
@@ -1753,7 +1799,7 @@ def _is_launcher(origin: str | None) -> bool:
     return origin in _OS_LAUNCHERS
 
 
-def _unpacked(module: _Module, expr: ast.AST, options: frozenset[str] = _LAUNCH_OPTIONS) -> list[Value]:
+def _unpacked(module: _Module, expr: ast.AST, options: frozenset[str]) -> list[Value]:
     """What a ``**mapping`` at a launch can give a keyword other than a launch option: the values under every other
     key in each literal dict the mapping resolves to (``m365_subprocess_kwargs`` gives only ``env``). A mapping
     that the strict resolver cannot prove literal (changed after it is bound, built by a call, keys not literal)
@@ -1799,13 +1845,25 @@ def _runner_inputs(module: _Module) -> Iterator[tuple[ast.Call, _Module, ast.AST
             receiver.id if isinstance(receiver, ast.Name) else receiver.attr if isinstance(receiver, ast.Attribute) else None
         )
         origins = _origins(module, func)
-        # ``**options`` can carry any keyword, the program or script text included.
-        unpacked = [item for kw in node.keywords if kw.arg is None for item in _unpacked(module, kw.value)]
-        foreign = [(owner, expr) for owner, expr in unpacked if owner is not module]
-        local = [expr for owner, expr in unpacked if owner is module]
         launchers = sorted({_OS_LAUNCHERS[origin] for origin in origins if origin in _OS_LAUNCHERS}, key=str)
         if not launchers and receiver is not None and name in _LOOP_LAUNCHERS:
             launchers = [_LOOP_LAUNCHERS[name]]
+        process = [origin for origin in origins if origin.startswith("subprocess.")]
+        if launchers:
+            is_runner = True
+        elif process:
+            is_runner = any(origin.removeprefix("subprocess.") in _PROCESS_CALLS for origin in process)
+        elif receiver is None:
+            is_runner = False
+        else:
+            is_runner = name == "run" and receiver_name not in _NON_RUNNER_RECEIVERS
+        if not is_runner:
+            continue
+        options = _LAUNCH_OPTIONS if launchers or process else _RUNNER_OPTIONS
+        # ``**options`` can carry any keyword, the program or script text included.
+        unpacked = [item for kw in node.keywords if kw.arg is None for item in _unpacked(module, kw.value, options)]
+        foreign = [(owner, expr) for owner, expr in unpacked if owner is not module]
+        local = [expr for owner, expr in unpacked if owner is module]
         for start, end in launchers:
             # A starred argument shifts the positions, so every argument is then scanned.
             args = node.args if any(isinstance(arg, ast.Starred) for arg in node.args) else node.args[start:end]
@@ -1817,20 +1875,6 @@ def _runner_inputs(module: _Module) -> Iterator[tuple[ast.Call, _Module, ast.AST
             for owner, expr in foreign:
                 yield node, owner, expr
             continue
-        process = [origin for origin in origins if origin.startswith("subprocess.")]
-        if process:
-            is_runner = any(origin.removeprefix("subprocess.") in _PROCESS_CALLS for origin in process)
-        elif receiver is None:
-            is_runner = False
-        else:
-            is_runner = name == "run" and receiver_name not in _NON_RUNNER_RECEIVERS
-        if not is_runner:
-            continue
-        options = _LAUNCH_OPTIONS if process else _RUNNER_OPTIONS
-        if not process:
-            unpacked = [item for kw in node.keywords if kw.arg is None for item in _unpacked(module, kw.value, options)]
-            foreign = [(owner, expr) for owner, expr in unpacked if owner is not module]
-            local = [expr for owner, expr in unpacked if owner is module]
         given = node.args[0] if node.args else next(
             (kw.value for kw in node.keywords if kw.arg in {"args", "command", "script"}), None
         )
@@ -1989,8 +2033,9 @@ def _untraceable_launches(module: _Module) -> list[tuple[str, str, int, str]]:
                 # (``*args``, ``**options``, a relative import), is reported.
                 given = _module_name_argument(node)
                 values, complete = _STRICT.values(module, given) if given is not None else ([], False)
-                names = {value.value for _, value in values if isinstance(value, ast.Constant)}
-                if not complete or len(names) != len(values) or not all(isinstance(name, str) for name in names):
+                literal = all(isinstance(value, ast.Constant) and isinstance(value.value, str) for _, value in values)
+                names = {value.value for _, value in values} if literal else set()
+                if not (complete and literal):
                     report(node, "import of a computed module name")
                 elif names & _LAUNCHER_MODULES:
                     report(node, f"import of {sorted(names & _LAUNCHER_MODULES)[0]} through a name")
@@ -2072,21 +2117,31 @@ def _command_names(script: str) -> list[str]:
     return names
 
 
-def _source_command_sites() -> list[CommandSite]:
+class CommandInventory(NamedTuple):
+    """Every command site under ``src/``, and every runner call whose input the scan could not resolve."""
+
+    sites: tuple[CommandSite, ...]
+    unresolved: tuple[tuple[str, str, int], ...]
+
+
+def _scan_commands(files: list[Path]) -> CommandInventory:
     sites: dict[tuple[str, int, str], CommandSite] = {}
-    for path in _python_files(SRC):
-        for site in _command_sites_in(_module_for(path))[0]:
+    unresolved: list[tuple[str, str, int]] = []
+    for path in files:
+        found, open_inputs = _command_sites_in(_module_for(path))
+        for site in found:
             sites[(site[0], site[2], site[3])] = site
-    return sorted(sites.values())
+        unresolved += open_inputs
+    return CommandInventory(tuple(sorted(sites.values())), tuple(unresolved))
 
 
-def _unresolved_runner_inputs() -> set[tuple[str, str]]:
-    return {
-        (file, qualname) for path in _python_files(SRC) for file, qualname, _ in _command_sites_in(_module_for(path))[1]
-    }
+@pytest.fixture(scope="module")
+def source_commands() -> CommandInventory:
+    """Shared by the tests of the repository's own source, so it is read-only; a synthetic module never enters it."""
+    return _scan_commands(_python_files(SRC))
 
 
-def _config_command_sites() -> list[tuple[str, str]]:
+def _config_command_sites() -> tuple[tuple[str, str], ...]:
     found: list[tuple[str, str]] = []
 
     def walk(value: Any, where: str, under_command: bool) -> None:
@@ -2101,7 +2156,12 @@ def _config_command_sites() -> list[tuple[str, str]]:
 
     for path in sorted(CONFIGS.glob("*.json")):
         walk(json.loads(path.read_text(encoding="utf-8")), path.name, False)
-    return found
+    return tuple(found)
+
+
+@pytest.fixture(scope="module")
+def config_commands() -> tuple[tuple[str, str], ...]:
+    return _config_command_sites()
 
 
 def _audited_violation(name: str) -> bool:
@@ -2109,15 +2169,44 @@ def _audited_violation(name: str) -> bool:
     return not any(api_inventory.words_are_read(adapter, [name]) for adapter in ("powershell_graph", "m365dsc"))
 
 
-def test_docstrings_and_comments_are_not_command_sites() -> None:
-    sites = _source_command_sites()
-    read_guard_lines = {line for file, _, line, _ in sites if file == "src/azure_tenant_audit/adapters/read_guard.py"}
-    # read_guard.py:95 names Import-Module and Invoke-Expression in a docstring; it is not an executable site.
-    assert 95 not in read_guard_lines
-    assert not any("Import-Module" in text for file, _, _, text in sites if file.endswith("read_guard.py"))
+_READ_GUARD = "src/azure_tenant_audit/adapters/read_guard.py"
 
 
-def _command_violations(sites: list[CommandSite]) -> tuple[list[str], dict[tuple[str, str], set[str]]]:
+def _class_docstring(module: _Module, name: str) -> ast.Constant:
+    """The docstring node of a class, found in the source, so that it is still found after the class moves."""
+    body = next(node.body for node in ast.walk(module.tree) if isinstance(node, ast.ClassDef) and node.name == name)
+    assert isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+    assert isinstance(body[0].value.value, str)
+    return body[0].value
+
+
+def _sites_within(sites: Iterable[CommandSite], label: str, node: ast.expr) -> list[CommandSite]:
+    return [site for site in sites if site[0] == label and node.lineno <= site[2] <= (node.end_lineno or node.lineno)]
+
+
+def test_docstrings_and_comments_are_not_command_sites(source_commands: CommandInventory) -> None:
+    sites = source_commands.sites
+    # The VettedCommand docstring names Import-Module and Invoke-Expression; it is not an executable site.
+    docstring = _class_docstring(_module_for(REPO_ROOT / _READ_GUARD), "VettedCommand")
+    assert {"Import-Module", "Invoke-Expression"} <= set(re.findall(r"\w+-\w+", docstring.value))
+    assert _sites_within(sites, _READ_GUARD, docstring) == []
+    assert not any("Import-Module" in text for file, _, _, text in sites if file == _READ_GUARD)
+
+
+@pytest.mark.parametrize("moved", [0, 7])
+def test_text_extracted_from_a_docstring_is_found_wherever_it_stands(monkeypatch: pytest.MonkeyPatch, moved: int) -> None:
+    module = _Module("\n" * moved + (REPO_ROOT / _READ_GUARD).read_text(encoding="utf-8"), _READ_GUARD)
+    docstring = _class_docstring(module, "VettedCommand")
+    assert _sites_within(_command_sites_in(module)[0], _READ_GUARD, docstring) == []
+    # A scan that took the docstring for a runner's input, and did not exclude it, is caught.
+    call = next(node for node in ast.walk(module.tree) if isinstance(node, ast.Call))
+    monkeypatch.setitem(globals(), "_runner_inputs", lambda _module: iter([(call, module, docstring)]))
+    assert _command_sites_in(module)[0] == []
+    monkeypatch.setattr(module, "docstrings", set())
+    assert [text for *_, text in _sites_within(_command_sites_in(module)[0], _READ_GUARD, docstring)] == [docstring.value]
+
+
+def _command_violations(sites: Iterable[CommandSite]) -> tuple[list[str], dict[tuple[str, str], set[str]]]:
     """Wrapper verbs outside the trusted table and audited commands off the read allow-list, in any case."""
     found: dict[tuple[str, str], set[str]] = {}
     violations: list[str] = []
@@ -2141,8 +2230,8 @@ def _command_violations(sites: list[CommandSite]) -> tuple[list[str], dict[tuple
     return violations, found
 
 
-def test_wrapper_operations_appear_only_at_trusted_sites() -> None:
-    sites = _source_command_sites()
+def test_wrapper_operations_appear_only_at_trusted_sites(source_commands: CommandInventory) -> None:
+    sites = source_commands.sites
     assert len(sites) > 30  # the runner trace reaches the collectors' commands, not only the adapters
     violations, found = _command_violations(sites)
     assert violations == []
@@ -2152,8 +2241,28 @@ def test_wrapper_operations_appear_only_at_trusted_sites() -> None:
     }
 
 
-def test_unresolved_runner_inputs_are_exactly_the_reviewed_ones() -> None:
-    assert _unresolved_runner_inputs() == set(_UNRESOLVED_RUNNER_INPUTS)
+def test_the_shared_inventories_scan_each_file_once_and_are_read_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    scanned: list[str] = []
+
+    def counted(name: str, scan: Any) -> Any:
+        return lambda *args: (scanned.append(name), scan(*args))[1]
+
+    for name in ("_command_sites_in", "_endpoints_in", "_google_calls_in"):
+        monkeypatch.setitem(globals(), name, counted(name, globals()[name]))
+    commands = _scan_commands([ENGINE / "adapters" / "m365dsc.py", ENGINE / "adapters" / "powershell_graph.py"])
+    endpoints = _scan_endpoints([ENGINE / "collectors" / "cross_tenant_access.py"])
+    calls = _scan_google_calls([GOOGLE_DIR / "client.py"])
+    assert scanned == ["_command_sites_in", "_command_sites_in", "_endpoints_in", "_google_calls_in"]
+    # One scan gives the sites and the unresolved inputs, and only immutable values can be hashed.
+    assert commands.sites and commands.unresolved and hash(commands) and hash(calls)
+    assert isinstance(endpoints.reads, tuple) and isinstance(endpoints.unresolved, tuple)
+    params = next(params for *_, params in endpoints.reads if params)
+    with pytest.raises(TypeError):
+        params["$select"] = "body"  # type: ignore[index]
+
+
+def test_unresolved_runner_inputs_are_exactly_the_reviewed_ones(source_commands: CommandInventory) -> None:
+    assert {(file, qualname) for file, qualname, _ in source_commands.unresolved} == set(_UNRESOLVED_RUNNER_INPUTS)
 
 
 @pytest.mark.parametrize(
@@ -2333,12 +2442,27 @@ def test_direct_and_aliased_launches_are_not_untraceable() -> None:
     assert _untraceable_launches(_synthetic(source)) == []
 
 
-def _planted(tmp_path: Path, source: str, name: str = "planted.py", dotted: str | None = None) -> _Module:
-    """A planted source file under ``tmp_path``, parsed as a module; ``dotted`` lets another planted module import
-    it once it is in ``_MODULE_CACHE``."""
-    path = tmp_path / name
-    path.write_text(source, encoding="utf-8")
-    return _Module(path.read_text(encoding="utf-8"), name, dotted)
+@pytest.mark.parametrize(
+    ("names", "reasons"),
+    [
+        ('("json", "json")', []),  # a name given twice is still a literal name
+        ('("json", "csv", "json")', []),
+        ('("subprocess", "subprocess")', ["import of subprocess through a name"]),
+        ('("json", "json", build())', ["import of a computed module name"]),
+        ('("json", "json", 1)', ["import of a computed module name"]),
+        ('("json", b"json")', ["import of a computed module name"]),
+        ('("json", ["json"])', ["import of a computed module name"]),
+    ],
+)
+def test_repeated_literal_module_names_are_not_computed_names(names: str, reasons: list[str]) -> None:
+    source = f"import importlib\nNAMES = {names}\ndef f():\n    for name in NAMES:\n        importlib.import_module(name)\n"
+    assert [why for *_, why in _untraceable_launches(_synthetic(source))] == reasons
+
+
+def _planted(source: str, name: str = "planted.py", dotted: str | None = None) -> _Module:
+    """``source`` parsed as the module file ``name``; ``dotted`` lets another planted module import it once it is in
+    ``_MODULE_CACHE``."""
+    return _Module(source, name, dotted)
 
 
 # Launches the scan missed after the first L1/L2 round (review M04-T02 repair 1), each judged now.
@@ -2381,30 +2505,94 @@ _LAUNCHES_THROUGH_EVERY_BINDING = [
 
 
 @pytest.mark.parametrize(("source", "expected"), _LAUNCHES_THROUGH_EVERY_BINDING)
-def test_launches_through_unpacking_rebinding_and_lookups_are_judged(tmp_path: Path, source: str, expected: str) -> None:
-    sites, unresolved = _command_sites_in(_planted(tmp_path, source))
+def test_launches_through_unpacking_rebinding_and_lookups_are_judged(source: str, expected: str) -> None:
+    sites, unresolved = _command_sites_in(_planted(source))
     violations, _ = _command_violations(sites)
     assert any(expected in item for item in violations), (violations, unresolved)
 
 
-def test_unpacked_launch_options_are_resolved_or_reported(tmp_path: Path) -> None:
+def test_unpacked_launch_options_are_resolved_or_reported() -> None:
     # A mapping the source cannot show leaves the launch unresolved.
     source = 'import asyncio\nasync def f(opts):\n    await asyncio.create_subprocess_shell(**opts)\n'
-    assert [qualname for _, qualname, _ in _command_sites_in(_planted(tmp_path, source))[1]] == ["f"]
+    assert [qualname for _, qualname, _ in _command_sites_in(_planted(source))[1]] == ["f"]
     # One that resolves to literal dicts adds only what it holds under a non-option key (``m365_subprocess_kwargs``).
     source = (
         'import subprocess\ndef options(env):\n    return {} if env is None else {"env": env}\n'
         'def f(env):\n    subprocess.run(["m365", "setup"], check=False, **options(env))\n'
     )
-    assert _command_sites_in(_planted(tmp_path, source))[1] == []
+    assert _command_sites_in(_planted(source))[1] == []
 
 
-def test_a_launcher_re_exported_by_another_module_is_followed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    helpers = _planted(tmp_path, 'import subprocess as sp\nfrom os import system\nlaunch = sp.run\n', "helpers.py",
+def test_a_mapping_is_unpacked_only_at_a_launch_and_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    source = (
+        'import asyncio, subprocess\nOPTS = {"input": "Get-Date", "check": False}\n'
+        'def unrelated(log, fields, collector):\n    log(**fields)\n    log.info(**OPTS)\n    collector.run(**fields)\n'
+        '    subprocess.CompletedProcess(**fields)\n'
+        'def process():\n    subprocess.run(["pwsh", "-Command", "-"], **OPTS)\n'
+        'def adapter(runner_adapter, opts):\n    runner_adapter.run("Get-Date", **opts)\n'
+        'async def shell(opts):\n    await asyncio.create_subprocess_shell(**opts)\n'
+        'async def loop_shell(loop, opts):\n    await loop.subprocess_shell(object, "Get-Date", **opts)\n'
+    )
+    module = _planted(source)
+    unpacked: list[tuple[str, frozenset[str]]] = []
+
+    def counted(owner: _Module, expr: ast.AST, options: frozenset[str], _unpack: Any = _unpacked) -> list[Value]:
+        unpacked.append((_qualname(expr, owner.parents), options))
+        return _unpack(owner, expr, options)
+
+    monkeypatch.setitem(globals(), "_unpacked", counted)
+    inputs = [(_qualname(call, module.parents), ast.unparse(given)) for call, _, given in _runner_inputs(module)]
+    assert inputs == [
+        ("process", "[['pwsh', '-Command', '-'], 'Get-Date']"),
+        ("adapter", "['Get-Date', opts]"),
+        ("shell", "[opts]"),
+        ("loop_shell", "['Get-Date', opts]"),
+    ]
+    assert unpacked == [
+        ("process", _LAUNCH_OPTIONS), ("adapter", _RUNNER_OPTIONS), ("shell", _LAUNCH_OPTIONS),
+        ("loop_shell", _LAUNCH_OPTIONS),
+    ]
+    monkeypatch.undo()
+    assert [qualname for _, qualname, _ in _command_sites_in(module)[1]] == ["adapter", "shell", "loop_shell"]
+
+
+def test_a_planted_module_keeps_its_name_and_source_lines() -> None:
+    module = _planted('import subprocess\n\ndef f():\n    subprocess.run(["m365"])\n', "user.py", "planted_m04.user")
+    assert module.dotted == "planted_m04.user"
+    assert _command_sites_in(module) == ([("user.py", "f", 4, "m365")], [])
+
+
+def test_synthetic_modules_are_released_after_use_and_repository_modules_are_kept() -> None:
+    kept = _module_for(ENGINE / "adapters" / "m365dsc.py")
+    sites = _command_sites_in(kept)
+    assert sites[0] and any(kept.resolved.values())
+    released: list[weakref.ref[_Module]] = []
+    with pytest.MonkeyPatch.context() as patch:
+        helpers = _planted(f"ARGV = {_ARGV}\ndef fill(value):\n    value.clear()\n", "helpers.py", "planted_m04.helpers")
+        patch.setitem(_MODULE_CACHE, "planted_m04.helpers", helpers)
+        user = _planted(
+            'import subprocess\nfrom planted_m04.helpers import ARGV, fill\nQUERY = {"$select": "id"}\ndef f(client):\n'
+            '    argv = list(ARGV)\n    held = argv\n    held.append("x")\n    fill(argv)\n    subprocess.run(ARGV)\n'
+            '    client.get_json("/users", params=QUERY)\n',
+            "user.py",
+            "planted_m04.user",
+        )
+        assert _command_sites_in(user)[0] and _endpoints_in(user)[0] and _untraceable_launches(user) == []
+        assert {_RESOLVER, _STRICT, _MUTABILITY} <= user.resolved.keys()  # every resolver has worked on it
+        released += [weakref.ref(helpers), weakref.ref(user)]
+        del helpers, user
+    gc.collect()
+    assert [ref() for ref in released] == [None, None]
+    assert {module.label.split("/", 1)[0] for module in _MODULE_CACHE.values() if module is not None} == {"src"}
+    assert _module_for(ENGINE / "adapters" / "m365dsc.py") is kept
+    assert _command_sites_in(kept) == sites
+
+
+def test_a_launcher_re_exported_by_another_module_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
+    helpers = _planted('import subprocess as sp\nfrom os import system\nlaunch = sp.run\n', "helpers.py",
                        "planted_m04.helpers")
     monkeypatch.setitem(_MODULE_CACHE, "planted_m04.helpers", helpers)
     user = _planted(
-        tmp_path,
         'from planted_m04.helpers import launch, system\nfrom planted_m04 import helpers\n'
         'def f():\n    launch(["pwsh", "-Command", "Set-Mailbox x"])\n    system("pwsh -Command Remove-Mailbox x")\n'
         '    helpers.sp.Popen(["pwsh", "-Command", "Import-Module X"])\n',
@@ -2442,17 +2630,17 @@ _UNTRACEABLE_THROUGH_DYNAMIC_ACCESS = [
 
 
 @pytest.mark.parametrize(("source", "why"), _UNTRACEABLE_THROUGH_DYNAMIC_ACCESS)
-def test_launchers_reached_through_dynamic_access_are_reported(tmp_path: Path, source: str, why: str) -> None:
-    assert [reason for *_, reason in _untraceable_launches(_planted(tmp_path, source))] == [why]
+def test_launchers_reached_through_dynamic_access_are_reported(source: str, why: str) -> None:
+    assert [reason for *_, reason in _untraceable_launches(_planted(source))] == [why]
 
 
-def test_dynamic_access_that_cannot_reach_a_launcher_is_not_reported(tmp_path: Path) -> None:
+def test_dynamic_access_that_cannot_reach_a_launcher_is_not_reported() -> None:
     source = (
         'import sys\ndef tools():\n    def auditex_a():\n        return 1\n'
         '    return {name: value for name, value in locals().items() if name.startswith("auditex_")}\n'
         'def f(obj, name):\n    return getattr(obj, name), sys.modules.get("json"), __import__("os").environ.get("X")\n'
     )
-    assert _untraceable_launches(_planted(tmp_path, source)) == []
+    assert _untraceable_launches(_planted(source)) == []
 
 
 # Review M04-T02 repair 2: one fail-closed rule. A value that reaches a launcher, an importer, a callee lookup or
@@ -2474,8 +2662,6 @@ _CHANGED_AFTER_BINDING = [
     # Item 1: a mapping changed after it is bound, at ``**`` of a shell launcher and of ``subprocess.run``.
     'import asyncio\nasync def f():\n    opts = {}\n    opts["cmd"] = "pwsh -Command Set-Mailbox x"\n'
     '    await asyncio.create_subprocess_shell(**opts)\n',
-    'import asyncio\nasync def f():\n    opts = {"cmd": "pwsh -Command Get-Date"}\n'
-    '    opts.update(cmd="pwsh -Command Set-Mailbox x")\n    await asyncio.create_subprocess_shell(**opts)\n',
     *(f'import asyncio\nasync def f():\n    opts = {{"cmd": "pwsh -Command Get-Date"}}\n    {change}\n'
       f'    await asyncio.create_subprocess_shell(**opts)\n' for change in _MAPPING_CHANGES),
     *(f'import subprocess\ndef f():\n    opts = {{"args": {_ARGV}}}\n    {change.replace("cmd", "args")}\n'
@@ -2526,37 +2712,48 @@ _CHANGED_AFTER_BINDING = [
 ]
 
 
+def test_each_changed_value_case_is_planted_once() -> None:
+    assert len(_CHANGED_AFTER_BINDING) == len(set(_CHANGED_AFTER_BINDING)) == 74
+
+
 @pytest.mark.parametrize("source", _CHANGED_AFTER_BINDING)
-def test_values_the_scan_cannot_prove_literal_leave_the_launch_unresolved(tmp_path: Path, source: str) -> None:
-    unresolved = _command_sites_in(_planted(tmp_path, f"SCRIPT = b'x'\ndef fill(value):\n    value.clear()\n{source}"))[1]
+def test_values_the_scan_cannot_prove_literal_leave_the_launch_unresolved(source: str) -> None:
+    unresolved = _command_sites_in(_planted(f"SCRIPT = b'x'\ndef fill(value):\n    value.clear()\n{source}"))[1]
     assert {qualname for _, qualname, _ in unresolved} & {"f", "R.go"}, unresolved
 
 
-def test_values_proved_literal_stay_resolved(tmp_path: Path) -> None:
-    # Strings passed to a logger, read-only calls and a launch with only known options are proved literal.
+def _scripts(sites: list[CommandSite]) -> list[str]:
+    """The script texts the scan took from the launches, without the ``pwsh -Command`` in front of them."""
+    return sorted(text for *_, text in sites if text not in {"pwsh", "-Command"})
+
+
+def test_values_proved_literal_stay_resolved() -> None:
+    # Strings passed to a logger, read-only calls and a launch with only known options are proved literal. Each input
+    # has a text of its own, so a launch the scan drops is missed.
     source = (
         'import asyncio, logging, subprocess\nLOG = logging.getLogger(__name__)\n'
-        f'ARGV = {_ARGV}\nOPTS = {{"args": {_ARGV}, "check": False, "env": None}}\n'
+        f'ARGV = {_ARGV}\nOPTS = {{"args": ["pwsh", "-Command", "Get-Host"], "check": False, "env": None}}\n'
         'def helper(argv):\n    return len(argv)\n'
-        'async def f():\n    cmd = "pwsh -Command Get-Date"\n    LOG.info("running %s", cmd)\n'
+        'async def f():\n    cmd = "pwsh -Command Get-Location"\n    LOG.info("running %s", cmd)\n'
         '    LOG.info("argv %s", " ".join(ARGV))\n    helper(ARGV)\n    print(list(ARGV), sorted(OPTS))\n'
         '    await asyncio.create_subprocess_shell(cmd, stdout=None, limit=1024)\n'
-        '    subprocess.run(ARGV, input="Get-Date", text=True, timeout=5)\n    subprocess.run(**OPTS)\n'
-        '    subprocess.run(["pwsh", "-Command", "GET-DATE".lower()])\n'
+        '    subprocess.run(ARGV, input="Get-Module", text=True, timeout=5)\n    subprocess.run(**OPTS)\n'
+        '    subprocess.run(["pwsh", "-Command", "GET-TIMEZONE".lower()])\n'
     )
-    module = _planted(tmp_path, source)
+    module = _planted(source)
     sites, unresolved = _command_sites_in(module)
     assert unresolved == [], unresolved
+    assert _scripts(sites) == ["GET-TIMEZONE", "Get-Date", "Get-Host", "Get-Module", "pwsh -Command Get-Location"]
     assert _command_violations(sites)[0] == []
 
 
-def test_a_changed_value_is_still_scanned_where_it_shows(tmp_path: Path) -> None:
+def test_a_changed_value_is_still_scanned_where_it_shows() -> None:
     source = f'import subprocess\ndef f():\n    argv = {_ARGV}\n    argv.append("Set-Mailbox x")\n    subprocess.run(argv)\n'
-    sites, unresolved = _command_sites_in(_planted(tmp_path, source))
+    sites, unresolved = _command_sites_in(_planted(source))
     assert [qualname for _, qualname, _ in unresolved] == ["f"]
     assert any("Set-Mailbox is not on the read allow-list" in item for item in _command_violations(sites)[0])
     source = 'import subprocess\ndef f():\n    subprocess.run(["pwsh", "-Command", "-"], input=b"Set-Mailbox x")\n'
-    sites, _ = _command_sites_in(_planted(tmp_path, source))
+    sites, _ = _command_sites_in(_planted(source))
     assert any("Set-Mailbox is not on the read allow-list" in item for item in _command_violations(sites)[0])
 
 
@@ -2596,8 +2793,8 @@ _DECLARED_LITERAL_BINDINGS = [
 
 
 @pytest.mark.parametrize("source", _DECLARED_LITERAL_BINDINGS)
-def test_a_declared_binding_joins_the_declared_scope(tmp_path: Path, source: str) -> None:
-    violations, _ = _command_violations(_command_sites_in(_planted(tmp_path, source))[0])
+def test_a_declared_binding_joins_the_declared_scope(source: str) -> None:
+    violations, _ = _command_violations(_command_sites_in(_planted(source))[0])
     assert any("Set-Mailbox is not on the read allow-list" in item for item in violations), violations
 
 
@@ -2615,39 +2812,38 @@ _DECLARED_UNMODELLED_BINDINGS = [
 
 
 @pytest.mark.parametrize("source", _DECLARED_UNMODELLED_BINDINGS)
-def test_a_declared_binding_the_scan_cannot_follow_leaves_the_launch_unresolved(tmp_path: Path, source: str) -> None:
-    unresolved = _command_sites_in(_planted(tmp_path, source))[1]
+def test_a_declared_binding_the_scan_cannot_follow_leaves_the_launch_unresolved(source: str) -> None:
+    unresolved = _command_sites_in(_planted(source))[1]
     assert [qualname for _, qualname, _ in unresolved] == ["audit"], unresolved
 
 
-def test_a_declared_import_joins_the_declared_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_declared_import_joins_the_declared_scope(monkeypatch: pytest.MonkeyPatch) -> None:
     # ``global X; from m import X`` adds what ``m`` binds ``X`` to the module's binding union.
-    commands = _planted(tmp_path, f"ARGV = {_SET_MAILBOX}\n", "commands.py", "planted_m04.commands")
+    commands = _planted(f"ARGV = {_SET_MAILBOX}\n", "commands.py", "planted_m04.commands")
     monkeypatch.setitem(_MODULE_CACHE, "planted_m04.commands", commands)
-    user = _planted(tmp_path, _rebound_by_global("from planted_m04.commands import ARGV"), "user.py", "planted_m04.user")
+    user = _planted(_rebound_by_global("from planted_m04.commands import ARGV"), "user.py", "planted_m04.user")
     sites, unresolved = _command_sites_in(user)
     assert any("Set-Mailbox is not on the read allow-list" in item for item in _command_violations(sites)[0])
     assert unresolved == []
     # A launcher imported under a ``global`` declaration is re-exported like a module-level import.
-    launchers = _planted(tmp_path, "def load():\n    global launch\n    from subprocess import run as launch\nload()\n",
+    launchers = _planted("def load():\n    global launch\n    from subprocess import run as launch\nload()\n",
                          "launchers.py", "planted_m04.launchers")
     monkeypatch.setitem(_MODULE_CACHE, "planted_m04.launchers", launchers)
-    user = _planted(tmp_path, f"from planted_m04.launchers import launch\ndef audit():\n    launch({_SET_MAILBOX})\n",
+    user = _planted(f"from planted_m04.launchers import launch\ndef audit():\n    launch({_SET_MAILBOX})\n",
                     "user.py", "planted_m04.user")
     violations, _ = _command_violations(_command_sites_in(user)[0])
     assert any("Set-Mailbox is not on the read allow-list" in item for item in violations), violations
     assert _untraceable_launches(launchers) == _untraceable_launches(user) == []
 
 
-def test_a_function_declared_global_is_called_from_its_importers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_function_declared_global_is_called_from_its_importers(monkeypatch: pytest.MonkeyPatch) -> None:
     helpers = _planted(
-        tmp_path,
         'import subprocess\ndef install():\n    global launch\n    def launch(argv):\n        subprocess.run(argv)\n'
         f'install()\nlaunch({_ARGV})\n',
         "helpers.py",
         "planted_m04.helpers",
     )
-    user = _planted(tmp_path, f"from planted_m04.helpers import launch\nlaunch({_SET_MAILBOX})\n", "user.py",
+    user = _planted(f"from planted_m04.helpers import launch\nlaunch({_SET_MAILBOX})\n", "user.py",
                     "planted_m04.user")
     call = next(node for node in ast.walk(user.tree) if isinstance(node, ast.Call))
     monkeypatch.setitem(_IMPORTERS, ("planted_m04.helpers", "launch"), [(user, call)])
@@ -2690,8 +2886,8 @@ _SHADOWED_HAND_OFFS = [
 
 
 @pytest.mark.parametrize("source", _SHADOWED_HAND_OFFS)
-def test_a_shadowed_read_only_hand_off_leaves_the_launch_unresolved(tmp_path: Path, source: str) -> None:
-    unresolved = _command_sites_in(_planted(tmp_path, source))[1]
+def test_a_shadowed_read_only_hand_off_leaves_the_launch_unresolved(source: str) -> None:
+    unresolved = _command_sites_in(_planted(source))[1]
     assert [qualname for _, qualname, _ in unresolved] == ["audit"], unresolved
 
 
@@ -2716,21 +2912,22 @@ _SHADOWED_CONVERSIONS = [
 
 
 @pytest.mark.parametrize("source", _SHADOWED_CONVERSIONS)
-def test_a_shadowed_transparent_conversion_leaves_the_launch_unresolved(tmp_path: Path, source: str) -> None:
-    unresolved = _command_sites_in(_planted(tmp_path, source))[1]
+def test_a_shadowed_transparent_conversion_leaves_the_launch_unresolved(source: str) -> None:
+    unresolved = _command_sites_in(_planted(source))[1]
     assert [qualname for _, qualname, _ in unresolved] == ["audit"], unresolved
 
 
-def test_a_shortcut_callee_the_module_does_not_shadow_stays_resolved(tmp_path: Path) -> None:
+def test_a_shortcut_callee_the_module_does_not_shadow_stays_resolved() -> None:
     # Builtins the module never binds, and the source names imported from their own modules, keep the shortcut.
     source = (
         'import subprocess\nfrom azure_tenant_audit.adapters.read_guard import VettedCommand\n'
-        f'from azure_tenant_audit.graph import graph_url\nARGV = {_ARGV}\n'
+        f'from azure_tenant_audit.graph import graph_url\nARGV = {_ARGV}\nOTHER = ["pwsh", "-Command", "Get-Host"]\n'
         'def audit():\n    VettedCommand(ARGV)\n    graph_url(ARGV)\n    len(ARGV)\n'
-        '    subprocess.run(list(ARGV))\n    subprocess.run(sorted(VettedCommand(graph_url(ARGV))))\n'
+        '    subprocess.run(list(ARGV))\n    subprocess.run(sorted(VettedCommand(graph_url(OTHER))))\n'
     )
-    sites, unresolved = _command_sites_in(_planted(tmp_path, source))
+    sites, unresolved = _command_sites_in(_planted(source))
     assert unresolved == [], unresolved
+    assert _scripts(sites) == ["Get-Date", "Get-Host"]
     assert _command_violations(sites)[0] == []
 
 
@@ -2763,11 +2960,11 @@ _UNMODELLED_BINDING_FORMS = [
 @pytest.mark.parametrize("where", ["function", "module", "class"])
 @pytest.mark.parametrize("body", _UNMODELLED_BINDING_FORMS)
 def test_an_undeclared_binding_the_scan_cannot_follow_leaves_the_launch_unresolved(
-    tmp_path: Path, body: str, where: str
+    body: str, where: str
 ) -> None:
     # Without a ``global`` or ``nonlocal`` declaration, an import, plain ``with``, ``def``, ``class``, ``except`` or
     # ``match`` binding after a literal assignment joins its scope's binding union too (a class body's namespace).
-    unresolved = _command_sites_in(_planted(tmp_path, _rebound_after_literal(body, where)))[1]
+    unresolved = _command_sites_in(_planted(_rebound_after_literal(body, where)))[1]
     assert [qualname for _, qualname, _ in unresolved] == ["Job" if where == "class" else "audit"], unresolved
 
 
@@ -2775,20 +2972,20 @@ def test_an_undeclared_binding_the_scan_cannot_follow_leaves_the_launch_unresolv
 @pytest.mark.parametrize(
     "body", [f'[argv := {_SET_MAILBOX} for _ in "x"]', f'[[argv := {_SET_MAILBOX} for _ in "x"] for _ in "y"]']
 )
-def test_a_comprehension_walrus_binds_in_the_scope_around_it(tmp_path: Path, body: str, where: str) -> None:
+def test_a_comprehension_walrus_binds_in_the_scope_around_it(body: str, where: str) -> None:
     source = _rebound_after_literal(body, where)
-    violations, _ = _command_violations(_command_sites_in(_planted(tmp_path, source))[0])
+    violations, _ = _command_violations(_command_sites_in(_planted(source))[0])
     assert any("Set-Mailbox is not on the read allow-list" in item for item in violations), violations
 
 
 @pytest.mark.parametrize("where", ["function", "module", "class"])
 def test_an_undeclared_import_joins_its_scope_and_is_followed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+    monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
-    commands = _planted(tmp_path, f"argv = {_SET_MAILBOX}\n", "commands.py", "planted_m05.commands")
+    commands = _planted(f"argv = {_SET_MAILBOX}\n", "commands.py", "planted_m05.commands")
     monkeypatch.setitem(_MODULE_CACHE, "planted_m05.commands", commands)
     source = _rebound_after_literal("from planted_m05.commands import argv", where)
-    sites, unresolved = _command_sites_in(_planted(tmp_path, source, "user.py", "planted_m05.user"))
+    sites, unresolved = _command_sites_in(_planted(source, "user.py", "planted_m05.user"))
     assert any("Set-Mailbox is not on the read allow-list" in item for item in _command_violations(sites)[0])
     assert unresolved == []
 
@@ -2810,18 +3007,24 @@ _CLASS_LOCAL_READS = [
 
 
 @pytest.mark.parametrize("source", _CLASS_LOCAL_READS)
-def test_a_class_body_name_resolves_in_the_class_namespace(tmp_path: Path, source: str) -> None:
-    violations, _ = _command_violations(_command_sites_in(_planted(tmp_path, source))[0])
+def test_a_class_body_name_resolves_in_the_class_namespace(source: str) -> None:
+    violations, _ = _command_violations(_command_sites_in(_planted(source))[0])
     assert any("Set-Mailbox is not on the read allow-list" in item for item in violations), violations
 
 
-def test_a_class_namespace_is_not_read_from_its_methods(tmp_path: Path) -> None:
-    # A method reads the module's name, not the class body's; a class-local literal read in the body stays resolved.
-    source = (f"import subprocess\nargv = {_ARGV}\nclass Job:\n    argv = {_SET_MAILBOX}\n    def go(self):\n"
-              f"        subprocess.run(argv)\nclass Probe:\n    argv = {_ARGV}\n    subprocess.run(argv)\n")
-    sites, unresolved = _command_sites_in(_planted(tmp_path, source))
-    assert unresolved == [], unresolved
-    assert _command_violations(sites)[0] == []
+def test_a_class_namespace_is_not_read_from_its_methods() -> None:
+    # A method reads the module's name, not the class body's; a class-local literal read in the body stays resolved. Each
+    # launch has a source of its own: a name read in a class body also counts the module's binding, which would hide the
+    # loss of the method's launch.
+    method = (f"import subprocess\nargv = {_ARGV}\nclass Job:\n    argv = {_SET_MAILBOX}\n    def go(self):\n"
+              "        subprocess.run(argv)\n")
+    body = (f"import subprocess\nargv = {_ARGV}\nclass Probe:\n"
+            '    argv = ["pwsh", "-Command", "Get-Host"]\n    subprocess.run(argv)\n')
+    for source, scripts in ((method, ["Get-Date"]), (body, ["Get-Date", "Get-Host"])):
+        sites, unresolved = _command_sites_in(_planted(source))
+        assert unresolved == [], unresolved
+        assert _scripts(sites) == scripts
+        assert _command_violations(sites)[0] == []
 
 
 _IMPORTER_FORMS = (
@@ -2830,11 +3033,11 @@ _IMPORTER_FORMS = (
 
 
 @pytest.mark.parametrize("importer", _IMPORTER_FORMS)
-def test_every_importer_form_is_judged_by_its_name_keyword(tmp_path: Path, importer: str) -> None:
+def test_every_importer_form_is_judged_by_its_name_keyword(importer: str) -> None:
     # Item 2: ``name=`` resolves like a positional name; a launch through it is judged.
     head = "import builtins, importlib\n"
     source = f'{head}def f():\n    {importer}(name="subprocess").Popen(["pwsh", "-Command", "Set-Mailbox x"])\n'
-    module = _planted(tmp_path, source)
+    module = _planted(source)
     violations, _ = _command_violations(_command_sites_in(module)[0])
     assert any("Set-Mailbox is not on the read allow-list" in item for item in violations), violations
     assert _untraceable_launches(module) == []
@@ -2845,10 +3048,10 @@ def test_every_importer_form_is_judged_by_its_name_keyword(tmp_path: Path, impor
         f'{importer}("subprocess", unknown=1)',
     ):
         source = f'{head}def f(name, names):\n    return {call}.run(["pwsh"])\n'
-        reasons = [reason for *_, reason in _untraceable_launches(_planted(tmp_path, source))]
+        reasons = [reason for *_, reason in _untraceable_launches(_planted(source))]
         assert reasons == ["import of a computed module name"], (call, reasons)
     source = f'{head}def f():\n    name = "json"\n    name += "x"\n    return {importer}(name=name)\n'
-    assert [reason for *_, reason in _untraceable_launches(_planted(tmp_path, source))] == [
+    assert [reason for *_, reason in _untraceable_launches(_planted(source))] == [
         "import of a computed module name"
     ]
 
@@ -2914,11 +3117,10 @@ def test_local_setup_install_is_not_reachable_from_an_audit_runner() -> None:
     assert callers == set()
 
 
-def test_config_command_fields_are_reads() -> None:
-    sites = _config_command_sites()
-    assert len(sites) > 35
+def test_config_command_fields_are_reads(config_commands: tuple[tuple[str, str], ...]) -> None:
+    assert len(config_commands) > 35
     violations: list[str] = []
-    for where, command in sites:
+    for where, command in config_commands:
         if command.startswith("m365"):
             try:
                 read_guard.check_command("m365_cli", command)
@@ -2995,8 +3197,8 @@ def test_dsc_module_guard_reaches_powershell_run_as_vetted_command(monkeypatch: 
 # ---------------------------------------------------------------------------------------------------------
 
 
-def _m365_commands() -> list[tuple[str, str]]:
-    commands = [(where, text) for where, text in _config_command_sites() if text.startswith("m365")]
+def _m365_commands(config_commands: tuple[tuple[str, str], ...]) -> list[tuple[str, str]]:
+    commands = [(where, text) for where, text in config_commands if text.startswith("m365")]
     for path in _python_files(ENGINE / "collectors"):
         for qualname, line, text in _string_expressions(path, placeholder="x"):
             if text.startswith("m365 "):
@@ -3004,9 +3206,9 @@ def _m365_commands() -> list[tuple[str, str]]:
     return commands
 
 
-def test_no_collector_declares_an_m365_command() -> None:
+def test_no_collector_declares_an_m365_command(config_commands: tuple[tuple[str, str], ...]) -> None:
     """The CLI for Microsoft 365 is no longer run, so a command in the catalogue would describe a read nobody makes."""
-    assert _m365_commands() == []
+    assert _m365_commands(config_commands) == []
 
 
 def test_a_write_verb_in_place_of_an_m365_read_is_refused() -> None:
@@ -3046,13 +3248,22 @@ _HTTP_REQUEST_MEMBERS = frozenset(
 )
 
 
-def _google_api_calls() -> list[tuple[str, int, str, ast.AST]]:
-    """``(file, line, "resource.chain.method", call)`` for every Google API method call in the provider."""
-    return [
-        call
-        for path in _python_files(GOOGLE_DIR)
-        for call in _google_calls_in(path.read_text(encoding="utf-8"), _relative(path))
-    ]
+GoogleCall = tuple[str, int, str, frozenset[str | None]]
+
+
+def _scan_google_calls(files: list[Path]) -> tuple[GoogleCall, ...]:
+    """``(file, line, "resource.chain.method", keyword names)`` for every Google API method call in ``files``."""
+    return tuple(
+        (file, line, chain, frozenset(keyword.arg for keyword in getattr(call, "keywords", ())))
+        for path in files
+        for file, line, chain, call in _google_calls_in(path.read_text(encoding="utf-8"), _relative(path))
+    )
+
+
+@pytest.fixture(scope="module")
+def google_calls() -> tuple[GoogleCall, ...]:
+    """Shared by the tests of the repository's own source, so it is read-only; a synthetic module never enters it."""
+    return _scan_google_calls(_python_files(GOOGLE_DIR))
 
 
 _NAME_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.ListComp, ast.SetComp,
@@ -3304,9 +3515,8 @@ def _google_calls_in(source: str, label: str) -> list[tuple[str, int, str, ast.A
     return found
 
 
-def test_every_google_api_call_is_a_read_method() -> None:
-    calls = _google_api_calls()
-    methods = {chain for _, _, chain, _ in calls}
+def test_every_google_api_call_is_a_read_method(google_calls: tuple[GoogleCall, ...]) -> None:
+    methods = {chain for _, _, chain, _ in google_calls}
     assert methods == {
         "users.list", "groups.list", "orgunits.list", "domains.list", "roles.list", "roleAssignments.list",
         "members.list", "tokens.list", "activities.list", "alerts.list",
@@ -3315,7 +3525,9 @@ def test_every_google_api_call_is_a_read_method() -> None:
         "calendarList.list", "acl.list", "list", "inboundSsoAssignments.list", "mobiledevices.list", "chromeosdevices.list",
     }
     violations = [
-        f"{file}:{line} {chain}" for file, line, chain, _ in calls if not _GOOGLE_READ_METHOD.match(chain.rsplit(".", 1)[-1])
+        f"{file}:{line} {chain}"
+        for file, line, chain, _ in google_calls
+        if not _GOOGLE_READ_METHOD.match(chain.rsplit(".", 1)[-1])
     ]
     assert violations == []
 
@@ -3493,11 +3705,97 @@ def test_google_provider_has_no_media_export_or_batch_path() -> None:
     assert hits == []
 
 
-def test_drive_reads_ask_only_for_metadata_fields() -> None:
-    drive = [call for _, _, chain, call in _google_api_calls() if chain in {"files.list", "drives.list"}]
-    assert len(drive) == 2
-    for call in drive:
-        assert any(keyword.arg == "fields" for keyword in call.keywords)
+# The metadata each Drive read must ask for: the cursor of the next page and what the normaliser and the findings read.
+_DRIVE_REQUIRED_FIELDS = {
+    "files.list": {
+        "nextPageToken", "files/id", "files/name", "files/mimeType", "files/webViewLink", "files/shared", "files/driveId",
+        "files/modifiedTime", "files/owners/emailAddress", "files/owners/displayName",
+        *(f"files/permissions/{name}"
+          for name in ("id", "type", "role", "emailAddress", "domain", "allowFileDiscovery", "deleted")),
+    },
+    "drives.list": {
+        "nextPageToken", "drives/id", "drives/name", "drives/hidden", "drives/createdTime", "drives/restrictions",
+    },
+}
+# Metadata a Drive read may ask for as well. Any other field, or a whole object, has to be reviewed into these tables.
+_DRIVE_PERMITTED_FIELDS = {"files.list": {"files/permissionIds"}, "drives.list": set()}
+
+
+def _mask_fields(mask: str | None) -> set[str]:
+    """The path of every field a mask selects: ``files(id,owners(emailAddress))`` is ``files/id`` and
+    ``files/owners/emailAddress``. A field selected whole keeps its own path, and a wildcard stays a ``*``."""
+    fields: set[str] = set()
+    parents: list[str] = []
+    name = ""
+    for char in f"{mask or ''},":
+        if char == "(":
+            parents.append(name)
+            name = ""
+        elif char in "),":
+            if name:
+                fields.add("/".join([*parents, name]))
+            name = ""
+            if char == ")":
+                parents.pop()
+        else:
+            name += char
+    assert not parents, f"unbalanced field mask: {mask}"
+    return fields
+
+
+def _drive_mask_faults(chain: str, mask: str | None) -> set[str]:
+    """What a Drive read's mask leaves out or asks for beyond the reviewed metadata."""
+    selected, required = _mask_fields(mask), _DRIVE_REQUIRED_FIELDS[chain]
+    return {f"missing {field}" for field in required - selected} | {
+        f"not permitted {field}" for field in selected - required - _DRIVE_PERMITTED_FIELDS[chain]
+    }
+
+
+def _sent_drive_masks() -> dict[str, str | None]:
+    """The mask the client sends with each Drive list request, taken from the request itself."""
+    from types import SimpleNamespace
+
+    from auditex.google_workspace.client import GoogleWorkspaceClient
+    from auditex.google_workspace.drive_scope import SHARED_DRIVES_SCOPE
+
+    sent: dict[str, str | None] = {}
+
+    def resource(name: str) -> Any:
+        def _list(**kwargs: Any) -> Any:
+            sent[f"{name}.list"] = kwargs.get("fields")
+            return SimpleNamespace(execute=lambda: {name: []})
+
+        return lambda: SimpleNamespace(list=_list)
+
+    client = GoogleWorkspaceClient(credentials=None)
+    client._services[("drive", "v3")] = SimpleNamespace(files=resource("files"))
+    client._services[("drive", "v3", SHARED_DRIVES_SCOPE)] = SimpleNamespace(drives=resource("drives"))
+    client.list_drive_files()
+    client.list_shared_drives()
+    return sent
+
+
+def test_drive_reads_ask_only_for_metadata_fields(google_calls: tuple[GoogleCall, ...]) -> None:
+    # The source holds one call of each kind, so the two requests recorded below are all there are.
+    drive = sorted(chain for _, _, chain, _ in google_calls if chain in _DRIVE_REQUIRED_FIELDS)
+    assert drive == ["drives.list", "files.list"]
+    sent = _sent_drive_masks()
+    assert sorted(sent) == drive
+    assert {chain: _drive_mask_faults(chain, mask) for chain, mask in sent.items()} == {chain: set() for chain in drive}
+
+
+@pytest.mark.parametrize("chain", ["files.list", "drives.list"])
+def test_a_drive_mask_that_is_empty_swapped_widened_or_incomplete_is_refused(chain: str) -> None:
+    masks = {name: ",".join(sorted(fields)) for name, fields in _DRIVE_REQUIRED_FIELDS.items()}
+    rows, other = chain.split(".")[0], next(name for name in masks if name != chain)
+    assert _drive_mask_faults(chain, masks[chain]) == set()
+    for mask in (None, "", "*", rows, f"nextPageToken,{rows}", f"nextPageToken,{rows}(*)", masks[other]):
+        assert _drive_mask_faults(chain, mask), mask
+    for extra in ("*", rows, f"{rows}(*)", f"{rows}/description", f"{rows}(contentHints(indexableText))"):
+        assert len(_drive_mask_faults(chain, f"{masks[chain]},{extra}")) == 1, extra
+    for field in _DRIVE_REQUIRED_FIELDS[chain]:
+        incomplete = ",".join(_DRIVE_REQUIRED_FIELDS[chain] - {field})
+        assert _drive_mask_faults(chain, incomplete) == {f"missing {field}"}
 
 
 def _requested_scopes() -> dict[str, set[str]]:
@@ -3553,7 +3851,7 @@ def test_an_unlisted_write_capable_scope_fails_the_rule() -> None:
     assert _scope_violations(set(_ACCEPTED_WRITE_CAPABLE_SCOPES)) == []
 
 
-def test_google_scope_rule_and_exception_table_hold() -> None:
+def test_google_scope_rule_and_exception_table_hold(google_calls: tuple[GoogleCall, ...]) -> None:
     from auditex.google_workspace import auth as google_auth
     from auditex.google_workspace.run import REGISTRY
 
@@ -3571,7 +3869,7 @@ def test_google_scope_rule_and_exception_table_hold() -> None:
     assert _scope_is_read_only("https://www.googleapis.com/auth/drive.metadata.readonly")
 
     # The exception table is exact: still requested, really write-capable, documented, and never the pending one.
-    calls = {chain for _, _, chain, _ in _google_api_calls()}
+    calls = {chain for _, _, chain, _ in google_calls}
     assert _RETIRED_SCOPE not in _ACCEPTED_WRITE_CAPABLE_SCOPES
     for scope, row in _ACCEPTED_WRITE_CAPABLE_SCOPES.items():
         assert scope in scopes, f"{scope} is no longer requested; remove it from the exception table"
@@ -3671,11 +3969,12 @@ def test_alert_mask_drops_message_text_and_keeps_normalised_fields() -> None:
     alert = {"alertId": "a1", "type": "Suspicious login", "createTime": "2026-01-01T00:00:00Z",
              "metadata": {"severity": "HIGH", "status": "NOT_STARTED"},
              "data": {"messages": [{"messageBodySnippet": marker, "subjectText": marker}]}}
+    deleted = {**alert, "alertId": "a2", "deleted": True}  # dropped by the client, but only if the mask asks for the flag
     seen: dict[str, Any] = {}
 
     class _Req:
         def execute(self) -> dict[str, Any]:
-            return {"alerts": _masked([alert], seen["fields"])}
+            return {"alerts": _masked([alert, deleted], seen["fields"])}
 
     def _list(**kwargs: Any) -> _Req:
         seen.update(kwargs)
@@ -3685,6 +3984,7 @@ def test_alert_mask_drops_message_text_and_keeps_normalised_fields() -> None:
     client._services[("alertcenter", "v1beta1")] = SimpleNamespace(alerts=lambda: SimpleNamespace(list=_list))
     rows = client.list_alerts()
     assert seen["fields"] == ALERT_FIELDS
+    assert [row["alertId"] for row in rows] == ["a1"]
     assert marker not in json.dumps(rows)
     for kept in ("alertId", "type", "createTime", "metadata"):
         assert kept in rows[0]
@@ -3694,6 +3994,7 @@ def test_alert_mask_drops_message_text_and_keeps_normalised_fields() -> None:
     result = GoogleAlertCenterCollector().run({"client": client})
     stored = json.dumps(result.payload, default=str)
     assert marker not in stored
+    assert [row["alertId"] for row in result.payload["alerts"]["value"]] == ["a1"]
     stored_alert = result.payload["alerts"]["value"][0]
     assert stored_alert["metadata"] == {"severity": "HIGH", "status": "NOT_STARTED"}
     assert "data" not in stored_alert

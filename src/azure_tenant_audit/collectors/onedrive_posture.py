@@ -36,7 +36,7 @@ class OneDrivePostureCollector(Collector):
         for page_number, start in enumerate(range(0, len(rows), DERIVED_CHUNK_ROWS), start=1):
             page = rows[start : start + DERIVED_CHUNK_ROWS]
             path = chunk_writer(self.name, name, page_number, page, {"derived_from": "sites", "page_number": page_number})
-            accumulator.add_page(page, chunk_file=path)
+            accumulator.record_page(page, chunk_file=path)
         return accumulator.payload()
 
     def run(self, context: dict[str, Any]) -> CollectorResult:

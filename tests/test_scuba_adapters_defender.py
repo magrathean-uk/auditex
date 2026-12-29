@@ -89,10 +89,14 @@ def write(root, path, payload):
     target.write_text(json.dumps(payload) + "\n", encoding="utf-8")
 
 
+def _operation_envelope(rows, **metadata):
+    return {"value": rows, "status": "ok", **metadata}
+
+
 def operation(root, name, rows, **metadata):
     path = root / "raw/exchange_policy.json"
     payload = json.loads(path.read_text()) if path.exists() else {}
-    payload[name] = {"value": rows, "status": "ok", **metadata}
+    payload[name] = _operation_envelope(rows, **metadata)
     write(root, "raw/exchange_policy.json", payload)
 
 
@@ -173,9 +177,30 @@ def test_fixture_provenance_covers_every_stored_row(fixture_document, cases):
 @pytest.fixture
 def bundle(tmp_path, cases):
     write(tmp_path, "run-manifest.json", {"run_id": "synthetic-defender", "platform": "m365"})
-    for name, rows in cases.items():
-        operation(tmp_path, name, rows["good"])
+    payload = {name: _operation_envelope(rows["good"]) for name, rows in cases.items()}
+    write(tmp_path, "raw/exchange_policy.json", payload)
     return tmp_path
+
+
+def test_bundle_writes_the_ordered_operations_once_and_preserves_overrides(cases, monkeypatch, request):
+    writes = []
+    write_fixture = write
+
+    def record_write(root, path, payload):
+        writes.append(path)
+        write_fixture(root, path, payload)
+
+    monkeypatch.setitem(globals(), "write", record_write)
+    bundle = request.getfixturevalue("bundle")
+    path = bundle / "raw/exchange_policy.json"
+    expected = {name: {"value": rows["good"], "status": "ok"} for name, rows in cases.items()}
+    assert writes == ["run-manifest.json", "raw/exchange_policy.json"]
+    assert path.read_bytes() == (json.dumps(expected) + "\n").encode("utf-8")
+
+    name = "antiPhishPolicies"
+    operation(bundle, name, [], status="error", error="Synthetic failure", item_count=0)
+    expected[name] = {"value": [], "status": "error", "error": "Synthetic failure", "item_count": 0}
+    assert path.read_bytes() == (json.dumps(expected) + "\n").encode("utf-8")
 
 
 def test_registration_and_exact_collector_field_contract(cases):

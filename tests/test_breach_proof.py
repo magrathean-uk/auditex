@@ -272,6 +272,56 @@ def test_usage_errors_exit_two(tmp_path: Path) -> None:
         proof.main(["--sp", str(SMALL), *out])  # abbreviations are off
 
 
+@pytest.mark.parametrize("keep", [[], ["--keep-corpus"]])
+def test_a_work_directory_in_use_is_refused_and_left_as_it_was(keep: list[str], tmp_path: Path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(proof, "generate_corpora", lambda *_: pytest.fail("a corpus was generated"))
+    monkeypatch.setattr(proof, "prove", lambda *_, **__: pytest.fail("a replay was started"))
+    work = tmp_path / "work"
+    sentinels = {work / name: name for name in ("corpus/s0-m365/labels.json", "runs/earlier/report.json", "notes.txt")}
+    for path, text in sentinels.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    before = sorted(work.rglob("*"))
+    out = tmp_path / "out"
+    assert proof.main(["--spec", str(SMALL), "--out", str(out), "--work", str(work), *keep]) == 2
+    assert "--work must be absent or empty" in capsys.readouterr().err
+    assert sorted(work.rglob("*")) == before
+    assert {path: path.read_text(encoding="utf-8") for path in sentinels} == sentinels
+    assert not out.exists()
+
+
+def test_a_work_path_that_is_a_file_is_refused_and_left_as_it_was(tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    work.write_text("mine", encoding="utf-8")
+    assert proof.main(["--spec", str(SMALL), "--out", str(tmp_path / "out"), "--work", str(work)]) == 2
+    assert work.read_text(encoding="utf-8") == "mine"
+
+
+@pytest.mark.parametrize("prepared", [False, True])
+@pytest.mark.parametrize("fails", [False, True])
+@pytest.mark.parametrize("keep", [False, True])
+def test_an_accepted_work_directory_loses_only_what_the_proof_made(
+    prepared: bool, fails: bool, keep: bool, tmp_path: Path, monkeypatch,
+) -> None:
+    def prove(corpora: list[Path], work: Path, _limit: int | None) -> dict:
+        assert corpora[0].is_dir()
+        (work / "runs" / "left").mkdir(parents=True)
+        if fails:
+            raise proof.ProofError("stopped")
+        report = proof.summarise([], [])
+        return {**report, "timing": {"seconds": 0, "seconds_per_tenant": None}}
+
+    monkeypatch.setattr(proof, "prove", prove)
+    spec = tmp_path / "spec.json"
+    spec.write_text(json.dumps({"seed": 9, "provider": "m365", "count": 1, "as_of": "2026-11-11", "users": [10, 12], "variants": ["clean"]}), encoding="utf-8")
+    work = tmp_path / "work"
+    if prepared:
+        work.mkdir()
+    code = proof.main(["--spec", str(spec), "--out", str(tmp_path / "out"), "--work", str(work), *(["--keep-corpus"] if keep else [])])
+    assert (code == 2) is fails
+    assert sorted(path.name for path in work.iterdir()) == (["corpus", "runs"] if keep else [])
+
+
 def test_the_specs_cover_every_signal_and_trap_and_the_full_one_is_about_500_tenants() -> None:
     for path, total in ((SMALL, None), (FULL, 500)):
         count, variants = 0, set()

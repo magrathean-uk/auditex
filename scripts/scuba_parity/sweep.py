@@ -18,6 +18,7 @@ import dataclasses
 import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sys
@@ -43,6 +44,7 @@ from synth_tenants.spec import ParitySpec  # noqa: E402
 from scuba_parity import compare, conditions  # noqa: E402
 from scuba_parity.cisa_class import cisa_class  # noqa: E402
 from scuba_parity.cluster import error_shape  # noqa: E402
+from scuba_parity.cluster import signature as row_signature  # noqa: E402
 from scuba_parity.summary import DOCUMENTED, NOT_EXPRESSIBLE, add_cell, new_aggregate  # noqa: E402
 
 Verdicts = dict[str, dict[str, str]]
@@ -50,6 +52,7 @@ M365_PACKAGES = {"aad": "AADConfig", "exo": "EXOConfig", "sharepoint": "Sharepoi
                  "securitysuite": "SecuritySuiteConfig", "powerplatform": "PowerPlatformConfig",
                  "powerbi": "PowerBIConfig"}
 MISSING_LITERAL = "Error - Test results missing"
+SHARD_FILES = ("rows.jsonl", "timings.json", "aggregate.json")
 SKIPPED = ("agree", "neither_decided", "manual")  # counted, never a row
 _QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
 _TAGS = re.compile(r"<[^>]*>")
@@ -223,9 +226,11 @@ def _kind_of(ids: list[str], kinds: dict[str, str]) -> str:
 
 def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[str, Theirs],
           entries: list[dict[str, Any]], kinds: dict[str, str], aggregate: dict[str, Any],
-          export: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+          export: dict[str, Any] | None = None, *,
+          by_policy: dict[str, list[dict[str, Any]]] | None = None) -> list[dict[str, Any]]:
     """Classify every policy of one tenant; counts go into ``aggregate`` and the rows to keep are returned. A
-    divergence entry with a condition applies only when this tenant (its model or its ``export``) meets it."""
+    divergence entry with a condition applies only when this tenant (its model or its ``export``) meets it. A sweep
+    passes ``by_policy``, the index of ``entries`` (``compare.divergences_by_policy``), so no judgement scans them all."""
     rows = []
 
     def holds(condition: str, policy_id: str) -> bool:
@@ -238,8 +243,8 @@ def judge(model: TenantModel, backends: Backends, ours: Verdicts, theirs: dict[s
         if their.klass == "manual":
             category, ids = "manual", []
         else:
-            category, ids = compare.classify(policy, their.klass, mine["verdict"], mine["reason_code"], entries,
-                                             holds=holds)
+            category, ids = compare.classify(policy, their.klass, mine["verdict"], mine["reason_code"],
+                                             entries if by_policy is None else by_policy.get(policy, []), holds=holds)
         counted = category
         if category == DOCUMENTED:
             counted = f"{DOCUMENTED}:{_kind_of(ids, kinds)}"
@@ -306,7 +311,7 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                 registry: pmodel.Registry = pmodel.REGISTRY) -> tuple[dict[str, Any], list[dict[str, Any]], Timer]:
     """Judge the given tenant indexes. Returns the aggregate, the rows to keep and the stage timings."""
     pools = pools or load_pools(spec.provider)
-    kinds = compare.divergence_kinds(entries)
+    kinds, by_policy = compare.divergence_kinds(entries), compare.divergences_by_policy(entries)
     aggregate, rows, timer = new_aggregate(), [], Timer()
     pending = list(indexes)
     with backends.context():
@@ -353,7 +358,8 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
                         rows.append(_harness(backends.provider, model.seed, model.index, "upstream", result.error))
                     continue
                 aggregate["rendered"] += 1
-                rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate, views.export))
+                rows.extend(judge(model, backends, ours, result, entries, kinds, aggregate, views.export,
+                                  by_policy=by_policy))
                 if backends.other_path is not None and model.index % max(other_every, 1) == 0:
                     BUNDLE_ISSUES.clear()
                     try:
@@ -372,20 +378,30 @@ def run_indexes(spec: ParitySpec, indexes: Iterable[int], backends: Backends, *,
 
 def run_shard(spec: ParitySpec, shard: int, shards: int, backends: Backends, out: Path, *,
               entries: list[dict[str, Any]], limit: int | None = None, **options: Any) -> dict[str, Any]:
-    """Run one shard and write ``aggregate.json``, ``rows.jsonl`` and ``timings.json`` into ``out``."""
+    """Run one shard and write ``rows.jsonl``, ``timings.json`` and ``aggregate.json`` into ``out``. The aggregate says
+    that the shard is complete, so it comes last and appears whole or not at all."""
     indexes = shard_range(spec.count, shard, shards)
     if limit is not None:
         indexes = indexes[:limit]
     aggregate, rows, timer = run_indexes(spec, indexes, backends, entries=entries, **options)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "aggregate.json").write_text(json.dumps(aggregate, sort_keys=True, indent=1) + "\n", encoding="utf-8")
     with open(out / "rows.jsonl", "w", encoding="utf-8", newline="\n") as handle:
         for row in rows:
             handle.write(json.dumps(row, sort_keys=True, ensure_ascii=True, separators=(",", ":")) + "\n")
     (out / "timings.json").write_text(json.dumps(
         {"tenants": aggregate["tenants"], "seconds": {k: round(v, 3) for k, v in sorted(timer.seconds.items())}},
         sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    partial = out / ".aggregate.json.tmp"
+    partial.write_text(json.dumps(aggregate, sort_keys=True, indent=1) + "\n", encoding="utf-8")
+    os.replace(partial, out / "aggregate.json")
     return aggregate
+
+
+def unfinished_shards(directory: Path) -> list[str]:
+    """The shards under ``directory`` that wrote their counts but not every file: sweeps from before ``aggregate.json``
+    was written last can hold them after an interruption."""
+    return [path.parent.name for path in sorted(directory.glob("shard-*/aggregate.json"))
+            if not all((path.parent / name).is_file() for name in SHARD_FILES)]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -397,11 +413,13 @@ class Evaluation:
     ours: Verdicts | None = None
     theirs: dict[str, Theirs] | None = None
     other: Verdicts | None = None
+    views: Views | None = None
     errors: list[tuple[str, str]] = field(default_factory=list)
 
 
 def evaluate_one(model: TenantModel, backends: Backends, *, with_other: bool) -> Evaluation:
-    """All stages for one tenant, never raising: a stage that fails is an ``errors`` entry (stage, error shape)."""
+    """All stages for one tenant, never raising: a stage that fails is an ``errors`` entry (stage, error shape). As in
+    ``run_indexes``, a stage that fails ends the tenant."""
     result = Evaluation()
     with backends.context():
         try:
@@ -412,18 +430,20 @@ def evaluate_one(model: TenantModel, backends: Backends, *, with_other: bool) ->
         except Exception as exc:  # noqa: BLE001
             result.errors.append(("render", error_shape(error_text(exc))))
             return result
+        result.views = views
         try:
             result.ours = backends.ours(model, views)
         except Exception as exc:  # noqa: BLE001
             result.errors.append(("ours", error_shape(error_text(exc))))
+            return result
         answer = bisect(backends.upstream, [views])[0]
         if isinstance(answer, Failure):
             fault = upstream_class(answer.error)
             result.errors.append(("upstream_error", " ".join(fault)) if fault
                                  else ("upstream", error_shape(answer.error)))
-        else:
-            result.theirs = answer
-        if with_other and backends.other_path is not None and result.ours is not None:
+            return result
+        result.theirs = answer
+        if with_other and backends.other_path is not None:
             BUNDLE_ISSUES.clear()
             try:
                 result.other = backends.other_path(model, views)
@@ -434,50 +454,64 @@ def evaluate_one(model: TenantModel, backends: Backends, *, with_other: bool) ->
     return result
 
 
-def reproducer_check(signature: dict[str, Any], backends: Backends) -> Callable[[TenantModel], bool]:
-    """A predicate: does this model still show the cluster's signature?"""
+def _needs_other(signature: dict[str, Any]) -> bool:
+    """Whether the signature's rows come from the lane B stage."""
+    return signature["lane"] in ("B", "bundle") or signature["lane"] == "harness" and signature["stage"] == "lane_b"
+
+
+def reproducer_check(signature: dict[str, Any], backends: Backends,
+                     entries: list[dict[str, Any]] | None = None) -> Callable[[TenantModel], bool]:
+    """A predicate: does this model still give an open row with the cluster's signature? The rows come from the sweep's
+    own ``judge`` and ``compare_paths`` with the sweep's divergence ``entries``."""
     lane, policy = signature["lane"], signature.get("policy")
+    entries = [entry for entry in entries or [] if entry["policy_id"] == policy]
+    one = dataclasses.replace(backends, policies=tuple(p for p in backends.policies if p == policy))
 
     def holds(model: TenantModel) -> bool:
-        got = evaluate_one(model, backends, with_other=lane in ("B", "bundle"))
+        got = evaluate_one(model, backends, with_other=_needs_other(signature))
         if lane == "bundle":
             return ("bundle_invalid", f"{signature['issue']} {signature['finding']}".strip()) in got.errors
         if lane == "harness":
             return (signature["stage"], signature["error"]) in got.errors
         if lane == "upstream":
             return ("upstream_error", f"{signature['class']} {signature['rego']}") in got.errors
-        if got.ours is None or policy not in got.ours or cell_of(got.ours[policy]) != signature["cell"]:
+        if got.views is None or got.ours is None or got.theirs is None:
             return False
         if lane == "A":
-            their = (got.theirs or {}).get(policy)
-            return their is not None and their.klass == signature["cisa"]
-        other = (got.other or {}).get(policy)
-        return other is not None and cell_of(other) == signature["other"]
+            theirs = {policy: got.theirs[policy]} if policy in got.theirs else {}
+            rows = judge(model, one, got.ours, theirs, entries, {}, new_aggregate(), got.views.export)
+        elif got.other is None:
+            return False
+        else:
+            rows = compare_paths(model, one, got.ours, got.other, new_aggregate(), got.views.export_only)
+        return any(row_signature(row) == signature and row.get("category") != DOCUMENTED for row in rows)
 
     return holds
 
 
 def minimise_cluster(cluster: dict[str, Any], spec: ParitySpec, backends: Backends, *, pools: Pools | None = None,
-                     tests: int = 150, registry: pmodel.Registry = pmodel.REGISTRY) -> dict[str, Any]:
-    """The reproducer for a cluster: its lowest-index example minimised over sections, then fields."""
+                     tests: int = 150, registry: pmodel.Registry = pmodel.REGISTRY,
+                     entries: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """The reproducer for a cluster: its lowest-index open example minimised over sections, then fields. ``entries`` are
+    the divergences the sweep classified with."""
     from scuba_parity.minimise import minimise_sections
     pools = pools or load_pools(spec.provider)
-    example = cluster["examples"][0]
+    example = cluster.get("open_examples", cluster["examples"])[0]
     model = pmodel.build_model(spec, example["index"], pools, registry)
-    holds = reproducer_check(cluster["signature"], backends)
+    holds = reproducer_check(cluster["signature"], backends, entries)
 
     def reproduces(sections: dict[str, Any]) -> bool:
         return holds(dataclasses.replace(model, sections=sections))
 
     result = minimise_sections(model.sections, reproduces, tests=tests)
     out = {"cluster": cluster["id"], "provider": backends.provider, "signature": cluster["signature"],
-           "seed": example["seed"], "index": example["index"], "pool_id": model.pool_id,
+           "seed": example["seed"], "index": example["index"], **pmodel.pool_ids(spec.provider, pools),
            "reproduces": result["reproduces"], "tests": result["tests"], "exhausted": result["exhausted"],
            "removed": result["removed"], "sections": result["sections"]}
     policy = cluster["signature"].get("policy")
     if result["reproduces"] and policy:
         final = evaluate_one(dataclasses.replace(model, sections=result["sections"]), backends,
-                             with_other=cluster["signature"]["lane"] in ("B", "bundle"))
+                             with_other=_needs_other(cluster["signature"]))
         mine = (final.ours or {}).get(policy)
         their = (final.theirs or {}).get(policy)
         out["evidence"] = {
@@ -828,6 +862,8 @@ def real_backends(provider: str, spec: ParitySpec, *, opa: Path, scubagear: Path
     else:
         if scubagoggles is None or goggles_venv is None:
             raise ValueError("Google Workspace needs the pinned ScubaGoggles checkout and the driver venv")
+        from scuba_parity.goggles_driver import ready_python
+        ready_python(goggles_venv)
         from azure_tenant_audit.value_rules import gws as rules
         policies = tuple(rules.policy_ids())
         upstream = gws_upstream(opa, scubagoggles, goggles_venv, now_ns)

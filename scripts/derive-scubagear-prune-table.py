@@ -206,7 +206,8 @@ def _ast_origin(term: object, section: str, trace: dict[str, tuple]) -> tuple | 
     return None
 
 
-def _parse_modules(sources: dict[str, str], rego_dir: Path | None) -> dict[str, dict]:
+def _parse_files(files: dict[str, Path]) -> dict[str, dict]:
+    """The OPA AST of each file, by name."""
     opa = os.environ.get("AUDITEX_TEST_OPA")
     if not opa or not Path(opa).is_file():
         raise FileNotFoundError("AUDITEX_TEST_OPA must point to pinned OPA 1.20.2")
@@ -214,27 +215,36 @@ def _parse_modules(sources: dict[str, str], rego_dir: Path | None) -> dict[str, 
     if version.returncode or "Version: 1.20.2" not in version.stdout:
         raise ValueError("AUDITEX_TEST_OPA must be pinned OPA 1.20.2")
     modules = {}
-    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
-        for name, source in sorted(sources.items()):
-            target = rego_dir / name if rego_dir else Path(scratch) / name
-            if rego_dir is None:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_text(source, encoding="utf-8")
-            completed = subprocess.run(
-                [opa, "parse", "--format", "json", "--json-include", "locations", str(target)],
-                capture_output=True, text=True, check=False,
-            )
-            if completed.returncode:
-                raise ValueError(f"OPA failed to parse {name}")
-            modules[name] = json.loads(completed.stdout)
+    for name, target in sorted(files.items()):
+        completed = subprocess.run(
+            [opa, "parse", "--format", "json", "--json-include", "locations", str(target)],
+            capture_output=True, text=True, check=False,
+        )
+        if completed.returncode:
+            raise ValueError(f"OPA failed to parse {name}")
+        modules[name] = json.loads(completed.stdout)
     return modules
 
 
+def _parse_sources(sources: dict[str, str]) -> dict[str, dict]:
+    """The OPA AST of inline Rego, which OPA reads from a temporary directory."""
+    with tempfile.TemporaryDirectory(dir=os.environ.get("TMPDIR")) as scratch:
+        files = {name: Path(scratch) / name for name in sources}
+        for name, target in files.items():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(sources[name], encoding="utf-8")
+        return _parse_files(files)
+
+
 def scan_rego(sources: dict[str, str], validated: dict[str, tuple[str, ...]],
-              kinds: dict[str, dict[str, set[str]]] | None = None,
-              *, rego_dir: Path | None = None) -> dict[str, dict]:
+              kinds: dict[str, dict[str, set[str]]] | None = None) -> dict[str, dict]:
+    """Scan inline Rego sources, by file name."""
+    return _scan_modules(_parse_sources(sources), validated, kinds)
+
+
+def _scan_modules(modules: dict[str, dict], validated: dict[str, tuple[str, ...]],
+                  kinds: dict[str, dict[str, set[str]]] | None = None) -> dict[str, dict]:
     """Trace only explicitly understood OPA AST patterns; withhold every other use."""
-    modules = _parse_modules(sources, rego_dir)
     kinds = kinds or {section: {"": {"array"}, "[]": {"object"}} for section in SECTIONS}
     rules = [(path, rule) for path, module in modules.items() for rule in module.get("rules", [])]
     definitions: dict[str, list[tuple[str, dict]]] = {}
@@ -596,21 +606,17 @@ def derive(rego_dir: Path, shapes: Path) -> str:
     if len(manifest) != 12:
         raise ValueError("Expected twelve pinned Rego files")
     descriptors = json.loads(shapes.read_text(encoding="utf-8"))["sections"]
-    validated = {}
-    for section in SECTIONS:
-        accepted = PACK_SHAPE_DIGESTS[section]
-        validated[section] = tuple(sorted({path for descriptor in descriptors[section]
-                                           if sha256(_json(descriptor).encode()).hexdigest() in accepted
-                                           for path in shape_paths(descriptor)}))
-    sources = {name: (rego_dir / name).read_text(encoding="utf-8") for name in manifest}
+    validated: dict[str, tuple[str, ...]] = {}
     kinds: dict[str, dict[str, set[str]]] = {}
     for section in SECTIONS:
+        accepted = [descriptor for descriptor in descriptors[section]
+                    if sha256(_json(descriptor).encode()).hexdigest() in PACK_SHAPE_DIGESTS[section]]
+        validated[section] = tuple(sorted({path for descriptor in accepted for path in shape_paths(descriptor)}))
         kinds[section] = {}
-        for descriptor in descriptors[section]:
-            if sha256(_json(descriptor).encode()).hexdigest() in PACK_SHAPE_DIGESTS[section]:
-                for path, node_kinds in shape_kinds(descriptor).items():
-                    kinds[section].setdefault(path, set()).update(node_kinds)
-    rows = scan_rego(sources, validated, kinds, rego_dir=rego_dir)
+        for descriptor in accepted:
+            for path, node_kinds in shape_kinds(descriptor).items():
+                kinds[section].setdefault(path, set()).update(node_kinds)
+    rows = _scan_modules(_parse_files({name: rego_dir / name for name in manifest}), validated, kinds)
     digest = sha256("\n".join(sorted(d for section in SECTIONS for d in PACK_SHAPE_DIGESTS[section])).encode()).hexdigest()
     import pprint
     header = '"""Pinned, generated ScubaGear static pruning proof; regenerate with the internal script."""\n'

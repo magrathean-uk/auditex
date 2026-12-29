@@ -63,6 +63,111 @@ def test_a_failed_read_in_the_sample_is_a_failed_call_upstream():
     assert tenant.errors == []  # a served failure is the sample's state, not a driver error
 
 
+@pytest.fixture
+def installs(tmp_path, monkeypatch):
+    """The driver venv's two install steps, faked: every install leaves a package file, unless ``fail`` names its step."""
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("one==1\n", encoding="utf-8")
+    monkeypatch.setattr(driver, "REQUIREMENTS", requirements)
+    state = {"count": 0, "fail": None}
+
+    def run(command, check):
+        assert check
+        step = command[2]
+        if step == "venv":
+            python = driver.venv_python(Path(command[3]))
+            python.parent.mkdir(parents=True)
+            python.write_text("", encoding="utf-8")
+        elif state["fail"] != "pip":
+            (Path(command[0]).parent / "package").write_text(requirements.read_text(encoding="utf-8"), encoding="utf-8")
+            state["count"] += 1
+        if state["fail"] == step:
+            raise state["error"]
+
+    monkeypatch.setattr(driver.subprocess, "run", run)
+    return requirements, state
+
+
+def test_the_driver_venv_is_reused_only_for_the_requirements_it_holds(tmp_path, installs):
+    requirements, state = installs
+    venv = tmp_path / "venv"
+    python = driver.build_venv(venv, Path("base"))
+    assert python == driver.venv_python(venv) == driver.ready_python(venv) and state["count"] == 1
+    assert driver.build_venv(venv, Path("base")) == python and state["count"] == 1  # the same requirements: reused
+    requirements.write_text("one==2\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="current requirements"):
+        driver.ready_python(venv)
+    assert driver.build_venv(venv, Path("base")) == driver.ready_python(venv) and state["count"] == 2
+    assert (python.parent / "package").read_text(encoding="utf-8") == "one==2\n"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["requirements.txt", "venv"]
+
+
+@pytest.mark.parametrize("step", ["venv", "pip"])
+@pytest.mark.parametrize("error", [subprocess.CalledProcessError(1, "x"), KeyboardInterrupt()], ids=["failed", "interrupted"])
+def test_an_unfinished_driver_install_is_never_reused(tmp_path, installs, step, error):
+    requirements, state = installs
+    venv = tmp_path / "venv"
+    state.update(fail=step, error=error)
+    with pytest.raises(type(error)):
+        driver.build_venv(venv, Path("base"))
+    assert not venv.exists()  # nothing to reuse
+    state["fail"] = None
+    python = driver.build_venv(venv, Path("base"))
+    # A working venv survives a failed replacement as it was.
+    requirements.write_text("one==2\n", encoding="utf-8")
+    state["fail"] = step
+    with pytest.raises(type(error)):
+        driver.build_venv(venv, Path("base"))
+    assert (python.parent / "package").read_text(encoding="utf-8") == "one==1\n"
+    requirements.write_text("one==1\n", encoding="utf-8")
+    assert driver.ready_python(venv) == python
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["requirements.txt", "venv"]
+
+
+def test_an_interrupted_swap_puts_the_old_driver_venv_back(tmp_path, installs, monkeypatch):
+    requirements, _ = installs
+    venv = tmp_path / "venv"
+    python = driver.build_venv(venv, Path("base"))
+    requirements.write_text("one==2\n", encoding="utf-8")
+    replace = os.replace
+
+    def interrupted(source, target):
+        if Path(source).name == "new":
+            raise KeyboardInterrupt
+        replace(source, target)
+
+    monkeypatch.setattr(driver.os, "replace", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        driver.build_venv(venv, Path("base"))
+    assert (python.parent / "package").read_text(encoding="utf-8") == "one==1\n"
+
+
+def test_a_venv_without_a_recorded_install_is_refused_and_kept(tmp_path, installs, capsys):
+    """An older or interrupted install, or a venv that is not the driver's at all: it is not known, so not replaced."""
+    venv = tmp_path / "venv"
+    python = driver.venv_python(venv)
+    python.parent.mkdir(parents=True)
+    python.write_text("kept", encoding="utf-8")
+    with pytest.raises(ValueError, match="delete it"):
+        driver.build_venv(venv, Path("base"))
+    with pytest.raises(ValueError, match="current requirements"):
+        driver.ready_python(venv)
+    assert driver.main(["venv", "--venv", str(venv)]) == 2
+    assert driver.main(["run", "--venv", str(venv), "--checkout", str(tmp_path), "--out", str(tmp_path / "out"),
+                        str(SAMPLE)]) == 2
+    assert capsys.readouterr().err.count("goggles-driver: the ") == 2
+    assert python.read_text(encoding="utf-8") == "kept" and installs[1]["count"] == 0
+
+
+def test_a_real_venv_still_starts_after_it_is_moved_into_place(tmp_path, monkeypatch):
+    requirements = tmp_path / "requirements.txt"
+    requirements.write_text("", encoding="utf-8")  # nothing to install, so no network
+    monkeypatch.setattr(driver, "REQUIREMENTS", requirements)
+    python = driver.build_venv(tmp_path / "venv", Path(sys.executable))
+    answer = driver._run_isolated(python, "import json, sys, pip; print(json.dumps({'at': sys.prefix, 'pip': pip.__file__}))")
+    assert Path(answer["at"]).resolve() == (tmp_path / "venv").resolve() and str(tmp_path / "venv") in answer["pip"]
+
+
 def test_cli_rejects_abbreviations(tmp_path):
     with pytest.raises(SystemExit):
         driver.main(["run", "--ven", str(tmp_path), "--checkout", str(tmp_path), "--out", str(tmp_path), "x.json"])

@@ -581,6 +581,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   `mta_sts.record_invalid` and `tls_rpt.record_invalid`. Changed meaning: a `resolver_error` with `unresolved_records`
   no longer means that every section is unknown.
 - `dkim.selectors_unresolved` can now appear beside found selectors, on a record without a `resolver_error`.
+- Raw `dns_posture.domains` gains `status` (`partial`), `error_class` (`malformed_response`) and `error` when Graph
+  returned a domain whose `isVerified` is no Boolean. The `domains` coverage row says the same, so a `dns_posture` rule
+  without a finding reads `not_assessed`. Raw `spf_records`, `dkim_records` and `dmarc_records` are then `failed` with that
+  `error_class`, unless the Exchange accepted domains name the mail domains. A Google domain or alias without a Boolean
+  `verified` already had such a gap for null, text and numbers; a missing flag is now one too.
 - Normalised `dns_posture_objects` records gain `unresolved_records`, `spf_all_missing`, `dmarc_inherited`,
   `dmarc_policy_absent`, `dmarc_rua_count`, `mta_sts_record_invalid` and `tls_rpt_record_invalid`. The flags are
   written only when true.
@@ -742,6 +747,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   from such a value reads as `data_unusable_setting_value`.
 - The value of `provisioning.conflicting_accounts_management` can now carry `conflictingAccountsManagement` as well as
   `option`.
+- Changed answers, codes unchanged: COMMONCONTROLS.1.1 to 1.5 judge a 2-step verification setting saved under its
+  snake_case name (`allow_enrollment`, `enforced_from`, `allowed_sign_in_factor_set`, `enrollment_grace_period`) as they
+  judge the camelCase one. Before, such a field was not seen: on the top unit Google's default was judged in its place, and
+  on another unit the answer was withheld. The raw and normalised evidence keep the name that was read (issue 361).
 - New finding rule `google.dns_dmarc_pct_partial` (medium, category `dns`, collector `google_dns_posture`,
   `returned_value` is the percentage).
 - New rule ids: `google.dns_spf_passthrough` (high; `returned_value` is the qualifier, or `absent`) and
@@ -925,6 +934,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - `auditex` with an unknown first word exits with status 2 and prints `auditex: unknown command; run auditex --help
   for the list`.
 
+- `schemas/model_assessment.schema.json` (version `2026-11-27`) now requires exactly the six `gws_*` projection sections
+  in a Google Workspace assessment and binds policy ids to the envelope baseline. `auditex` already refused files that
+  break either rule, so no valid file is refused and no written field changes; a check with the schema alone is stricter.
+
 #### Notifications
 
 - Exit code: `auditex notify send --execute` returns 1 for the statuses `failed`, `blocked` and `partially_sent` (0
@@ -1053,6 +1066,8 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Microsoft 365 collection
 
+- `validation.json`, additive: `details` of an `observed_call_outside_declared` warning has `sharepoint_admin_rest`, up
+  to five undeclared SharePoint administration calls. Before, they were only counted. The gate warnings name them too.
 - `copilotUsageReports` of `copilot_governance`: `id` and `reportPeriod` are `D28` instead of `D30`.
 - `auth_methods` declares `AuditLog.Read.All` instead of `Reports.Read.All` in the capability matrix, the permission ledger and
   the set-up guide. The `sentinel_xdr` and `defender_cloud_apps` descriptions and permission notes changed.
@@ -1378,7 +1393,9 @@ assessment uses this version with `baseline: "cisa-scubagoggles-v1.1.0"` and
 `cisa-scuba-m365-v3.9.1` as a baseline. Every policy id and the projection section catalogue
 must match the envelope baseline. `2026-11-27` widens `policy_id` to `^(MS|GWS)\.[A-Z]+\.\d+\.\d+v\d+$`; a
 Google Workspace file holds only `GWS.*` ids and the six `gws_*` projection sections of
-`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). A Microsoft 365 run or ScubaGear export assessment
+`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). The schema file itself requires
+exactly those six sections and binds each policy id to the baseline: `GWS.*` ids to `cisa-scubagoggles-v1.1.0` and
+`MS.*` ids to `cisa-scuba-m365-v3.9.1`. A Microsoft 365 run or ScubaGear export assessment
 that includes the manual audit retention policy uses `2026-11-27` with `baseline: "cisa-scuba-m365-v3.9.1"`.
 Other Microsoft 365 selections use `2026-11-22` with an implicit Microsoft 365 baseline. The in-memory export
 assessment includes the same manual row by default and honours explicit policy selections like the file adapter. The historical schema is preserved in `schemas/model_assessment-2026-11-22.schema.json`.
@@ -2509,7 +2526,7 @@ coverage gap, never a silent pass:
   continued), `pagination_failed` (a later page could not be read, so the rows read
   so far are a prefix; on Google Workspace also a page holding a row that is not an object, or a row
   list that is not a list, a `nextPageToken` that is present but not a non-blank string (only an absent or
-  null cursor ends a list), a one-call Directory list (`organizationUnits`, `items`) whose field is
+  null cursor ends a list), a `nextPageToken` that was already followed, a one-call Directory list (`organizationUnits`, `items`) whose field is
   present but not a list or that carries any cursor: the readable rows are kept, the row is `partial` with
   `error_class` `malformed_response`, and the list proves no absence), `next_link_refused` (a next-page link outside Microsoft
   Graph was not followed), `fanout_limit` (a collector's own bound on how many
@@ -3101,8 +3118,9 @@ Docs 17 (3 manual), Gemini 5, Gmail 36, Groups 6, Meet 9 (1 manual) and Sites 1.
 
 **Projection.** `auditex.google_workspace.scuba_projection.project_gws_run` reads the bundle through the guarded
 run-file reader with the same scan bounds as the Microsoft 365 projection, writes nothing and uses no network. It
-reshapes, bounds and redacts; it reduces nothing, applies no default and compares nothing with the baseline. It
-builds six sections:
+reshapes, bounds and redacts; it reduces nothing, applies no default and compares nothing with the baseline. The
+snake_case names that older evidence can hold for 2-step verification fields become the camelCase names the rules read;
+two names that disagree give no value. It builds six sections:
 
 | section | content | built from |
 | --- | --- | --- |

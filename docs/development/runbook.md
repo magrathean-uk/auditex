@@ -140,6 +140,8 @@ The verifier checks the supplied manifest and every payload against `tests/fixtu
 
 The v1 archive predates the entry for `Get-M365UnifiedTenantSettings` in the Teams command list. Only `freeze-oracle` rebuilds that older list before running OPA. New synthetic exports keep the command when the settings were read.
 
+The v1 archive also predates the canonical role table of the generator. Its inputs list other administrator roles, miss some of the eight highly privileged ones and carry a wrong Application Administrator id. Only the archive's inputs are still built that way. Every other parity tenant for Microsoft 365 defines all eight roles under their published ids, unless a boundary draw changes that section. The breach corpus is separate and defines only a few roles.
+
 An archived v3.9.1 replay kit can still be selected by setting `AUDITEX_TEST_VALUE_RULE_VECTORS_V391` to its `vectors.jsonl` path. The archived replay reads its two companions from the same directory and checks all three against their original SHA-256 pins.
 
 | File | sha256 |
@@ -169,6 +171,10 @@ Without a matching publisher, upload by hand after `make dist-check` passes: `tw
 ## Lab tools
 
 `tenant-bootstrap/` seeds lab tenant data and contains writable operations. `run-enterprise-audit.sh` runs bootstrap before audit by default; it is not a production audit shortcut. Inspect its `--help` and the selected configuration before any separately authorized lab work. Keep lab credentials and outputs separate from customer audits, in the git-ignored `runs` and `.secrets` folders under `tenant-bootstrap`. Its only `azure_tenant_audit` is a forwarder to `src/azure_tenant_audit`.
+
+The supported layout is this repository checkout. `tenant-bootstrap/scripts/run-audit-collector.sh` runs the engine in `src/` with `configs/collector-definitions.json` and `configs/collector-permissions.json` from the repository root. The kit has no collector files of its own. Outside a checkout, the script runs the installed `azure_tenant_audit` with the files of that package.
+
+Of the Intune objects that the seeders can create, `intune_depth` reads the iOS and Android app protection policies, and the `windows365` probe reads the Cloud PCs and their provisioning policies. No collector reads device categories or enrollment configurations.
 
 The response plane is hidden by default and guarded separately. Do not enable it for an ordinary audit. Agent command templates under `agent/` hold read-only audit commands only; lab seeding is not offered there.
 

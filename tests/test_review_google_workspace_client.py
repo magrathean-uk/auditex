@@ -1368,3 +1368,127 @@ def test_live_fix_6_b1c_reviewer_scenario_the_collector_records_the_gap(name: st
     assert (row["status"], row["error_class"], row["collection_truncated"]) == ("partial", "malformed_response", True)
     assert result.status == "partial"
     assert [r["name"] for r in result.coverage if r["status"] != "ok"] == [name]
+
+
+# ---- Active users without an address, repeated cursors, tied error classes and refused later policy pages ----------------
+
+
+@pytest.mark.parametrize("address", [{}, {"primaryEmail": None}, {"primaryEmail": ""}, {"primaryEmail": "", "email": ""}, {"primaryEmail": "  "}],
+                         ids=["missing", "null", "empty", "both empty", "blank"])
+def test_an_active_user_without_an_address_is_an_unread_mailbox(address: dict[str, Any], tmp_path: Any) -> None:
+    import json
+
+    from auditex.google_workspace.collectors import (
+        GoogleGmailSettingsCollector,
+        mark_incomplete_sections,
+    )
+    from auditex.google_workspace.run import run_google_offline
+
+    asked: list[str] = []
+
+    class _Client:
+        per_user_delegation = True
+
+        def get_gmail_settings_for_user(self, user_email: str) -> dict[str, Any]:
+            asked.append(user_email)
+            return {"userEmail": user_email, "autoForwarding": {"enabled": False}, "filters": [], "forwardingAddresses": [],
+                    "sendAs": [], "delegates": []}
+
+    active = {"id": "secret-id", "name": {"fullName": "Constructed Person"}, **address}
+    result = GoogleGmailSettingsCollector().run({"client": _Client(), "users": [
+        {"primaryEmail": "a@example.com"}, active, {**active, "suspended": True}, {**active, "archived": True}]})
+
+    assert asked == ["a@example.com"] and result.status == "partial"
+    assert [row["userEmail"] for row in result.payload["mailboxSettings"]["value"]].count("redacted:mailbox") == 1
+    rows = {row["name"]: row for row in result.coverage}
+    assert (rows["mailboxSettings:unknown"]["status"], rows["mailboxSettings:unknown"]["error_class"]) == ("failed", "malformed_response")
+    assert rows["mailboxSettingsSkipped"]["skipped_suspended"] == 2
+    assert "secret-id" not in repr((result.payload, result.coverage)) and "Constructed" not in repr((result.payload, result.coverage))
+
+    payload = mark_incomplete_sections("google_gmail_settings", result.payload, result.coverage)
+    (tmp_path / "sample.json").write_text(json.dumps({"google_gmail_settings": payload}), encoding="utf-8")
+    rc = run_google_offline(sample_path=tmp_path / "sample.json", out=tmp_path / "out", tenant_name="T", run_name="r",
+                            domain="example.com", customer_id=None)
+    replayed = json.loads((tmp_path / "out" / "T-r" / "coverage.json").read_text(encoding="utf-8"))
+    assert rc == 1
+    assert [(row["status"], row["error_class"]) for row in replayed if row["status"] != "ok"] == [("failed", "malformed_response")]
+
+
+def _cycle(pages: dict[str | None, tuple[list[str], str | None]], limit: int | None = None) -> tuple[Any, list[str | None]]:
+    """The rows of a list whose pages point at each other, and the cursors that were asked for."""
+    asked: list[str | None] = []
+
+    def factory(token: str | None) -> _Request:
+        assert len(asked) < 10, "the read never ends"
+        asked.append(token)
+        ids, following = pages[token]
+        return _Request({"users": [{"id": item} for item in ids], "nextPageToken": following})
+
+    return GoogleWorkspaceClient(credentials=None)._collect_pages(factory, "users", limit=limit), asked
+
+
+@pytest.mark.parametrize(("pages", "ids", "cursors"), [
+    ({None: (["1"], "a"), "a": (["2"], "a")}, ["1", "2"], [None, "a"]),
+    ({None: (["1"], "a"), "a": (["2"], "b"), "b": (["3"], "a")}, ["1", "2", "3"], [None, "a", "b"]),
+    ({None: ([], "a"), "a": ([], "b"), "b": ([], "c"), "c": ([], "a")}, [], [None, "a", "b", "c"]),
+])
+def test_a_cursor_that_comes_back_ends_the_read_as_partial(pages: Any, ids: list[str], cursors: list[str | None]) -> None:
+    rows, asked = _cycle(pages)
+
+    assert ([row["id"] for row in rows], asked) == (ids, cursors)
+    assert rows.truncated is True and rows.page_error.error_class == "malformed_response"
+    assert str(rows.page_error) == google_client.REPEATED_CURSOR_TEXT
+
+    # The row limit still decides first, and it asks for no page twice either.
+    if ids:
+        limited, asked = _cycle(pages, limit=1)
+        assert ([row["id"] for row in limited], limited.truncated, limited.page_error, asked) == (["1"], True, None, [None])
+
+
+def test_an_empty_middle_page_does_not_end_the_list() -> None:
+    rows, asked = _cycle({None: (["1"], "a"), "a": ([], "b"), "b": (["2"], None)})
+    assert ([row["id"] for row in rows], asked) == (["1", "2"], [None, "a", "b"])
+    assert (rows.truncated, rows.page_error) == (False, None)
+
+
+def test_a_list_that_never_ends_is_a_partial_users_read() -> None:
+    class _Client:
+        def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
+            return _cycle({None: (["1"], "a"), "a": (["2"], "a")})[0] if resource == "users" else []
+
+    result = GoogleDirectoryCollector().run({"client": _Client()})
+    row = next(row for row in result.coverage if row["name"] == "users")
+    assert (row["status"], row["error_class"], row["truncation_reason"], row["item_count"]) == (
+        "partial", "malformed_response", "pagination_failed", 2)
+    assert result.status == "partial"
+
+
+@pytest.mark.parametrize(("classes", "expected"), [
+    (["google_transient", "insufficient_permissions"], "google_transient"),
+    (["not_found", "google_transient", "insufficient_permissions"], "google_transient"),
+    (["google_transient", "not_found", "not_found"], "not_found"),
+])
+def test_a_tie_between_drive_error_classes_always_names_the_same_one(classes: list[str], expected: str) -> None:
+    import json
+    import os
+    import subprocess
+    import sys
+
+    script = """
+import json, sys
+from auditex.google_workspace.client import CollectedRows
+from auditex.google_workspace.collectors import _record_drive_permission_reads
+from auditex.google_workspace.run import _preflight_call
+seen = []
+classes = json.loads(sys.argv[1])
+for order in (classes, classes[::-1]):
+    files, coverage = CollectedRows([{"id": "f"}]), []
+    files.permission_errors = [{"fileId": "f", "error_class": name} for name in order]
+    _record_drive_permission_reads("google_drive_posture", files, coverage)
+    seen += [coverage[0]["error_class"], _preflight_call("google_drive_posture", "driveFiles", lambda: files)["error_class"]]
+print(json.dumps(seen))
+"""
+    # The order of a set changes with the hash seed, so each seed needs a process of its own.
+    runs = [subprocess.Popen([sys.executable, "-c", script, json.dumps(classes)], stdout=subprocess.PIPE, text=True,
+                             env={**os.environ, "PYTHONHASHSEED": str(seed), "PYTHONPATH": os.pathsep.join(sys.path)}) for seed in range(4)]
+    assert [json.loads(run.communicate()[0]) for run in runs] == [[expected] * 4] * 4

@@ -180,6 +180,10 @@ def _count_and_collect(client: GraphClient, path: str) -> tuple[int, list[dict[s
     return len(items), items
 
 
+def _count(client: GraphClient, path: str) -> int:
+    return sum(1 for _ in client.iter_pages(path))
+
+
 def _to_path(path: Path | str) -> Path:
     return Path(path).resolve()
 
@@ -200,6 +204,23 @@ def _read_json(path: Path | str) -> dict:
     if not p.exists():
         return {}
     return json.loads(p.read_text(encoding="utf-8"))
+
+
+def _read_evidence(path: Path) -> dict:
+    """Read a JSON object that another step wrote; a missing, malformed or other document is no evidence."""
+    try:
+        payload = _read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _parse_time(value: object) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def _load_expected_definitions(cfg: dict, scripts_dir: Path, policy_root: Path) -> dict[str, object]:
@@ -240,6 +261,8 @@ def _load_expected_definitions(cfg: dict, scripts_dir: Path, policy_root: Path) 
         ):
             expected_intune_configuration += 1
 
+    ca_policies = [(path, _read_json(path)) for path in sorted(ca_files)]
+
     all_users_domain = cfg.get("tenant", {}).get("tenantDomain", "")
     expected_user_upns = {f"{user.alias}@{all_users_domain}" for user in planned_users}
 
@@ -268,22 +291,14 @@ def _load_expected_definitions(cfg: dict, scripts_dir: Path, policy_root: Path) 
         },
         "expectedUpns": expected_user_upns,
         "tenantDomain": all_users_domain,
-        "expectedTeamSourceGroups": cfg.get(
-            "teamGroups",
-            [
-                cfg["groupNames"]["itM365"],
-                cfg["groupNames"]["salesM365"],
-                cfg["groupNames"]["financeM365"],
-            ],
-        ),
+        "expectedTeamSourceGroups": identity_module.team_group_names(cfg),
         "expectedCaDisplayNames": [
-            _read_json(path).get("displayName", path.stem)
-            for path in sorted(ca_files)
-            if path.is_file()
+            policy.get("displayName", path.stem)
+            for path, policy in ca_policies
         ],
         "enforcedCaDisplayNames": [
             policy.get("displayName", path.stem)
-            for path, policy in ((path, _read_json(path)) for path in sorted(ca_files))
+            for path, policy in ca_policies
             if workload_module.ca_policy_requires_defaults_off(workload_module._normalize_ca_policy(policy))
         ],
         "policyRoot": _to_path(policy_root),
@@ -456,28 +471,79 @@ def _membership_check(client: GraphClient, logger: JsonlLogger, name: str, group
     return _check(name, "pass", len(upns), len(upns))
 
 
-def _resolve_managed_device_count(client: GraphClient) -> int:
-    payload = client.request("GET", "/deviceManagement/managedDevices?$select=id&$top=999", allow_failure=True)
-    if not isinstance(payload, dict):
-        return -1
-    if payload.get("statusCode") == 403:
-        return -1
-    value = payload.get("value", [])
-    if not isinstance(value, list):
-        return -1
-    return len(value) + (
-        0
-        if payload.get("@odata.nextLink") is None
-        else 1_000_000  # pagination indicates at least this many; exact count not needed for presence checks
-    )
+def _read_managed_device_ids(client: GraphClient, logger: JsonlLogger) -> tuple[set[str] | None, str]:
+    """Return the distinct managed device ids of all pages, or None and "forbidden" or "unreadable".
+
+    One page that cannot be read makes the whole answer unavailable, because the count would be too low.
+    """
+
+    def unavailable(reason: str, problem: str = "unreadable") -> tuple[None, str]:
+        logger.event("verification.managed_devices.read.skipped", "warn", reason=reason)
+        return None, problem
+
+    device_ids: set[str] = set()
+    seen: set[str] = set()
+    next_url: object = "/deviceManagement/managedDevices?$select=id&$top=999"
+    while next_url is not None:
+        if not isinstance(next_url, str) or not next_url or next_url in seen:
+            return unavailable("malformed or repeated page link")
+        seen.add(next_url)
+        try:
+            payload = client.request("GET", next_url, allow_failure=True)
+        except (RuntimeError, requests.RequestException) as exc:
+            return unavailable(type(exc).__name__)
+        status = payload.get("statusCode") if isinstance(payload, dict) else None
+        if status:
+            # A refusal after a page that was read is not a token without access, only an incomplete answer.
+            return unavailable(f"HTTP {status}", "forbidden" if status == 403 and len(seen) == 1 else "unreadable")
+        records = payload.get("value") if isinstance(payload, dict) else None
+        if not isinstance(records, list):
+            return unavailable("malformed page")
+        for record in records:
+            device_id = record.get("id") if isinstance(record, dict) else None
+            if not isinstance(device_id, str) or not device_id.strip():
+                return unavailable("malformed device record")
+            device_ids.add(device_id.strip().lower())
+        next_url = payload.get("@odata.nextLink")
+    return device_ids, ""
 
 
-def _resolve_windows365_managed_device_evidence(run_dir: Path) -> dict[str, Any]:
-    payload = _read_json(run_dir / "windows365-provisioning-manifest.json")
-    cloud_pc_result = payload.get("cloudPc") if isinstance(payload, dict) else {}
-    cloud_pc = cloud_pc_result.get("cloudPc") if isinstance(cloud_pc_result, dict) else {}
-    if not isinstance(cloud_pc, dict):
-        cloud_pc = {}
+def _current_windows365_dir(run_dir: Path, tenant_id: str, run_started_at: datetime | None) -> tuple[Path | None, str]:
+    """Return the folder whose workload manifest says that this run recorded a Cloud PC, or None and the reason.
+
+    The workload step writes to the run folder or to its -workload sibling. Its manifest has to name that folder and
+    this tenant, come from a live run and be no older than the start of the bootstrap run. Without a known start its
+    age cannot be judged, so it is no evidence.
+    """
+    run_dir = Path(os.path.abspath(run_dir))
+    if run_started_at is None:
+        run_started_at = _parse_time(_read_evidence(run_dir / "run-manifest.json").get("startedAt"))
+    if run_started_at is None:
+        return None, "run-start-unknown"
+
+    current: list[tuple[datetime, Path, dict]] = []
+    for folder in (run_dir, run_dir.with_name(f"{run_dir.name}-workload")):
+        manifest = _read_evidence(folder / "workload-seed-az-manifest.json")
+        completed_at = _parse_time(manifest.get("completedAt"))
+        if (
+            manifest.get("runName") == folder.name
+            and str(manifest.get("tenantId") or "").lower() == tenant_id.lower()
+            and manifest.get("dryRun") is False
+            and completed_at is not None
+            and completed_at >= run_started_at
+        ):
+            current.append((completed_at, folder, manifest))
+    if not current:
+        return None, "no-current-workload-manifest"
+    _, folder, manifest = max(current, key=lambda item: item[0])
+    artifacts = manifest.get("artifacts")
+    if not isinstance(artifacts, dict) or not artifacts.get("windows365Provisioning"):
+        return None, "workload-run-recorded-no-cloud-pc"
+    return folder, ""
+
+
+def _resolve_windows365_managed_device_evidence(evidence_dir: Path | None) -> dict[str, Any]:
+    payload = _read_evidence(evidence_dir / "windows365-provisioning-manifest.json") if evidence_dir else {}
     if not payload:
         return {
             "provisioningArtifactPresent": False,
@@ -485,11 +551,18 @@ def _resolve_windows365_managed_device_evidence(run_dir: Path) -> dict[str, Any]
             "cloudPcStatus": None,
             "managedDeviceId": None,
         }
+    cloud_pc_result = payload.get("cloudPc")
+    if not isinstance(cloud_pc_result, dict):
+        cloud_pc_result = {}
+    cloud_pc = cloud_pc_result.get("cloudPc")
+    if not isinstance(cloud_pc, dict):
+        cloud_pc = {}
+    managed_device_id = cloud_pc.get("managedDeviceId")
     return {
         "provisioningArtifactPresent": True,
         "cloudPcId": cloud_pc.get("id"),
         "cloudPcStatus": cloud_pc.get("status") or cloud_pc_result.get("pollState"),
-        "managedDeviceId": cloud_pc.get("managedDeviceId"),
+        "managedDeviceId": managed_device_id if isinstance(managed_device_id, str) and managed_device_id.strip() else None,
     }
 
 
@@ -525,6 +598,7 @@ def verify(
     dry_run: bool,
     logger: JsonlLogger,
     client: GraphClient | None = None,
+    run_started_at: datetime | None = None,
 ) -> tuple[dict, int]:
     scripts_dir = bootstrap_root / "scripts"
     policy_root = bootstrap_root / "policies"
@@ -574,6 +648,8 @@ def verify(
             for group in groups
             if "Team" in _safe_set(group.get("resourceProvisioningOptions"))
         ]
+        team_names = {group.get("displayName") for group in groups_with_team_resource}
+        missing_teams = [name for name in expected["expectedTeamSourceGroups"] if name not in team_names]
 
         ca_count, ca_policies = _count_and_collect(
             client,
@@ -595,7 +671,7 @@ def verify(
         missing_enforced_ca = [name for name in expected["enforcedCaDisplayNames"] if name not in enforced_ca_names]
 
         try:
-            compliance_count, _ = _count_and_collect(
+            compliance_count = _count(
                 client,
                 "/deviceManagement/deviceCompliancePolicies?$select=id,displayName",
             )
@@ -606,7 +682,7 @@ def verify(
             logger.event("verification.intune_read.skipped", "warn", policyType="deviceCompliancePolicies", reason=str(exc)[:240])
 
         try:
-            config_count, _ = _count_and_collect(
+            config_count = _count(
                 client,
                 "/deviceManagement/deviceConfigurations?$select=id,displayName",
             )
@@ -615,15 +691,25 @@ def verify(
             config_count = -1
             config_visible = False
             logger.event("verification.intune_read.skipped", "warn", policyType="deviceConfigurations", reason=str(exc)[:240])
-        devices_count, devices = _count_and_collect(client, "/devices?$select=id,displayName,operatingSystem&$top=999")
-        managed_devices_count = _resolve_managed_device_count(client)
-        windows365_evidence = _resolve_windows365_managed_device_evidence(run_dir)
+        devices_count = _count(client, "/devices?$select=id,displayName,operatingSystem&$top=999")
+        managed_device_ids, managed_devices_problem = _read_managed_device_ids(client, logger)
+        windows365_dir, windows365_unavailable = _current_windows365_dir(
+            run_dir, str(cfg.get("tenant", {}).get("tenantId") or ""), run_started_at
+        )
+        windows365_evidence = _resolve_windows365_managed_device_evidence(windows365_dir)
+        if windows365_dir and not windows365_evidence["provisioningArtifactPresent"]:
+            # The workload manifest names this file, so its absence or damage is a gap and not a run without a Cloud PC.
+            windows365_unavailable = "cloud-pc-evidence-unreadable"
+        if windows365_unavailable:
+            windows365_evidence["unavailableReason"] = windows365_unavailable
+            logger.event("verification.windows365_evidence.skipped", "warn", reason=windows365_unavailable)
 
         observed = {
             "users": {"internal": len(internal_users), "guests": len(guest_users)},
             "groups": {"total": group_count},
             "teams": {
                 "expectedTeamGroupsPresent": len(team_groups_present),
+                "expectedTeamGroupsWithTeam": len(expected["expectedTeamSourceGroups"]) - len(missing_teams),
                 "groupsWithTeamResource": len(groups_with_team_resource),
             },
             "intune": {
@@ -635,7 +721,7 @@ def verify(
             "windows365": windows365_evidence,
             "devices": {
                 "directory": devices_count,
-                "managed": managed_devices_count,
+                "managed": -1 if managed_device_ids is None else len(managed_device_ids),
                 "planned": len(expected["plannedDevices"]),
             },
         }
@@ -748,9 +834,10 @@ def verify(
 
         checks.append(_check(
             "teams.discovered",
-            "pass" if observed["teams"]["groupsWithTeamResource"] >= observed["teams"]["expectedTeamGroupsPresent"] else "warn",
-            observed["teams"]["expectedTeamGroupsPresent"],
-            observed["teams"]["groupsWithTeamResource"],
+            "warn" if missing_teams else "pass",
+            len(expected["expectedTeamSourceGroups"]),
+            observed["teams"]["expectedTeamGroupsWithTeam"],
+            {"missing": sorted(missing_teams)} if missing_teams else None,
         ))
 
         if observed["devices"]["directory"] >= expected["expectedCounts"]["devices"]:
@@ -758,13 +845,14 @@ def verify(
         else:
             checks.append(_check("devices.directory", "warn", expected["expectedCounts"]["devices"], observed["devices"]["directory"], {"reason": "directory device creation is informational only; real device success is measured by managed devices and Windows 365 / enrollment readiness"}))
 
+        managed_target = expected["expectedCounts"]["managedDevicesPhase1"]
         cloud_pc_managed_device_id = windows365_evidence.get("managedDeviceId")
         if cloud_pc_managed_device_id:
             checks.append(
                 _check(
                     "devices.w365Managed",
-                    "pass",
-                    expected["expectedCounts"]["managedDevicesPhase1"],
+                    "pass" if managed_target <= 1 else "warn",
+                    managed_target,
                     1,
                     {
                         "cloudPcId": windows365_evidence.get("cloudPcId"),
@@ -779,47 +867,43 @@ def verify(
                 _check(
                     "devices.w365Managed",
                     "warn",
-                    expected["expectedCounts"]["managedDevicesPhase1"],
+                    managed_target,
                     0,
                     {"reason": "cloud pc provisioning artifact exists but no managedDeviceId is recorded"},
                 )
             )
 
-        if managed_devices_count == -1:
-            if cloud_pc_managed_device_id:
-                checks.append(
-                    _check(
-                        "devices.managed",
-                        "pass",
-                        expected["expectedCounts"]["managedDevicesPhase1"],
-                        1,
-                        {
-                            "reason": "managed devices endpoint not visible; using Cloud PC provisioning artifact",
-                            "cloudPcId": windows365_evidence.get("cloudPcId"),
-                            "managedDeviceId": cloud_pc_managed_device_id,
-                        },
-                    )
-                )
-            else:
-                checks.append(_check("devices.managed", "warn", expected["expectedCounts"]["managedDevicesPhase1"], "forbidden", {"reason": "managed devices endpoint not visible with current token"}))
-        elif managed_devices_count >= expected["expectedCounts"]["managedDevicesPhase1"]:
-            checks.append(_check("devices.managed", "pass", expected["expectedCounts"]["managedDevicesPhase1"], managed_devices_count))
+        if managed_device_ids is not None and len(managed_device_ids) >= managed_target:
+            checks.append(_check("devices.managed", "pass", managed_target, len(managed_device_ids)))
         elif cloud_pc_managed_device_id:
+            # The Cloud PC can be in the endpoint's answer too, so it counts by its id and not as one more device.
+            known_devices = len((managed_device_ids or set()) | {cloud_pc_managed_device_id.strip().lower()})
             checks.append(
                 _check(
                     "devices.managed",
-                    "pass",
-                    expected["expectedCounts"]["managedDevicesPhase1"],
-                    1,
+                    "pass" if known_devices >= managed_target else "warn",
+                    managed_target,
+                    known_devices,
                     {
-                        "reason": "managed devices endpoint returned fewer results than expected; Cloud PC provisioning artifact confirms a managed device",
+                        "reason": (
+                            f"managed devices endpoint {managed_devices_problem}; using Cloud PC provisioning artifact"
+                            if managed_device_ids is None
+                            else "managed devices endpoint returned fewer results than expected; Cloud PC provisioning artifact added"
+                        ),
                         "cloudPcId": windows365_evidence.get("cloudPcId"),
                         "managedDeviceId": cloud_pc_managed_device_id,
                     },
                 )
             )
+        elif managed_device_ids is None:
+            reason = (
+                "managed devices endpoint not visible with current token"
+                if managed_devices_problem == "forbidden"
+                else "managed devices could not be read in full"
+            )
+            checks.append(_check("devices.managed", "warn", managed_target, managed_devices_problem, {"reason": reason}))
         else:
-            checks.append(_check("devices.managed", "warn", expected["expectedCounts"]["managedDevicesPhase1"], managed_devices_count))
+            checks.append(_check("devices.managed", "warn", managed_target, len(managed_device_ids)))
 
     if dry_run:
         checks.extend(
@@ -885,11 +969,23 @@ def verify(
     return manifest, failing
 
 
+def _started_at(value: str) -> datetime:
+    moment = _parse_time(value)
+    if moment is None:
+        raise argparse.ArgumentTypeError("not an ISO 8601 time")
+    return moment
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Verify tenant population after bootstrap seeding.", allow_abbrev=False)
     parser.add_argument("--config", type=Path, default=(Path(__file__).resolve().parent.parent / "config.example.json"))
     parser.add_argument("--run-name", required=True)
     parser.add_argument("--run-dir", type=Path, default=None, help="Bootstrap run directory to validate")
+    parser.add_argument(
+        "--run-started-at", type=_started_at, default=None,
+        help="ISO time at which this run began (default: startedAt in run-manifest.json). Cloud PC evidence that is older, "
+        "or any when neither is known, is ignored",
+    )
     parser.add_argument("--bootstrap-root", type=Path, default=(Path(__file__).resolve().parent.parent))
     parser.add_argument("--dry-run", action="store_true")
     return parser
@@ -931,7 +1027,8 @@ def main(argv: list[str]) -> int:
             print(f"verify-population-az: refused before any read: {exc.reason}", file=sys.stderr)
             return 1
     manifest, failing = verify(
-        cfg, run_dir=run_dir, bootstrap_root=bootstrap_root, dry_run=args.dry_run, logger=logger, client=client
+        cfg, run_dir=run_dir, bootstrap_root=bootstrap_root, dry_run=args.dry_run, logger=logger, client=client,
+        run_started_at=args.run_started_at,
     )
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     logger.event("verification.completed", "finished", runName=args.run_name, failures=failing)

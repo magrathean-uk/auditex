@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator, Set
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -561,13 +561,13 @@ def _needs_folder_resolution(rule: dict[str, Any]) -> bool:
 def _classify_message_rule(
     rule: dict[str, Any],
     user: dict[str, Any],
-    accepted_domains: Iterable[str],
-    hide_folder_ids: set[str] | None = frozenset(),
+    accepted_domains: Set[str],
+    hide_folder_ids: Set[str] | None = frozenset(),
     *,
     domains_complete: bool = True,
     deleted_folder_ids: set[str] | None = None,
 ) -> dict[str, Any]:
-    accepted_set = {item.lower() for item in accepted_domains}
+    """``accepted_domains`` holds the tenant's verified domains in lower case, as ``_fetch_accepted_domains`` returns them."""
     raw_actions, raw_conditions = rule.get("actions"), rule.get("conditions", {})
     actions = raw_actions if isinstance(raw_actions, dict) else {}
     conditions = raw_conditions if isinstance(raw_conditions, dict) else {}
@@ -593,8 +593,8 @@ def _classify_message_rule(
 
     # Without the full domain list no address can be called external or internal.
     judged = forwards_to if domains_complete else []
-    external_recipients = [address for address in judged if not _is_accepted_address(address, accepted_set)]
-    internal_recipients = [address for address in judged if _is_accepted_address(address, accepted_set)]
+    external_recipients = [address for address in judged if not _is_accepted_address(address, accepted_domains)]
+    internal_recipients = [address for address in judged if _is_accepted_address(address, accepted_domains)]
     recipients_unknown = recipient_unread or bool(forwards_to and not domains_complete)
     forwards_externally = True if external_recipients else None if recipients_unknown else False
     forwards_internally = True if internal_recipients else None if recipients_unknown else False
@@ -618,7 +618,7 @@ def _classify_message_rule(
 
     suppresses = graph_security_sender_suppressed(
         raw_actions, raw_conditions, rule.get("exceptions", {}),
-        accepted_set if domains_complete else None, deleted_folder_ids,
+        accepted_domains if domains_complete else None, deleted_folder_ids,
     )
     return minimise_graph_inbox_rule({
         "rule_id": str(rule.get("id") or ""),
@@ -645,7 +645,7 @@ def _classify_message_rule(
     })
 
 
-def _is_accepted_address(address: str, accepted: set[str]) -> bool:
+def _is_accepted_address(address: str, accepted: Set[str]) -> bool:
     if "@" not in address:
         return False
     domain = address.rsplit("@", 1)[-1].lower()

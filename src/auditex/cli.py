@@ -47,8 +47,6 @@ from .google_workspace.run import (
     run_google_probe,
 )
 from .guided import build_guided_parser, run_guided
-from .mcp_server import list_blockers_raw as list_blockers
-from .mcp_server import summarize_run_raw as summarize_run
 from .rules import list_rule_inventory, list_rule_packs
 from .setup_guide import build_setup_guide, render_setup_guide_markdown
 
@@ -949,7 +947,8 @@ def _child_dirs(path: Path) -> set[str]:
 
 def _engine_run_places(engine_argv: list[str]) -> tuple[list[Path], Path | None] | None:
     """Where the engine may write this run, read by the engine's own parser (the last of a repeated option wins):
-    the base folders it may name under (``--out`` as the offline replay and as the live run take it) and the folder
+    the base folders it may name under (``--out`` as the offline replay and as the live run take it, which are the same
+    folder unless it starts with a tilde) and the folder
     a live ``--resume-from`` completes into. None when the engine parser refuses the arguments (the engine reports
     that itself)."""
     import contextlib
@@ -964,7 +963,7 @@ def _engine_run_places(engine_argv: list[str]) -> tuple[list[Path], Path | None]
         return None
     out = str(getattr(args, "out", None) or "audit-output")
     resume = getattr(args, "resume_from", None)
-    return [Path(out), Path(out).expanduser()], Path(resume).expanduser() if resume else None
+    return list(dict.fromkeys((Path(out), Path(out).expanduser()))), Path(resume).expanduser() if resume else None
 
 
 def _manifest_marks(bases: list[Path], resume: Path | None) -> dict[str, tuple[Path, tuple[int, ...]]]:
@@ -1717,21 +1716,17 @@ def main(argv: list[str] | None = None) -> int:
     if argv[0] in {"summarize", "blockers", "diff"} and len(argv) == 2 and argv[1] in {"-h", "--help"}:
         parse_guarded(_build_root_parser(), argv)
         return 0
-    if argv[0] == "summarize":
+    if argv[0] in {"summarize", "blockers"}:
         if len(argv) != 2:
-            print("usage: auditex summarize <run-dir>", file=sys.stderr)
+            print(f"usage: auditex {argv[0]} <run-dir>", file=sys.stderr)
             return 2
         from azure_tenant_audit.guarded_io import current_context
+
+        from .mcp_server import list_blockers_raw, summarize_run_raw
+
         current_context().bind_run(argv[1])
-        print(json.dumps(summarize_run(argv[1]), indent=2))
-        return 0
-    if argv[0] == "blockers":
-        if len(argv) != 2:
-            print("usage: auditex blockers <run-dir>", file=sys.stderr)
-            return 2
-        from azure_tenant_audit.guarded_io import current_context
-        current_context().bind_run(argv[1])
-        print(json.dumps(list_blockers(argv[1]), indent=2))
+        read = summarize_run_raw if argv[0] == "summarize" else list_blockers_raw
+        print(json.dumps(read(argv[1]), indent=2))
         return 0
     if argv[0] == "diff":
         if len(argv) != 3:
@@ -1760,7 +1755,9 @@ def main(argv: list[str] | None = None) -> int:
         _refuse_removed_auth_flag(parser, argv[1:])
         args = parse_guarded(parser, argv[1:])
         if args.probe_command == "summarize":
-            print(json.dumps(summarize_run(args.run_dir), indent=2))
+            from .mcp_server import summarize_run_raw
+
+            print(json.dumps(summarize_run_raw(args.run_dir), indent=2))
             return 0
         if args.probe_command != "live":
             return 2

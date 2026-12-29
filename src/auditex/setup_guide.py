@@ -689,13 +689,14 @@ def _refuse_control_characters(**values: Any) -> None:
 
 
 def _split_values(value: str | list[str] | None) -> list[str]:
+    """The names given, each once, in the order given."""
     if value is None:
         return []
     if isinstance(value, str):
         raw = value.split(",")
     else:
         raw = value
-    return [str(item).strip() for item in raw if str(item).strip()]
+    return list(dict.fromkeys(name for item in raw if (name := str(item).strip())))
 
 
 def _dedupe(values: Any) -> list[str]:

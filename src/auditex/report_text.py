@@ -139,13 +139,6 @@ def _json(value: Any) -> str:
     return json.dumps(_finite(value), indent=2, sort_keys=True, ensure_ascii=False, default=str, allow_nan=False)
 
 
-def _relative_source(path: Path, run_path: Path) -> str:
-    try:
-        return str(path.relative_to(run_path))
-    except ValueError:
-        return str(path)
-
-
 def _sha256_file(path: Path, *, root: Path | None = None) -> str | None:
     base = root if root is not None else path.parent
     try:

@@ -73,12 +73,14 @@ def test_a_registration_report_that_does_not_cover_the_directory_does_not_pass_t
     run_dir = tmp_path / "acme-probe"
     assert rc == 0 and load(run_dir / "run-manifest.json")["overall_status"] == "ok"
     # Five Global Administrators, one more administrator and every member user the report has no answer for.
+    statuses = rule_statuses(run_dir)
     expected_global_admins = 5 - rows
-    assert _reasons(run_dir, "identity.global_admin_mfa_not_registered") == {f"registration_report_incomplete:{expected_global_admins}"}
-    for rule in ("identity.privileged_mfa_not_registered", "identity.user_mfa_not_registered", "attack_path.no_mfa_to_tier0"):
-        assert all(reason.startswith("registration_report_incomplete:") for reason in _reasons(run_dir, rule)), rule
-    for rule in MFA_RULES:
-        assert {status for status, _reason in rule_statuses(run_dir)[rule]} == {"not_assessed"}, rule
+    assert statuses["identity.global_admin_mfa_not_registered"] == {
+        ("not_assessed", f"registration_report_incomplete:{expected_global_admins}")
+    }
+    for rule in (*MFA_RULES[1:], "attack_path.no_mfa_to_tier0"):
+        assert {status for status, _reason in statuses[rule]} == {"not_assessed"}, rule
+        assert all(reason.startswith("registration_report_incomplete:") for _status, reason in statuses[rule]), rule
     # CIS 5.2.3.4 and the Cyber Essentials MFA requirements no longer pass on an empty or partial report.
     assert control_statuses(run_dir, "cis_m365_v7")["5.2.3.4"] == "not_assessed"
     cyber_essentials = control_statuses(run_dir, "cyber_essentials")
@@ -100,8 +102,9 @@ def test_a_registration_report_that_covers_everyone_is_judged_as_before(monkeypa
 
     run_dir = tmp_path / "acme-probe"
     assert rc == 0
+    statuses = rule_statuses(run_dir)
     for rule in MFA_RULES:
-        assert not any(reason.startswith("registration_report_incomplete") for reason in _reasons(run_dir, rule)), rule
+        assert not any(reason.startswith("registration_report_incomplete") for _status, reason in statuses[rule]), rule
     findings = {item["rule_id"] for item in load(run_dir / "findings" / "findings.json")}
     assert "identity.global_admin_mfa_not_registered" in findings
 

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from azure_tenant_audit.adapters import list_adapters as _list_adapters
-from azure_tenant_audit.citations import build_citation_summary
+from azure_tenant_audit.citations import build_citation_summary, relative_source
 from azure_tenant_audit.cli_guard import bind_run_or_not_found
 from azure_tenant_audit.config import CollectorConfig
 from azure_tenant_audit.contracts import contract_schema_manifest
@@ -107,13 +107,6 @@ def _with_static_citations(
     result["citation_summary"] = build_citation_summary(citations)
     result["evidence_missing"] = list(evidence_missing or [])
     return result
-
-
-def _relative_source(path: Path, run_path: Path) -> str:
-    try:
-        return str(path.relative_to(run_path))
-    except ValueError:
-        return str(path)
 
 
 def _mcp_path_label(path: str) -> str:
@@ -1002,7 +995,7 @@ def list_blockers_raw(run_dir: str) -> dict[str, Any]:
         path = None
     none_recorded = not unreadable and bundle.has_no_blockers()
     citations = (
-        [{"artifact_path": _relative_source(path, Path(run_dir)), "reason": "Recorded collector and runtime blockers for this run."}]
+        [{"artifact_path": relative_source(path, Path(run_dir)), "reason": "Recorded collector and runtime blockers for this run."}]
         if path is not None
         # The answer that there are none has its evidence too: the count in the manifest.
         else [{"artifact_path": "run-manifest.json", "reason": "The manifest records no blocker for this run."}] if none_recorded

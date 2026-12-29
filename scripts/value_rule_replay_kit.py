@@ -75,13 +75,13 @@ def build(directory: Path) -> None:
 def v1_oracle_exports(spec: ParitySpec) -> list[Views]:
     """Build the synthetic inputs used by the v1 ScubaGear reference archive."""
     from scuba_parity import sweep
-    from synth_tenants.parity import model
+    from synth_tenants.parity import m365_aad, model
     from synth_tenants.parity.pools import Pools, load_m365_sample
 
     pools = Pools()
     load_m365_sample(pools)
     render = sweep.module_renderer("m365")
-    exports = [render(model.build_model(spec, index, pools)) for index in range(spec.count)]
+    exports = [render(model.build_model(spec, index, pools, facts=m365_aad.V1_ROLES)) for index in range(spec.count)]
     # V1 predates the command recorded for a Teams app settings read. Recreate that input before OPA
     # evaluates it. Leave any other generator change visible to the archive comparison.
     for view in exports:

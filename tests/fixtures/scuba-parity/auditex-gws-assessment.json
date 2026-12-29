@@ -1,5 +1,6 @@
 {
-  "schema_version": "2026-11-22",
+  "schema_version": "2026-11-27",
+  "baseline": "cisa-scubagoggles-v1.1.0",
   "run_id": "parity-fixture",
   "model_name": "rules-only",
   "policies": [
@@ -11,7 +12,9 @@
           "status": "confirmed",
           "value": false,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
@@ -24,18 +27,21 @@
         }
       ],
       "limitations": [],
-      "recommendations": [],
+      "recommendations": [
+        "review_policy_against_baseline_text"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.GMAIL.7.5v1.setting",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
-        "reason_code": "parity_fixture_not_met",
-        "reason_text": "Synthetic.",
+        "cell": "unit_violates",
+        "reason_code": "unit_violates",
+        "reason_text": "Requirement not met: at least one organisational unit or group holds a value that violates the setting.",
         "field": null,
         "value": null
       },
@@ -60,7 +66,9 @@
           "status": "confirmed",
           "value": false,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
@@ -73,18 +81,21 @@
         }
       ],
       "limitations": [],
-      "recommendations": [],
+      "recommendations": [
+        "review_policy_against_baseline_text"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.COMMONCONTROLS.1.4v1.twosv",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
-        "reason_code": "parity_fixture_not_met",
-        "reason_text": "Synthetic.",
+        "cell": "unit_violates",
+        "reason_code": "unit_violates",
+        "reason_text": "Requirement not met: at least one organisational unit or group has a 2-Step Verification setting that breaks this policy.",
         "field": null,
         "value": null
       },
@@ -109,7 +120,9 @@
           "status": "confirmed",
           "value": false,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
@@ -122,18 +135,21 @@
         }
       ],
       "limitations": [],
-      "recommendations": [],
+      "recommendations": [
+        "review_policy_against_baseline_text"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.CHAT.5.1v1.setting_event",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_setting_events"
         ],
-        "cell": null,
-        "reason_code": "parity_fixture_not_met",
-        "reason_text": "Synthetic.",
+        "cell": "unit_violates",
+        "reason_code": "unit_violates",
+        "reason_text": "Requirement not met: the last logged setting change for at least one unit sets a non-compliant value.",
         "field": null,
         "value": null
       },
@@ -158,7 +174,9 @@
           "status": "unknown",
           "value": null,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
@@ -170,19 +188,24 @@
           ]
         }
       ],
-      "limitations": [],
-      "recommendations": [],
+      "limitations": [
+        "evidence_unusable"
+      ],
+      "recommendations": [
+        "recollect_unusable_evidence"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.CALENDAR.1.1v1.setting",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
-        "reason_code": "data_unavailable_no_setting_event",
-        "reason_text": "Synthetic.",
+        "cell": "setting_absent",
+        "reason_code": "data_unavailable_setting_absent",
+        "reason_text": "Data unavailable: the setting is absent from the collected policies and has no pinned default; the policy was not assessed.",
         "field": null,
         "value": null
       },
@@ -207,7 +230,9 @@
           "status": "confirmed",
           "value": true,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
@@ -225,13 +250,14 @@
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.MEET.1.1v1.setting",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
-        "reason_code": "parity_fixture_met",
-        "reason_text": "Synthetic.",
+        "cell": "no_unit_violates",
+        "reason_code": "no_unit_violates",
+        "reason_text": "Requirement met: no organisational unit or group holds a value that violates the setting.",
         "field": null,
         "value": null
       },
@@ -256,7 +282,9 @@
           "status": "confirmed",
           "value": false,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
@@ -269,18 +297,21 @@
         }
       ],
       "limitations": [],
-      "recommendations": [],
+      "recommendations": [
+        "review_policy_against_baseline_text"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.DRIVEDOCS.1.1v1.setting",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
-        "reason_code": "parity_fixture_not_met",
-        "reason_text": "Synthetic.",
+        "cell": "unit_violates",
+        "reason_code": "unit_violates",
+        "reason_text": "Requirement not met: at least one organisational unit or group holds a value that violates the setting.",
         "field": null,
         "value": null
       },
@@ -305,31 +336,38 @@
           "status": "unknown",
           "value": null,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
           "id": "policy_criticality",
           "status": "confirmed",
-          "value": "SHALL",
+          "value": "SHOULD",
           "evidence_ids": [
             "e0"
           ]
         }
       ],
-      "limitations": [],
-      "recommendations": [],
+      "limitations": [
+        "evidence_unusable"
+      ],
+      "recommendations": [
+        "recollect_unusable_evidence"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.ASSUREDCONTROLS.1.1v1.setting",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
+        "cell": "setting_absent",
         "reason_code": "data_unavailable_setting_absent",
-        "reason_text": "Synthetic.",
+        "reason_text": "Data unavailable: the setting is absent from the collected policies and has no pinned default; the policy was not assessed.",
         "field": null,
         "value": null
       },
@@ -354,31 +392,38 @@
           "status": "unknown",
           "value": null,
           "evidence_ids": [
-            "e0"
+            "e0",
+            "e1",
+            "e2"
           ]
         },
         {
           "id": "policy_criticality",
           "status": "confirmed",
-          "value": "SHALL",
+          "value": "SHOULD",
           "evidence_ids": [
             "e0"
           ]
         }
       ],
-      "limitations": [],
-      "recommendations": [],
+      "limitations": [
+        "evidence_unusable"
+      ],
+      "recommendations": [
+        "recollect_unusable_evidence"
+      ],
       "validation_status": "valid",
       "reason": "rule_precheck",
       "rule_precheck": {
         "class": "value_rule",
-        "rule_id": "synthetic",
+        "rule_id": "GWS.ASSUREDCONTROLS.1.2v1.setting",
         "section": [
-          "synthetic_section"
+          "gws_tenant",
+          "gws_policies"
         ],
-        "cell": null,
+        "cell": "policy_read_incomplete",
         "reason_code": "data_unavailable_policy_read_incomplete",
-        "reason_text": "Synthetic.",
+        "reason_text": "Data unavailable: the Google Workspace policy read is incomplete; the policy was not assessed.",
         "field": null,
         "value": null
       },

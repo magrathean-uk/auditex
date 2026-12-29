@@ -139,6 +139,15 @@
         "baseline": {
           "const": "cisa-scuba-m365-v3.9.1"
         },
+        "policies": {
+          "items": {
+            "properties": {
+              "policy_id": {
+                "pattern": "^MS\\."
+              }
+            }
+          }
+        },
         "projection": {
           "$ref": "#/$defs/m365_projection"
         },
@@ -151,6 +160,15 @@
       "properties": {
         "baseline": {
           "const": "cisa-scubagoggles-v1.1.0"
+        },
+        "policies": {
+          "items": {
+            "properties": {
+              "policy_id": {
+                "pattern": "^GWS\\."
+              }
+            }
+          }
         },
         "projection": {
           "$ref": "#/$defs/gws_projection"
@@ -1490,9 +1508,35 @@
         },
         "sections": {
           "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/gws_projection_section"
-          }
+          "properties": {
+            "gws_admins": {
+              "$ref": "#/$defs/gws_projection_section"
+            },
+            "gws_dns": {
+              "$ref": "#/$defs/gws_projection_section"
+            },
+            "gws_policies": {
+              "$ref": "#/$defs/gws_projection_section"
+            },
+            "gws_setting_events": {
+              "$ref": "#/$defs/gws_projection_section"
+            },
+            "gws_sso": {
+              "$ref": "#/$defs/gws_projection_section"
+            },
+            "gws_tenant": {
+              "$ref": "#/$defs/gws_projection_section"
+            }
+          },
+          "required": [
+            "gws_admins",
+            "gws_dns",
+            "gws_policies",
+            "gws_setting_events",
+            "gws_sso",
+            "gws_tenant"
+          ],
+          "additionalProperties": false
         },
         "redaction": {
           "type": "object",

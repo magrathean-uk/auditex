@@ -83,6 +83,30 @@ def test_collector_flags_external_forwarding_rule() -> None:
     assert rule["external_recipients"] == ["attacker@evil.example"]
 
 
+def test_mixed_case_domains_and_addresses_match_and_the_domain_list_is_not_walked_per_rule(monkeypatch) -> None:
+    walks = []
+
+    class Domains(frozenset):
+        def __iter__(self):  # noqa: ANN204
+            walks.append(1)
+            return super().__iter__()
+
+    fetch = MailboxForwardingCollector._fetch_accepted_domains
+    monkeypatch.setattr(MailboxForwardingCollector, "_fetch_accepted_domains", lambda *args: Domains(fetch(*args)))
+    recipients = ["Bob@CONTOSO.com", "eve@Contoso.Example", "Mallory@Evil.Example"]
+    users = [{"id": "u1", "userPrincipalName": "Alice@Contoso.com", "mail": "Alice@Contoso.com", "accountEnabled": True}]
+    domains = [{"id": "Contoso.COM", "isVerified": True}, {"id": "EVIL.example", "isVerified": False}]
+    rules = {"u1": [{"id": f"rule-{n}", "displayName": "Forward", "isEnabled": True, "conditions": {},
+                     "actions": {"forwardTo": [{"emailAddress": {"address": address}}]}} for n, address in enumerate(recipients)]}
+
+    result = MailboxForwardingCollector().run({"client": _FakeClient(users, domains, rules), "top": 100})
+
+    assert result.status == "ok"
+    verdicts = [row["forwards_externally"] for row in result.payload["messageRules"]["value"]]
+    assert verdicts == [False, True, True]
+    assert len(walks) == 1  # the collector lists the domains once; the three rules only look theirs up
+
+
 def test_collector_classifies_internal_only_forwarding() -> None:
     users = [
         {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
@@ -149,7 +173,7 @@ def test_collector_records_mailbox_forwarding_settings() -> None:
     domains = [{"id": "contoso.com", "isVerified": True, "isDefault": True}]
     settings = {
         "u1": {
-            "automaticRepliesSetting": {"status": "disabled"},
+            "automaticRepliesSetting": {"status": "disabled", "internalReplyMessage": "constructed reply text"},
             "delegateMeetingMessageDeliveryOptions": "sendToDelegateAndInformationToPrincipal",
         }
     }
@@ -161,8 +185,15 @@ def test_collector_records_mailbox_forwarding_settings() -> None:
         }
     )
 
-    forwarding = result.payload["mailboxSettings"]["value"]
-    assert forwarding[0]["user_id"] == "u1"
+    assert result.payload["mailboxSettings"]["value"] == [{
+        "user_id": "u1",
+        "user_principal_name": "alice@contoso.com",
+        "settings": {
+            # The length of a reply is kept, and never its text.
+            "automaticRepliesSetting": {"status": "disabled", "hasInternalReplyMessage": True, "internalReplyMessageLength": 22},
+            "delegateMeetingMessageDeliveryOptions": "sendToDelegateAndInformationToPrincipal",
+        },
+    }]
 
 
 def test_collector_skips_users_without_mail() -> None:
@@ -630,8 +661,9 @@ def test_an_access_check_looks_at_one_page_of_users_however_few_have_a_mailbox()
     client = NoMail(3000)
     with sample_only():
         result = MailboxForwardingCollector().run({"client": client, "top": 5, "page_size": 5})
-    assert client.listed <= 501 and client.calls[0][1]["$top"] == "500"
-    assert result.status == "ok" and result.coverage[0]["bounded_sample"] is True
+    # One row past the page shows that there are more users, and it is not kept.
+    assert client.listed == 501 and client.calls[0][1]["$top"] == "500"
+    assert result.status == "ok" and result.coverage[0]["bounded_sample"] is True and result.coverage[0]["item_count"] == 500
 
     # A run reads them all: only that shows that nobody else has a mailbox.
     client = NoMail(3000)

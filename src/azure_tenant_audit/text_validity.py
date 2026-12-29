@@ -14,6 +14,7 @@ With ``escape=True`` (the Google Workspace runs) each lone surrogate becomes a v
 from __future__ import annotations
 
 import re
+from itertools import islice
 from typing import Any
 
 REPLACEMENT = "�"
@@ -53,27 +54,35 @@ def valid_text(value: Any, *, escape: bool = False) -> tuple[Any, int]:
         if isinstance(item, str):
             return fix(item)
         if isinstance(item, dict):
-            changed = False
-            out = {}
-            # A key that needs no repair keeps its name. A repaired key that would land on a name already taken (a
-            # clean key, or another repaired key) gets the first free "~2", "~3" suffix, so no entry is overwritten.
-            taken = {key for key in item if not (isinstance(key, str) and _SURROGATE.search(key))}
-            for key, child in item.items():
-                new_key = key
-                if isinstance(key, str) and _SURROGATE.search(key):
-                    new_key = base = fix(key)
+            out: dict[Any, Any] | None = None
+            taken: set[Any] | None = None
+            for index, (key, child) in enumerate(item.items()):
+                new_key = fix(key) if isinstance(key, str) else key
+                if new_key is not key:
+                    # Reserve all clean names, including those after the first repaired key.
+                    if taken is None:
+                        taken = {name for name in item if not (isinstance(name, str) and _SURROGATE.search(name))}
+                    base = new_key
                     suffix = 2
                     while new_key in taken:
                         new_key = f"{base}~{suffix}"
                         suffix += 1
                     taken.add(new_key)
                 new_child = walk(child)
-                changed = changed or new_key is not key or new_child is not child
-                out[new_key] = new_child
-            return out if changed else item
+                if out is None and (new_key is not key or new_child is not child):
+                    out = dict(islice(item.items(), index))
+                if out is not None:
+                    out[new_key] = new_child
+            return item if out is None else out
         if isinstance(item, (list, tuple)):
-            children = [walk(child) for child in item]
-            if all(new is old for new, old in zip(children, item, strict=True)):
+            children: list[Any] | None = None
+            for index, child in enumerate(item):
+                new_child = walk(child)
+                if children is None and new_child is not child:
+                    children = list(islice(item, index))
+                if children is not None:
+                    children.append(new_child)
+            if children is None:
                 return item
             return children if isinstance(item, list) else tuple(children)
         return item

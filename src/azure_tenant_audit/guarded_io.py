@@ -407,10 +407,9 @@ class GuardContext:
         self._verified_partner: dict[str, tuple[str, ...] | None] = {}
         self._partner_private_keys: dict[str, bytes] = {}
         self._pinned: dict[str, tuple[int, tuple[int, int, int, int, int]]] = {}
-        # Per bound run: its pinned ``operator-inputs`` descriptor (``None`` when absent), the registered identity of
-        # its pseudonym key, and the key this context resolved first (``None``: keyless), kept for the whole operation.
+        # Per bound run: its pinned ``operator-inputs`` descriptor (``None`` when absent), and the key this context
+        # resolved first (``None``: keyless), kept for the whole operation.
         self._private_dirs: dict[str, int | None] = {}
-        self._pseudonym_keys: dict[str, tuple[int, int] | None] = {}
         self._pseudonym_bytes: dict[str, bytes | None] = {}
         # Per bound run: the ``run_id`` its pinned manifest records (``None`` when it is missing, null, not a string or
         # empty), and the temporary key of such a run for this context only (``output_redaction``; DEC-024).
@@ -460,7 +459,6 @@ class GuardContext:
         self._partner_private_keys.clear()
         self._pinned.clear()
         self._private_dirs.clear()
-        self._pseudonym_keys.clear()
         self._pseudonym_bytes.clear()
         self._run_ids.clear()
         self._operation_keys.clear()
@@ -628,7 +626,6 @@ class GuardContext:
                 self._runs[path] = root
                 self._manifests[path] = manifest
                 self._private_dirs[path] = private_dir
-                self._pseudonym_keys[path] = key_identity
                 run_id = payload.get("run_id")
                 self._run_ids[path] = run_id if isinstance(run_id, str) and run_id else None
                 self._verified[path] = verified["sensitive_users"]
@@ -691,7 +688,6 @@ class GuardContext:
             self._verified_partner.pop(path, None)
             self._partner_private_keys.pop(path, None)
             self._private_dirs.pop(path, None)
-            self._pseudonym_keys.pop(path, None)
             self._pseudonym_bytes.pop(path, None)
             self._run_ids.pop(path, None)
             self._operation_keys.pop(path, None)
@@ -770,7 +766,6 @@ class GuardContext:
                     raise
                 self._fds.append(fd)
                 self._identities.add(_identity(info))
-                self._pseudonym_keys[path] = _identity(info)
 
     def run_identity(self, run_dir: str | Path) -> tuple[int, int, str] | None:
         """Device and inode of the bound run's pinned descriptor, and the ``run_id`` its pinned manifest records: a
@@ -791,10 +786,10 @@ class GuardContext:
             path = self._absolute(run_dir)
             if path not in self._pseudonym_bytes:
                 folder = self._private_folder(path)
-                self._pseudonym_bytes[path] = None if folder is None else self._read_pseudonym_key(path, folder)
+                self._pseudonym_bytes[path] = None if folder is None else self._read_pseudonym_key(folder)
             return self._pseudonym_bytes[path]
 
-    def _read_pseudonym_key(self, path: str, folder: int) -> bytes | None:
+    def _read_pseudonym_key(self, folder: int) -> bytes | None:
         try:
             named = os.stat(PSEUDONYM_KEY_NAME, dir_fd=folder, follow_symlinks=False)
         except FileNotFoundError:
@@ -824,7 +819,6 @@ class GuardContext:
         else:
             self._fds.append(fd)
             self._identities.add(identity)
-        self._pseudonym_keys[path] = identity
         return key
 
     @staticmethod
@@ -934,7 +928,7 @@ class GuardContext:
                     present = False
                 if present:
                     # Another creator finished while this one waited: judge it as the reader does.
-                    existing = self._read_pseudonym_key(path, folder)
+                    existing = self._read_pseudonym_key(folder)
                     if existing is None:
                         raise PseudonymKeyError("unwritable")
                     self._pseudonym_bytes[path] = existing
@@ -961,7 +955,6 @@ class GuardContext:
                 held.remove(published)
                 self._fds.append(published)
                 self._identities.add(identity)
-                self._pseudonym_keys[path] = identity
                 self._pseudonym_bytes[path] = data
                 return data, True
             except UnsafeRunFileError:

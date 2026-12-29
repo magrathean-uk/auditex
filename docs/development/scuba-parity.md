@@ -28,7 +28,9 @@ Inputs:
   imply, as `validate_assessment` applies them) is unusable: category `auditex_row_invalid`, no verdict, exit 1 under
   `--strict`. A row from the retired model layer
   reads `not_assessed` with reason `not_a_rule_answer`. Google Workspace rows use the same row contract with the GWS
-  id pattern.
+  id pattern, and their rule answers get the same writer's checks against the Google Workspace catalogue: a rule answer
+  of another class, or one under a schema version that names no baseline, is `auditex_row_invalid` too. The manual
+  answers saved for GEMINI.3.1, 3.2 and 4.1 before these had a rule are still read.
 - or, for Microsoft 365, `--same-input`: the script runs the internal ScubaGear export adapter
   (`docs/development/scubagear-export-adapter.md`) on the `Raw` export inside the same ScubaResults file and compares
   ScubaGear's verdicts with Auditex's answers on that identical input. Every difference is then a rule or adapter
@@ -276,7 +278,22 @@ lane B runs Auditex's other read path on every Nth tenant and must give the same
 - The upstream clock is pinned: every OPA call evaluates at the spec's as-of date at 12:00 UTC, the instant Auditex
   evaluates at, and the run header records it (`upstream_clock`). Without the pin ScubaGoggles' Common Controls 2SV
   rules read the wall clock and the same tenants give different answers on different days.
+- The run header, the report and each reproducer name the value pools: `pool_id`, and for Microsoft 365 also
+  `teams_pool_id`, which covers the Teams rule vectors that the Teams sections also draw from. A shard with other pools
+  is refused, and so is a report that regenerates tenants (`--minimise`, `--rego-coverage`) from other pools or from a
+  Microsoft 365 run that recorded no `teams_pool_id`.
 - The OPA binary has to report the pinned version before a run starts, because the run header names that version.
+- A report names the pins that the run header recorded, not today's, and refuses a header without them or two providers
+  with different ones. `--minimise` and `--rego-coverage` judge the tenants again, so they stop when the pins, the value
+  pools or the builders are no longer the recorded ones.
+- A shard writes `aggregate.json` last. A shard that lacks `rows.jsonl` or `timings.json` is reported and never
+  publishable.
+- A cluster can hold documented and open rows, when the divergence depends on the tenant. It then lists
+  `open_examples`, and its reproducer starts from one. A reproducer has to give an open row with the cluster's whole
+  signature, the upstream text template included, under the rules that classified the row.
+- `goggles_driver.py venv` records the digest of the requirements in the driver venv after a complete install. Other
+  requirements rebuild it beside the old one, which stays until the new one is complete. A venv without that record is
+  refused by the driver and by a sweep: delete it and build it again.
 - Cell coverage counts each (policy, verdict and reason) cell of the rule catalogue: measured (50 or more hits),
   thin (1 to 49), unreachable by specification (listed in `scripts/scuba-parity-unreachable.json` with the rule file
   and lines that cannot produce it from a real read; a test checks every citation exists), generator limitation

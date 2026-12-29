@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from azure_tenant_audit.collectors.mailbox_forwarding import _limited_to_named_senders
+
 from .core import Labels, as_of_instant, days_before, iso, new_guid, tenant_rng
 from .spec import Spec, Variant
 
@@ -281,6 +283,7 @@ def message_rule(
         "forwards_to": forward_to, "forwards_externally": bool(external), "forwards_internally": bool(internal),
         "external_recipients": external, "internal_recipients": internal, "move_to_folder": move_to,
         "delete_action": delete, "hide_from_user": delete, "hide_from_user_state": "resolved",
+        "limited_to_named_senders": _limited_to_named_senders(conditions or {}),
     }
     t.message_rules.append(rule)
     return rule
@@ -310,10 +313,13 @@ def audit_event(
 def _build_users(t: Tenant, count: int) -> None:
     names: set[str] = set()
     sku = new_guid(t.rng)
-    for _ in range(count):
+    combinations = len(_FIRST) * len(_LAST)
+    for number in range(1, count + 1):
         while True:
             first, last = t.rng.choice(_FIRST), t.rng.choice(_LAST)
             handle = f"{first}.{last}".lower()
+            if number > combinations:  # every plain name is taken: people share a name, their handles carry a number
+                handle += str(number)
             if handle not in names:
                 names.add(handle)
                 break

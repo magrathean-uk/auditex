@@ -14,7 +14,6 @@ _CALL_TOOL = """
 import json
 import os
 import sys
-import tempfile
 sys.path.insert(0, sys.argv[1])
 from auditex.mcp_paths import confine_handler
 from auditex.mcp_registry import TOOL_REGISTRY
@@ -25,7 +24,7 @@ try:
         from auditex.scuba_projection import project_run
         result = project_run(*json.loads(sys.argv[3]))
     else:
-        os.environ["AUDITEX_MCP_ROOT"] = tempfile.gettempdir()
+        os.environ["AUDITEX_MCP_ROOT"] = sys.argv[4]
         entry = next(item for item in TOOL_REGISTRY if item.name == sys.argv[2])
         handler = confine_handler(entry, tool_handlers()[sys.argv[2]])
         result = handler(*json.loads(sys.argv[3]))
@@ -36,15 +35,30 @@ else:
 """
 
 
-def _call_tool(name: str, *args: object) -> dict[str, object]:
+def _call_tool(root: Path, name: str, *args: object) -> dict[str, object]:
+    """The answer of one tool in a server process that is confined to ``root``."""
     try:
         process = subprocess.run(
-            [sys.executable, "-B", "-c", _CALL_TOOL, str(_SOURCE), name, json.dumps(args)],
+            [sys.executable, "-B", "-c", _CALL_TOOL, str(_SOURCE), name, json.dumps(args), str(root)],
             text=True, capture_output=True, timeout=60, check=True,
         )
     except subprocess.TimeoutExpired:
         pytest.fail(f"{name} did not reject the run file within 60 seconds")
     return json.loads(process.stdout)
+
+
+def test_the_guarded_handler_reads_its_own_root_and_not_the_folder_beside_it(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    for name in ("root", "root-sibling"):
+        run = tmp_path / name / "run"
+        run.mkdir(parents=True)
+        (run / "run-manifest.json").write_text(json.dumps({"run_id": name, "tenant_name": name}), encoding="utf-8")
+
+    inside = _call_tool(root, "auditex_summarize_run", str(root / "run"))
+    beside = _call_tool(root, "auditex_summarize_run", str(tmp_path / "root-sibling" / "run"))
+
+    assert "error" not in inside and inside["result"]["metadata"]["run_id"] == "root", inside
+    assert beside == {"error": "McpPathError", "message": "run_dir is outside the MCP root"}
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are unavailable")
@@ -56,7 +70,7 @@ def test_diff_rejects_fifo_manifest_without_blocking(tmp_path: Path) -> None:
     os.mkfifo(left / "run-manifest.json")
     (right / "run-manifest.json").write_text("{}", encoding="utf-8")
 
-    outcome = _call_tool("auditex_diff_runs", str(left), str(right))
+    outcome = _call_tool(tmp_path, "auditex_diff_runs", str(left), str(right))
 
     from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
 
@@ -146,7 +160,7 @@ def test_mcp_tools_reject_unsafe_manifests(tmp_path: Path, tool: str, kind: str)
     (good / "run-manifest.json").write_text("{}", encoding="utf-8")
 
     name, args = _tool_args(tool, bad, good)
-    outcome = _call_tool(name, *args)
+    outcome = _call_tool(tmp_path, name, *args)
 
     with pytest.raises(UnsafeRunFileError):
         read_run_file(bad, "run-manifest.json")
@@ -222,12 +236,12 @@ def test_mcp_tools_reject_unsafe_bundle_files(tmp_path: Path, tool: str, relativ
     if (tool, relative) == ("auditex_local_answer", "model_assessment.json"):
         # The answer is read first; the assessment is opened only to check an answer that is there.
         _write_local_answer(bad)
-        assert _call_tool(tool, str(bad))["result"]["status"] == "fixed_text"
+        assert _call_tool(tmp_path, tool, str(bad))["result"]["status"] == "fixed_text"
         (bad / relative).unlink()
     _plant_bad_file(bad / relative, kind)
 
     name, args = _tool_args(tool, bad, good)
-    outcome = _call_tool(name, *args)
+    outcome = _call_tool(tmp_path, name, *args)
 
     with pytest.raises(UnsafeRunFileError):
         read_run_file(bad, relative)
@@ -238,7 +252,7 @@ def test_mcp_tools_reject_unsafe_bundle_files(tmp_path: Path, tool: str, relativ
 @pytest.mark.parametrize("kind", ("fifo", "symlink", "directory", "oversize"))
 def test_projection_salt_rejects_unsafe_manifest(tmp_path: Path, kind: str) -> None:
     _plant_bad_file(tmp_path / "run-manifest.json", kind)
-    outcome = _call_tool("projection_salt", str(tmp_path))
+    outcome = _call_tool(tmp_path, "projection_salt", str(tmp_path))
     assert outcome.get("error") == "UnsafeRunFileError", outcome
 
 
@@ -470,7 +484,7 @@ def test_manifest_artifact_cannot_use_symlinked_directory(tmp_path: Path) -> Non
     (actual / "summary.md").write_text("ordinary text", encoding="utf-8")
     (tmp_path / "linked").symlink_to(actual, target_is_directory=True)
     (tmp_path / "run-manifest.json").write_text('{"summary_md_path": "linked/summary.md"}', encoding="utf-8")
-    outcome = _call_tool("auditex_summarize_run", str(tmp_path))
+    outcome = _call_tool(tmp_path, "auditex_summarize_run", str(tmp_path))
     assert outcome.get("error") == "UnsafeRunFileError", outcome
     assert outcome.get("message") == "Refusing run-file: unsafe input."
 
@@ -479,7 +493,7 @@ def test_manifest_artifact_cannot_use_symlinked_directory(tmp_path: Path) -> Non
 def test_mcp_rejects_unsafe_manifest_selected_index(tmp_path: Path, kind: str) -> None:
     (tmp_path / "run-manifest.json").write_text('{"evidence_db_path": "index/custom.sqlite"}', encoding="utf-8")
     _plant_bad_file(tmp_path / "index" / "custom.sqlite", kind)
-    outcome = _call_tool("auditex_summarize_run", str(tmp_path))
+    outcome = _call_tool(tmp_path, "auditex_summarize_run", str(tmp_path))
     if kind == "oversize":
         assert "result" in outcome
     else:
@@ -503,7 +517,7 @@ def test_handoff_rejects_unsafe_referenced_artifact(tmp_path: Path, kind: str, s
             "id": "finding-1", "evidence_refs": [{"artifact_path": relative, "record_key": "item-1"}],
         }]), encoding="utf-8")
 
-    outcome = _call_tool("auditex_enterprise_handoff", str(tmp_path))
+    outcome = _call_tool(tmp_path, "auditex_enterprise_handoff", str(tmp_path))
 
     assert _CANARY not in json.dumps(outcome)
     if source == "hash_manifest":
@@ -527,7 +541,7 @@ def test_mcp_pack_verification_rejects_unsafe_bundle_files(tmp_path: Path, kind:
         (tmp_path / "pack-manifest.json").write_text("{}", encoding="utf-8")
     _plant_bad_file(tmp_path / relative, kind)
 
-    outcome = _call_tool("auditex_verify_customer_pack", str(tmp_path))
+    outcome = _call_tool(tmp_path, "auditex_verify_customer_pack", str(tmp_path))
 
     assert _CANARY not in json.dumps(outcome)
     if "result" in outcome:

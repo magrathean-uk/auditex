@@ -10,7 +10,6 @@ attempt is a crash.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 
 from fuzz import common
 
@@ -25,7 +24,6 @@ from fuzz import seeds  # noqa: E402
 
 NAME = "graph_normalise"
 EXPECTED: tuple[type[BaseException], ...] = (EndpointEvidenceError,)
-_AS_OF = datetime.fromisoformat(common.AS_OF).replace(tzinfo=UTC)
 _bases: tuple[dict, ...] = ()
 
 
@@ -44,7 +42,7 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name Atheris and libF
     with common.guarded():
         try:
             snapshot = build_normalized_snapshot(tenant_name="synth", run_id="fuzz", collector_payloads=payloads,
-                                                 as_of=_AS_OF)
+                                                 as_of=common.AS_OF_INSTANT)
             build_normalization_diagnostics(snapshot)
             json.dumps(snapshot)
         except EXPECTED:

@@ -22,13 +22,29 @@ class EndpointAccumulator:
 
     def add_page(self, rows: Iterable[Mapping[str, Any]], *, chunk_file: str | None = None) -> list[dict[str, Any]]:
         page_rows = [dict(row) for row in rows if isinstance(row, Mapping)]
-        self.page_count += 1
-        self.item_count += len(page_rows)
-        if chunk_file:
-            self.chunk_files.append(str(chunk_file))
+        self._record_page_counts(len(page_rows), chunk_file)
         if len(self.sample) < self.sample_limit:
             self.sample.extend(page_rows[: self.sample_limit - len(self.sample)])
         return page_rows
+
+    def record_page(self, rows: Iterable[Mapping[str, Any]], *, chunk_file: str | None = None) -> None:
+        """Count the page and copy only the rows needed to fill the sample."""
+        sample_space = self.sample_limit - len(self.sample)
+        page_sample = []
+        item_count = 0
+        for row in rows:
+            if isinstance(row, Mapping):
+                item_count += 1
+                if len(page_sample) < sample_space:
+                    page_sample.append(dict(row))
+        self._record_page_counts(item_count, chunk_file)
+        self.sample.extend(page_sample)
+
+    def _record_page_counts(self, item_count: int, chunk_file: str | None) -> None:
+        self.page_count += 1
+        self.item_count += item_count
+        if chunk_file:
+            self.chunk_files.append(str(chunk_file))
 
     @property
     def chunk_count(self) -> int:

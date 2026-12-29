@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable
+from copy import deepcopy
 from functools import lru_cache
 from hashlib import sha256
 from itertools import combinations
@@ -154,7 +155,7 @@ def _resolve(row: dict, kind: dict) -> dict[str, dict]:
     sections = row["sections"]
     resolved = {}
     for cell, entry in kind["cells"].items():
-        entry = json.loads(json.dumps(entry))
+        entry = deepcopy(entry)
         if cell == "section_not_collected":
             subsets = [list(chosen) for size in range(1, len(sections) + 1)
                        for chosen in combinations(sections, size)]

@@ -1,7 +1,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
+
+
+def relative_source(path: Path, run_path: Path) -> str:
+    try:
+        return str(path.relative_to(run_path))
+    except ValueError:
+        return str(path)
 
 
 def dedupe_citations(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

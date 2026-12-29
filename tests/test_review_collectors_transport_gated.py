@@ -93,11 +93,20 @@ def test_the_row_limit_and_the_window_bound_the_xdr_reads() -> None:
 
 
 def test_a_failed_later_page_keeps_the_xdr_rows_already_read() -> None:
-    result, _chunks = _collect(_PagedSecurity(fails_after=200))
+    result, chunks = _collect(_PagedSecurity(fails_after=200))
 
-    assert {(row["status"], row["item_count"], row["truncation_reason"]) for row in result.coverage} == {
-        ("failed", 200, "pagination_failed")}
-    assert result.payload["xdrIncidents"]["item_count"] == 200
+    failed = ("failed", 200, "pagination_failed")
+    assert {row["name"]: (row["status"], row["item_count"], row["truncation_reason"]) for row in result.coverage} == {
+        "xdrIncidents": failed, "xdrAlerts": failed}
+    assert len(result.coverage) == 2 and result.payload.keys() == {"xdrIncidents", "xdrAlerts"}
+    for name, section in result.payload.items():
+        rows = [row for chunk, page in chunks if chunk == name for row in page]
+        assert [row["id"] for row in rows] == [str(index) for index in range(200)]
+        # The section itself holds the first rows only; the chunks hold all of them.
+        assert section["item_count"] == 200 and section["value"] == rows[:20]
+        assert (section["error_class"], bool(section["error"])) == (next(row["error_class"] for row in result.coverage), True)
+    alerts = [row for chunk, page in chunks if chunk == "xdrAlerts" for row in page]
+    assert {frozenset(row) for row in alerts} == {frozenset({"id", "title", "serviceSource"})}
 
 
 @pytest.mark.parametrize(("collector", "section"), [(DefenderCollector(), "securityAlerts"), (SentinelXdrCollector(), "xdrAlerts")])

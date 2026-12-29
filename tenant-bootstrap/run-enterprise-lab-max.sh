@@ -96,6 +96,16 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ "$SKIP_VERIFY" -eq 0 ]]; then
+  # Keep the precision of workload manifest times when a run name is reused.
+  RUN_STARTED_AT="$(python3 -I - <<'PY'
+from datetime import UTC, datetime
+
+print(datetime.now(UTC).isoformat(timespec="microseconds"))
+PY
+)"
+fi
+
 if [[ -f "${ROOT_DIR}/scripts/token-env.sh" ]]; then
   # shellcheck source=/dev/null
   source "${ROOT_DIR}/scripts/token-env.sh"
@@ -147,6 +157,7 @@ if [[ "$SKIP_VERIFY" -eq 0 ]]; then
     --run-name "$RUN_NAME"
     --run-dir "${ROOT_DIR}/runs/${RUN_NAME}"
     --bootstrap-root "$ROOT_DIR"
+    --run-started-at "$RUN_STARTED_AT"
   )
   python3 "${ROOT_DIR}/scripts/verify-population-az.py" "${VERIFY_ARGS[@]}" ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
 fi

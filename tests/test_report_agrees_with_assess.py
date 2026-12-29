@@ -205,7 +205,8 @@ def test_only_the_exact_version_section_makes_an_spf_record(record: str) -> None
     assert parse_spf(record) is None
 
 
-@pytest.mark.parametrize("address", ["d@contoso.example", "https://reports.contoso.example/ruf", "mailto:nobody"])
+@pytest.mark.parametrize("address", ["d@contoso.example", "https://reports.contoso.example/ruf", "mailto:nobody",
+                                     "mailto:@contoso.example", "mailto:d@", "mailto:d@!10m,mailto:@"])
 def test_the_finding_for_a_missing_failure_report_address_names_the_domain(address: str) -> None:
     """Receivers send reports to ``mailto:`` addresses only (RFC 7489 section 6.2)."""
     _, findings = _report(_payload((OWN,), _zone(OWN, dmarc=f"v=DMARC1; p=reject; {RUA}; ruf={address}")))

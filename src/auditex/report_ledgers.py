@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from azure_tenant_audit.citations import build_citation_summary
+from azure_tenant_audit.citations import build_citation_summary, relative_source
 
 from .report_reader import _shown_data
 from .report_text import (
@@ -19,7 +19,6 @@ from .report_text import (
     _markdown_cell,
     _plural_word,
     _provider_label,
-    _relative_source,
     _status_counts_text,
     _text,
     markdown_inline,
@@ -239,7 +238,7 @@ def api_call_inventory(run_dir: str | Path) -> dict[str, Any]:
             "safety": {**_mapping(inventory.get("safety")), "observation_basis": _REPLAY_BASIS, "replay_source": replay_file},
         }
     citations = (
-        [_citation(_relative_source(path, run_path), reason="API call ledger for this completed run.")]
+        [_citation(relative_source(path, run_path), reason="API call ledger for this completed run.")]
         if path is not None
         else []
     )
@@ -309,12 +308,12 @@ def permissions_ledger(run_dir: str | Path) -> dict[str, Any]:
         )
     citations = _dedupe_citations(
         (
-            [_citation(_relative_source(Path(api["api_inventory_path"]), run_path), reason="Declared collector permissions for this run.")]
+            [_citation(relative_source(Path(api["api_inventory_path"]), run_path), reason="Declared collector permissions for this run.")]
             if api.get("present")
             else []
         )
         + (
-            [_citation(_relative_source(audit_plan_path, run_path), reason="Evidence gate and missing-permission plan.")]
+            [_citation(relative_source(audit_plan_path, run_path), reason="Evidence gate and missing-permission plan.")]
             if audit_plan_path is not None
             else []
         )
@@ -415,7 +414,7 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
             unsupported_claims.append(finding_id)
     counts.update(status_counts)
     citations = (
-        [_citation(_relative_source(path, run_path), reason="Proof table source for finding-to-evidence mapping.")]
+        [_citation(relative_source(path, run_path), reason="Proof table source for finding-to-evidence mapping.")]
         if path is not None
         else []
     )

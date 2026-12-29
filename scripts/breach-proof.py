@@ -442,13 +442,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit is not None and args.limit < 1:
         print("breach-proof: --limit must be 1 or more", file=sys.stderr)
         return 2
+    # Refuse a directory in use before the cleanup below is armed: its corpus and runs belong to the caller.
+    if args.work is not None and args.work.exists() and (not args.work.is_dir() or any(args.work.iterdir())):
+        print("breach-proof: --work must be absent or empty", file=sys.stderr)
+        return 2
     cleanup = args.work is None
     # macOS TMPDIR can be a symlink. Resolve only scratch space we created.
     work = Path(tempfile.mkdtemp(prefix="breach-proof-")).resolve(strict=True) if cleanup else args.work
     try:
         if not cleanup:
-            if work.exists() and (not work.is_dir() or any(work.iterdir())):
-                raise ProofError("--work must be absent or empty")
             work.mkdir(parents=True, exist_ok=True)
         corpora = args.corpus or generate_corpora(args.spec, work / "corpus")
         report = prove(corpora, work, args.limit)

@@ -3,7 +3,8 @@
 A judgement row's signature is (lane, policy, our verdict and cell, CISA class, ReportDetails template hash); a lane B
 row's is (lane, policy, the two paths' cells), and a not_expressible row's adds the sections only one view carries; a harness row's is (stage, normalised error); an upstream_error row's is (error class, Rego file:line); a bundle_invalid row's is (contract issue, finding id). The cluster id is a hash of
 the signature, so the same rows always give the same ids. Examples are the lowest tenant indexes, so a regeneration
-gives the same list.
+gives the same list. A documented divergence can depend on the tenant, so one cluster can hold documented and open rows:
+such a cluster also lists ``open_examples``, the tenants of its open rows, for the reproducer to start from.
 """
 from __future__ import annotations
 
@@ -12,6 +13,8 @@ import json
 import re
 from collections.abc import Iterable
 from typing import Any
+
+from .summary import DOCUMENTED
 
 EXAMPLES = 5
 _DIGITS = re.compile(r"\d+")
@@ -46,26 +49,36 @@ def cluster_id(sig: dict[str, Any]) -> str:
     return hashlib.sha256(json.dumps(sig, sort_keys=True, separators=(",", ":")).encode("ascii")).hexdigest()[:12]
 
 
+def wholly_documented(item: dict[str, Any]) -> bool:
+    """Whether a documented divergence explains every row of this cluster."""
+    return set(item["categories"]) == {DOCUMENTED}
+
+
 def cluster(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples."""
+    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples. No row is kept,
+    only its tenant's key, so ``rows`` may be a stream."""
     found: dict[str, dict[str, Any]] = {}
+    opened: dict[str, set[tuple[int, int]]] = {}  # cluster id: the tenants of its rows that no divergence documents
     for row in rows:
         sig = signature(row)
         key = cluster_id(sig)
         item = found.setdefault(key, {"id": key, "signature": sig, "count": 0, "categories": {}, "kinds": {},
-                                      "tenants": set(), "examples": {}})
+                                      "tenants": set()})
         item["count"] += 1
         label = row.get("category", row["kind"])
         item["categories"][label] = item["categories"].get(label, 0) + 1
+        if label != DOCUMENTED:
+            opened.setdefault(key, set()).add((row["seed"], row["index"]))
         for did in row.get("divergences", []):
             item["kinds"][did] = row.get("divergence_kinds", {}).get(did, "intended")
         item["tenants"].add((row["seed"], row["index"]))
-        item["examples"].setdefault((row["seed"], row["index"]), row)
     out = []
     for item in found.values():
-        examples = [{"seed": s, "index": i} for s, i in sorted(item["examples"])[:EXAMPLES]]
+        examples = [{"seed": s, "index": i} for s, i in sorted(item["tenants"])[:EXAMPLES]]
         out.append({"id": item["id"], "signature": item["signature"], "count": item["count"],
                     "categories": dict(sorted(item["categories"].items())),
                     "documented": dict(sorted(item["kinds"].items())), "tenants": len(item["tenants"]),
                     "examples": examples})
+        if item["id"] in opened and DOCUMENTED in item["categories"]:
+            out[-1]["open_examples"] = [{"seed": s, "index": i} for s, i in sorted(opened[item["id"]])[:EXAMPLES]]
     return sorted(out, key=lambda c: (-c["count"], c["id"]))

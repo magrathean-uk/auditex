@@ -518,8 +518,9 @@ def test_a_domain_the_resolver_does_not_answer_for_is_not_asked_every_question()
     resolver = _FlakyResolver({}, {"contoso.com", "_dmarc.contoso.com"})
     posture = collect_domain_posture("contoso.com", resolver)
 
-    assert {name for name, _type in resolver.queries} == {"contoso.com", "_dmarc.contoso.com"}
-    assert set(posture["unresolved_records"]) == {"spf", "dmarc", "mta_sts", "tls_rpt", "bimi", "dkim"}
+    # SPF and then DMARC, each asked once more after the first failure, and nothing else.
+    assert resolver.queries == [("contoso.com", "TXT")] * 2 + [("_dmarc.contoso.com", "TXT")] * 2
+    assert sorted(posture["unresolved_records"]) == ["bimi", "dkim", "dmarc", "mta_sts", "spf", "tls_rpt"]
 
 
 def test_a_failed_dkim_selector_is_unknown_only_when_no_other_selector_has_a_key() -> None:
@@ -609,3 +610,23 @@ def test_invalid_transport_records_are_reported_as_invalid() -> None:
 
     for rule in ("dns_posture.mta_sts_missing", "dns_posture.tls_rpt_missing"):
         assert found[rule]["returned_value"] == "invalid_record" and "not valid" in found[rule]["title"]
+
+
+@pytest.mark.parametrize("as_generator", [False, True])
+def test_every_domain_is_asked_for_the_same_dkim_selectors(as_generator: bool) -> None:
+    names = ("contoso.com", "fabrikam.com")
+    domains = [{"id": name, "isVerified": True, "isDefault": False, "authenticationType": "Managed"} for name in names]
+    # contoso.com has no key under a primary selector, so its fallback selectors are asked too.
+    resolver = _DnsResolverStub({("own2._domainkey.fabrikam.com", "TXT"): ["v=DKIM1; k=rsa; p=AAAA"]})
+    selectors = {"dkim_selectors": ("own2", "own1"), "dkim_fallback_selectors": ("spare1", "spare2")}
+    if as_generator:
+        selectors = {key: (name for name in value) for key, value in selectors.items()}  # type: ignore[misc]
+
+    result = DnsPostureCollector().run({"client": _GraphClientStub(domains), "dns_resolver": resolver, **selectors})
+
+    asked = {name: [query.split(".")[0] for query, _type in resolver.queries
+                    if query.endswith(f"_domainkey.{name}") and not query.startswith("selector")] for name in names}
+    assert asked == {"contoso.com": ["own2", "own1", "spare1", "spare2"], "fabrikam.com": ["own2", "own1"]}
+    first, second = result.payload["domainPosture"]["value"]
+    assert first["dkim"]["selectors_missing"] == ["own2", "own1", "spare1", "spare2"]
+    assert second["dkim"]["selectors_present"] == ["own2"]

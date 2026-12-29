@@ -1697,7 +1697,7 @@ _D5_MIN_KEY_CHARS = 4
 _D5_SEPARATORS = frozenset(".-_'’")
 # Every Unicode mark (Mn, Mc, Me) belongs to its preceding token, across all scripts and Unicode blocks.
 # Build the character class once from categories; matches retain the original string's replacement offsets.
-_D5_MARKS = "".join(chr(point) for point in range(0x110000) if unicodedata.category(chr(point)).startswith("M"))
+_D5_MARKS = "".join(char for char in map(chr, range(0x110000)) if unicodedata.category(char)[0] == "M")
 _D5_WORD = rf"[^\W_](?:[^\W_]|[{re.escape(_D5_MARKS)}])*"
 _D5_WORD_RE = re.compile(_D5_WORD)
 # The first alternative keeps pseudonyms (``User <hex>``, ``user-<hex>``) opaque, so a second pass changes nothing and

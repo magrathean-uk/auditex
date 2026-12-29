@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -66,13 +68,6 @@ socket.socket.connect = _deny_connect
 socket.socket.connect_ex = _deny_connect_ex
 socket.getaddrinfo = _deny_getaddrinfo
 """
-
-
-def test_run_audit_collector_prefers_repo_root_runtime() -> None:
-    script = Path("tenant-bootstrap/scripts/run-audit-collector.sh").read_text(encoding="utf-8")
-    repo_root_index = script.index('if [[ -f "${REPO_ROOT}/src/azure_tenant_audit/cli.py"')
-    bootstrap_index = script.index('elif [[ -f "${TENANT_BOOTSTRAP_ROOT}/azure_tenant_audit/cli.py"')
-    assert repo_root_index < bootstrap_index
 
 
 @pytest.fixture
@@ -166,6 +161,117 @@ def test_bootstrap_dry_run_with_token_env_and_reader_app_runs_collector_dry_run(
     shell_log = kit.shell_log("dry-audit")
     assert "run-audit-collector.sh" in shell_log
     assert CERT_PATH not in shell_log and THUMBPRINT not in shell_log
+
+
+def _plant_engine(package: Path, configs: Path) -> None:
+    for path in (package / "cli.py", configs / "collector-definitions.json", configs / "collector-permissions.json"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("{}", encoding="utf-8")
+
+
+def _collector_dry_run(kit) -> tuple[list[str], list[str]]:
+    """The arguments the collector wrapper would run, and the PYTHONPATH line when it selected an engine."""
+    proc = kit.run(
+        "scripts/run-audit-collector.sh", "--dry-run", "--tenant-id", LAB_TENANT,
+        "--client-id", "22222222-2222-2222-2222-222222222222",
+        "--certificate-path", CERT_PATH, "--certificate-thumbprint", THUMBPRINT,
+        "--out", str(kit.tmp / "audit-out"),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    lines = proc.stdout.splitlines()
+    return shlex.split(lines[1]), [line.strip() for line in lines[2:]]
+
+
+def test_collector_wrapper_selects_the_root_engine_and_both_root_files(kit):
+    checkout = kit.root.parent
+    _plant_engine(checkout / "src" / "azure_tenant_audit", checkout / "configs")
+    # A copy inside the kit must never win over the checkout.
+    _plant_engine(kit.root / "azure_tenant_audit", kit.root / "configs")
+    argv, pythonpath = _collector_dry_run(kit)
+    assert argv[argv.index("--config") + 1] == str(checkout / "configs" / "collector-definitions.json")
+    assert argv[argv.index("--permission-hints") + 1] == str(checkout / "configs" / "collector-permissions.json")
+    assert pythonpath[0].removeprefix("PYTHONPATH=").split(os.pathsep)[0] == str(checkout / "src")
+
+
+@pytest.mark.parametrize("missing", [
+    None, "src/azure_tenant_audit/cli.py", "configs/collector-definitions.json", "configs/collector-permissions.json",
+])
+def test_collector_wrapper_never_selects_an_engine_or_files_inside_the_kit(kit, missing):
+    """Outside a complete checkout the installed engine runs with its own files (missing=None: the kit alone)."""
+    checkout = kit.root.parent
+    if missing:
+        _plant_engine(checkout / "src" / "azure_tenant_audit", checkout / "configs")
+        (checkout / missing).unlink()
+    _plant_engine(kit.root / "azure_tenant_audit", kit.root / "configs")
+    argv, pythonpath = _collector_dry_run(kit)
+    assert argv[1:4] == ["-P", "-m", "azure_tenant_audit"]
+    assert "--config" not in argv and "--permission-hints" not in argv
+    assert pythonpath == []
+
+
+# The stand-in for the installed package records how the wrapper called it.
+INSTALLED_MAIN = """
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+record = {"file": __file__, "argv": sys.argv[1:], "cwd": os.getcwd(), "getaddrinfo": socket.getaddrinfo.__name__}
+record["pythonpath"] = os.environ.get("PYTHONPATH")
+Path(os.environ["INSTALLED_RECORD"]).write_text(json.dumps(record), encoding="utf-8")
+"""
+
+
+@pytest.mark.parametrize(
+    "kit_entry",
+    [None, "", ".", "{kit}", "{kit}/scripts/..", "{link}", "missing/..", "subdir-link/.."],
+    ids=["clean", "empty", "dot", "kit", "kit-respelled", "kit-symlink", "missing-parent", "link-parent"],
+)
+def test_detached_kit_executes_the_installed_engine_not_the_kit_forwarder(kit, kit_entry):
+    """run-enterprise-audit.sh runs from the kit, so the kit directory must not supply the engine."""
+    assert (kit.root / "azure_tenant_audit" / "__init__.py").is_file()
+    assert not (kit.root.parent / "src").exists()
+    site = kit.tmp / "installed packages"
+    package = site / "azure_tenant_audit"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "__main__.py").write_text(INSTALLED_MAIN, encoding="utf-8")
+    record_path = kit.tmp / "installed-record.json"
+    kit.env["INSTALLED_RECORD"] = str(record_path)
+    wanted = [str(kit.tmp / "no-network"), str(site)]
+    kit_paths = []
+    if kit_entry is not None:
+        link = kit.tmp / "kit link"
+        link.symlink_to(kit.root, target_is_directory=True)
+        # Points outside the kit, yet Python reads "subdir-link/.." as the kit itself.
+        (kit.root / "subdir-link").symlink_to(site, target_is_directory=True)
+        kit_paths = [kit_entry.format(kit=kit.root, link=link)]
+    # Check both ends of the search path, including a trailing empty entry.
+    kit.env["PYTHONPATH"] = os.pathsep.join(kit_paths + wanted + kit_paths)
+    out = kit.tmp / "audit out"
+
+    proc = kit.run(
+        "scripts/run-enterprise-audit.sh", "--skip-bootstrap", "--run-name", "installed",
+        "--tenant-id", LAB_TENANT, "--out", str(out),
+        "--audit-client-id", "22222222-2222-2222-2222-222222222222",
+        "--audit-certificate-path", CERT_PATH,
+        "--audit-certificate-thumbprint", THUMBPRINT,
+    )
+
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 0, output
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    assert Path(record["file"]).samefile(package / "__main__.py")
+    assert Path(record["cwd"]).samefile(kit.root)
+    assert record["getaddrinfo"] == "_deny_getaddrinfo"
+    assert record["pythonpath"].split(os.pathsep) == wanted
+    argv = record["argv"]
+    assert argv[argv.index("--certificate-path") + 1] == CERT_PATH
+    assert argv[argv.index("--certificate-thumbprint") + 1] == THUMBPRINT
+    assert argv[argv.index("--out") + 1] == str(out)
+    assert "--config" not in argv and "--permission-hints" not in argv
+    assert CERT_PATH not in output and THUMBPRINT not in output
 
 
 def test_enterprise_dry_run_with_token_env_exits_zero(kit):
@@ -291,6 +397,20 @@ def test_enterprise_lab_max_live_reaches_the_seeder_guard_under_bash_3(kit):
     # The fake az returns no usable token, so the identity seeder must refuse before any write.
     assert "identity_seed_az: refused before any write" in output
     assert proc.returncode != 0
+
+
+def test_enterprise_lab_max_tells_the_verifier_when_the_run_began(kit):
+    """Without it, a run that skips the workload step could pass on the Cloud PC of an earlier run of that name."""
+    recorder = kit.tmp / "verifier-argv.txt"
+    (kit.root / "scripts" / "verify-population-az.py").write_text(
+        f"import pathlib, sys\npathlib.Path({str(recorder)!r}).write_text(chr(10).join(sys.argv[1:]))\n", encoding="utf-8")
+    invoked = datetime.now(UTC)
+    proc = kit.run("run-enterprise-lab-max.sh", "--live", "--run-name", "labmax", "--skip-identity", "--skip-workload")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    argv = recorder.read_text(encoding="utf-8").splitlines()
+    raw_start = argv[argv.index("--run-started-at") + 1]
+    assert "." in raw_start
+    assert invoked <= datetime.fromisoformat(raw_start) <= datetime.now(UTC)
 
 
 def test_token_env_loader_never_puts_the_token_in_a_process_argv(kit):

@@ -46,7 +46,6 @@ CERTIFICATE_PASSWORD_FILE=""
 AUDITOR_PROFILE="auto"
 DRY_RUN=0
 FULL_AUDIT_ROOT=""
-CONFIG_ROOT=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -131,6 +130,34 @@ if [[ -n "$CERTIFICATE_PASSWORD_ENV" && -n "$CERTIFICATE_PASSWORD_FILE" ]]; then
   exit 2
 fi
 
+# An empty entry means the current folder. This changes only the wrapper's environment.
+drop_kit_from_pythonpath() {
+  [[ -n "${PYTHONPATH:-}" ]] || return 0
+  local remaining="${PYTHONPATH}:" kept="" cwd entry parts part resolved
+  cwd="$(pwd -P)"
+  while [[ -n "$remaining" ]]; do
+    entry="${remaining%%:*}"
+    remaining="${remaining#*:}"
+    parts="${entry:-.}/"
+    [[ "$parts" == /* ]] || parts="${cwd}/${parts}"
+    # Python resolves ".." by name before it follows links, which -ef alone would not do.
+    resolved=""
+    while [[ -n "$parts" ]]; do
+      part="${parts%%/*}"
+      parts="${parts#*/}"
+      case "$part" in
+        ""|.) ;;
+        ..) resolved="${resolved%/*}" ;;
+        *) resolved="${resolved}/${part}" ;;
+      esac
+    done
+    [[ "${resolved:-/}" -ef "$TENANT_BOOTSTRAP_ROOT" ]] || kept+="${entry}:"
+  done
+  # Python ignores an empty PYTHONPATH, so a lone empty entry is written as a dot.
+  [[ "$kept" != ":" ]] || kept=".:"
+  PYTHONPATH="${kept%:}"
+}
+
 # The audit runs from another folder below, so relative key and password paths are made absolute first.
 absolute_path() {
   case "$1" in
@@ -159,11 +186,6 @@ if [[ -f "${REPO_ROOT}/src/azure_tenant_audit/cli.py" && -f "${REPO_ROOT}/config
   HAS_FULL_AUDIT=1
   # The engine package sits under src/; its collector configs sit at the repository root.
   FULL_AUDIT_ROOT="${REPO_ROOT}/src"
-  CONFIG_ROOT="${REPO_ROOT}"
-elif [[ -f "${TENANT_BOOTSTRAP_ROOT}/azure_tenant_audit/cli.py" && -f "${TENANT_BOOTSTRAP_ROOT}/configs/collector-definitions.json" && -f "${TENANT_BOOTSTRAP_ROOT}/configs/collector-permissions.json" ]]; then
-  HAS_FULL_AUDIT=1
-  FULL_AUDIT_ROOT="${TENANT_BOOTSTRAP_ROOT}"
-  CONFIG_ROOT="${TENANT_BOOTSTRAP_ROOT}"
 fi
 
 ARGS=(
@@ -190,21 +212,24 @@ if [[ -n "$AUDITOR_PROFILE" ]]; then
   ARGS+=(--auditor-profile "$AUDITOR_PROFILE")
 fi
 
-if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
-  ARGS+=(--config "${CONFIG_ROOT}/configs/collector-definitions.json")
-  ARGS+=(--permission-hints "${CONFIG_ROOT}/configs/collector-permissions.json")
-  if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
-    echo "note: --include-exchange adds nothing to the audit; use --collectors exchange_policy to read Exchange Online." >&2
-  fi
+if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
+  echo "note: --include-exchange adds nothing to the audit; use --collectors exchange_policy to read Exchange Online." >&2
+fi
 
+MODULE_ARGS=(-m azure_tenant_audit)
+if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
+  ARGS+=(--config "${REPO_ROOT}/configs/collector-definitions.json")
+  ARGS+=(--permission-hints "${REPO_ROOT}/configs/collector-permissions.json")
   PYTHONPATH_VALUE="${FULL_AUDIT_ROOT}"
   if [[ -n "${PYTHONPATH:-}" ]]; then
     PYTHONPATH_VALUE="${PYTHONPATH_VALUE}:${PYTHONPATH}"
   fi
 else
-  if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then
-    echo "warning: include-exchange requested; local fallback audit module does not support exchange collectors."
-  fi
+  # run-enterprise-audit.sh starts in the kit directory. Without -P Python finds
+  # the kit's forwarder there before it finds the installed package.
+  MODULE_ARGS=(-P "${MODULE_ARGS[@]}")
+  # -P leaves PYTHONPATH alone, so the kit folder must also be removed from it.
+  drop_kit_from_pythonpath
 fi
 
 # Certificate location, thumbprint and password source are sensitive (secret_hygiene.py); only the
@@ -227,7 +252,7 @@ done
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "Audit dry run command:"
-  printf "  %q " "$PYTHON_BIN" -m azure_tenant_audit "${DISPLAY_ARGS[@]}"
+  printf "  %q " "$PYTHON_BIN" "${MODULE_ARGS[@]}" "${DISPLAY_ARGS[@]}"
   echo
   if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
     echo "  PYTHONPATH=$PYTHONPATH_VALUE"
@@ -240,9 +265,9 @@ if [[ "$HAS_FULL_AUDIT" -eq 1 ]]; then
   (
     export PYTHONPATH="${PYTHONPATH_VALUE}"
     cd "$FULL_AUDIT_ROOT"
-    "$PYTHON_BIN" -m azure_tenant_audit "${ARGS[@]}"
+    "$PYTHON_BIN" "${MODULE_ARGS[@]}" "${ARGS[@]}"
   )
 else
-  echo "Running fallback audit collector in tenant-bootstrap."
-  "$PYTHON_BIN" -m azure_tenant_audit "${ARGS[@]}"
+  echo "Running the installed azure_tenant_audit package."
+  "$PYTHON_BIN" "${MODULE_ARGS[@]}" "${ARGS[@]}"
 fi

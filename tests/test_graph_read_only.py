@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from support import GRAPH_TEST_TOKEN, graph_auth, graph_response
+from support import GRAPH_TEST_TOKEN, FakeCertificate, graph_auth, graph_response
 
 from azure_tenant_audit.graph import (
     GRAPH_BETA_ROOT,
@@ -21,21 +21,20 @@ class _Recorder:
 
     def __init__(self, responses: list[Any] | None = None) -> None:
         self.calls: list[tuple[str, str, dict[str, Any]]] = []
-        self.token_posts: list[str] = []
+        self.authorizations: list[str | None] = []
         self._responses = responses if responses is not None else []
 
     def request(self, method: str, url: str, headers=None, timeout=None, **kwargs: Any):  # noqa: ANN001, ARG002
         self.calls.append((method, url, kwargs))
+        self.authorizations.append((headers or {}).get("Authorization"))
         return self._responses.pop(0) if self._responses else graph_response(200, {"value": []})
 
-    def post(self, url: str, **kwargs: Any):  # noqa: ARG002
-        self.token_posts.append(url)
-        raise AssertionError("a refused request must not even ask for a token")
 
-
-def _client(session: _Recorder, events: list[tuple[str, dict[str, Any]]], token: str | None = GRAPH_TEST_TOKEN) -> GraphClient:
+def _client(
+    session: _Recorder, events: list[tuple[str, dict[str, Any]]], token: str | None = GRAPH_TEST_TOKEN, certificate: Any = None,
+) -> GraphClient:
     client = GraphClient(
-        graph_auth(),
+        graph_auth(certificate=certificate),
         _token=token,
         session=session,  # type: ignore[arg-type]
         audit_event=lambda event, message, details=None: events.append((event, dict(details or {}))),
@@ -43,19 +42,44 @@ def _client(session: _Recorder, events: list[tuple[str, dict[str, Any]]], token:
     return client
 
 
+@pytest.fixture
+def token_scopes(monkeypatch) -> list[str]:
+    """The scope of every token request. ``_certificate_exchange`` is the only way to a token: it hands msal a session of
+    its own, so a token request never shows up on the client's session."""
+    scopes: list[str] = []
+
+    def exchange(self: GraphClient, scope: str) -> tuple[str, float, None]:  # noqa: ARG001
+        scopes.append(scope)
+        return GRAPH_TEST_TOKEN, 3600.0, None
+
+    monkeypatch.setattr(GraphClient, "_certificate_exchange", exchange)
+    return scopes
+
+
+def test_an_allowed_read_asks_for_one_certificate_token_and_sends_it(token_scopes) -> None:
+    session = _Recorder()
+    client = _client(session, [], token=None, certificate=FakeCertificate())
+
+    client._request("GET", f"{GRAPH_ROOT}/users")
+    client._request("GET", f"{GRAPH_ROOT}/groups")
+
+    assert token_scopes == [client.auth.graph_scope]
+    assert session.authorizations == [f"Bearer {GRAPH_TEST_TOKEN}"] * 2
+
+
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "post", "HEAD", "OPTIONS", "TRACE", "", None])
-def test_non_read_methods_are_refused_before_any_network_call(method) -> None:
+def test_non_read_methods_are_refused_before_any_network_call(method, token_scopes) -> None:
     session = _Recorder()
     events: list[tuple[str, dict[str, Any]]] = []
-    # No token and no certificate: ensure_token() would fail if called.
-    client = _client(session, events, token=None)
+    # A certificate but no token yet: a request that got past the refusal would ask for one.
+    client = _client(session, events, token=None, certificate=FakeCertificate())
 
     with pytest.raises(GraphError) as caught:
         client._request(method, f"{GRAPH_ROOT}/users/u1", json={"accountEnabled": False})
 
     assert caught.value.error_code == READ_ONLY_VIOLATION
     assert session.calls == []
-    assert session.token_posts == []
+    assert token_scopes == []
     refused = [details for event, details in events if event == "graph.request.refused"]
     assert len(refused) == 1
     assert refused[0]["url"] == f"{GRAPH_ROOT}/users/u1"
@@ -248,10 +272,10 @@ def test_ordinary_headers_are_still_allowed() -> None:
         "",
     ],
 )
-def test_the_bearer_token_never_goes_to_another_host(url: str) -> None:
+def test_the_bearer_token_never_goes_to_another_host(url: str, token_scopes) -> None:
     session = _Recorder()
     events: list[tuple[str, dict[str, Any]]] = []
-    client = _client(session, events, token=None)
+    client = _client(session, events, token=None, certificate=FakeCertificate())
 
     for call in (
         lambda: client.get_json(url, full_url=True),
@@ -262,7 +286,7 @@ def test_the_bearer_token_never_goes_to_another_host(url: str) -> None:
             call()
 
     assert session.calls == []
-    assert session.token_posts == []  # no token was even requested
+    assert token_scopes == []  # no token was even requested
 
 
 def test_a_full_url_on_the_graph_host_is_still_allowed() -> None:

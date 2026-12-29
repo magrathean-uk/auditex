@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from graph_fakes import agreed_rules
 from support import FAKE_CERTIFICATE_ARGS, GRAPH_TEST_TOKEN, use_fake_certificate
 
 from azure_tenant_audit import cli
@@ -235,10 +236,8 @@ def test_the_cli_row_limit_is_opt_in() -> None:
 
 @pytest.mark.parametrize("chunked", [False, True])
 def test_an_explicit_limit_is_recorded_as_a_gap(chunked: bool, tmp_path: Path) -> None:
-    client = _Paged({USERS: _rows("u", 250)})
+    client = (_Paged if chunked else _Streaming)({USERS: _rows("u", 250)})
     kwargs: dict[str, Any] = {"chunk_writer": _chunk_writer(tmp_path)} if chunked else {}
-    if not chunked:
-        client = _Streaming({USERS: _rows("u", 250)})  # type: ignore[assignment]
 
     payload, coverage = run_graph_endpoints("identity", client, {"users": {"endpoint": USERS}}, 100, page_size=50, **kwargs)
 
@@ -559,6 +558,21 @@ def _live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str, rows
     return cli.run_live(args), tmp_path / "acme-r"
 
 
+# Each rule with the reason that names the collector whose lists were cut.
+_UNFINISHED_RULES = {
+    "identity.stale_enabled_account": "collector_not_complete:identity",
+    "identity.user_mfa_not_registered": "collector_not_complete:auth_methods",
+    "ca.policy_report_only": "collector_not_complete:conditional_access",
+}
+
+
+def _require_unfinished_rules(alignment: dict[str, Any]) -> None:
+    rules = agreed_rules(alignment)
+    for rule_id, reason in _UNFINISHED_RULES.items():
+        assert rule_id in rules and (rules[rule_id]["status"], rules[rule_id]["reason"]) == ("not_assessed", reason), rule_id
+    assert not [rule for rule in rules.values() if rule["status"] == "pass" and rule["rule_id"].startswith(("identity.", "ca."))]
+
+
 def test_a_live_run_without_a_limit_collects_everything_and_is_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     rc, run_dir = _live_run(tmp_path, monkeypatch)
 
@@ -602,16 +616,28 @@ def test_a_live_run_with_a_limit_is_partial_and_names_every_cut_list(tmp_path: P
     assert any("truncated lists" in gap["message"] for gap in manifest["coverage_gaps"])
 
     alignment = report_pack["baseline_alignment"] if "baseline_alignment" in report_pack else report_pack["summary"]["baseline_alignment"]
-    statuses = {
-        rule["rule_id"]: rule
-        for framework in alignment["frameworks"].values()
-        for control in framework["controls"]
-        for rule in control["rule_statuses"]
-    }
-    for rule_id in ("identity.stale_enabled_account", "identity.user_mfa_not_registered", "ca.policy_report_only"):
-        assert statuses[rule_id]["status"] == "not_assessed", rule_id
-        assert statuses[rule_id]["reason"].startswith("collector_not_complete:"), rule_id
-    assert not [rule for rule in statuses.values() if rule["status"] == "pass" and rule["rule_id"].startswith(("identity.", "ca."))]
+    _require_unfinished_rules(alignment)
+
+
+def _alignment(*answers: tuple[str, str, str | None]) -> dict[str, Any]:
+    """An alignment in which every answer stands in a control of its own."""
+    return {"frameworks": {"cis": {"controls": [
+        {"rule_statuses": [{"rule_id": rule_id, "status": status, "reason": reason}]} for rule_id, status, reason in answers]}}}
+
+
+def test_the_check_of_the_unfinished_rules_reads_every_repeat() -> None:
+    good = [(rule_id, "not_assessed", reason) for rule_id, reason in _UNFINISHED_RULES.items()]
+    _require_unfinished_rules(_alignment(*good, *good))
+
+    for rule_id, status, _reason in good:
+        others = [row for row in good if row[0] != rule_id]
+        passed = (rule_id, "pass", None)
+        for answers in (
+            [passed, *good], [*good, passed], others,
+            [*others, (rule_id, status, "collector_not_complete:teams")], [*good, (rule_id, status, "collector_not_complete:teams")],
+        ):
+            with pytest.raises(AssertionError):
+                _require_unfinished_rules(_alignment(*answers))
 
 
 def test_the_contract_flags_a_cut_list_that_the_manifest_does_not_record(tmp_path: Path) -> None:
@@ -986,7 +1012,18 @@ def test_the_ten_profile_assignment_fanout_of_intune_depth_is_a_section_gap_not_
         rows = [{"id": f"o-{i}", "displayName": f"O{i}"} for i in range(count)]
         return REGISTRY["intune_depth"].run({"client": _Fanout({endpoint: rows}), "top": None})
 
+    def snapshot_of(result: Any) -> dict[str, Any]:
+        return build_normalized_snapshot(
+            tenant_name="acme", run_id="r", collector_payloads={"intune_depth": result.payload}, coverage_rows=result.coverage,
+            result_rows=[{"name": "intune_depth", "status": result.status, "item_count": result.item_count}],
+        )
+
     complete, sampled = run(10), run(11)
+    assert rule_inputs_gap("intune_depth.policies_without_assignments", snapshot_of(complete)) is None
+    assert [row["id"] for row in sampled.payload["deviceConfigurations"]["value"]] == [f"o-{i}" for i in range(11)]
+    assert next(row for row in sampled.coverage if row["name"] == "deviceConfigurations")["status"] == "ok"
+    expanded = [(row["policy_id"], row["status"]) for row in sampled.coverage if row["name"] == section]
+    assert expanded == [(f"o-{i}", "ok") for i in range(10)]
 
     assert complete.status == "ok" and not section_gap_records(complete.coverage)
     assert sampled.status == "ok", "the collector's own status comes from its base reads"
@@ -996,16 +1033,10 @@ def test_the_ten_profile_assignment_fanout_of_intune_depth_is_a_section_gap_not_
     assert list_truncations(sampled.coverage) == []
     (gap,) = section_gap_records(sampled.coverage)
     assert (gap["collector"], gap["section"], gap["reason"], gap["fanout_total"]) == ("intune_depth", section, "fanout_limit", 11)
-    snapshot = build_normalized_snapshot(
-        tenant_name="acme", run_id="r", collector_payloads={"intune_depth": sampled.payload}, coverage_rows=sampled.coverage,
-        result_rows=[{"name": "intune_depth", "status": "ok", "item_count": sampled.item_count}],
-    )
+    snapshot = snapshot_of(sampled)
     assert f"intune_depth.{section}" in {item["source"] for item in snapshot["collection_gaps"]["records"]}
-    assert rule_inputs_gap("intune_depth.policies_without_assignments", snapshot) in {
-        "policy_assignments_not_read_for_every_policy",
-        "device_configurations_not_read_in_full",
-        "policy_assignments_not_read_in_full",
-    }
+    # The base list was read in full, so only the assignments beyond the tenth policy are missing.
+    assert rule_inputs_gap("intune_depth.policies_without_assignments", snapshot) == "policy_assignments_not_read_for_every_policy"
 
 
 # ---- an absolute first URL is checked like every next link -------------------------------------------

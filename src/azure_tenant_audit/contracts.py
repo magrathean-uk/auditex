@@ -819,7 +819,7 @@ def _validate_api_inventory(run_dir: Path, manifest: Mapping[str, Any], issues: 
                 path=str(relative),
                 details={"count": outside_count,
                          **{key: calls[:5] if isinstance(calls := outside.get(key), list) else []
-                            for key in ("graph", "commands", "teams_admin_rest")}},
+                            for key in ("graph", "commands", "teams_admin_rest", "sharepoint_admin_rest")}},
                 severity="warning",
             )
         )

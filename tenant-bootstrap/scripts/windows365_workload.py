@@ -12,12 +12,6 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _truncate(value: str, limit: int = 8000) -> str:
-    if len(value) <= limit:
-        return value
-    return value[: limit - 20] + "...[truncated]"
-
-
 def _safe_graph_filter_value(value: str) -> str:
     return str(value).replace("'", "''")
 
@@ -45,7 +39,8 @@ def build_windows365_plan(cfg: dict) -> dict:
         "fallbackSkuPattern": licenses_cfg.get("cloudPcBusiness", ""),
         "joinType": windows365_cfg.get("joinType", "entraHosted"),
         "networkType": windows365_cfg.get("networkType", "microsoftHosted"),
-        "allowBusinessEnrollment": bool(windows365_cfg.get("allowBusinessEnrollment", False)),
+        # Only a JSON true allows it: the quoted text "false" would count as true.
+        "allowBusinessEnrollment": windows365_cfg.get("allowBusinessEnrollment") is True,
         "policyDisplayName": windows365_cfg.get("policyDisplayName", "W365-Enterprise-Pilot"),
         "policyDescription": windows365_cfg.get(
             "policyDescription",
@@ -107,11 +102,24 @@ def _sku_availability_rows(client) -> list[dict]:
     return rows
 
 
+# Every Windows 365 Business part number in Microsoft's licensing service plan reference holds one of these.
+_WINDOWS365_BUSINESS_MARKERS = ("cpc_b_", "windows_365_business")
+
+
+def _is_windows365_business_sku(row: dict) -> bool:
+    name = str(row.get("skuPartNumber") or "").lower()
+    return any(marker in name for marker in _WINDOWS365_BUSINESS_MARKERS)
+
+
 def _select_windows365_sku(client, cfg: dict) -> dict | None:
     plan = build_windows365_plan(cfg)
     sku_rows = _sku_availability_rows(client)
     preferred = str(plan.get("preferredSkuPattern") or "").lower()
     fallback = str(plan.get("fallbackSkuPattern") or "").lower()
+    if not plan["allowBusinessEnrollment"]:
+        # No Business licence may be selected, by the fallback or by a wide preferred pattern.
+        fallback = ""
+        sku_rows = [row for row in sku_rows if not _is_windows365_business_sku(row)]
 
     def _match(pattern: str) -> dict | None:
         if not pattern:
@@ -124,11 +132,10 @@ def _select_windows365_sku(client, cfg: dict) -> dict | None:
     preferred_row = _match(preferred)
     if preferred_row and int(preferred_row.get("available", 0)) > 0:
         return preferred_row
-    if bool(plan.get("allowBusinessEnrollment")):
-        fallback_row = _match(fallback)
-        if fallback_row and int(fallback_row.get("available", 0)) > 0:
-            return fallback_row
-    return preferred_row or (_match(fallback) if fallback else None)
+    fallback_row = _match(fallback)
+    if fallback_row and int(fallback_row.get("available", 0)) > 0:
+        return fallback_row
+    return preferred_row or fallback_row
 
 
 def _build_windows365_policy_payload(plan: dict) -> dict:
@@ -505,6 +512,17 @@ def emit_windows365_blocker_artifact(run_dir: Path, logger, payload: dict) -> st
     return str(artifact)
 
 
+def _member_count(reply: object) -> int | None:
+    """The number in a Graph $count reply: a bare number, or one wrapped in a dictionary. None when there is none to read."""
+    if isinstance(reply, dict):
+        # "raw" is the client's own wrapper around a reply that was not JSON, such as a number after a byte order mark.
+        reply = next((reply[key] for key in ("@odata.count", "value", "raw") if key in reply), None)
+    if isinstance(reply, str):
+        text = reply.strip("\ufeff \r\n")
+        reply = int(text) if text.isascii() and text.isdigit() else None
+    return reply if type(reply) is int and reply >= 0 else None  # a bool is an int too, but never a count
+
+
 def _ensure_directory_object_member(
     client,
     logger,
@@ -521,9 +539,12 @@ def _ensure_directory_object_member(
             "GET",
             f"/groups/{group_id}/members/$count?$filter=id eq '{object_id}'",
         )
-        if member_check.get("@odata.count") == 1 or member_check.get("value") == 1:
+        count = _member_count(member_check)
+        if count:
             logger.event("device.group_member.exists", "success", group=group_name, objectId=object_id)
             return
+        if count is None and not dry_run:
+            logger.event("device.group_member.check.skipped", "warn", group=group_name, objectId=object_id, reason="no-count-in-reply")
     except Exception as exc:  # noqa: BLE001
         logger.event("device.group_member.check.skipped", "warn", group=group_name, objectId=object_id, reason=str(exc)[:200])
 

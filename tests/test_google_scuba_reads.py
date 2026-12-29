@@ -340,6 +340,26 @@ def test_sso_paging_filter_and_field_minimisation():
     assert records[-1]["complete"] is True
 
 
+def test_the_probe_reports_a_read_whose_paging_never_ends_as_partial_but_not_its_own_row_limit():
+    def probe(event_page, sso_page):
+        pages = {("CHANGE_APPLICATION_SETTING", None): event_page, ("CHANGE_APPLICATION_SETTING", "again"): event_page}
+        service = _Service({**pages, (None, None): sso_page, (None, "again"): sso_page})
+        rows = build_google_preflight_rows(_client(service), [EVENTS, SSO], domain=None)
+        return [(row["name"], row["status"], row["error_class"], row["item_count"]) for row in rows], rows
+
+    # Empty pages that hand back the same cursor: the read stops with no page error and no row.
+    seen, rows = probe({"items": [], "nextPageToken": "again"}, {"nextPageToken": "again"})
+    assert seen == [("settingEvents", "partial", "collection_limit", 0), ("inboundSsoAssignments", "partial", "collection_limit", 0)]
+    assert all("the list is incomplete" in row["error"] for row in rows)
+    # The probe asks for one row, so a list that goes on after it is a whole probe.
+    change = _activity("CHANGE_APPLICATION_SETTING", ("SETTING_NAME", SETTING), ("NEW_VALUE", "NO_REPORTING"),
+                       ("ORG_UNIT_NAME", "Example Root"), ("APPLICATION_NAME", "Google Chat"))
+    assignment = {"targetOrgUnit": "orgUnits/one", "ssoMode": "SSO_OFF"}
+    seen, _ = probe({"items": [change, change], "nextPageToken": "again"},
+                    {"inboundSsoAssignments": [assignment, assignment], "nextPageToken": "again"})
+    assert seen == [("settingEvents", "ok", None, 1), ("inboundSsoAssignments", "ok", None, 1)]
+
+
 def test_sso_scope_isolated_from_policies_and_probe_names_the_missing_scope(monkeypatch):
     built = []
 

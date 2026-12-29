@@ -25,6 +25,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from weakref import WeakKeyDictionary
 
 from ..core import new_guid
 from .draw import Drawer
@@ -327,13 +328,15 @@ def _teams_rows() -> tuple[dict[str, Any], ...]:
     return tuple(row.get("sections") or {} for row in document["vectors"])
 
 
-_MERGED: dict[int, tuple[Pools, Pools]] = {}  # id(base pools) -> (base, base plus the Teams vectors); base kept alive
+# base pools -> (base digest, base plus the Teams vectors); an entry goes away with its base pools
+_MERGED: WeakKeyDictionary[Pools, tuple[str, Pools]] = WeakKeyDictionary()
 
 
 def _with_teams(base: Pools) -> Pools:
-    """The run's pools plus the Teams rule vectors' sections, built once per pools object."""
-    cached = _MERGED.get(id(base))
-    if cached is not None and cached[0] is base:
+    """The run's pools plus the Teams rule vectors' sections, built again only when the pools change."""
+    digest = base.digest()
+    cached = _MERGED.get(base)
+    if cached is not None and cached[0] == digest:
         return cached[1]
     merged = Pools(base.cap)
     for section, path in base.keys():
@@ -341,8 +344,13 @@ def _with_teams(base: Pools) -> Pools:
             merged.add(section, path, json.loads(text))
     for sections in _teams_rows():
         merged.add_sections({k: v for k, v in sections.items() if k in TEAMS})
-    _MERGED[id(base)] = (base, merged)
+    _MERGED[base] = (digest, merged)
     return merged
+
+
+def teams_pool_id(base: Pools) -> str:
+    """Identifies the pools the Teams sections draw from: the run's pools and the Teams rule vectors together."""
+    return _with_teams(base).digest()
 
 
 def _drawer(ctx: BuildContext, section: str) -> Drawer:

@@ -141,8 +141,64 @@ function Ensure-DynamicGroup {
   }
 }
 
+# The guest settings, with the same defaults as build_users and build_guest_invitation_payload in identity_seed_az.py.
+function Get-GuestSeedConfig {
+  param([psobject]$Config)
+  $guests = @{ addresses = @(); domains = @("partner.example"); inviteRedirectUrl = "https://myapplications.microsoft.com" }
+  $configured = $Config.PSObject.Properties["guestSeed"]
+  if (-not $configured -or -not $configured.Value) { return $guests }
+  foreach ($key in @($guests.Keys)) {
+    $setting = $configured.Value.PSObject.Properties[$key]
+    if ($setting -and $setting.Value) { $guests[$key] = $setting.Value }
+  }
+  # A list with one entry stays a list, so that an index reads an entry and not one letter of it.
+  $guests.addresses = @($guests.addresses)
+  $guests.domains = @($guests.domains)
+  return $guests
+}
+
+# The address of the guest with this number, counted from 1: a configured address, or else the alias in the next domain.
+function Get-GuestAddress {
+  param([hashtable]$Guests, [string]$Alias, [int]$Number)
+  if ($Number -le $Guests.addresses.Count) { return [string]$Guests.addresses[$Number - 1] }
+  return "$Alias@$($Guests.domains[($Number - 1) % $Guests.domains.Count])"
+}
+
+function Find-Guest {
+  param([string]$Address)
+  $value = $Address.Replace("'", "''")
+  foreach ($filter in "mail eq '$value'", "otherMails/any(c:c eq '$value')") {
+    $guest = Get-MgUser -Filter $filter -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($guest) { return $guest }
+  }
+  return $null
+}
+
+function Ensure-Guest {
+  param([string]$Alias, [string]$DisplayName, [string]$Address)
+  if (-not $Address) {
+    Write-BootstrapEvent -Message "guest.invitation.failed" -Status "warn" -Step "identity" -Details @{alias = $Alias; reason = "missing-guest-email"}
+    return $null
+  }
+  if ($DryRun) {
+    Write-BootstrapEvent -Message "user.wouldCreate" -Status "success" -Step "identity" -Details @{alias = $Alias; email = $Address}
+    return $null
+  }
+  $existing = Find-Guest -Address $Address
+  if ($existing) {
+    Write-BootstrapEvent -Message "user.exists" -Status "success" -Step "identity" -Details @{alias = $Alias; email = $Address}
+    return $existing
+  }
+
+  Invoke-BootstrapCommand -Name "create-guest-$Alias" -Module "graph" -Step "identity" -Action {
+    # No message is sent: a configured address can be a real mailbox outside the lab.
+    New-MgInvitation -InvitedUserEmailAddress $Address -InviteRedirectUrl $guestSeed.inviteRedirectUrl -SendInvitationMessage:$false -InvitedUserDisplayName $DisplayName
+  } | Out-Null
+  return Find-Guest -Address $Address
+}
+
 function Ensure-User {
-  param([string]$Alias, [string]$DisplayName, [string]$Department, [string]$JobTitle, [bool]$IsGuest = $false)
+  param([string]$Alias, [string]$DisplayName, [string]$Department, [string]$JobTitle)
   $upn = Get-Upn -Alias $Alias
   if ($DryRun) {
     Write-BootstrapEvent -Message "user.wouldCreate" -Status "success" -Step "identity" -Details @{upn = $upn}
@@ -152,13 +208,6 @@ function Ensure-User {
   if ($existing) {
     Write-BootstrapEvent -Message "user.exists" -Status "success" -Step "identity" -Details @{upn = $upn}
     return $existing
-  }
-
-  if ($IsGuest) {
-    Invoke-BootstrapCommand -Name "create-guest-$Alias" -Module "graph" -Step "identity" -Action {
-      New-MgInvitation -InvitedUserEmailAddress "$Alias@$($cfg.tenant.tenantDomain)" -InviteRedirectUrl "https://myapplications.microsoft.com" -SendInvitationMessage $true -InvitedUserDisplayName $DisplayName
-    } | Out-Null
-    return Get-MgUser -Filter "mail eq '$Alias@$($cfg.tenant.tenantDomain)'" -ErrorAction SilentlyContinue
   }
 
   $passwordProfile = @{
@@ -172,8 +221,12 @@ function Ensure-User {
 }
 
 function Build-UserRecord {
-  param([string]$Alias, [string]$DisplayName, [string]$Department, [string]$JobTitle, [bool]$IsGuest = $false)
-  $user = Ensure-User -Alias $Alias -DisplayName $DisplayName -Department $Department -JobTitle $JobTitle -IsGuest $IsGuest
+  param([string]$Alias, [string]$DisplayName, [string]$Department, [string]$JobTitle, [bool]$IsGuest = $false, [string]$GuestAddress = "")
+  $user = if ($IsGuest) {
+    Ensure-Guest -Alias $Alias -DisplayName $DisplayName -Address $GuestAddress
+  } else {
+    Ensure-User -Alias $Alias -DisplayName $DisplayName -Department $Department -JobTitle $JobTitle
+  }
   if (-not $user) {
     return $null
   }
@@ -314,6 +367,7 @@ function Add-SafeGroupMember {
 }
 
 $enterpriseScale = Get-EnterpriseScaleConfig -Config $cfg -Default $defaultEnterpriseScale
+$guestSeed = Get-GuestSeedConfig -Config $cfg
 
 $userRecords = Invoke-BootstrapCommand -Name "ensure-core-users" -Module "graph" -Step "identity" -Action {
   $records = @()
@@ -351,7 +405,9 @@ $userRecords = Invoke-BootstrapCommand -Name "ensure-core-users" -Module "graph"
   }
 
   for ($i = 1; $i -le $cfg.counts.targetGuests; $i++) {
-    $records += Build-UserRecord -Alias "guest.$i.partner" -DisplayName "Partner Guest $i" -Department "External" -JobTitle "Contractor" -IsGuest $true
+    $alias = "guest.$i.partner"
+    $address = Get-GuestAddress -Guests $guestSeed -Alias $alias -Number $i
+    $records += Build-UserRecord -Alias $alias -DisplayName "Partner Guest $i" -Department "External" -JobTitle "Contractor" -IsGuest $true -GuestAddress $address
   }
 
   return $records
@@ -405,9 +461,11 @@ if ($enterpriseScale["enabled"]) {
   }
 }
 
+$groupIds = @{}
 Invoke-BootstrapCommand -Name "ensure-groups" -Module "graph" -Step "identity" -Action {
   foreach ($def in $groupDefs) {
-    Ensure-Group -DisplayName $def.DisplayName -Type $def.Type | Out-Null
+    $found = @(Ensure-Group -DisplayName $def.DisplayName -Type $def.Type)
+    if ($found.Count -gt 0 -and $found[0]) { $groupIds[$def.DisplayName] = $found[0].Id }
   }
   foreach ($entry in $dynamicGroupDefs) {
     Ensure-DynamicGroup -DisplayName $entry.DisplayName -Rule $entry.Rule
@@ -490,53 +548,57 @@ Invoke-BootstrapCommand -Name "seed-group-membership" -Module "graph" -Step "ide
     }
   }
 
-  # Department-local membership to create realistic access patterns
-  foreach ($dept in $cfg.departments) {
-    $deptToken = To-GroupToken $dept
-    $members = $departmentUsers[$dept]
-    if (-not $members -or $members.Count -eq 0) { continue }
+  # Groups of an earlier run can still exist, so the scale setting guards their members too, not only their creation.
+  # The ids come from the groups this run found or created, so no group is looked up again for each user.
+  if ($enterpriseScale["enabled"]) {
+    # Department-local membership to create realistic access patterns
+    foreach ($dept in $cfg.departments) {
+      $deptToken = To-GroupToken $dept
+      $members = $departmentUsers[$dept]
+      if (-not $members -or $members.Count -eq 0) { continue }
 
-    $deptSecurityGroup = Get-GroupId -DisplayName "SG-$deptToken-APP-01"
-    $deptServiceGroup = Get-GroupId -DisplayName "SG-$deptToken-SVC-01"
-    $deptCollabGroup = Get-GroupId -DisplayName "MG-$deptToken-COLLAB-01"
+      $deptSecurityGroup = $groupIds["SG-$deptToken-APP-01"]
+      $deptServiceGroup = $groupIds["SG-$deptToken-SVC-01"]
+      $deptCollabGroup = $groupIds["MG-$deptToken-COLLAB-01"]
 
-    for ($i = 0; $i -lt $members.Count; $i++) {
-      $member = $members[$i]
-      if ($deptSecurityGroup) {
-        Add-SafeGroupMember -GroupDisplay "SG-$deptToken-APP-01" -GroupId $deptSecurityGroup -UserId $member.UserId -UserUpn $member.Upn
-      }
-      if ($deptServiceGroup -and ($i % 2 -eq 0)) {
-        Add-SafeGroupMember -GroupDisplay "SG-$deptToken-SVC-01" -GroupId $deptServiceGroup -UserId $member.UserId -UserUpn $member.Upn
-      }
-      if ($deptCollabGroup -and ($i -lt 2)) {
-        Add-SafeGroupMember -GroupDisplay "MG-$deptToken-COLLAB-01" -GroupId $deptCollabGroup -UserId $member.UserId -UserUpn $member.Upn
+      for ($i = 0; $i -lt $members.Count; $i++) {
+        $member = $members[$i]
+        if ($deptSecurityGroup) {
+          Add-SafeGroupMember -GroupDisplay "SG-$deptToken-APP-01" -GroupId $deptSecurityGroup -UserId $member.UserId -UserUpn $member.Upn
+        }
+        if ($deptServiceGroup -and ($i % 2 -eq 0)) {
+          Add-SafeGroupMember -GroupDisplay "SG-$deptToken-SVC-01" -GroupId $deptServiceGroup -UserId $member.UserId -UserUpn $member.Upn
+        }
+        if ($deptCollabGroup -and ($i -lt 2)) {
+          Add-SafeGroupMember -GroupDisplay "MG-$deptToken-COLLAB-01" -GroupId $deptCollabGroup -UserId $member.UserId -UserUpn $member.Upn
+        }
       }
     }
-  }
 
-  # Functional cross-pollination across workstreams
-  for ($i = 0; $i -lt $internalUserRecords.Count; $i++) {
-    $record = $internalUserRecords[$i]
-    $functionToken = To-GroupToken $enterpriseScale["functionFamilies"][$i % $enterpriseScale["functionFamilies"].Count]
-    $groupOne = Get-GroupId -DisplayName "MG-FUNC-$functionToken-WORK-01"
-    $groupTwo = Get-GroupId -DisplayName "SG-FUNC-$functionToken-WORK-02"
+    # Functional cross-pollination across workstreams
+    for ($i = 0; $i -lt $internalUserRecords.Count; $i++) {
+      $record = $internalUserRecords[$i]
+      $functionToken = To-GroupToken $enterpriseScale["functionFamilies"][$i % $enterpriseScale["functionFamilies"].Count]
+      $groupOne = $groupIds["MG-FUNC-$functionToken-WORK-01"]
+      $groupTwo = $groupIds["SG-FUNC-$functionToken-WORK-02"]
 
-    if ($groupOne) {
-      Add-SafeGroupMember -GroupDisplay "MG-FUNC-$functionToken-WORK-01" -GroupId $groupOne -UserId $record.UserId -UserUpn $record.Upn
+      if ($groupOne) {
+        Add-SafeGroupMember -GroupDisplay "MG-FUNC-$functionToken-WORK-01" -GroupId $groupOne -UserId $record.UserId -UserUpn $record.Upn
+      }
+      if ($groupTwo -and ($i % 2 -eq 0)) {
+        Add-SafeGroupMember -GroupDisplay "SG-FUNC-$functionToken-WORK-02" -GroupId $groupTwo -UserId $record.UserId -UserUpn $record.Upn
+      }
     }
-    if ($groupTwo -and ($i % 2 -eq 0)) {
-      Add-SafeGroupMember -GroupDisplay "SG-FUNC-$functionToken-WORK-02" -GroupId $groupTwo -UserId $record.UserId -UserUpn $record.Upn
-    }
-  }
 
-  # Intentional overshare/risk-seed groups
-  $overshareTargets = @("SG-RISK-OVERSHARE-01", "MG-RISK-MISSHARE-02", "SG-OWNER-RSRC-02", "MG-PROG-GOV-01", "SG-GEO-NA-OPS-01")
-  if ($internalUserRecords.Count -gt 0) {
-    $seed = $internalUserRecords[0]
-    foreach ($target in $overshareTargets) {
-      $targetId = Get-GroupId -DisplayName $target
-      if ($targetId) {
-        Add-SafeGroupMember -GroupDisplay $target -GroupId $targetId -UserId $seed.UserId -UserUpn $seed.Upn
+    # Intentional overshare/risk-seed groups
+    $overshareTargets = @("SG-RISK-OVERSHARE-01", "MG-RISK-MISSHARE-02", "SG-OWNER-RSRC-02", "MG-PROG-GOV-01", "SG-GEO-NA-OPS-01")
+    if ($internalUserRecords.Count -gt 0) {
+      $seed = $internalUserRecords[0]
+      foreach ($target in $overshareTargets) {
+        $targetId = $groupIds[$target]
+        if ($targetId) {
+          Add-SafeGroupMember -GroupDisplay $target -GroupId $targetId -UserId $seed.UserId -UserUpn $seed.Upn
+        }
       }
     }
   }

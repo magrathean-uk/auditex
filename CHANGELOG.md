@@ -40,6 +40,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
   on their last sign-in.
 - **Google Workspace.** A unit inherits a setting from the nearest unit above it, not only from the top one.
+- **Google 2-step verification in older evidence.** Older samples and runs can hold the 2-step verification settings under
+  their older names, such as `allow_enrollment` for `allowEnrollment`. GWS.COMMONCONTROLS.1.1 to 1.5 did not see those
+  and judged Google's default instead: with enrolment off for the whole organisation, 1.2 was met. Both names now get the
+  same answer, in a saved run too when it is assessed again. Settings under the current names are judged as before (#361).
 - **Mail records.** Several SPF records, or a revoked DKIM key, no longer pass. The report now judges
   SPF and DMARC on the `*.onmicrosoft.com` domain, as `auditex assess` does, so a tenant that never published a DMARC
   record for it gets a high finding and fails CIS 2.1.10 and MS.EXO.4.1v1, 4.2v1 and 4.4v1.
@@ -88,13 +92,17 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   set-up installs version 3.11.1 and PowerShell asks before it uses the gallery.
 - `auditex probe live --surface windows365` reads Cloud PCs, provisioning policies and user settings from Microsoft Graph
   v1.0 instead of beta, so `raw/windows365.json` no longer holds the fields that only beta has.
+- The three commands spend less time identifying Unicode marks at start-up. They use the same set of marks.
 - Internal helpers that nothing called are gone, the module `azure_tenant_audit.catalog` among them. No command, option,
   output file or MCP tool changes. Code that imports Auditex as a library may need a change.
+- Importing the engine package no longer loads the command line until it is needed. The same `main` function
+  remains available from `azure_tenant_audit`.
 - The GitHub notification asks for REST API version 2026-03-10 on github.com and ghe.com. A GitHub Enterprise Server
   address keeps 2022-11-28, because releases before 3.21 do not know the newer one.
 
 ### Fixed
 
+- `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
 - A login in `.netrc` never replaces a token or reaches a service, on any client that Auditex uses.
@@ -203,8 +211,17 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### DNS and mail records
 
+- The public lookups close the connection of an answer that is longer than the limit or cannot be read to its end.
 - A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
   and no longer reported as having no DMARC.
+- Google Workspace: an `http` or `https` report address without a host, such as `https:reports`, is malformed.
+  GWS.GMAIL.4.1v1, 4.3v1 and 4.4v1 no longer pass on a DMARC record that relies on one.
+- A `mailto:` report address without a mailbox or without a host no longer counts as a contact, so
+  `dns_posture.dmarc_rua_missing` and `dns_posture.dmarc_ruf_missing` name such a domain.
+- A DNS-over-HTTPS answer whose status is not a whole number, or whose truncation flag is not a yes or no, is unknown.
+  It could read as "no record" before.
+- The parent named beside an inherited DMARC record is the one whose record was selected. It could be a parent that was
+  passed over because it publishes two records.
 - New high finding `dns_posture.dmarc_policy_invalid`: a published DMARC record whose `p=` is missing or misspelt
   enforces nothing. It fails CIS 2.1.10, MS.EXO.4.1v1 and MS.EXO.4.2v1. The Google Workspace DMARC finding covers a
   misspelt policy too.
@@ -266,9 +283,15 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   instead of counting as published.
 - When two collectors read the authorization policy or the SharePoint settings and one read fails, the complete copy
   is used.
+- Only a domain that Microsoft Graph or the Google Directory calls verified, with a true value, is looked up in DNS and over
+  HTTPS. A domain whose flag is missing or is no yes or no could be looked up before. It now makes the domain list and the
+  DNS collection partial: a DNS rule of the report that found nothing reads not assessed. The SCuBA answers on SPF, DKIM
+  and DMARC stay when Exchange named the mail domains, and are not assessed when they rest on the Graph list.
 
 #### SharePoint, mailboxes and Conditional Access
 
+- In a tenant with hundreds of domains, the check of an inbox rule takes less time, mostly for rules that only forward. A
+  rule that deletes or hides mail from a named sender still builds one address list from all domains.
 - Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings and two blockers for every mailbox. A read
   that is refused for at least ten mailboxes, with none read, is now one of each, with the number of mailboxes. Every
   mailbox is still asked, because an app can be limited to some of them, and keeps its own coverage row.
@@ -355,6 +378,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- An active user without an email address counts as an unread Gmail mailbox, so the Gmail settings read is partial. It was
+  left out without a word before.
+- A Google list whose continuation cursor comes back a second time stops there and is partial. It could repeat rows or never
+  end.
+- A Cloud Identity policy probe names the refusal or failure of a later page when no policy could be read. It said
+  "malformed" before.
+- When two reasons are equally common among the Drive files whose sharing could not be read, the coverage row always
+  names the same one.
 - The 17 policies that ScubaGoggles leaves to a manual check no longer say that no API exposes the setting. Google's Policy API
   returns some of them. A saved assessment with the old text stays valid, and a new report lists these policies with that
   reason instead of an explanation.
@@ -377,6 +408,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   sample belongs to the other provider.
 - The set-up guide refuses an unknown collector name in `--exclude`.
 - The Google probe also tries the Calendar API, and its Gmail check skips suspended and archived accounts.
+- A Google probe read whose paging never ends is `partial`, not `ok`.
+- A Google collector named twice in `--collectors` is read once. Before, the run failed its contract validation.
 - A large `--page-size` no longer makes Google lists fail: each list asks for at most what its API takes in one page.
   A value below 1 is refused.
 - A live Google run of a large domain needs less memory.
@@ -591,6 +624,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Large Conditional Access sets are normalised without repeated work, and the attack graph of a Microsoft 365 run is
   analysed once.
 - `auditex` with an unknown first word names the problem instead of printing the options of the audit command.
+- The published schema of `model_assessment.json` (version `2026-11-27`) requires the six Google Workspace evidence
+  sections, refuses any other, and accepts only policy IDs of the baseline that the file names. Auditex already refused
+  such files; a tool that checks them with the schema alone now does too. No file that Auditex writes changes.
 
 #### Notifications
 
@@ -611,6 +647,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Commands and runs
 
+- Tenant text repair allocates a replacement container only when a key or value needs repair (#531).
 - Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
   `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
   probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.
@@ -676,9 +713,13 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Finishing a run builds the evidence index once and holds one normalized section in memory at a time.
 - A sensitive-users file that is too large or not a regular file is named as such, as the partner domain list already
   was.
+- A Microsoft 365 run no longer waits after its last collector (0.5 seconds in the safe throttle mode, 1.5 in the
+  ultra-safe mode). The audit log holds one `run.collector.pause` event less, and each stands just before the next read.
 
 #### Devices, detection and scores
 
+- The risk summary picks the top five open findings without sorting the whole list. Large runs take less time
+  to score. Scores, grades and the order of tied findings stay the same.
 - macOS 14 is no longer called end of life. Apple left it out of five rounds of security updates and then patched it on
   21 December 2026 (14.8.10), so the end-of-life finding for these devices is replaced by an unknown state: they read
   neither supported nor ended.
@@ -723,6 +764,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
+  calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
   cover it. The recommended grant and the presets already hold both; an app that was granted only the permissions of
   `auth_methods` needs `AuditLog.Read.All` as well.
@@ -732,6 +775,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   reads only five.
 - Microsoft 365 lists of users are read in pages of 500 rows unless `--page-size` is given; before, the commands
   always asked for 100, or 50 in the guided run. The registration details and all other lists ask for 100.
+- Microsoft Graph collection copies only rows going into the inline sample when it writes a page to a chunk file (#448).
 - When Microsoft Graph asks for a long wait, Auditex no longer keeps sending requests to that service. The reads in
   that time wait, or are recorded as throttled gaps.
 - A throttled or failed batch request no longer discards the answers already read, nor sends up to 100 single requests
@@ -893,11 +937,18 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   release-check` includes the acceptance replays.
 - `make contract-smoke` compares its outputs with recorded digests and names each file that differs.
 - `scripts/oss-taint-scan.sh` exits 2 when it could not list or read the files, instead of printing `clean`.
+- `scripts/breach-proof.py` leaves a `--work` directory that it refuses as it was. It used to delete the `corpus` and
+  `runs` folders in it.
+- `benchmarks/html_peak.py` refuses an empty `--baseline` with exit 2 instead of skipping the comparison, and a peak
+  equal to the baseline times the ratio passes; rounding used to put the limit just below it.
 
 #### Lab kit
 
 - The Windows 365 lab script no longer stops with a Python error when it finds a Cloud PC. The discovery event
   records the device status separately from the result of the lookup.
+- Lab kit: Windows 365 Business licences. The kit assigns one only when `windows365.allowBusinessEnrollment` is `true`,
+  which both supplied configurations leave off. Before, the pilot could still get one when the Enterprise licence was
+  not in the tenant, and the PowerShell licence step assigned one without looking at the setting (#547).
 - Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
   Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
   create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.
@@ -905,13 +956,27 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   longer stops at the sample-data step, keeps one manifest for all steps, and collects evidence with the reader app's
   certificate (`-AuditClientId`, `-AuditCertificatePath`, `-AuditCertificateThumbprint`). A failed collector is
   reported as a failure.
+- Lab kit: identities. With `enterpriseScale.enabled` off, groups that an earlier run made for the scale get no more
+  members. The PowerShell route invites the guests at the addresses, domains and redirect URL of `guestSeed`, as the
+  Azure CLI route does. It no longer asks Microsoft to send them a message (#544).
+- Lab kit: teams, devices and counts. Without `teamGroups`, the three core collaboration groups get their team owners
+  too. Android devices join their platform group and are in the device totals and the enrollment plan. A membership
+  count that comes back as a bare number no longer stops the device step, and a member whose account was not found
+  counts as skipped (#544).
 - Lab kit: sign-ins. The m365 commands run only when the m365 sign-in belongs to the configured lab tenant.
   `--interactive` uses the delegated sign-in even when a stored token exists.
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
+- Lab kit: verification targets. The verifier counts managed devices over every page and reports a read that failed
+  part-way as unreadable. Cloud PC evidence counts as one device, and only when the current workload run of this tenant
+  wrote it. Teams are looked for on the expected groups, not on any group (#548).
 - Lab kit: populator app. It asks for `Application.Read.All` instead of `Application.ReadWrite.All`, and its client
   secret lasts 14 days instead of a year. Remove the old permission and secrets from an existing app by hand.
 - Lab kit: logs. Run folders and logs can be read only by the account that made them.
+- Lab kit: collector files. The kit's own `collector-definitions.json` and `collector-permissions.json` are removed, and
+  `run-audit-collector.sh` no longer looks for an engine inside the kit. In a checkout it runs the engine and the
+  collector files of the repository, as before. Outside a checkout it now uses the installed Auditex package, even when
+  launched from the kit directory, where the local forwarder used to hide the package.
 
 #### Local answer and secrets
 

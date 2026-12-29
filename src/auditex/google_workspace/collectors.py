@@ -707,14 +707,12 @@ class GoogleGmailSettingsCollector:
         skipped_inactive = 0
         for user in users:
             user_email = str(user.get("primaryEmail") or user.get("email") or "")
-            if not user_email:
-                continue
             if user.get("suspended") or user.get("archived"):
                 skipped_inactive += 1
                 continue
             if not gmail_mailbox_identifier(user_email):
-                # A Directory address that names no single mailbox is never used as a delegated subject, a coverage
-                # name or a bundle value: it is one unreadable mailbox.
+                # A Directory address that names no single mailbox, or none at all, is never used as a delegated subject, a
+                # coverage name or a bundle value: it is one unreadable mailbox.
                 unreadable_users += 1
                 continue
             emails.append(user_email)
@@ -735,7 +733,8 @@ class GoogleGmailSettingsCollector:
                 )
         else:
             targets = ["me"]
-            if emails:
+            unread = len(emails) + unreadable_users
+            if unread:
                 coverage.append(
                     _coverage(
                         self.name,
@@ -746,7 +745,7 @@ class GoogleGmailSettingsCollector:
                         endpoint="gmail.users.settings",
                         error_class="subject_scope",
                         error=(
-                            f"Gmail settings were read for the signed-in mailbox only; the other {len(emails)} users were "
+                            f"Gmail settings were read for the signed-in mailbox only; the other {unread} users were "
                             "not read because these credentials cannot act as another user, and mailbox delegates "
                             "can be listed only under domain-wide delegation. Use domain-wide delegation for per-user "
                             "evidence."
@@ -1114,7 +1113,7 @@ def _policy_sections(policies: list[Any], markers: dict[str, Any]) -> dict[str, 
     """
     policies = [_requested(policy) for policy in policies]
     two_step = minimise_policy_settings([policy for policy in policies if _is_two_step_policy(policy)])
-    settings = minimise_policy_settings(list(policies))
+    settings = minimise_policy_settings(policies)
     sections: dict[str, Any] = {}
     for name, values in (("twoStepVerificationPolicies", two_step), ("policySettings", settings)):
         section: dict[str, Any] = {"value": values}
@@ -1171,7 +1170,7 @@ class GooglePoliciesCollector:
         return CollectorResult(
             self.name,
             "partial" if partial else "ok",
-            _policy_sections(list(policies), markers),
+            _policy_sections(policies, markers),
             len(policies),
             coverage=coverage,
         )
@@ -1854,7 +1853,10 @@ class GoogleDnsPostureCollector:
 
     @staticmethod
     def _directories(rows: Any) -> tuple[list[dict[str, Any]], dict[str, tuple[bool, bool | None]], bool]:
-        """Minimise the Directory rows and identify the verified base domains and aliases."""
+        """Minimise the Directory rows and identify the verified base domains and aliases.
+
+        Only a name that the Directory calls verified (a true ``verified``) is looked up. One without a readable flag is
+        a gap in the list."""
         domains: list[dict[str, Any]] = []
         base: dict[str, tuple[bool, bool | None]] = {}
         aliases: dict[str, tuple[bool, bool | None]] = {}
@@ -1866,7 +1868,7 @@ class GoogleDnsPostureCollector:
                 malformed = True
                 continue
             name = row.get("domainName", row.get("domain"))
-            verified, primary = row.get("verified", True), row.get("isPrimary")
+            verified, primary = row.get("verified"), row.get("isPrimary")
             if not is_safe_domain_name(name) or type(verified) is not bool or (
                 "isPrimary" in row and type(primary) is not bool
             ):
@@ -1883,10 +1885,10 @@ class GoogleDnsPostureCollector:
             kept_aliases = []
             for alias in domain_aliases:
                 alias_name = alias.get("domainAliasName") if isinstance(alias, dict) else None
-                if not is_safe_domain_name(alias_name) or type(alias.get("verified", True)) is not bool:
+                if not is_safe_domain_name(alias_name) or type(alias.get("verified")) is not bool:
                     malformed = True
                     continue
-                if alias.get("verified", True):
+                if alias["verified"]:
                     alias_name = alias_name.lower()
                     aliases[alias_name] = (True, False)
                     kept_aliases.append({"domainAliasName": alias_name, "verified": True})
@@ -2066,7 +2068,7 @@ def _record_drive_permission_reads(collector: str, drive_files: Any, coverage: l
     status = "ok"
     if errors:
         classes = [str(item.get("error_class") or "client_error") for item in errors]
-        error_class = max(set(classes), key=classes.count)
+        error_class = max(sorted(set(classes)), key=classes.count)  # of two equally common classes, the first by name
         status = "failed" if not reads else "partial"
         # Error classes only: a request error names the file's id and the request URL.
         error = (
@@ -2304,15 +2306,9 @@ class GoogleCalendarPostureCollector:
             func=lambda: client.list_calendar_list(top=top),
             subject_scoped=SUBJECT_SCOPE_ADMIN,
         )
-        calendar_ids: list[str] = []
-        for calendar in calendars[:top]:
-            calendar_id = str(calendar.get("id") or "")
-            if calendar_id and calendar_id not in calendar_ids:
-                calendar_ids.append(calendar_id)
-        for resource in resources[:top]:
-            calendar_id = calendar_resource_address(resource)
-            if calendar_id and calendar_id not in calendar_ids:
-                calendar_ids.append(calendar_id)
+        named = [str(calendar.get("id") or "") for calendar in calendars[:top]]
+        named += [calendar_resource_address(resource) for resource in resources[:top]]
+        calendar_ids = [calendar_id for calendar_id in dict.fromkeys(named) if calendar_id]
         # An id two calendars share is read once (the API names a calendar only by its id), and its ACLs cannot be
         # given to either: the read stays visibly incomplete for that id (GWS-R4).
         shared = set(shared_calendar_ids(resources[:top], calendars[:top]))
@@ -2400,16 +2396,13 @@ RAW_SECTION_READS: dict[str, dict[str, str]] = {
 }
 
 
-def _mailbox_row_kept(name: str, payload: dict[str, Any]) -> bool:
-    """Whether the payload holds the mailbox a ``mailboxSettings:<user>`` read names. A kept row carries its own read
-    errors, which a replay reads per mailbox."""
-    read, _, subject = name.partition(":")
-    if read != "mailboxSettings" or not subject:
-        return False
+def _kept_mailboxes(payload: dict[str, Any]) -> set[str]:
+    """The mailboxes the payload holds, named as in their ``mailboxSettings:<user>`` reads. A kept row carries its own
+    read errors, which a replay reads per mailbox."""
     section = payload.get("mailboxSettings")
     rows = section.get("value") if isinstance(section, dict) else None
-    subjects = {subject, UNREADABLE_MAILBOX} if subject == "unknown" else {subject}
-    return isinstance(rows, list) and any(isinstance(row, dict) and row.get("userEmail") in subjects for row in rows)
+    kept = {email for row in rows if isinstance(row, dict) and isinstance(email := row.get("userEmail"), str)} if isinstance(rows, list) else set()
+    return kept | {"unknown"} if UNREADABLE_MAILBOX in kept else kept
 
 
 def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any:
@@ -2425,6 +2418,7 @@ def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any
     if not reads or not isinstance(payload, dict) or not isinstance(coverage, list):
         return payload
     out = dict(payload)
+    kept_mailboxes: set[str] | None = None
     for row in coverage:
         if not isinstance(row, dict) or row.get("collector", collector) != collector:
             continue
@@ -2440,8 +2434,12 @@ def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any
             continue
         if not isinstance(section, dict) or (row.get("status") == "ok" and not cut):
             continue
-        if _mailbox_row_kept(str(row.get("name") or ""), payload):
-            continue
+        read, _, subject = str(row.get("name") or "").partition(":")
+        if read == "mailboxSettings" and subject:
+            if kept_mailboxes is None:
+                kept_mailboxes = _kept_mailboxes(payload)
+            if subject in kept_mailboxes:
+                continue
         section = out[section_name] = dict(section)
         section["status"] = "partial"
         if cut and section.get("collection_truncated") is not True:

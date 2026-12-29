@@ -22,7 +22,7 @@ from azure_tenant_audit.guarded_io import read_guarded_bytes
 from azure_tenant_audit.scuba_scope import ScopeOversize, scope_entries, scope_summary
 from azure_tenant_audit.tenant_identity import canonical_tenant_uuid
 
-from .scope_postcheck import ScopeEvidence, _mask_email
+from .scope_postcheck import _mask_email, scope_not_evaluated
 from .scuba_projection import (
     _EMPTY_CAP,
     _EMPTY_ROLE,
@@ -897,7 +897,7 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
         raise ValueError(_INVALID) from None
 
 
-def scope_from_export(projection: Projection, raw_ca: Any, *, redact: bool, max_items: int) -> ScopeEvidence:
+def scope_from_export(projection: Projection, raw_ca: Any, *, redact: bool, max_items: int) -> dict[str, Any]:
     section = projection.report["sections"]["conditional_access_policies"]
     projected = section["status"] == "projected"
     source = "projection" if projected else "raw"
@@ -905,27 +905,23 @@ def scope_from_export(projection: Projection, raw_ca: Any, *, redact: bool, max_
         reason = section["reason"]
         if reason not in {"missing_artifact", "incomplete_shape", "oversize"}:
             reason = "incomplete_shape"
-        return ScopeEvidence(None, {"status": "not_evaluated", "source": None, "reason": reason,
-                                    "count": 0, "policies": []})
+        return scope_not_evaluated(reason)
     if not projected and (not isinstance(raw_ca, list) or any(
         not isinstance(row, dict) or not isinstance(row.get("State"), str)
         or not isinstance(row.get("DisplayName"), str)
         or not isinstance(row.get("Conditions"), dict)
         or not isinstance(row.get("GrantControls"), dict) for row in raw_ca
     )):
-        return ScopeEvidence(None, {"status": "not_evaluated", "source": None, "reason": "incomplete_shape",
-                                    "count": 0, "policies": []})
+        return scope_not_evaluated("incomplete_shape")
     try:
         entries = scope_entries(projection["conditional_access_policies"] if projected else raw_ca,
                                 mask=None if projected or not redact else _mask_email)
-        return ScopeEvidence(entries, {"status": "evaluated", "source": source, "reason": None,
-                                       **scope_summary(entries, max_items=max_items)})
+        return {"status": "evaluated", "source": source, "reason": None, **scope_summary(entries, max_items=max_items)}
     except ScopeOversize:
         reason = "oversize"
     except (ValueError, TypeError, KeyError, OverflowError):
         reason = "incomplete_shape"
-    return ScopeEvidence(None, {"status": "not_evaluated", "source": None, "reason": reason,
-                                "count": 0, "policies": []})
+    return scope_not_evaluated(reason)
 
 
 def _valid_map(verdict_map: dict[str, str]) -> None:
@@ -1042,7 +1038,7 @@ def resolve_output_directory(path: str | Path) -> Path:
 def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str, Any],
                   catalogue: dict[str, Any], selected: list[str], baseline: dict[str, str],
                   reasons: dict[str, str], unmappable: list[str], verdict_source: str, verdict_state: str,
-                  verdict_map: dict[str, str], generated_at: str, scope: ScopeEvidence | None,
+                  verdict_map: dict[str, str], generated_at: str, scope: dict[str, Any] | None,
                   results_file: dict[str, Any] | None = None) -> dict[str, Any]:
     from azure_tenant_audit.value_rules.catalogue import (
         catalogue as value_rule_catalogue,
@@ -1100,5 +1096,5 @@ def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str
                        "note": "not in the shipped catalogue (no model row, no trained shape)"},
         "pinned_reference": {"scubagear_revision": PINNED_REVISION, "module_version": "2.0.0"},
         "notes": ["not a validated run bundle", "auditex validate does not apply",
-                  "post-check " + (scope.summary["status"] if scope else "not_evaluated")],
+                  "post-check " + (scope["status"] if scope else "not_evaluated")],
     }

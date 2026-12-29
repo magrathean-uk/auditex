@@ -106,6 +106,14 @@ def divergence_kinds(entries: list[dict[str, Any]]) -> dict[str, str]:
     return kinds
 
 
+def divergences_by_policy(entries: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """``{policy id: its entries, in list order}``: a sweep builds it once instead of scanning the list per judgement."""
+    found: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        found.setdefault(entry["policy_id"], []).append(entry)
+    return found
+
+
 def matching_divergences(entries: list[dict[str, Any]], policy_id: str, cisa: str, auditex: str,
                          reason_code: str, holds: Callable[[str, str], bool] | None = None) -> list[str]:
     """The D ids whose entry covers this judgement. ``holds(condition, policy_id)`` says whether a tenant state exists

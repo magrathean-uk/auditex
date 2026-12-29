@@ -23,7 +23,12 @@ from fuzz import common
 
 common.bootstrap()
 
-from auditex.external_assessments import SOURCES, import_assessment, validate_assessment  # noqa: E402
+from auditex.external_assessments import (  # noqa: E402
+    SOURCES,
+    _scubagear_json,
+    import_assessment,
+    validate_assessment,
+)
 from auditex.rule_assessment import assess_scubagear_export  # noqa: E402
 from auditex.scubagear_export import assess_export_in_memory, load_export, load_results  # noqa: E402
 from azure_tenant_audit.guarded_io import UnsafeRunFileError  # noqa: E402
@@ -78,8 +83,12 @@ def _resolve(payload: Any, pointer: str) -> bool:
     return True
 
 
-def check_import(source: str, path: Path, raw: bytes, tenant: str | None) -> None:
-    result = import_assessment(source, path, tenant_id=tenant)
+def check_import(source: str, path: Path, raw: bytes, tenant: str | None) -> bool:
+    """Whether the importer accepts the file. Only that first import may refuse it: any later error is a finding."""
+    try:
+        result = import_assessment(source, path, tenant_id=tenant)
+    except EXPECTED:
+        return False
     validate_assessment(result, strict=True)
     try:
         encoded = json.dumps(result, allow_nan=False, ensure_ascii=False)
@@ -90,12 +99,14 @@ def check_import(source: str, path: Path, raw: bytes, tenant: str | None) -> Non
     provenance = result["provenance"]
     if provenance["input_sha256"] != hashlib.sha256(raw).hexdigest() or provenance["input_name"] != path.name:
         raise OracleFailure(f"{source}: provenance does not match the input", f"{source}:provenance")
-    payload = json.loads(raw)
+    # The importer takes an empty array that PowerShell wrote as nothing (`"key": ,`) inside a ScubaResults `Raw`.
+    payload = _scubagear_json(raw) if source == "scubagear" else json.loads(raw)
     for check in result["checks"]:
         for ref in check["evidence_refs"]:
             if not _resolve(payload, ref["json_pointer"]):
                 raise OracleFailure(f"{source}: evidence pointer {ref['json_pointer']!r} does not resolve",
                                     f"{source}:pointer-unresolved")
+    return True
 
 
 def decode_input(data: bytes) -> tuple[bytes, Any]:
@@ -121,29 +132,26 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name Atheris and libF
     if not _bases:
         setup()
     raw, document = decode_input(data)
-    prov = common.Provider(data[-4:])
+    prov = common.Provider(data[-5:])  # one byte for the sampling below, one for the name and one for each source's tenant
+    write_files = prov.below(4) == 0
     with common.sandbox() as root:
         inbox = root / "in"
         inbox.mkdir(mode=0o700)
         path = inbox / prov.choice(_NAMES)
         path.write_bytes(raw)
-        accepted = 0
         for source in SOURCES:
-            try:
-                check_import(source, path, raw, prov.choice(_TENANTS))
-                accepted += 1
-            except EXPECTED:
-                pass
+            check_import(source, path, raw, prov.choice(_TENANTS))
+        readable = []
         for reader in (load_export, load_results):
             try:
                 reader(path)
+                readable.append(reader)
             except EXPECTED:
                 pass
-        if isinstance(document, dict):
+        if isinstance(document, dict) and load_export in readable:
             try:
-                load_export(path)
                 assess_export_in_memory(document)
-                if prov.below(4) == 0:
+                if write_files:
                     assess_scubagear_export(path, root / "out")
             except EXPECTED:
                 pass

@@ -82,7 +82,7 @@ _BENIGN_ADMIN_EVENTS = ("CREATE_USER", "CHANGE_PASSWORD", "ADD_GROUP_MEMBER", "C
 
 
 class Tokens:
-    """Unique slot tokens: a 5-letter lowercase tag no other token contains, recorded with its kind and field."""
+    """Unique slot tokens: a 5-letter lowercase tag no other token has, recorded with its kind and field."""
 
     def __init__(self, rng: random.Random) -> None:
         self.rng = rng
@@ -92,7 +92,7 @@ class Tokens:
     def tag(self) -> str:
         while True:
             tag = "".join(self.rng.choice(string.ascii_lowercase) for _ in range(5))
-            if tag not in self.used and not any(tag in u or u in tag for u in self.used):
+            if tag not in self.used:  # every tag has the same length, so none can contain another
                 self.used.add(tag)
                 return tag
 

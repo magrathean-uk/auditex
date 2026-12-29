@@ -94,8 +94,9 @@ class RequestsHttpsFetcher:
         """Run the request and the body read on one daemon thread and wait at most ``deadline`` seconds for them. One
         read can block inside http.client for as long as the host keeps sending (chunked trailer lines, repeated 100
         Continue status lines), so the deadline is held by the wait, not by checks between reads. On expiry the
-        response socket is shut down to end a blocked read; the thread then closes the response, and closes a response
-        that arrives only after the deadline as soon as it arrives."""
+        response socket is shut down to end a blocked read; a response that arrives only after the deadline is closed as
+        soon as it arrives. The thread closes every response when it ends. A body read to its end has by then given its
+        connection back to the session for the next fetch."""
         attempt = _FetchAttempt()
         worker = threading.Thread(target=self._attempt, args=(request, start, attempt), name="auditex-https-fetch",
                                   daemon=True)
@@ -107,14 +108,13 @@ class RequestsHttpsFetcher:
 
     def _attempt(self, request: Callable[[], Any], start: float, attempt: _FetchAttempt) -> None:
         response = None
-        close = False
         _WATCH.attempt = attempt
         try:
             response = request()
             if not attempt.adopt(response):
-                close = True
                 return
-            raw = self._read_body(response, start, attempt.abandoned)
+            dropped = getattr(response, "is_redirect", False)  # its body is gone: see _drop_redirect_body
+            raw = b"" if dropped else self._read_body(response, start, attempt.abandoned)
             if raw is None or attempt.abandoned.is_set():
                 _close_quietly(response)  # before finish, so the caller never sees an open response after the deadline
                 attempt.finish((None, "", "fetch_deadline_exceeded"))
@@ -123,13 +123,12 @@ class RequestsHttpsFetcher:
             body = raw[:MAX_POLICY_BYTES].decode("utf-8", errors="replace")
             attempt.finish((int(response.status_code), body, None))
         except Exception as exc:  # noqa: BLE001
-            close = attempt.abandoned.is_set()
             kind = CERTIFICATE_ERROR if _certificate_rejected(exc) else type(exc).__name__
             attempt.finish((None, "", f"{kind}: {exc}"[:300]))
         finally:
             _WATCH.attempt = None
             attempt.release()
-            if close and response is not None:
+            if response is not None:  # a body cut at the cap or by an error keeps its connection until it is closed
                 _close_quietly(response)
 
     def _read_body(self, response: Any, start: float, stop: threading.Event | None = None) -> bytes | None:
@@ -331,13 +330,13 @@ def _close_quietly(response: Any) -> None:
 
 
 def _drop_redirect_body(response: Any, *args: Any, **kwargs: Any) -> Any:
-    """Response hook: a redirect is never followed (RFC 8461 section 3.3), so its body is never read."""
+    """Response hook: a redirect is never followed (RFC 8461 section 3.3), so its body is never read and its connection
+    is dropped. requests' own close would hand the connection back to the session with the body still in it."""
     if getattr(response, "is_redirect", False):
         response._content = b""
         response._content_consumed = True
-        close = getattr(response, "close", None)
-        if callable(close):
-            close()
+        _close_quietly(getattr(response, "raw", None))
+        _close_quietly(response)
     return response
 
 

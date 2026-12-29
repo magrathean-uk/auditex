@@ -5,6 +5,7 @@ this module (a unit test, say) never changes how other code behaves.
 """
 from __future__ import annotations
 
+import atexit
 import contextlib
 import copy
 import json
@@ -13,6 +14,7 @@ import shutil
 import sys
 import tempfile
 from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime, time
 from pathlib import Path
 from typing import Any
 
@@ -21,8 +23,11 @@ REPO_ROOT = FUZZ_DIR.parent
 SRC = REPO_ROOT / "src"
 SCRIPTS = REPO_ROOT / "scripts"
 AS_OF = "2026-11-11"
+# What the command line makes of `--as-of AS_OF` (`azure_tenant_audit.cli.parse_as_of`): noon UTC. The direct targets use it
+# too, so a date-derived value reads the same in them as in an offline replay.
+AS_OF_INSTANT = datetime.combine(datetime.fromisoformat(AS_OF), time(12), tzinfo=UTC)
 
-_ENV_ROOT: str | None = None
+_TEMP_ROOT: Path | None = None
 
 
 def bootstrap() -> None:
@@ -30,18 +35,30 @@ def bootstrap() -> None:
 
     Mirrors tests/conftest.py: a harness must never read or write the operator's real auth files.
     """
-    global _ENV_ROOT
     for entry in (str(SRC), str(REPO_ROOT)):
         if entry not in sys.path:
             sys.path.insert(0, entry)
     if str(SCRIPTS) not in sys.path:
         sys.path.append(str(SCRIPTS))
-    if _ENV_ROOT is None:
-        _ENV_ROOT = tempfile.mkdtemp(prefix="auditex-fuzz-env-", dir=os.environ.get("AUDITEX_FUZZ_TMP") or None)
-        os.environ["AUDITEX_LOCAL_AUTH_ENV"] = str(Path(_ENV_ROOT) / "m365-auth.env")
-        os.environ["AUDITEX_M365_HOME"] = str(Path(_ENV_ROOT) / "m365-home")
-        os.environ["AUDITEX_MODEL_DIR"] = str(Path(_ENV_ROOT) / "model-cache")
+    if _TEMP_ROOT is None:
+        environment = template_dir("env")
+        os.environ["AUDITEX_LOCAL_AUTH_ENV"] = str(environment / "m365-auth.env")
+        os.environ["AUDITEX_M365_HOME"] = str(environment / "m365-home")
+        os.environ["AUDITEX_MODEL_DIR"] = str(environment / "model-cache")
         os.environ.pop("AUDITEX_ENABLE_RESPONSE", None)
+
+
+def template_dir(label: str) -> Path:
+    """A new private directory (mode 0700) for what a process keeps between inputs: templates and the environment.
+
+    All of them sit in one root per process, removed at exit. A worker that is killed, or that Atheris ends, never gets
+    there: `fuzz/run.py` puts a worker's root inside a directory of its own and removes that.
+    """
+    global _TEMP_ROOT
+    if _TEMP_ROOT is None:
+        _TEMP_ROOT = Path(tempfile.mkdtemp(prefix="auditex-fuzz-keep-", dir=os.environ.get("AUDITEX_FUZZ_TMP") or None)).resolve()
+        atexit.register(shutil.rmtree, _TEMP_ROOT, ignore_errors=True)
+    return Path(tempfile.mkdtemp(prefix=f"{label}-", dir=_TEMP_ROOT))
 
 
 # ----------------------------------------------------------------------------------------------------------- guards

@@ -17,6 +17,7 @@ from azure_tenant_audit.collection_gaps import (
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.collectors import dns_posture as collector
 from azure_tenant_audit.graph import GraphError
+from azure_tenant_audit.offline_replay import replay_coverage_rows
 from azure_tenant_audit.value_rules import assess
 
 OPERATIONS = ('spf_records', 'dkim_records', 'dmarc_records')
@@ -594,6 +595,44 @@ def test_collector_coexistence_unverified_and_blank():
     assert result.payload['dmarc_records']['value'] == []
 
 
+# ----- Only a domain that Graph calls verified is looked up -----
+
+
+@pytest.mark.parametrize('flag', [{}, {'isVerified': None}, {'isVerified': 'true'}, {'isVerified': 'false'}, {'isVerified': 1},
+                                  {'isVerified': 0}, {'isVerified': []}])
+@pytest.mark.parametrize('accepted', [False, True])
+def test_a_domain_without_a_readable_verification_flag_is_a_gap(flag, accepted, tmp_path):
+    entries = [{'id': 'good.invalid', 'isVerified': True}, {'id': 'claimed.invalid', **flag}, {'id': 'pending.invalid', 'isVerified': False}]
+    fetched = []
+
+    class Fetcher:
+        def get_text(self, url, *_args, **_options):
+            fetched.append(url)
+            return None, '', 'no network'
+
+    resolver = Resolver({'good.invalid': ['v=spf1 -all'], 'accepted.invalid': ['v=spf1 -all'], '_mta-sts.claimed.invalid': ['v=STSv1; id=1']})
+    context = {'exchange_accepted_domains': {'value': [{'DomainName': 'accepted.invalid', 'IsCoexistenceDomain': False}]}} if accepted else {}
+    result = run(resolver, client=Graph(entries), public_lookups=True, https_fetcher=Fetcher(), **context)
+
+    assert not [name for name, _ in resolver.calls if 'claimed' in name or 'pending' in name]
+    assert not [url for url in fetched if 'claimed' in url or 'pending' in url]
+    assert [row['domain'] for row in result.payload['domainPosture']['value']] == ['good.invalid']
+    row = next(row for row in result.coverage if row['name'] == 'domains')
+    assert (result.status, row['status'], row['error_class'], row['item_count']) == ('partial', 'partial', 'malformed_response', 3)
+    replayed = [row for row in replay_coverage_rows('dns_posture', result.payload) if row['name'] == 'domains']
+    assert [(row['status'] != 'ok', row['error_class']) for row in replayed] == [(True, 'malformed_response')]
+    projection, _ = bundle(tmp_path, result.payload, result.coverage)
+    if accepted:
+        # The accepted domains come from Exchange, so a gap in the Graph list does not touch their records.
+        assert [r['domain'] for r in result.payload['spf_records']['value']] == ['accepted.invalid']
+        assert projection.rule_sections['spf_records'] != NOT_COLLECTED
+    else:
+        # Nobody knows whether the mail domains are all there, so their records are no whole evidence.
+        for operation in OPERATIONS:
+            assert (result.payload[operation]['status'], result.payload[operation]['error_class']) == ('failed', 'malformed_response')
+            assert projection.rule_sections[operation] == NOT_COLLECTED
+
+
 def test_collector_fanout_limit(monkeypatch, tmp_path):
     monkeypatch.setattr(collector, 'MAX_RECORD_DOMAINS', 1)
     result = run(Resolver(), domains=('a.invalid', 'b.invalid'))
@@ -819,3 +858,102 @@ def test_exchange_domain_spelling_matches_dkim_config(monkeypatch, tmp_path):
         assert [row['domain'] for row in result.payload[operation]['value']] == ['Contoso.com']
         # The product's DKIM rule joins these exact strings.
         assert projection.rule_sections[operation][0]['domain'] == projection.rule_sections['dkim_config'][0]['Domain']
+
+
+# ----- Malformed DoH headers are unknown, never absent -----
+
+
+@pytest.mark.parametrize('payload', [
+    {'Status': 0.5}, {'Status': 3.5}, {'Status': -0.5}, {'Status': float('nan')}, {'Status': float('inf')}, {'Status': [0]},
+    {'Status': None}, {'Status': '3.5'},
+    *[{'Status': status, 'TC': flag} for status in (0, 3) for flag in ('true', 'false', '', 1, 0, [], {})],
+])
+def test_a_malformed_doh_header_is_unknown_and_not_kept(payload):
+    session = Session(payload)
+    client = dns.DohClient(session=session, endpoint='https://resolver.invalid/token-in-path')
+    resolver = dns.CachingResolver(client)
+    with pytest.raises(dns.DohError) as refused:
+        resolver.query('example.invalid', 'TXT')
+    assert 'token-in-path' not in str(refused.value) and resolver.cache == {}
+    # The same question is asked again, and a readable answer then counts.
+    session.payload = {'Status': 3}
+    assert resolver.query_detailed('example.invalid', 'TXT') == dns.DnsAnswer([], 'nxdomain')
+
+
+@pytest.mark.parametrize('payload,outcome', [
+    ({'Status': 0, 'TC': False}, 'empty'), ({'Status': 3, 'TC': None}, 'nxdomain'), ({'Status': 3.0}, 'nxdomain'), ({'Status': '3'}, 'nxdomain'),
+])
+def test_a_readable_doh_header_still_counts(payload, outcome):
+    assert dns.DohClient(session=Session(payload)).query_detailed('example.invalid', 'TXT') == dns.DnsAnswer([], outcome)
+
+
+# ----- An inherited DMARC record names the parent it came from -----
+
+POLICY, OTHER = 'v=DMARC1; p=reject', 'v=DMARC1; p=none'
+PSD = 'v=DMARC1; p=reject; psd=y'
+
+
+@pytest.mark.parametrize('answers,record,source', [
+    # The two records of b are skipped, although one of them reads like the record that is selected above.
+    ({'b.example.invalid': [POLICY, OTHER], 'example.invalid': [POLICY]}, POLICY, 'example.invalid'),
+    ({'b.example.invalid': [OTHER, POLICY], 'example.invalid': [POLICY]}, POLICY, 'example.invalid'),
+    ({'b.example.invalid': [POLICY], 'example.invalid': [POLICY, OTHER]}, POLICY, 'b.example.invalid'),
+    ({'b.example.invalid': [POLICY], 'example.invalid': [POLICY]}, POLICY, 'example.invalid'),
+    # A public suffix gives way to the policy one label below it, and to no other.
+    ({'b.example.invalid': [POLICY, OTHER], 'example.invalid': [POLICY], 'invalid': [PSD]}, POLICY, 'example.invalid'),
+    ({'b.example.invalid': [PSD, OTHER], 'invalid': [PSD]}, PSD, 'invalid'),
+])
+def test_an_inherited_dmarc_record_names_the_parent_that_was_selected(answers, record, source):
+    resolver = Resolver({f'_dmarc.{name}': records for name, records in answers.items()})
+    dmarc = dns.collect_domain_posture('a.b.example.invalid', resolver, dkim_selectors=())['dmarc']
+    assert (dmarc['raw'], dmarc['inherited'], dmarc['query_name']) == (record, True, f'_dmarc.{source}')
+    names = [name for name, _ in resolver.calls if name.startswith('_dmarc.')]
+    assert names == ['_dmarc.a.b.example.invalid', '_dmarc.b.example.invalid', '_dmarc.example.invalid', '_dmarc.invalid']
+
+
+def test_the_source_of_an_inherited_dmarc_record_costs_no_extra_query():
+    resolver = Resolver({'_dmarc.c.d.e.f.g.h.invalid': [POLICY, OTHER], '_dmarc.h.invalid': [POLICY]})
+    dmarc = dns.collect_domain_posture('a.b.c.d.e.f.g.h.invalid', resolver, dkim_selectors=())['dmarc']
+    assert dmarc['query_name'] == '_dmarc.h.invalid'
+    assert len([name for name, _ in resolver.calls if name.startswith('_dmarc.')]) == 8
+
+
+# ----- Report addresses and BIMI -----
+
+
+@pytest.mark.parametrize('entry,counts', [
+    ('mailto:a@example.invalid', True), (' MAILTO:a@example.invalid!10m ', True), ('mailto:a@example.invalid?subject=x', True),
+    ('mailto:?to=a@example.invalid', True), ('mailto:"a@b"@example.invalid', True),
+    ('mailto:?To=a%40example.invalid!5k', True), ('mailto:?subject=x&to=a@example.invalid', True), ('mailto:a%40example.invalid', True),
+    ('mailto:@example.invalid?to=a@example.invalid', True), ('mailto:reports@dmarc.cyber.dhs.gov%2Ca@example.invalid', True),
+    ('mailto:?to=@example.invalid', False), ('mailto:?to=a@', False), ('mailto:?subject=a@example.invalid', False),
+    ('mailto:?cc=a@example.invalid', False), ('mailto:?to=%40', False),
+    # CISA's address is no contact of the organisation, however it is written.
+    ('mailto:reports@dmarc.cyber.dhs.gov', False), ('mailto:?to=reports@dmarc.cyber.dhs.gov', False),
+    ('mailto:Reports%40dmarc.cyber.dhs.gov?subject=x!10m', False),
+    ('mailto:@example.invalid', False), ('mailto:a@', False), ('mailto:@', False), ('mailto: @ ', False), ('mailto:a@!10m', False),
+    ('mailto:a@?subject=b@example.invalid', False), ('mailto:@!10m', False), ('mailto:nobody', False), ('mailto:', False),
+    ('https://a@example.invalid', False), ('a@example.invalid', False), ('', False),
+])
+def test_only_a_whole_mailbox_is_a_report_address(entry, counts):
+    assert dns.own_report_addresses([entry]) == ([entry] if counts else [])
+    whole = 'mailto:reports@example.invalid'
+    assert dns.own_report_addresses([entry, whole]) == ([entry, whole] if counts else [whole])
+
+
+def test_the_parser_keeps_an_incomplete_report_address_as_it_was():
+    parsed = dns.parse_dmarc('v=DMARC1; p=reject; ruf=mailto:@example.invalid,mailto:nobody')
+    assert parsed['forensic_addresses'] == ['mailto:@example.invalid', 'mailto:nobody']
+    assert parsed['forensic_addresses_invalid'] == ['mailto:nobody']
+
+
+@pytest.mark.parametrize('records,logo', [
+    ([], None), (['unrelated'], None), (['unrelated', 'v=BIMI1; l=https://example.invalid/a.svg'], 'https://example.invalid/a.svg'),
+    (['v=BIMI1; l=', 'v=BIMI1; l=https://example.invalid/b.svg'], ''),
+])
+def test_each_bimi_record_is_parsed_once(records, logo, monkeypatch):
+    parsed, parse = [], dns.parse_bimi
+    monkeypatch.setattr(dns, 'parse_bimi', lambda record: parsed.append(record) or parse(record))
+    summary = dns._summarize_bimi(records)
+    assert parsed == (records if logo is None else records[:next(i for i, r in enumerate(records) if 'BIMI1' in r) + 1])
+    assert (summary['present'], summary.get('logo_url')) == (logo is not None, logo)

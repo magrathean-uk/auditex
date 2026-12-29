@@ -22,7 +22,6 @@ import io
 import json
 import re
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -78,8 +77,7 @@ def setup() -> None:
     global _sections
     if _templates:
         return
-    holder = Path(tempfile.mkdtemp(prefix="auditex-fuzz-render-", dir=None)).resolve()
-    holder.chmod(0o700)
+    holder = common.template_dir("render")
     for index, sample in enumerate((seeds.m365_documents()[7], seeds.gws_documents()[0])):
         folder = holder / str(index)
         folder.mkdir(mode=0o700)
