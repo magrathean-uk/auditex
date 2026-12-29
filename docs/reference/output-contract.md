@@ -581,6 +581,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   `mta_sts.record_invalid` and `tls_rpt.record_invalid`. Changed meaning: a `resolver_error` with `unresolved_records`
   no longer means that every section is unknown.
 - `dkim.selectors_unresolved` can now appear beside found selectors, on a record without a `resolver_error`.
+- Raw `dns_posture.domains` gains `status` (`partial`), `error_class` (`malformed_response`) and `error` when Graph
+  returned a domain whose `isVerified` is no Boolean. The `domains` coverage row says the same, so a `dns_posture` rule
+  without a finding reads `not_assessed`. Raw `spf_records`, `dkim_records` and `dmarc_records` are then `failed` with that
+  `error_class`, unless the Exchange accepted domains name the mail domains. A Google domain or alias without a Boolean
+  `verified` already had such a gap for null, text and numbers; a missing flag is now one too.
 - Normalised `dns_posture_objects` records gain `unresolved_records`, `spf_all_missing`, `dmarc_inherited`,
   `dmarc_policy_absent`, `dmarc_rua_count`, `mta_sts_record_invalid` and `tls_rpt_record_invalid`. The flags are
   written only when true.

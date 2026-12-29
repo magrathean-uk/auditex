@@ -267,8 +267,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - When two collectors read the authorization policy or the SharePoint settings and one read fails, the complete copy
   is used.
 - Only a domain that Microsoft Graph or the Google Directory calls verified, with a true value, is looked up in DNS and over
-  HTTPS. A domain whose flag is missing or is no yes or no could be looked up before. It now makes the domain list partial, so
-  the DNS controls read not assessed.
+  HTTPS. A domain whose flag is missing or is no yes or no could be looked up before. It now makes the domain list and the
+  DNS collection partial: a DNS rule of the report that found nothing reads not assessed. The SCuBA answers on SPF, DKIM
+  and DMARC stay when Exchange named the mail domains, and are not assessed when they rest on the Graph list.
 
 #### SharePoint, mailboxes and Conditional Access
 
