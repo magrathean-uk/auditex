@@ -213,8 +213,8 @@ def test_blocked_read_is_partial_and_rows_are_deduplicated() -> None:
     class OverlappingAuditClient(_AuditClient):
         def get_all(self, path, params=None):  # noqa: ANN001
             rows = super().get_all(path, params)
-            if path == "/auditLogs/directoryAudits" and "Update conditional access policy" in (params or {}).get("$filter", ""):
-                return [*rows, DOMAIN_EVENT.copy()]
+            if path == "/auditLogs/directoryAudits" and "'Add partner to company'" in (params or {}).get("$filter", ""):
+                return [{**DOMAIN_EVENT, "result": "failure"}, *rows]
             return rows
 
     client = OverlappingAuditClient(fail={"Verify domain"})
@@ -228,8 +228,11 @@ def test_blocked_read_is_partial_and_rows_are_deduplicated() -> None:
         "x-1-0", "x-2-0", "x-3-0", "x-4-0", "x-5-0", "x-6-0", "x-7-0", "x-8-0", "x-10-0",
         "Directory_evt-1", "x-12-0", "x-13-0", "x-14-0",
     ]
-    assert len(section["value"]) == 13
+    original = next(item for item in section["value"] if item["id"] == DOMAIN_EVENT["id"])
+    assert original["result"] == DOMAIN_EVENT["result"]
     row = next(r for r in result.coverage if r["name"] == "breachAudits")
+    assert section["item_count"] == row["item_count"] == len(section["value"]) == 13
+    assert sum(activity["item_count"] for activity in section["activities"]) == 14
     assert row["status"] == "partial" and "Verify domain" in row["error"]
 
 

@@ -3,18 +3,10 @@ listed in the documented-exceptions set. This test fails the build if a new
 collector is added without wiring it into normalize."""
 from __future__ import annotations
 
-import re
-from pathlib import Path
+from typing import Any
 
 from azure_tenant_audit.collectors import REGISTRY
-
-_NORMALIZE_PATH = (
-    Path(__file__).resolve().parent.parent
-    / "src"
-    / "azure_tenant_audit"
-    / "normalize.py"
-)
-
+from azure_tenant_audit.normalize import build_normalized_snapshot
 
 # Collectors that intentionally bypass normalize. Keep rationales beside the
 # exceptions so they stay with the test that enforces the coverage rule.
@@ -23,32 +15,42 @@ _INTENTIONAL_EXCEPTIONS = {
     # Opt-in rule evidence: scuba_adapters_powerplat reads tenantSettings and
     # accessState directly from the bundle; no flattened inventory section.
     "power_bi",
-    # Opt-in rule evidence: scuba_projection reads sharepoint_admin's
-    # tenantSettings directly into SPO_tenant; no flattened inventory section.
-    "sharepoint_admin",
 }
 
 
+def _consumed_collectors() -> set[str]:
+    """Record direct and indirect payload lookups during offline normalisation."""
+    class Payloads(dict[str, dict[str, Any]]):
+        def __init__(self) -> None:
+            super().__init__((name, {}) for name in REGISTRY)
+            self.consumed: set[str] = set()
+
+        def get(self, name: str, default: Any = None) -> Any:
+            self.consumed.add(name)
+            return super().get(name, default)
+
+        def __getitem__(self, name: str) -> dict[str, Any]:
+            self.consumed.add(name)
+            return super().__getitem__(name)
+
+    payloads = Payloads()
+    build_normalized_snapshot(tenant_name="test", run_id="local", collector_payloads=payloads)
+    return payloads.consumed
+
+
 def test_every_collector_is_consumed_by_normalize() -> None:
-    """Walks the registry and confirms each collector name appears as a
-    ``collector_payloads.get("<name>"...)`` call inside normalize.py."""
-    source = _NORMALIZE_PATH.read_text(encoding="utf-8")
-    consumed = set(re.findall(r'collector_payloads\.get\("([a-z_]+)"', source))
-    assert not consumed & _INTENTIONAL_EXCEPTIONS, sorted(consumed & _INTENTIONAL_EXCEPTIONS)
-
-    missing = []
-    for name in REGISTRY:
-        if name in _INTENTIONAL_EXCEPTIONS:
-            continue
-        if name not in consumed:
-            missing.append(name)
-
+    missing = set(REGISTRY) - _INTENTIONAL_EXCEPTIONS - _consumed_collectors()
     assert not missing, (
         f"Collectors not consumed by normalize.py and not on the exceptions "
         f"list: {sorted(missing)}. Either add a section in normalize.py or "
         f"add the collector name to the exceptions set with a documented "
         f"rationale."
     )
+
+
+def test_consumed_collectors_are_not_exempt() -> None:
+    needless = _INTENTIONAL_EXCEPTIONS & _consumed_collectors()
+    assert not needless, f"Remove collectors read by normalisation from the exceptions: {sorted(needless)}."
 
 
 def test_intentional_exceptions_match_registry() -> None:
