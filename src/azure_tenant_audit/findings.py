@@ -3340,56 +3340,66 @@ def _build_onedrive_sharing_findings(normalized_snapshot: dict[str, Any]) -> lis
     if capability is None:
         return []
     tenant_rank = external_sharing.capability_rank(capability) or 0
-    personal_sites = [
-        item
-        for item in ((normalized_snapshot.get("onedrive_posture_objects") or {}).get("records") or [])
-        if str(item.get("site_kind") or "").lower() == "personal"
-    ]
+    limit = external_sharing.SITE_EVIDENCE_LIMIT
     rows: list[dict[str, Any]] = []
     exceeding: list[dict[str, Any]] = []
-    anyone = guests = 0
+    cited_sites: list[dict[str, Any]] = []
+    anyone = guests = personal_count = 0
+    has_site_values = False
     worst = capability
-    for site in personal_sites:
-        own = external_sharing.canonical_sharing_capability(site.get("sharing_capability")) if site.get("sharing_capability_source") == "site" else None
+    worst_rank = tenant_rank
+    for site in (normalized_snapshot.get("onedrive_posture_objects") or {}).get("records") or []:
+        if str(site.get("site_kind") or "").lower() != "personal":
+            continue
+        personal_count += 1
+        if len(cited_sites) < _AGGREGATE_REF_LIMIT:
+            cited_sites.append(site)
+        site_specific = site.get("sharing_capability_source") == "site"
+        has_site_values |= site_specific
+        own = external_sharing.canonical_sharing_capability(site.get("sharing_capability")) if site_specific else None
         effective = own or capability
-        rank = external_sharing.capability_rank(effective) or 0
-        row = {
-            "id": site.get("id"),
-            "name": site.get("site_name"),
-            "web_url": site.get("web_url"),
-            "effective_sharing_capability": effective,
-            "value_source": "site" if own else "tenant",
-        }
-        if own and rank > tenant_rank:
-            exceeding.append(row)
-            worst = effective if rank > (external_sharing.capability_rank(worst) or 0) else worst
+        rank = (external_sharing.capability_rank(own) or 0) if own else tenant_rank
+        above_tenant = rank > tenant_rank
+        if rank > worst_rank:
+            worst, worst_rank = effective, rank
         if rank == 3:
             anyone += 1
         elif rank == 2:
             guests += 1
-        if rank >= 2:
-            rows.append(row)
-    severity = external_sharing.grade_onedrive_sharing(worst, anyone_sites=anyone, known_sites=len(personal_sites))
+        show_site = rank >= 2 and len(rows) < limit
+        show_excess = above_tenant and len(exceeding) < limit
+        if show_site or show_excess:
+            row = {
+                "id": site.get("id"),
+                "name": site.get("site_name"),
+                "web_url": site.get("web_url"),
+                "effective_sharing_capability": effective,
+                "value_source": "site" if own else "tenant",
+            }
+            if show_site:
+                rows.append(row)
+            if show_excess:
+                exceeding.append(row)
+    severity = external_sharing.grade_onedrive_sharing(worst, anyone_sites=anyone, known_sites=personal_count)
     if severity is None:
         return []
-    limit = external_sharing.SITE_EVIDENCE_LIMIT
     site_refs = [
         ref
-        for site in personal_sites[:_AGGREGATE_REF_LIMIT]
+        for site in cited_sites
         for ref in _normalized_evidence_refs("onedrive_posture_objects", site, "onedrive_posture")
     ]
     evidence = {
         "sharing_capability": capability,
         "capability_basis": capability_basis,
         "most_permissive_capability": worst,
-        "personal_site_count": len(personal_sites),
+        "personal_site_count": personal_count,
         "sites_with_anyone_links": anyone,
         "sites_with_guest_sharing": guests,
-        "share_of_sites_with_anyone_links": round(anyone / len(personal_sites), 3) if personal_sites else None,
-        "site_values": "site_specific" if any(site.get("sharing_capability_source") == "site" for site in personal_sites) else "tenant_default",
-        "sites": rows[:limit],
-        "sites_listed_truncated": len(rows) > limit,
-        "sites_exceeding_tenant_setting": exceeding[:limit],
+        "share_of_sites_with_anyone_links": round(anyone / personal_count, 3) if personal_count else None,
+        "site_values": "site_specific" if has_site_values else "tenant_default",
+        "sites": rows,
+        "sites_listed_truncated": anyone + guests > limit,
+        "sites_exceeding_tenant_setting": exceeding,
     }
     if settings.get("unrecognised"):
         evidence["unrecognised_settings"] = settings["unrecognised"]
@@ -3407,7 +3417,7 @@ def _build_onedrive_sharing_findings(normalized_snapshot: dict[str, Any]) -> lis
                 "evidence": evidence,
                 "returned_value": {
                     "sharing_capability": worst,
-                    "personal_sites": len(personal_sites),
+                    "personal_sites": personal_count,
                     "sites_with_anyone_links": anyone,
                     "sites_with_guest_sharing": guests,
                 },
@@ -5386,12 +5396,17 @@ def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     already held), so reordering the rows changes no id.
     """
     ids = [str(finding.get("id") or "") for finding in findings]
-    if len(set(ids)) == len(ids):
+    taken = set(ids)
+    if len(taken) == len(ids):
         return findings
+    counts = Counter(ids)
     holders: dict[str, list[tuple[str, int]]] = {}
     seen: set[tuple[str, str]] = set()
-    unique: list[tuple[str, dict[str, Any]]] = []
+    unique: list[dict[str, Any]] = []
     for finding, finding_id in zip(findings, ids, strict=True):
+        if counts[finding_id] == 1:
+            unique.append(finding)
+            continue
         digest = hashlib.sha256(
             json.dumps(finding, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":")).encode(
                 "utf-8", "surrogatepass"
@@ -5401,11 +5416,10 @@ def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
         seen.add((finding_id, digest))
         holders.setdefault(finding_id, []).append((digest, len(unique)))
-        unique.append((finding_id, finding))
-    taken = {finding_id for finding_id, _ in unique}
+        unique.append(finding)
     renamed: dict[int, dict[str, Any]] = {}
     for finding_id, group in holders.items():
-        if not finding_id or len(group) < 2:
+        if not finding_id:
             continue
         for digest, position in sorted(group)[1:]:
             width = 8
@@ -5413,8 +5427,8 @@ def _unique_finding_ids(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 width += 4
             new_id = f"{finding_id}~{digest[:width]}"
             taken.add(new_id)
-            renamed[position] = {**unique[position][1], "id": new_id}
-    return [renamed.get(position, finding) for position, (_, finding) in enumerate(unique)]
+            renamed[position] = {**unique[position], "id": new_id}
+    return [renamed.get(position, finding) for position, finding in enumerate(unique)]
 
 
 def _has_attack_graph(attack_graph: dict[str, Any] | None) -> bool:

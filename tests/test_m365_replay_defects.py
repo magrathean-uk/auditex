@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit import cli
+from azure_tenant_audit import findings as finding_rows
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -29,6 +31,31 @@ FEDERATION = {
     "AllowedDomains": {},
     "Identity": "Global",
 }
+
+
+def test_only_repeated_finding_ids_are_serialized(monkeypatch) -> None:
+    original_dumps = json.dumps
+    original_rows = [{"id": f"ordinary-{index}"} for index in range(10_000)]
+    repeats = [{"id": "repeated", "value": index} for index in (2, 1)]
+
+    def digest(row: dict[str, Any]) -> str:
+        payload = original_dumps(row, sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+        return hashlib.sha256(payload.encode()).hexdigest()
+
+    bare, renamed = sorted(repeats, key=digest)
+    occupied = {"id": f"repeated~{digest(renamed)[:8]}"}
+    serialized = []
+
+    def track(row, **options):
+        serialized.append(row)
+        return original_dumps(row, **options)
+
+    monkeypatch.setattr(finding_rows.json, "dumps", track)
+    result = finding_rows._unique_finding_ids([*original_rows, renamed, occupied, bare, renamed, {}, {}])
+    assert result == [
+        *original_rows, {**renamed, "id": f"repeated~{digest(renamed)[:12]}"}, occupied, bare, {},
+    ]
+    assert serialized == [renamed, bare, renamed, {}, {}]
 
 
 def _run_offline(tmp_path: Path, sample: dict[str, Any]) -> Path:

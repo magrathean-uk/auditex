@@ -59,7 +59,7 @@ def _write_bundle_hash_manifest(writer: AuditWriter) -> None:
     )
 
 
-def _append_report_evidence_path(writer: AuditWriter, relative_path: str) -> None:
+def _append_report_evidence_paths(writer: AuditWriter, relative_paths: list[str]) -> None:
     report_path = writer.run_dir / "reports" / "report-pack.json"
     try:
         report_pack = writer._safe_load_json(report_path)
@@ -70,10 +70,10 @@ def _append_report_evidence_path(writer: AuditWriter, relative_path: str) -> Non
     evidence_paths = report_pack.get("evidence_paths")
     if not isinstance(evidence_paths, list):
         return
-    if relative_path in evidence_paths:
-        return
-    report_pack["evidence_paths"] = [*evidence_paths, relative_path]
-    writer.write_report_pack(report_pack)
+    appended = [path for path in dict.fromkeys(relative_paths) if path not in evidence_paths]
+    if appended:
+        report_pack["evidence_paths"] = [*evidence_paths, *appended]
+        writer.write_report_pack(report_pack)
 
 
 def _auth_scopes_from_capabilities(capability_rows: list[dict[str, Any]]) -> list[str]:
@@ -124,7 +124,7 @@ def _collector_scope_catalog(platform: str) -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _apply_audit_plan_to_report_pack(writer: AuditWriter, audit_plan: dict[str, Any]) -> None:
+def _enrich_report_pack(writer: AuditWriter, audit_plan: dict[str, Any], metadata: dict[str, Any]) -> None:
     report_path = writer.run_dir / "reports" / "report-pack.json"
     try:
         report_pack = writer._safe_load_json(report_path)
@@ -139,17 +139,6 @@ def _apply_audit_plan_to_report_pack(writer: AuditWriter, audit_plan: dict[str, 
     summary["autopilot_quality"] = quality_gate
     report_pack["summary"] = summary
     report_pack["audit_plan"] = audit_plan
-    writer.write_report_pack(report_pack)
-
-
-def _apply_report_pack_citations(writer: AuditWriter, metadata: dict[str, Any]) -> None:
-    report_path = writer.run_dir / "reports" / "report-pack.json"
-    try:
-        report_pack = writer._safe_load_json(report_path)
-    except AttributeError:
-        return
-    if not isinstance(report_pack, dict):
-        return
 
     rows: list[dict[str, str]] = []
     for artifact_path in report_pack.get("evidence_paths") or []:
@@ -242,6 +231,7 @@ def finalize_bundle_contract(
     run_metadata = {**run_metadata, **identity_fields, "platform": platform}
     selected_collectors = [str(item) for item in run_metadata.get("selected_collectors") or metadata.get("collectors") or [] if str(item)]
     trust_selected = selected_collectors if trust_selected_collectors is None else trust_selected_collectors
+    new_evidence_paths: list[str] = []
     if not metadata.get("data_handling_path"):
         data_handling_payload = build_data_handling_summary(
             platform=str(metadata.get("platform") or run_metadata.get("platform") or "m365"),
@@ -264,7 +254,7 @@ def finalize_bundle_contract(
         )
         data_handling_path = writer.write_json_artifact("data-handling.json", data_handling_payload)
         metadata["data_handling_path"] = str(data_handling_path.relative_to(writer.run_dir))
-        _append_report_evidence_path(writer, metadata["data_handling_path"])
+        new_evidence_paths.append(metadata["data_handling_path"])
     else:
         data_handling_payload = writer._safe_load_json(writer.run_dir / str(metadata["data_handling_path"]))
         if not isinstance(data_handling_payload, dict):
@@ -282,7 +272,7 @@ def finalize_bundle_contract(
             ),
         )
         metadata["live_readiness_path"] = str(live_readiness_path.relative_to(writer.run_dir))
-        _append_report_evidence_path(writer, metadata["live_readiness_path"])
+        new_evidence_paths.append(metadata["live_readiness_path"])
     collector_rows = [dict(row) for row in writer.summary.get("collectors", []) if isinstance(row, dict)]
     surface_coverage = build_surface_coverage_map(collector_rows=collector_rows, platform=platform, coverage_rows=coverage_rows)
     computed_coverage_gaps = build_coverage_gap_summary(
@@ -303,7 +293,7 @@ def finalize_bundle_contract(
     audit_plan_path = writer.write_json_artifact("audit-plan.json", audit_plan)
     metadata["audit_plan_path"] = str(audit_plan_path.relative_to(writer.run_dir))
     metadata["autopilot_quality"] = audit_plan.get("quality_gate", {})
-    _append_report_evidence_path(writer, metadata["audit_plan_path"])
+    new_evidence_paths.append(metadata["audit_plan_path"])
     if not metadata.get("api_inventory_path"):
         api_inventory_path = writer.write_json_artifact(
             "api-inventory.json",
@@ -317,7 +307,8 @@ def finalize_bundle_contract(
             ),
         )
         metadata["api_inventory_path"] = str(api_inventory_path.relative_to(writer.run_dir))
-        _append_report_evidence_path(writer, metadata["api_inventory_path"])
+        new_evidence_paths.append(metadata["api_inventory_path"])
+    _append_report_evidence_paths(writer, new_evidence_paths)
     metadata.update(
         {
             "privacy": privacy,
@@ -374,8 +365,7 @@ def finalize_bundle_contract(
     final_metadata["contract_status"] = "valid" if validation.get("valid") else "invalid"
     final_metadata["contract_issue_count"] = validation.get("issue_count", 0)
     writer.write_bundle(final_metadata)
-    _apply_audit_plan_to_report_pack(writer, audit_plan)
-    _apply_report_pack_citations(writer, metadata)
+    _enrich_report_pack(writer, audit_plan, metadata)
 
     # The final manifest (with contract_status / contract_issue_count) is on
     # disk now, so run_meta takes its values. The normalized sections have not
