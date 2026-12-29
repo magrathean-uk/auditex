@@ -328,6 +328,37 @@ def test_only_administrator_roles_make_a_principal_privileged_and_scope_is_repor
     assert rows["u-scoped"]["scope"] == "scoped" and rows["u-scoped"]["roles"][0]["scope"] == "/administrativeUnits/au-1"
 
 
+@pytest.mark.parametrize(("role_id", "fallback"), [
+    ("9360feb5-f418-4baa-8175-e2a00bac4301", "Directory Writers"),
+    ("4ba39ca4-527c-499a-b93d-d9b492c50246", "Partner Tier1 Support"),
+    ("e00e864a-17c5-4a4b-9c06-f5b95a8d5bd8", "Partner Tier2 Support"),
+])
+@pytest.mark.parametrize("supplied_name", [{}, {"displayName": " "}, {"displayName": "Supplied role name"}])
+def test_id_only_privileged_roles_keep_their_own_names(role_id, fallback, supplied_name) -> None:
+    definitions = {"roleDefinitions": {"value": [{"id": role_id, **supplied_name}]}}
+    snapshot = _snapshot(_identity(["u1"], [_assignment("u1", role_id)], extra=definitions))
+    row = _rows(snapshot)["u1"]
+    expected = supplied_name.get("displayName", "").strip() or fallback
+    (role,) = row["roles"]
+    assert row["role_names"] == [expected]
+    assert row["counted"] is True and row["global_administrator"] is False
+    assert role["role_definition_id"] == role_id and role["role"] == expected
+    assert role["global_administrator"] is False and role["records"] == [
+        {"section": "role_assignments", "key": f"role_assignment:ra-u1-{role_id[:4]}"}
+    ]
+    assert _summary(snapshot)["admin_count"] == 1 and _summary(snapshot)["global_admin_count"] == 0
+
+
+def test_dense_role_ids_deduplicate_by_scope_and_keep_first_evidence_in_order() -> None:
+    scopes = [f"/administrativeUnits/scope-{i}" for i in range(32, 0, -1)]
+    assignments = [_assignment("u1", id=f"first-{i}", directoryScopeId=scope) for i, scope in enumerate(scopes)]
+    assignments.extend(_assignment("u1", id=f"repeat-{i}", directoryScopeId=scope) for i, scope in enumerate(reversed(scopes)))
+    roles = _rows(_snapshot(_identity(["u1"], assignments)))["u1"]["roles"]
+    assert [(role["scope"], role["records"][0]["key"]) for role in roles] == [
+        (scope, f"role_assignment:first-{i}") for i, scope in enumerate(scopes)
+    ]
+
+
 def test_the_guest_flag_follows_the_user_type() -> None:
     snapshot = _snapshot(
         _identity(
@@ -517,6 +548,59 @@ def test_a_disabled_service_plan_is_not_a_licence() -> None:
     row = _rows(_licence_snapshot(licensing))["u1"]
 
     assert (row["mailbox_licence"], row["productivity_licence"]) == (False, True)
+
+
+@pytest.mark.parametrize(("assignment_fields", "reason"), [
+    ({}, "assigned_licences_unreadable"),
+    ({"assignedLicenses": None}, "assigned_licences_unreadable"),
+    ({"assignedLicenses": {}}, "assigned_licences_unreadable"),
+    ({"assignedLicenses": [None]}, "assigned_licences_unreadable"),
+    ({"assignedLicenses": [{"skuId": "sku-mail", "disabledPlans": None}]}, "disabled_plans_unreadable"),
+    ({"assignedLicenses": [{"skuId": "sku-mail", "disabledPlans": [""]}]}, "disabled_plans_unreadable"),
+])
+def test_unreadable_licence_assignments_withhold_licence_verdict(assignment_fields, reason) -> None:
+    licensing = _licensing({"sku-mail": ["EXCHANGE_S_STANDARD"]}, {}, licensedUsers={"value": [{"id": "u1", **assignment_fields}]})
+    snapshot = _licence_snapshot(licensing)
+    row = _rows(snapshot)["u1"]
+    assert row["licence_state"] == _summary(snapshot)["licence_state"] == "unknown"
+    assert row["licence_reason"] == reason and _summary(snapshot)["licence_reasons"] == [reason]
+    assert "mailbox_licence" not in row and "productivity_licence" not in row
+    evaluation = baselines._rule_evaluation("identity.admin_holds_productivity_licence", {}, {}, {"identity", "licensing"}, snapshot)
+    assert evaluation["status"] == "not_assessed" and evaluation["reason"] == f"licence_data_unavailable:{reason}"
+
+
+@pytest.mark.parametrize("service_plans", [None, "unreadable", [None], [{"servicePlanId": "mail"}], [{"servicePlanName": False}]])
+def test_malformed_sku_plans_do_not_inherit_the_part_number_fallback(service_plans) -> None:
+    licensing = _licensing({}, {"u1": [{"skuId": "sku-mail"}]}, subscribedSkus={"value": [
+        {"skuId": "sku-mail", "skuPartNumber": "EXCHANGESTANDARD", "servicePlans": service_plans},
+    ]})
+    snapshot = _licence_snapshot(licensing)
+    row = _rows(snapshot)["u1"]
+    assert row["licence_state"] == "unknown" and row["licence_reason"] == "sku_not_classifiable"
+    assert "mailbox_licence" not in row and "productivity_licence" not in row
+    assert _summary(snapshot)["licence_reasons"] == ["sku_not_classifiable"]
+
+
+def test_repeated_sku_rows_resolve_after_user_disabled_plans_independently_of_order() -> None:
+    variants = [
+        {"skuId": "shared", "skuPartNumber": "SHARED", "servicePlans": [{"servicePlanId": "mail", "servicePlanName": "EXCHANGE_S_STANDARD"}]},
+        {"skuId": "shared", "skuPartNumber": "SHARED", "servicePlans": [{"servicePlanId": "entra", "servicePlanName": "AAD_PREMIUM"}]},
+    ]
+    independent = {"skuId": "other", "skuPartNumber": "EXCHANGESTANDARD", "servicePlans": []}
+    evidence = {"disagrees": [{"skuId": "shared"}], "agrees": [{"skuId": "shared", "disabledPlans": ["mail"]}], "positive": [{"skuId": "other"}]}
+    snapshots = [
+        _licence_snapshot(_licensing({}, evidence, subscribedSkus={"value": [*ordered, independent]}), list(evidence))
+        for ordered in (variants, list(reversed(variants)))
+    ]
+    assert _records(snapshots[0]) == _records(snapshots[1])
+    rows = _rows(snapshots[0])
+    assert rows["disagrees"]["licence_reason"] == "sku_classification_conflict"
+    assert "mailbox_licence" not in rows["disagrees"]
+    assert (rows["agrees"]["mailbox_licence"], rows["agrees"]["productivity_licence"]) == (False, False)
+    assert rows["positive"]["mailbox_licence"] is True
+    assert _summary(snapshots[0])["licence_reasons"] == ["sku_classification_conflict"]
+    (finding,) = _by_rule(snapshots[0], "identity.admin_holds_productivity_licence")
+    assert finding["affected_objects"] == ["positive@contoso.test"]
 
 
 def test_government_and_education_plan_names_match_their_base_plan() -> None:

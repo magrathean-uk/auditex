@@ -102,6 +102,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Administrator licence checks withhold verdicts on unreadable assignments and materially conflicting SKU rows.
+  ID-only privileged roles keep their canonical names, and relationship replay retains readable evidence from
+  repeated rows and reports incomplete relationship counts (#414).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
