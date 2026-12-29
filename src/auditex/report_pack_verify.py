@@ -63,7 +63,7 @@ def _merge_pack_issues(issues: list[dict[str, Any]], pack_path: Path) -> list[di
                     issue = {**issue, "path": Path(path).resolve().relative_to(pack_root).as_posix()}
                 except ValueError:
                     pass
-        key = (issue.get("code"), issue.get("path"), issue.get("expected"), issue.get("actual"))
+        key = tuple(issue.get(field) for field in ("code", "path", "expected", "actual", "field", "helper"))
         if issue.get("path") is None or key not in merged:
             merged[key if issue.get("path") is not None else (len(merged), id(issue))] = issue
             continue

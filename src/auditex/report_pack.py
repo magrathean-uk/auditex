@@ -439,12 +439,13 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
 
 
 def _write_checksums(pack_dir: Path, rows: list[dict[str, Any]], *, writer: Callable[[Path, str], Any] = write_private_text) -> dict[str, Any]:
+    """Write checksums for rows whose paths are already relative to the pack."""
     lines = []
     for row in rows:
         digest = row.get("sha256")
         path = row.get("path")
         if digest and path:
-            lines.append(f"{digest}  {_pack_relative(pack_dir, path)}")
+            lines.append(f"{digest}  {path}")
     lines.sort()
     return _write_text_artifact(pack_dir / "checksums.sha256", "\n".join(lines) + ("\n" if lines else ""), writer=writer)
 
