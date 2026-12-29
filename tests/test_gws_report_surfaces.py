@@ -6,6 +6,7 @@ literals copied from the shipped catalogues, never computed by the code under te
 from __future__ import annotations
 
 import json
+from collections import Counter
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -38,6 +39,7 @@ DMARC_POLICY = "GWS.GMAIL.4.1v1"
 DMARC_REQUIREMENT = ("A DMARC policy SHALL be published at the full domain or the second-level domain for all Google "
                      "Workspace domains, including user alias domains.")
 DMARC_MET = "Requirement met: every domain the policy covers meets it."
+DMARC_NOT_MET = "Requirement not met: at least one domain the policy covers does not meet it."
 DMARC_STEP = ("Correct the failing domain's SPF TXT, DKIM selector or DMARC TXT (at _dmarc) record at its DNS host; "
               "generate DKIM keys in the Admin console, then publish them in DNS.")
 NO_RULE = "Not assessed: Auditex has no rule for this policy yet."
@@ -160,7 +162,9 @@ def test_gws_explanations_render_under_the_scubagoggles_title(google_run: Path, 
 def test_gws_json_preview_keeps_the_row_contract(google_run: Path) -> None:
     rows = json.loads(preview_report(run_dir=str(google_run), format_name="json", profile="customer_pack")["content"]
                       )["sections"]["policy_explanations"]
-    assert {key for row in rows for key in row} == {"policy_id", "verdict", "explainer"}
+    assessment = json.loads((google_run / "model_assessment.json").read_text())["policies"]
+    assert all(set(row) == {"policy_id", "verdict", "explainer"} for row in rows)
+    assert Counter(row["policy_id"] for row in rows) == Counter(row["policy_id"] for row in assessment)
     assert all(row["policy_id"].startswith("GWS.") for row in rows)
 
 
@@ -543,17 +547,31 @@ def test_a_google_policy_without_an_explanation_is_named_with_its_verdict(google
     path = run / "model_assessment.json"
     payload = json.loads(path.read_text())
     [row] = [r for r in payload["policies"] if r["policy_id"] == DMARC_POLICY]
+    requirement, = [claim for claim in row["claims"] if claim["id"] == "requirement_met"]
+    assert requirement["status"] == "confirmed" and requirement["value"] is False
+    assert row["rule_precheck"]["reason_text"] == DMARC_NOT_MET
     del row["explainer"]
     validate_assessment(payload)
     path.write_text(json.dumps(payload))
     content = preview_report(run_dir=str(run), format_name=fmt, profile="customer_pack",
                              include_sections=["policy_explanations"])["content"]
     if fmt == "json":
-        [left_out] = json.loads(content)["policies_without_explanation"]
-        assert left_out["policy_id"] == DMARC_POLICY and left_out["verdict"] and left_out["reason"]
+        parsed = json.loads(content)
+        assert parsed["policies_without_explanation"] == [
+            {"policy_id": DMARC_POLICY, "verdict": "not_met", "reason": DMARC_NOT_MET},
+        ]
+        explained = parsed["sections"]["policy_explanations"]
+        assert Counter(row["policy_id"] for row in explained) == Counter(
+            row["policy_id"] for row in payload["policies"] if row["policy_id"] != DMARC_POLICY
+        )
         return
     text = content.replace("\\", "")
     assert "1 of the 138 assessed policies have no explanation in this report." in text and "Partial:" not in text
+    expected = f"{DMARC_POLICY} - Not met: {DMARC_NOT_MET}"
+    if fmt == "md":
+        assert f"- {expected}" in text.splitlines()
+    else:
+        assert f"<li>{expected}</li>" in text
     assert text.count(f"{DMARC_POLICY} - ") == 1
     assert text.count("GWS.GMAIL.4.2v1") == 1
 
