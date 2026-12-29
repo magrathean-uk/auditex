@@ -52,9 +52,14 @@ def data():
     return load(RAW)
 
 
+@pytest.fixture(scope="module")
+def cells_by_id(data):
+    return {entry["id"]: entry for entry in data["cells"]}
+
+
 def steps_shown(data, policy_id, cell, cites):
     """The collection steps an explanation of this cell shows."""
-    verdict = next((e["verdict"] for e in data["cells"] if e["id"] == f"{policy_id}/{cell}"), "not_assessed")
+    verdict = data["cell_inventory"].get(f"{policy_id}/{cell}", "not_assessed")
     record = {"policy_id": policy_id, "cell": cell, "verdict": verdict, "reason_code": "synthetic",
               "reason_text": "Synthetic.", "cited_sections": cites}
     order = data["policy_sections"].get(policy_id, [])
@@ -105,10 +110,9 @@ def test_complete_v391_inventory_and_source_reconciliation(data):
         (p, cell) for p, v in CATALOGUE.items() for cell in v["cells"]}
 
 
-def test_all_919_source_entries_preserved_including_wording_and_dependencies(data):
-    by_id = {e["id"]: e for e in data["cells"]}
+def test_all_919_source_entries_preserved_including_wording_and_dependencies(cells_by_id):
     for ident, digest in RECONCILIATION["source_entry_sha256"].items():
-        entry = copy.deepcopy(by_id[ident])
+        entry = copy.deepcopy(cells_by_id[ident])
         if not entry["applies"]:
             for key in ("rerun_text", "placeholders", "source"):
                 del entry[key]
@@ -165,9 +169,9 @@ def test_non_manual_entry_requires_collection_key_and_sections(problem):
 
 
 @pytest.mark.parametrize("case", CITATIONS, ids=lambda c: f"{c['policy_id']}/{c['cell']}:{c['cited_sections']}")
-def test_all_vector_citation_cases(data, case):
+def test_all_vector_citation_cases(data, cells_by_id, case):
     p, cell, cites = case["policy_id"], case["cell"], case["cited_sections"]
-    entry = next(e for e in data["cells"] if e["id"] == f"{p}/{cell}")
+    entry = cells_by_id[f"{p}/{cell}"]
     if CATALOGUE[p]["cells"][cell]["verdict"] != "not_assessed":
         assert collection_lines(entry, cites or []) == []
         return

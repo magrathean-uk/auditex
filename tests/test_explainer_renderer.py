@@ -54,7 +54,12 @@ def baseline_case(record):
 def assert_source_constraints(out, rec, view):
     """Local S self-test controls; the independent eight-check suite is Part 4."""
     _validate_output(out, rec["verdict"], command_units=T["policies"][rec["policy_id"]]["command_units"])
-    assert set(out["evidence_refs"]) <= {e["id"] for e in view["evidence"]}
+    cites = rec["cited_sections"]
+    if cites is None:
+        cites = T["policies"][rec["policy_id"]]["sections"]
+    by_section = {item["section"]: item["id"] for item in view["evidence"]}
+    assert by_section["policy"] == "e0"
+    assert out["evidence_refs"] == ["e0", *(by_section[section] for section in cites if section in by_section)]
     expl = out["explanation"]
     req = T["policies"][rec["policy_id"]]["requirement"]
     expl_nr = expl.replace(req, "") if req else expl
@@ -92,15 +97,47 @@ def test_every_closed_reason_and_citation_variant(rec):
     assert out == render(deepcopy(rec), deepcopy(view), templates=T)
     if rec["verdict"] in ("met", "not_applicable"):
         assert out["remediation_steps"] == []
-    if rec["verdict"] == "not_assessed":
-        assert out["remediation_steps"] == view["approved_remediation"]
     if rec["verdict"] == "not_met":
         cell = next(c for c in T["cells"] if c["id"] == rec["policy_id"] + "/" + rec["cell"])
-        assert out["remediation_steps"] == [s["text"] for s in cell["remediation_steps"]]
         for step in cell["remediation_steps"]:
             assert step["source"]
             if step.get("forced_piece"):
                 assert 5 <= tk.words(step["text"]) <= 30
+
+
+
+@pytest.mark.parametrize("variant", ["null_with_gap", "exceptional_order"])
+def test_source_constraints_require_every_ordered_evidence_id(variant):
+    if variant == "null_with_gap":
+        base = next(rec for rec in CASES if len(rec["cited_sections"]) >= 3
+                    and rec["cited_sections"] == T["policies"][rec["policy_id"]]["sections"])
+        rec = dict(base, cited_sections=None)
+        sections = base["cited_sections"]
+        view = build_view(rec, {section: [] for section in sections if section != sections[1]},
+                          sections, baselines=B, collection=C)
+    else:
+        rec = next(rec for rec in CASES if rec["policy_id"] == "MS.SECURITYSUITE.7.1v1" and rec["cell"] == "preset_rule_unusable")
+        view = view_for(rec)
+    out = render(rec, view, templates=T)
+    refs = out["evidence_refs"]
+    assert len(refs) >= 3
+    if variant == "null_with_gap":
+        assert refs[:3] == ["e0", "e1", "e3"]
+    else:
+        assert refs[1:] != sorted(refs[1:])
+    assert_source_constraints(out, rec, view)
+    for changed in (refs[:-1], [refs[0], *reversed(refs[1:])]):
+        with pytest.raises(AssertionError):
+            assert_source_constraints(dict(out, evidence_refs=changed), rec, view)
+
+
+@pytest.mark.parametrize("verdict", ["not_met", "not_assessed"])
+def test_source_constraints_reject_altered_remediation(verdict):
+    rec = next(rec for rec in CASES if rec["verdict"] == verdict)
+    view, out = baseline_case(rec)
+    changed = [*out["remediation_steps"], "Review the proposed change."]
+    with pytest.raises(AssertionError):
+        assert_source_constraints(dict(out, remediation_steps=changed), rec, view)
 
 
 def test_inventory_and_compact_schema():
