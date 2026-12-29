@@ -240,12 +240,12 @@ def _run_bundle(run: Mapping[str, Any]) -> RunBundle | None:
 def _compare_pair(
     left_run: dict[str, Any],
     right_run: dict[str, Any],
-    context: dict[str, Any],
     *,
     allow_cross_tenant: bool,
     classic: bool,
 ) -> dict[str, Any]:
-    if (left_run.get("platform") or "m365") != (right_run.get("platform") or "m365"):
+    context = _tenant_gate([left_run, right_run])
+    if not context["same_platform"]:
         return _blocked_diff(left_run, right_run, "same_platform_required")
     if context["gate"] in {"tenant_identity_conflict", "tenant_id_mismatch"}:
         return _blocked_diff(left_run, right_run, context["gate"])
@@ -345,7 +345,7 @@ def diff_two_runs(
     _require_run_dirs(paths)
     digests = _expected_digests(paths, expect_manifest_sha256)
     left, right = (_run_metadata(path, digest) for path, digest in zip(paths, digests, strict=True))
-    result = _compare_pair(left, right, _tenant_gate([left, right]), allow_cross_tenant=allow_cross_tenant, classic=classic)
+    result = _compare_pair(left, right, allow_cross_tenant=allow_cross_tenant, classic=classic)
     result.setdefault("run_a", str(paths[0]))
     result.setdefault("run_b", str(paths[1]))
     return compare_customer_ids([left, right]).scrub_legacy_output(result)
@@ -386,7 +386,7 @@ def compare_run_directories(
         # current run (R132). That holds for two undated runs too: the caller's argument order is not a time order.
         if left_run.get("_ordered_at") is None or right_run.get("_ordered_at") is None:
             return _blocked_diff(left_run, right_run, "run_created_utc_missing")
-        return _compare_pair(left_run, right_run, compare_context, allow_cross_tenant=allow_cross_tenant, classic=classic)
+        return _compare_pair(left_run, right_run, allow_cross_tenant=allow_cross_tenant, classic=classic)
 
     adjacent_diffs: list[dict[str, Any]] = [
         ordered_pair(left_run, right_run) for left_run, right_run in zip(ordered_runs, ordered_runs[1:], strict=False)
