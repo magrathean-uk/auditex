@@ -368,12 +368,18 @@ def validate_assessment(payload: Any) -> None:
     version = payload.get("schema_version") if isinstance(payload, dict) else None
     if not isinstance(version, str) or version not in ASSESSMENT_SCHEMAS:
         raise ValueError("Unsupported model assessment schema_version")
+    google = payload.get("baseline", M365_BASELINE) == GWS_BASELINE
+    prefix = "GWS." if google else "MS."
+    # Before the schema check, which refuses such a row too but cannot name the cause.
+    rows = payload.get("policies")
+    for row in rows if isinstance(rows, list) else []:
+        policy_id = row.get("policy_id") if isinstance(row, dict) else None
+        if isinstance(policy_id, str) and not policy_id.startswith(prefix):
+            raise ValueError("Assessment policy does not match baseline")
     schema = json.loads(open_text_resource(ASSESSMENT_SCHEMAS[version]))
     _check(payload, schema, schema, "assessment")
-    google = payload.get("baseline", M365_BASELINE) == GWS_BASELINE
     catalogue = policy_catalogue(GWS_BASELINE if google else M365_BASELINE,
                                  include_manual=version == BASELINE_SCHEMA_VERSION)["policies"]
-    prefix = "GWS." if google else "MS."
     from .scuba_precheck import optional_collection_entry
     from .value_rules.manual import CELL as MANUAL_CELL
     from .value_rules.manual import POLICY_ID as MANUAL_POLICY_ID
@@ -475,8 +481,6 @@ def validate_assessment(payload: Any) -> None:
     ids = set()
     scope_rows = 0
     for row in payload["policies"]:
-        if not row["policy_id"].startswith(prefix):
-            raise ValueError("Assessment policy does not match baseline")
         if row["policy_id"] in ids:
             raise ValueError("Duplicate model assessment policy")
         ids.add(row["policy_id"])

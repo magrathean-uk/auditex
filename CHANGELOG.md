@@ -591,6 +591,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Large Conditional Access sets are normalised without repeated work, and the attack graph of a Microsoft 365 run is
   analysed once.
 - `auditex` with an unknown first word names the problem instead of printing the options of the audit command.
+- The published schema of `model_assessment.json` (version `2026-11-27`) requires the six Google Workspace evidence
+  sections, refuses any other, and accepts only policy IDs of the baseline that the file names. Auditex already refused
+  such files; a tool that checks them with the schema alone now does too. No file that Auditex writes changes.
 
 #### Notifications
 
