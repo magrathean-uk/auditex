@@ -309,19 +309,12 @@ def _resolve_child_manifest(
     run_dir: Path,
     base_name: str,
     *,
-    run_suffix: str | None = None,
+    run_suffix: str,
 ) -> Path:
-    run_path = run_dir / base_name
-    if run_path.exists():
-        return run_path
-    if run_suffix:
-        candidate = run_dir.with_name(f"{run_dir.name}-{run_suffix}") / base_name
-        if candidate.exists():
-            return candidate
-        candidate = run_dir.parent / f"{run_dir.name}-{run_suffix}" / base_name
-        if candidate.exists():
-            return candidate
-    return run_path
+    """The wrappers give each seeder its own folder beside the run folder. Where that exists, a file of the same name in
+    the run folder itself comes from another run and is not read."""
+    child_dir = run_dir.parent / f"{run_dir.name}-{run_suffix}"
+    return (child_dir if child_dir.is_dir() else run_dir) / base_name
 
 
 def _collect_artifacts(run_dir: Path, bootstrap_root: Path, dry_run: bool, logger: JsonlLogger) -> tuple[dict[str, str], list[str], str | None]:

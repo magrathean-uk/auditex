@@ -19,14 +19,14 @@ Usage: run-bootstrap-azurecli.sh [options]
   --days DAYS          sample data days window (default: full config count)
   --interactive-workload  Use delegated interactive Graph auth for workload seeding
   --client-id ID          Public client app ID for delegated interactive Graph auth
-  --audit-collectors LIST     audit collectors (default: identity,security,intune,teams,exchange)
+  --audit-collectors LIST     audit collectors (default: identity,security,intune,teams,exchange_policy)
   --audit-client-id ID        Reader app client ID for the audit step (default: $AZURE_CLIENT_ID)
   --audit-certificate-path FILE  Reader app certificate private key for the audit step
   --audit-certificate-thumbprint SHA1  Thumbprint of the reader app certificate
   --audit-certificate-password-env NAME  Environment variable holding the key password (optional)
   --audit-certificate-password-file FILE File holding the key password (optional)
   --audit-top TOP             audit collector top item count (default: 500)
-  --include-audit-exchange    enable command-based exchange collector
+  --include-audit-exchange    Accepted for older callers and ignored; use --audit-collectors exchange_policy
   --skip-identity      Skip identity/group seeding
   --skip-workload      Skip Graph workload seeding
   --skip-verify        Skip post-seed population verification
@@ -62,7 +62,7 @@ SKIP_WORKLOAD=0
 SKIP_VERIFY=0
 SKIP_AUDIT=0
 DRY_RUN=0
-AUDIT_COLLECTORS="identity,security,intune,teams,exchange"
+AUDIT_COLLECTORS="identity,security,intune,teams,exchange_policy"
 AUDIT_TOP=500
 AUDIT_INCLUDE_EXCHANGE=0
 BROWSER_CMD="firefox"
@@ -478,6 +478,27 @@ if [[ "$SKIP_AUDIT" -eq 0 && "$AUDIT_READY" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
   exit 2
 fi
 
+# The workload options are checked before the sign-in and before the identity seeder writes anything.
+if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
+  WORKLOAD_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-workload" --run-dir "${BOOTSTRAP_LOG_DIR}-workload" --steps "$STEPS")
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    WORKLOAD_ARGS+=(--dry-run)
+  fi
+  if [[ -n "$DAYS" ]]; then
+    WORKLOAD_ARGS+=(--days "$DAYS")
+  fi
+  if [[ "$INTERACTIVE_WORKLOAD" -eq 1 ]]; then
+    WORKLOAD_ARGS+=(--interactive --browser-command "$BROWSER_CMD")
+  fi
+  if [[ -n "$WORKLOAD_CLIENT_ID" ]]; then
+    WORKLOAD_ARGS+=(--client-id "$WORKLOAD_CLIENT_ID")
+  fi
+  if ! python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}" --validate-only; then
+    echo "The workload options were refused. Nothing was seeded." >&2
+    exit 2
+  fi
+fi
+
 if [[ "$DRY_RUN" -eq 0 ]]; then
   require_named_tenant_id
   if ! resolve_azure_access_token; then
@@ -503,7 +524,7 @@ echo "Bootstrap start: name=$RUN_NAME tenant=$TENANT_NAME"
 echo "Config: $CONFIG"
 
 if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
-  IDENTITY_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-identity")
+  IDENTITY_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-identity" --run-dir "${BOOTSTRAP_LOG_DIR}-identity")
   if [[ "$DRY_RUN" -eq 1 ]]; then
     IDENTITY_ARGS+=(--dry-run)
   fi
@@ -517,19 +538,6 @@ if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
 fi
 
 if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
-  WORKLOAD_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-workload" --steps "$STEPS")
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    WORKLOAD_ARGS+=(--dry-run)
-  fi
-  if [[ -n "$DAYS" ]]; then
-    WORKLOAD_ARGS+=(--days "$DAYS")
-  fi
-  if [[ "$INTERACTIVE_WORKLOAD" -eq 1 ]]; then
-    WORKLOAD_ARGS+=(--interactive --browser-command "$BROWSER_CMD")
-  fi
-  if [[ -n "$WORKLOAD_CLIENT_ID" ]]; then
-    WORKLOAD_ARGS+=(--client-id "$WORKLOAD_CLIENT_ID")
-  fi
   WORKLOAD_STATUS="running"
   if run_shell_cmd python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}"; then
     WORKLOAD_STATUS="completed"
@@ -581,7 +589,7 @@ elif [[ "$SKIP_AUDIT" -eq 0 ]]; then
   if [[ -n "$AUDIT_CERTIFICATE_PASSWORD_FILE" ]]; then
     AUDIT_ARGS+=(--certificate-password-file "$AUDIT_CERTIFICATE_PASSWORD_FILE")
   fi
-  if [[ "$AUDIT_INCLUDE_EXCHANGE" -eq 1 || "$AUDIT_COLLECTORS" == *"exchange"* ]]; then
+  if [[ "$AUDIT_INCLUDE_EXCHANGE" -eq 1 ]]; then  # the collector script says that it adds nothing
     AUDIT_ARGS+=(--include-exchange)
   fi
   if [[ "$DRY_RUN" -eq 1 ]]; then

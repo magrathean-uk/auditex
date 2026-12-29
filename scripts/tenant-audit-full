@@ -31,6 +31,7 @@ CLIENT_ID=""
 CERTIFICATE_PATH=""
 CERTIFICATE_THUMBPRINT=""
 PASSWORD_ARGS=()
+PASSWORD_SOURCE=""
 COLLECTORS=""
 TOP=""
 OUT_DIR="./audit-output"
@@ -70,7 +71,14 @@ while [[ $# -gt 0 ]]; do
     --client-id) CLIENT_ID="$2"; shift 2 ;;
     --certificate-path) CERTIFICATE_PATH="$2"; shift 2 ;;
     --certificate-thumbprint) CERTIFICATE_THUMBPRINT="$2"; shift 2 ;;
-    --certificate-password-env|--certificate-password-file) PASSWORD_ARGS=("$1" "$2"); shift 2 ;;
+    --certificate-password-env|--certificate-password-file)
+      if [[ -n "${PASSWORD_SOURCE}" && "${PASSWORD_SOURCE}" != "$1" ]]; then
+        reject_argument "Use one of --certificate-password-env and --certificate-password-file."
+      fi
+      PASSWORD_SOURCE="$1"
+      PASSWORD_ARGS=("$1" "$2")
+      shift 2
+      ;;
     --collectors) COLLECTORS="$2"; shift 2 ;;
     --top) TOP="$2"; shift 2 ;;
     --out) OUT_DIR="$2"; shift 2 ;;

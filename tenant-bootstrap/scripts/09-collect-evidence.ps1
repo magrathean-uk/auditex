@@ -18,9 +18,8 @@ $cfg = $global:BootstrapSession.Config
 if ($DryRun) {
   Write-BootstrapEvent -Message "evidence.wouldRun" -Status "success" -Step "evidence" -Details @{
     command="./scripts/run-audit-collector.sh"
-    collectors="identity,security,intune,teams,exchange"
+    collectors="identity,security,intune,teams,exchange_policy"
     top="500"
-    includeExchange=$true
     tenantName=$cfg.tenant.tenantName
     tenantId=$cfg.tenant.tenantId
   }
@@ -48,15 +47,14 @@ Invoke-BootstrapCommand -Name "collect-audit" -Module "audit" -Step "evidence" -
   }
 
   $top = "500"
-  $collectors = "identity,security,intune,teams,exchange"
+  $collectors = "identity,security,intune,teams,exchange_policy"
   $collectorArgs = @(
     "--tenant-name", $cfg.tenant.tenantName,
     "--tenant-id", $cfg.tenant.tenantId,
     "--out", $outDir,
     "--collectors", $collectors,
     "--top", $top,
-    "--run-name", "$($global:BootstrapSession.RunName)-evidence",
-    "--include-exchange"
+    "--run-name", "$($global:BootstrapSession.RunName)-evidence"
   )
   # The certificate options stay out of the log below.
   $certificateArgs = @(

@@ -71,15 +71,51 @@ def _fixture_provenance(path: Path) -> dict[str, Any]:
     return dict(fixture_provenance) if isinstance(fixture_provenance, dict) else {}
 
 
+def _same_text(left: Any, right: Any) -> bool:
+    return str(left or "").lower() == str(right or "").lower()
+
+
+def _seed_manifests(run_dir: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """The identity and workload seed manifests of one bootstrap run, by stage.
+
+    The bootstrap gives each seeder its own folder beside the run folder: ``<run>-identity`` and ``<run>-workload``. The
+    manifests can also lie in the given folder itself, but as in the verifier that one is not read where the seeder has its
+    own folder. One that names another run or tenant is left out, and when the two disagree, neither is used.
+    """
+    run_manifest = run_dir / "run-manifest.json"
+    parent = _load_json(run_manifest) if run_manifest.exists() else {}
+    found: dict[str, tuple[Path, dict[str, Any]]] = {}
+    runs: dict[str, str] = {}
+    for stage in ("identity", "workload"):
+        name = f"{stage}-seed-az-manifest.json"
+        beside = run_dir.parent / f"{run_dir.name}-{stage}"
+        path = (beside if beside.is_dir() else run_dir) / name
+        if not path.exists():
+            continue
+        manifest = _load_json(path)
+        run = str(manifest.get("runName") or "").removesuffix(f"-{stage}")
+        expected_run = parent.get("runName") or (run_dir.name if path.parent == beside else run)
+        expected_tenant = parent.get("tenantId") or manifest.get("tenantId")
+        if run == expected_run and _same_text(manifest.get("tenantId"), expected_tenant):
+            found[stage], runs[stage] = (path, manifest), run
+        else:
+            print(f"seed manifest ignored, it belongs to another run or tenant: {path}", file=sys.stderr)
+    if len(found) == 2:
+        tenants = [manifest.get("tenantId") for _, manifest in found.values()]
+        if runs["identity"] != runs["workload"] or not _same_text(*tenants):
+            print("seed manifests ignored, they belong to different runs or tenants", file=sys.stderr)
+            return {}
+    return found
+
+
 def _bootstrap_seed_provenance(run_dir: Path | None) -> dict[str, Any] | None:
     if run_dir is None:
         return None
     resolved = run_dir.expanduser().resolve()
-    identity_manifest = resolved / "identity-seed-az-manifest.json"
-    workload_manifest = resolved / "workload-seed-az-manifest.json"
+    manifests = _seed_manifests(resolved)
     payload: dict[str, Any] = {"run_dir": str(resolved)}
-    if identity_manifest.exists():
-        identity = _load_json(identity_manifest)
+    if "identity" in manifests:
+        identity_manifest, identity = manifests["identity"]
         payload["identity"] = {
             "manifest_path": str(identity_manifest),
             "runName": identity.get("runName"),
@@ -91,8 +127,8 @@ def _bootstrap_seed_provenance(run_dir: Path | None) -> dict[str, Any] | None:
             "status": identity.get("status"),
             "completedAt": identity.get("completedAt"),
         }
-    if workload_manifest.exists():
-        workload = _load_json(workload_manifest)
+    if "workload" in manifests:
+        workload_manifest, workload = manifests["workload"]
         payload["workload"] = {
             "manifest_path": str(workload_manifest),
             "runName": workload.get("runName"),
@@ -175,12 +211,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         choices=sorted(FIXTURE_SPECS),
         dest="fixtures",
-        help="Fixture key to replay. Repeat to limit output. Defaults to all known fixtures.",
+        help="Fixture key to replay. Repeat for more than one; a key given twice counts once. Defaults to all known fixtures.",
     )
     parser.add_argument(
         "--bootstrap-run-dir",
         default=None,
-        help="Optional tenant-bootstrap run directory with identity/workload seed manifests to attach as fixture provenance.",
+        help="Optional tenant-bootstrap run directory. The identity/workload seed manifests of that run, in it or in its -identity "
+        "and -workload folders, are attached as fixture provenance.",
     )
     parser.add_argument(
         "--out",
@@ -202,7 +239,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    selected = args.fixtures or list(FIXTURE_SPECS)
+    selected = list(dict.fromkeys(args.fixtures or FIXTURE_SPECS))  # each fixture has one output folder
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     bootstrap_run_dir = Path(args.bootstrap_run_dir).expanduser().resolve() if args.bootstrap_run_dir else None

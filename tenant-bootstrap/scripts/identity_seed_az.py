@@ -707,6 +707,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Seed tenant identity/groups through Azure CLI Graph token.", allow_abbrev=False)
     parser.add_argument("--config", type=Path, default=Path("tenant-bootstrap/config.example.json"))
     parser.add_argument("--run-name", default=f"az-identity-{datetime.now().strftime('%Y%m%d_%H%M%S')}")
+    parser.add_argument("--run-dir", type=Path, default=None, help="Folder for the logs and manifests (default: runs/<run-name> beside the config).")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument(
         "--days",
@@ -717,7 +718,7 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
-    run_dir = args.config.parent / "runs" / args.run_name
+    run_dir = args.run_dir or args.config.parent / "runs" / args.run_name
     logger = JsonlLogger(run_dir / "identity-seed-az-log.jsonl")
     manifest_path = run_dir / "identity-seed-az-manifest.json"
     users = build_users(cfg)

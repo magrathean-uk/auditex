@@ -17,11 +17,12 @@ Usage: run-enterprise-audit.sh [options]
   --steps STEP_LIST             Workload seed steps (default: licenses,windows365,teams,intune,security,devices,exchange,sample)
   --interactive-workload        Use delegated interactive Graph auth for workload seeding
   --client-id ID                Public client app ID for delegated interactive Graph auth
-  --collectors COLLECTOR_LIST    Audit collectors (default: identity,security,intune,teams,exchange)
+  --collectors COLLECTOR_LIST    Audit collectors (default: identity,security,intune,teams,exchange_policy)
   --top N                       Top items per collector (default: 500)
-  --out PATH                    Audit output directory (default: tenant-bootstrap/audit-output/<run-name>-evidence)
+  --out PATH                    Audit output base directory (default: tenant-bootstrap/audit-output/<run-name>-evidence);
+                                the audit makes the folder <tenant-name>-<run-name>-evidence in it
   --days N                      Days of sample data to generate
-  --include-exchange            Include exchange-style collectors where supported
+  --include-exchange            Accepted for older callers and ignored; use --collectors exchange_policy
   --skip-bootstrap              Skip bootstrap and run audit only
   --skip-verify                 Skip bootstrap population verification
   --skip-audit                  Skip audit collection
@@ -45,7 +46,7 @@ TENANT_NAME=""
 TENANT_ID=""
 RUN_NAME="enterprise-audit-$(date +%Y%m%d_%H%M%S)"
 STEPS="licenses,windows365,teams,intune,security,devices,exchange,sample"
-COLLECTORS="identity,security,intune,teams,exchange"
+COLLECTORS="identity,security,intune,teams,exchange_policy"
 TOP=500
 OUT=""
 DAYS=""
@@ -299,14 +300,13 @@ else
   echo "Skipping bootstrap by request."
 fi
 
+AUDIT_OUT="${OUT:-${SCRIPT_DIR}/audit-output/${RUN_NAME}-evidence}"
+# The engine names the run folder <tenant-name>-<run-name> inside its output base (AuditWriter in output.py).
+AUDIT_RUN_DIR="${AUDIT_OUT}/${TENANT_NAME}-${RUN_NAME}-evidence"
+
 if [[ "$SKIP_AUDIT" -eq 0 && "$AUDIT_READY" -eq 0 ]]; then
   echo "Audit skipped in dry-run: pass --audit-client-id, --audit-certificate-path and --audit-certificate-thumbprint to preview it."
 elif [[ "$SKIP_AUDIT" -eq 0 ]]; then
-  AUDIT_OUT="$OUT"
-  if [[ -z "$AUDIT_OUT" ]]; then
-    AUDIT_OUT="${SCRIPT_DIR}/audit-output/${RUN_NAME}-evidence"
-  fi
-
   AUDIT_ARGS=(
     --tenant-name "$TENANT_NAME"
     --tenant-id "$TENANT_ID"
@@ -324,7 +324,7 @@ elif [[ "$SKIP_AUDIT" -eq 0 ]]; then
   if [[ -n "$AUDIT_CERTIFICATE_PASSWORD_FILE" ]]; then
     AUDIT_ARGS+=(--certificate-password-file "$AUDIT_CERTIFICATE_PASSWORD_FILE")
   fi
-  if [[ "$INCLUDE_EXCHANGE" -eq 1 || "$COLLECTORS" == *"exchange"* ]]; then
+  if [[ "$INCLUDE_EXCHANGE" -eq 1 ]]; then  # the collector script says that it adds nothing
     AUDIT_ARGS+=(--include-exchange)
   fi
   AUDIT_ARGS+=(--auditor-profile "$AUDITOR_PROFILE")
@@ -346,12 +346,7 @@ if [[ "$INSPECT" -eq 1 ]]; then
   if [[ "$SKIP_AUDIT" -eq 0 && "$DRY_RUN" -eq 1 ]]; then
     echo "Audit inspection skipped in dry-run: a dry run writes no audit evidence."
   elif [[ "$SKIP_AUDIT" -eq 0 ]]; then
-    if [[ -z "$OUT" ]]; then
-      AUDIT_TARGET="${SCRIPT_DIR}/audit-output/${RUN_NAME}-evidence"
-    else
-      AUDIT_TARGET="$OUT"
-    fi
-    ./scripts/inspect-audit-logs.sh "$AUDIT_TARGET"
+    ./scripts/inspect-audit-logs.sh "$AUDIT_RUN_DIR"
   fi
 fi
 
@@ -361,6 +356,6 @@ if [[ "$SKIP_BOOTSTRAP" -eq 0 || "$SKIP_AUDIT" -eq 0 ]]; then
     echo "bootstrap run dir: ${SCRIPT_DIR}/runs/${RUN_NAME}"
   fi
   if [[ "$SKIP_AUDIT" -eq 0 ]]; then
-    echo "audit run dir: ${OUT:-${SCRIPT_DIR}/audit-output/${RUN_NAME}-evidence}"
+    echo "audit run dir: ${AUDIT_RUN_DIR}"
   fi
 fi
