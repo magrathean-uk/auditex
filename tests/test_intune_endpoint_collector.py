@@ -469,11 +469,29 @@ class _ProfileClient(_Client):
         if path == "/deviceManagement/deviceConfigurations":
             self.requests.append((path, dict(params or {})))
             return _custom_profiles()
-        if path.startswith("/deviceManagement/") or path.startswith("/deviceAppManagement/"):
+        if path.startswith(("/deviceManagement/", "/deviceAppManagement/", "https://graph.microsoft.com/beta/deviceManagement/")):
             if path != "/deviceManagement/managedDevices" and path != "/deviceManagement/deviceCompliancePolicies":
                 self.requests.append((path, dict(params or {})))
                 return []
         return super().get_all(path, params)
+
+
+_KEPT_PROFILES = [
+    {"id": "cp-ios", "displayName": "iOS custom", "@odata.type": "#microsoft.graph.iosCustomConfiguration", "payloadLength": 40, "hasPayload": True},
+    {"id": "cp-bare", "displayName": "bare", "payloadLength": 40, "hasPayload": True},
+    {"id": "cp-mac", "displayName": "macOS custom", "@odata.type": "#microsoft.graph.macOSCustomConfiguration", "payloadLength": 40, "hasPayload": True},
+    {"id": "wuf", "displayName": "Ring", "@odata.type": "#microsoft.graph.windowsUpdateForBusinessConfiguration"},
+]
+
+
+def _require_profile_evidence(intune: Any, depth: Any, snapshot: dict[str, Any]) -> None:
+    """A text that is absent from missing evidence proves nothing: both reads and every record must be there."""
+    for result in (intune, depth):
+        assert result.status == "ok" and not [row for row in result.coverage if row["status"] != "ok"]
+    policies = {row["id"]: row["display_name"] for row in snapshot["policies"]["records"]}
+    assert {f"deviceConfigurationProfiles:{row['id']}": row["displayName"] for row in _KEPT_PROFILES}.items() <= policies.items()
+    assert {row["id"] for row in snapshot["intune_policy_assignment_objects"]["records"]} == {row["id"] for row in _KEPT_PROFILES}
+    assert [row["id"] for row in depth.payload["windowsUpdateRings"]["value"]] == ["wuf"]
 
 
 def test_custom_profile_payload_is_stripped_from_both_collectors_and_every_output(tmp_path: Path) -> None:
@@ -485,13 +503,13 @@ def test_custom_profile_payload_is_stripped_from_both_collectors_and_every_outpu
     depth = IntuneDepthCollector().run({"client": client, "top": None, "audit_logger": None})
     payloads = {"intune": intune.payload, "intune_depth": depth.payload}
     assert _SENTINEL not in json.dumps(payloads)
-    rows = intune.payload["deviceConfigurationProfiles"]["value"]
-    assert rows[0]["hasPayload"] is True and "payloadFileName" not in rows[0] and "payloadName" not in rows[0]
-    assert "payload" not in rows[1] and rows[2]["hasPayload"] is True and "payload" not in rows[2]
+    assert intune.payload["deviceConfigurationProfiles"]["value"] == _KEPT_PROFILES
+    assert depth.payload["deviceConfigurations"]["value"] == _KEPT_PROFILES
     # The read itself is unchanged: no $select on the polymorphic collection.
     assert all("$select" not in params for path, params in client.requests if path == "/deviceManagement/deviceConfigurations")
     snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads=payloads)
     assert _SENTINEL not in json.dumps(snapshot, default=str)
+    _require_profile_evidence(intune, depth, snapshot)
     writer = AuditWriter(tmp_path, "t")
     writer.write_raw("intune", intune.payload)
     writer.write_raw("intune_depth", depth.payload)
@@ -514,20 +532,26 @@ def test_custom_profile_payload_is_stripped_on_paged_collection_before_chunks_an
 
     def writer(collector: str, name: str, page: int, records: list[dict[str, Any]], _meta: Any) -> str:
         received.append(json.dumps(records))
-        target = tmp_path / "chunks" / f"{collector}-{name}-{page}.jsonl"
+        relative = f"chunks/{collector}-{name}-{page}.jsonl"
+        target = tmp_path / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
-        return str(target)
+        return relative
 
     client = _Paged([_device(1)])
-    context = {"client": client, "top": None, "audit_logger": None, "chunk_writer": writer}
+    context = {"client": client, "top": None, "audit_logger": None, "chunk_writer": writer, "run_dir": tmp_path}
     intune = IntuneCollector().run(context)
     depth = IntuneDepthCollector().run(context)
     assert received and all(_SENTINEL not in text for text in received)
     payloads = {"intune": intune.payload, "intune_depth": depth.payload}
     assert _SENTINEL not in json.dumps(payloads)
-    snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads=payloads)
+    snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads=payloads, run_dir=tmp_path)
     assert _SENTINEL not in json.dumps(snapshot, default=str)
+    _require_profile_evidence(intune, depth, snapshot)
+    for result, section in ((intune, "deviceConfigurationProfiles"), (depth, "deviceConfigurations")):
+        written = [json.loads(line) for name in result.payload[section]["chunk_files"]
+                   for line in (tmp_path / name).read_text(encoding="utf-8").splitlines()]
+        assert written == _KEPT_PROFILES
     bundle = AuditWriter(tmp_path / "bundle", "t")
     bundle.write_raw("intune", intune.payload)
     bundle.write_raw("intune_depth", depth.payload)

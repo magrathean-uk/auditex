@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from itertools import cycle
+
 import pytest
 
 from azure_tenant_audit.collectors.base import run_graph_endpoints
@@ -160,20 +162,32 @@ def test_user_inventory_caps_at_250000_not_at_page_count() -> None:
                 yield {"value": []}
                 return
             assert params["$top"] == "500"
-            for start in range(0, 250_001, 500):
+            # Graph may return fewer rows than asked for, so 250,000 rows are not 500 pages.
+            start = 0
+            for size in cycle((500, 250, 499, 1)):
                 self.pages_read += 1
-                yield {"value": [{"id": str(i)} for i in range(start, min(start + 500, 250_001))],
-                       **({"@odata.nextLink": "https://graph.microsoft.com/v1.0/users?next=mocktenant"}
-                          if start + 500 < 250_001 else {})}
+                end = min(start + size, 250_001)
+                yield {"value": [{"id": str(i)} for i in range(start, end)],
+                       **({"@odata.nextLink": f"https://graph.microsoft.com/v1.0/users?next={end}"} if end < 250_001 else {})}
+                if end == 250_001:
+                    return
+                start = end
 
         def get_json(self, endpoint, params=None, full_url=False):  # noqa: ANN001
             return {"value": []}
 
+    kept: list[str] = []
+
+    def chunk_writer(_collector, name, _page, rows, _meta):  # noqa: ANN001
+        if name == "users":
+            kept.extend(row["id"] for row in rows)
+        return "mocktenant-chunk.jsonl"
+
     client = _PagedClient()
-    result = IdentityCollector().run({"client": client, "top": None,
-                                      "chunk_writer": lambda *args: "mocktenant-chunk.jsonl"})
+    result = IdentityCollector().run({"client": client, "top": None, "chunk_writer": chunk_writer})
     assert result.status == "partial"
-    assert client.pages_read == 500
+    assert client.pages_read == 800
+    assert kept == [str(i) for i in range(250_000)]
     assert result.payload["users"]["item_count"] == 250_000
     assert result.payload["users"]["truncation_reason"] == "pagination_not_followed"
     user_row = next(row for row in result.coverage if row["name"] == "users")

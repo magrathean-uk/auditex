@@ -50,6 +50,15 @@ class _FakePowerBIClient:
         return self.response
 
 
+def _typed(value):
+    """``value`` with the type of every scalar beside it: ``0 == False`` in Python, but not for the value rules."""
+    if isinstance(value, dict):
+        return {key: _typed(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_typed(item) for item in value]
+    return type(value), value
+
+
 def _run(client, **context):
     return PowerBICollector().run({"power_bi_client": client, **context})
 
@@ -92,6 +101,7 @@ def test_exact_tenant_settings_for_all_eight_rule_names_and_retention():
 @pytest.mark.parametrize("item,expected", [
     ({}, {}), ({"enabled": "false"}, {"enabled": "false"}),
     ({"settingName": None, "enabled": 0}, {"settingName": None, "enabled": 0}),
+    *[({"settingName": "PublishToWeb", "enabled": value}, {"settingName": "PublishToWeb", "enabled": value}) for value in (0, 1, False, True, 1.0, None)],
     ({"enabledSecurityGroups": [{"graphId": None, "name": "drop@example.test"}, {"name": "drop@example.test"}, None, "invalid", 1]},
      {"enabledSecurityGroups": [{"graphId": None}, {}, None, "invalid", 1]}),
     ({"enabledSecurityGroups": "invalid"}, {"enabledSecurityGroups": "invalid"}),
@@ -100,7 +110,7 @@ def test_exact_tenant_settings_for_all_eight_rule_names_and_retention():
 ])
 def test_setting_keys_types_and_group_elements_are_verbatim(item, expected):
     result = _run(_FakePowerBIClient({"tenantSettings": [item]}))
-    assert result.payload["tenantSettings"]["value"] == [expected]
+    assert _typed(result.payload["tenantSettings"]["value"]) == _typed([expected])
     _assert_retention(result.payload)
 
 
