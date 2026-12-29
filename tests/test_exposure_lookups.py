@@ -1,6 +1,7 @@
 """MTA-STS policy, TLS-RPT, and public tenant-discovery lookups (no network)."""
 from __future__ import annotations
 
+import io
 import ssl
 from typing import Any
 
@@ -162,12 +163,17 @@ def test_openid_discovery_parsing_keeps_tenant_facts_only() -> None:
 
 def test_requests_fetcher_refuses_plain_http_and_disables_redirects() -> None:
     class _Raw:
+        def __init__(self) -> None:
+            self.body = io.BytesIO(b"version: STSv1\nmode: enforce\n")
+
         def read(self, amount: int, decode_content: bool = False) -> bytes:
-            return b"version: STSv1\nmode: enforce\n"
+            return self.body.read(amount)
 
     class _Response:
         status_code = 200
-        raw = _Raw()
+
+        def __init__(self) -> None:
+            self.raw = _Raw()
 
     class _Session:
         def __init__(self) -> None:
@@ -182,7 +188,7 @@ def test_requests_fetcher_refuses_plain_http_and_disables_redirects() -> None:
     assert fetcher.get_text("http://mta-sts.contoso.com/x") == (None, "", "refused_non_https_url")
     status, body, error = fetcher.get_text("https://mta-sts.contoso.com/.well-known/mta-sts.txt")
     assert (status, error) == (200, None)
-    assert "STSv1" in body
+    assert body == "version: STSv1\nmode: enforce\n"
     assert session.kwargs["allow_redirects"] is False
 
 

@@ -28,7 +28,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 GLOBAL_ADMIN = "62e90394-69f5-4237-9190-012177145e10"
 EXCHANGE_ADMIN = "29232cdf-9323-42fd-ade2-1d097af3e4de"
 PHISHING_RESISTANT = "00000000-0000-0000-0000-000000000004"
-MFA_STRENGTH = "00000000-0000-0000-0000-000000000002"
 ALL_STAFF = "g-all-staff"
 BREAK_GLASS_USER = "u-bg"
 BREAK_GLASS_GROUP = "g-bg"
@@ -470,7 +469,7 @@ def test_excluding_the_global_administrator_role_fails_the_mfa_controls_it_used_
     assert rules["ca.admin_mfa_not_enforced"]["severity"] == "high"
 
 
-def test_an_all_staff_group_and_all_guests_excluded_fail_the_user_controls_but_not_the_administrator_ones() -> None:
+def test_excluding_all_staff_and_all_guests_fails_user_and_administrator_mfa_controls() -> None:
     policy = _policy(
         users=_all_users(
             excludeGroups=[ALL_STAFF],

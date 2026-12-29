@@ -2,37 +2,17 @@
 
 from __future__ import annotations
 
+from test_review_integrate_w1_repair import _break_glass_snapshot
+
 from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 
-def _snapshot(exclude: dict) -> dict:
-    payloads = {
-        "identity": {
-            "users": {"value": [{"id": "u-bg1", "displayName": "Emergency One", "userPrincipalName": "bg1@example.com"}]},
-            "groups": {"value": [{"id": "g-ca-ex", "displayName": "CA Exclusions", "isAssignableToRole": False}]},
-            "roleDefinitions": {"value": []},
-            "roleAssignments": {"value": []},
-        },
-        "conditional_access": {"conditionalAccessPolicies": {"value": [{
-            "id": "mfa-all",
-            "displayName": "Policy mfa-all",
-            "state": "enabled",
-            "conditions": {"users": {"includeUsers": ["All"], **exclude}, "applications": {"includeApplications": ["All"]},
-                           "clientAppTypes": ["all"]},
-            "grantControls": {"operator": "OR", "builtInControls": ["mfa"]},
-        }]}, "conditionalAccessPlans": {"value": []}},
-    }
-    return build_normalized_snapshot(
-        tenant_name="acme", run_id="r", collector_payloads=payloads, break_glass_accounts=["bg1@example.com"]
-    )
-
-
 def test_i2_an_unverified_break_glass_exclusion_does_not_read_pass() -> None:
-    unverified = _snapshot({"excludeGroups": ["g-ca-ex"]})
+    unverified = _break_glass_snapshot({"excludeGroups": ["g-ca-ex"]})
     assert rule_inputs_gap("ca.break_glass_exclusion_missing", unverified) == "break_glass_exclusion_unverified"
     assert rule_inputs_gap("ca.break_glass_exclusion_unverified", unverified) is None
-    verified = _snapshot({"excludeUsers": ["u-bg1"]})
+    verified = _break_glass_snapshot({"excludeUsers": ["u-bg1"]})
     assert rule_inputs_gap("ca.break_glass_exclusion_missing", verified) is None
 
 

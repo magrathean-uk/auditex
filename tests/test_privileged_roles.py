@@ -409,40 +409,6 @@ def test_assignments_come_from_the_instances_not_the_schedules() -> None:
     assert any(path == "/roleManagement/directory/roleAssignmentSchedules" for path, _ in client.requests)
 
 
-def _aad75(tmp_path: Path, instances: list[dict[str, Any]]) -> dict[str, Any]:
-    """MS.AAD.7.5 over the projection of the artefact built from these instances, on a tenant with Entra ID P2."""
-    from auditex.scuba_projection import (
-        DEFAULT_SCAN_MAX_BYTES,
-        DEFAULT_SCAN_MAX_CHUNKS,
-        DEFAULT_SCAN_MAX_ROWS,
-        Bundle,
-        _roles,
-    )
-    from azure_tenant_audit.value_rules import assess
-
-    normalized = snapshot(collect(PolicyClient(instances=instances)))
-    (tmp_path / "normalized").mkdir()
-    (tmp_path / "normalized" / "privileged_roles.json").write_text(json.dumps(normalized["privileged_roles"]))
-    bundle = Bundle(tmp_path, DEFAULT_SCAN_MAX_ROWS, DEFAULT_SCAN_MAX_BYTES, DEFAULT_SCAN_MAX_CHUNKS)
-    bundle.manifest = {}
-    bundle.collector_health = lambda *_args, **_kwargs: None  # type: ignore[method-assign]
-    plans = [{"ServicePlanName": "AAD_PREMIUM_P2", "ServicePlanId": "eec0eb4f-6444-4f95-aba0-50c24d67f998"}]
-    return assess("MS.AAD.7.5v1", {"privileged_roles": _roles(bundle), "service_plans": plans})
-
-
-def test_a_direct_assignment_without_an_instance_start_answers_aad_7_5_not_met(tmp_path: Path) -> None:
-    direct = [{**INSTANCES[0], "startDateTime": None}, *INSTANCES[1:]]
-    record = _aad75(tmp_path, direct)
-
-    assert record["verdict"] == "not_met", record
-
-
-def test_pim_assignments_with_an_instance_start_keep_aad_7_5_met(tmp_path: Path) -> None:
-    record = _aad75(tmp_path, INSTANCES)
-
-    assert record["verdict"] == "met", record
-
-
 # ---- the instance read is section-scoped (REV-M08-T14) --------------------------------------------------------------
 
 SCHEDULES_PATH = "/roleManagement/directory/roleAssignmentSchedules"
@@ -572,6 +538,23 @@ def test_the_artefact_is_deterministic_and_does_not_depend_on_collection_order()
     assert first == reversed_
 
 
+@pytest.mark.parametrize("field", ["startDateTime", "endDateTime"])
+def test_same_principal_instances_sort_absent_and_null_dates_independently_of_order(field: str) -> None:
+    projected_field = "StartDateTime" if field == "startDateTime" else "EndDateTime"
+    present = {**INSTANCES[0], field: None}
+    absent = {key: value for key, value in present.items() if key != field}
+    ordered = []
+    for instances in ([present, absent], [absent, present]):
+        roles = snapshot(collect(PolicyClient(instances=instances)))["privileged_roles"]["records"]
+        ordered.append(next(role["Assignments"] for role in roles if role["RoleTemplateId"] == GA))
+
+    first, second = ordered
+    assert first == second
+    assert [row["PrincipalId"] for row in first] == [PRINCIPALS["a"], PRINCIPALS["a"]]
+    assert projected_field not in first[0]
+    assert first[1][projected_field] is None
+
+
 def test_a_tenant_without_privileged_role_definitions_has_a_known_empty_artefact() -> None:
     only_reader = [{"id": READER, "displayName": "Security Reader"}]
     section = snapshot(collect(), definitions=only_reader)["privileged_roles"]
@@ -581,27 +564,6 @@ def test_a_tenant_without_privileged_role_definitions_has_a_known_empty_artefact
 
 def _without_policy(role: str) -> PolicyClient:
     return PolicyClient(assignments=[row for row in PolicyClient().assignments if row["roleDefinitionId"] != role])
-
-
-@pytest.mark.parametrize("name,client", [
-    pytest.param("a privileged role without a policy", _without_policy(GA), id="no-policy"),
-    pytest.param("an end that is not a date", PolicyClient(instances=[{**INSTANCES[0], "endDateTime": 30}]), id="end-not-a-date"),
-    pytest.param("an unparseable date", PolicyClient(instances=[{**INSTANCES[0], "startDateTime": "yesterday"}]), id="bad-date"),
-    pytest.param("an instance without a principal", PolicyClient(instances=[{**INSTANCES[0], "principalId": None}]), id="no-principal"),
-])
-def test_an_input_that_cannot_be_read_without_guessing_leaves_no_artefact(name: str, client: PolicyClient) -> None:
-    assert "privileged_roles" not in snapshot(collect(client)), name
-
-
-def test_an_unusable_rule_leaves_no_artefact() -> None:
-    class Client(PolicyClient):
-        def _answer(self, path: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-            rows = super()._answer(path, params)
-            if path == POLICY_PATH.format(policy_id(EXO)):
-                rows = [{**row, "maximumDuration": None} if row["id"] == "Expiration_Admin_Eligibility" else row for row in rows]
-            return rows
-
-    assert "privileged_roles" not in snapshot(collect(Client()))
 
 
 def test_a_failed_role_definition_read_leaves_no_artefact() -> None:
@@ -804,6 +766,7 @@ WITHHELD = [
     pytest.param(_UnreadableExpiration(), [f"unreadable_rule:{EXO}"], id="unreadable-rule"),
     pytest.param(PolicyClient(instances=[{**INSTANCES[0], "principalId": None}]), [f"unreadable_schedule:{GA}"], id="instance-without-principal"),
     pytest.param(PolicyClient(instances=[{**INSTANCES[0], "endDateTime": "never"}]), [f"unreadable_schedule:{GA}"], id="instance-with-unparseable-end"),
+    pytest.param(PolicyClient(instances=[{**INSTANCES[0], "endDateTime": 30}]), [f"unreadable_schedule:{GA}"], id="instance-with-numeric-end"),
     pytest.param(PolicyClient(instances=[{**INSTANCES[0], "startDateTime": "yesterday"}]), [f"unreadable_schedule:{GA}"], id="instance-with-unparseable-date"),
     pytest.param(PolicyClient(instances=[*INSTANCES, {**INSTANCES[0], "roleDefinitionId": None}]), ["unreadable_schedule"],
                  id="instance-without-role"),
@@ -1022,7 +985,8 @@ class _AlertClient(PolicyClient):
 
 
 def _verdicts(tmp_path: Path, holders: dict[str, str], *, client: PolicyClient | None = None, groups: tuple[str, ...] = (),
-              definitions: dict[str, str] | None = None, policies: list[dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
+              definitions: dict[str, str] | None = None, policies: list[dict[str, Any]] | None = None,
+              instances: list[dict[str, Any]] | None = None) -> dict[str, dict[str, Any]]:
     """The value-rule answers of an offline run in which ``holders`` (principal to role) hold one active role each."""
     from auditex.scuba_projection import project_run, rule_policy_section
     from azure_tenant_audit import cli
@@ -1031,8 +995,9 @@ def _verdicts(tmp_path: Path, holders: dict[str, str], *, client: PolicyClient |
     definitions = {**SCUBA_PRIVILEGED_ROLES, TEAMS_ADMIN: "Teams Administrator"} if definitions is None else definitions
     rows = [{"id": f"ra-{who}", "principalId": who, "roleDefinitionId": role, "directoryScopeId": "/"} for who, role in holders.items()]
     governance = collect(client or _AlertClient()).payload
-    governance["roleAssignmentScheduleInstances"] = {"value": [
-        {**row, "startDateTime": "2026-10-01T09:30:00Z", "endDateTime": None} for row in rows]}
+    if instances is None:
+        instances = [{**row, "startDateTime": "2026-10-01T09:30:00Z", "endDateTime": None} for row in rows]
+    governance["roleAssignmentScheduleInstances"] = {"value": instances}
     sample = {
         "identity": {
             "users": {"value": [{"id": who, "displayName": f"Name {who}", "userPrincipalName": f"{who}@example.invalid", "accountEnabled": True,
@@ -1053,7 +1018,7 @@ def _verdicts(tmp_path: Path, holders: dict[str, str], *, client: PolicyClient |
     }
     source = tmp_path / "sample.json"
     source.write_text(json.dumps(sample))
-    cli.run_offline(source, tmp_path / "runs", "acme", "roles")
+    assert cli.run_offline(source, tmp_path / "runs", "acme", "roles") == 0
     projection = project_run(tmp_path / "runs" / "acme-roles")
 
     def answer(policy: str) -> dict[str, Any]:
@@ -1093,6 +1058,19 @@ def test_a_missing_definition_of_a_highly_privileged_role_leaves_the_role_rules_
     answers = _verdicts(tmp_path, {"ga-1": GA, "ga-2": GA}, definitions=definitions)
 
     assert {answer["verdict"] for answer in answers.values()} == {"not_assessed"}
+
+
+@pytest.mark.parametrize("start, expected", [
+    ({"startDateTime": "2026-10-01T09:30:00Z"}, "met"),
+    ({"startDateTime": None}, "not_met"),
+    ({}, "not_assessed"),
+])
+def test_instance_start_changes_aad_7_5_through_the_eight_role_projection(tmp_path: Path, start, expected: str) -> None:
+    assert len(SCUBA_PRIVILEGED_ROLES) == 8
+    instance = {**{key: value for key, value in INSTANCES[0].items() if key != "startDateTime"}, **start}
+    answers = _verdicts(tmp_path, {PRINCIPALS["a"]: GA}, definitions=SCUBA_PRIVILEGED_ROLES, instances=[instance])
+
+    assert answers["MS.AAD.7.5v1"]["verdict"] == expected, answers["MS.AAD.7.5v1"]
 
 
 @pytest.mark.parametrize(("role", "policy"), [(GA, "MS.AAD.7.8v1"), (EXO, "MS.AAD.7.9v1")])
