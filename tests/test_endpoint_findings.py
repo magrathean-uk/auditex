@@ -379,6 +379,20 @@ def test_a_ring_assigned_to_a_group_or_all_devices_satisfies_the_assignment_rule
     assert summary["update_profile_api_version"] == "beta" and "windowsUpdateForBusinessConfiguration" in summary["update_ring_source"]
 
 
+def test_unreadable_targets_leave_compliance_and_ring_assignment_coverage_unknown() -> None:
+    assignments = _assignments(("windows-policy", [{}]))
+    compliance = _compliance([_device("w1")], [_policy("windows-policy", "windows10CompliancePolicy")], assignments)
+    policy = _record(compliance, "compliance_policy_objects", "compliance_policy")
+    assert policy["assignments_known"] is False and "assigned" not in policy
+    assert rule_inputs_gap("intune.compliance_policy_missing_platform", compliance) == "policy_assignments_not_read_for_every_policy"
+    assert not _by_rule(_findings(compliance), "intune.compliance_policy_missing_platform")
+    updates = _updates([_ring("windows-policy")], assignments)
+    ring = _record(updates, "update_management_objects", "update_ring")
+    assert ring["assignments_known"] is False and "assigned" not in ring
+    assert rule_inputs_gap("intune_depth.update_ring_not_assigned", updates) == "ring_assignments_not_read_for_every_ring"
+    assert not _by_rule(_findings(updates), "intune_depth.update_ring_not_assigned")
+
+
 def test_updates_managed_without_a_ring_are_not_called_unmanaged() -> None:
     quality = {"windowsQualityUpdateProfiles": {"value": [{"id": "q1", "displayName": "Expedite"}]},
                "windowsQualityUpdateProfileAssignments": _assignments(("q1", [ALL_DEVICES]))}

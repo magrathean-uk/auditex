@@ -2950,6 +2950,9 @@ group ids are not kept), one `compliance_platform_coverage` record per platform 
 `compliance_policy_summary`. Microsoft Graph v1.0 does not return Defender settings for a Windows policy, so
 `defender_required` is usually absent there. Compliance policies built from settings-catalog templates are
 not listed by `/deviceManagement/deviceCompliancePolicies`.
+An all-devices or all-licensed-users target, or a group target with an ID, establishes assignment.
+An empty list or only readable exclusions establishes no assignment. When an unreadable entry leaves
+assignment undecided, `assignments_known` is false and `assigned` is absent.
 
 **`normalized/update_management_objects.json`** holds one `update_ring` record per Windows Update for Business ring
 (`quality_deferral_days`, `feature_deferral_days`, `quality_deadline_days`, `quality_paused`,

@@ -32,6 +32,10 @@ def test_timestamps_are_utc_and_unparseable_ones_are_none() -> None:
     assert ep.parse_timestamp("2026-10-01T10:00:00+01:00") == datetime(2026, 10, 1, 9, tzinfo=UTC)
     assert ep.parse_timestamp("2026-10-01T10:00:00") == datetime(2026, 10, 1, 10, tzinfo=UTC)
     assert [ep.parse_timestamp(value) for value in ("", "yesterday", None, 5)] == [None] * 4
+    assert ep.parse_timestamp("0001-01-01T00:00:00+01:00") is None
+    assert ep.parse_timestamp("9999-12-31T23:59:59-01:00") is None
+    assert ep.parse_timestamp("0001-01-01T01:00:00+01:00") == datetime.min.replace(tzinfo=UTC)
+    assert ep.parse_timestamp("9999-12-31T22:59:59.999999-01:00") == datetime.max.replace(tzinfo=UTC)
 
 
 # ---- stale-sync threshold ---------------------------------------------------------------------------------
@@ -163,6 +167,15 @@ def test_compliance_setting_names_are_not_redacted_by_the_bundle() -> None:
     assert not [key for key in settings if _secret_key(key)]
 
 
+@pytest.mark.parametrize(("value", "expected"), [
+    ("-2", -2), (" +2 ", 2), (2, 2), ("", None), ("   ", None), (False, None),
+    ("--2", None), ("²", None), ("1_2", None), (2.0, None),
+])
+def test_endpoint_numeric_settings_are_only_readable_signed_integers(value: Any, expected: int | None) -> None:
+    assert ep.compliance_settings({"passcodeMinimumLength": value})["passcode_min_length"] == expected
+    assert ep.update_ring_fields({"qualityUpdatesDeferralPeriodInDays": value})["quality_deferral_days"] == expected
+
+
 def test_assignment_summary_tells_all_devices_all_users_groups_and_exclusions_apart() -> None:
     all_devices = {"target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}
     all_users = {"target": {"@odata.type": "#microsoft.graph.allLicensedUsersAssignmentTarget"}}
@@ -176,6 +189,21 @@ def test_assignment_summary_tells_all_devices_all_users_groups_and_exclusions_ap
     assert ep.assignment_summary([])["assigned"] is False
     assert ep.assignment_summary([exclusion])["assigned"] is False, "an exclusion on its own assigns nobody"
     assert "g1" not in str(summary), "group ids are not kept"
+
+
+@pytest.mark.parametrize("malformed", [
+    "junk", {}, {"target": None}, {"target": {}}, {"target": {"groupId": True}}, {"target": {"groupId": " "}},
+    {"target": {"@odata.type": "#microsoft.graph.groupAssignmentTarget"}},
+    {"target": {"@odata.type": "#microsoft.graph.unknownAssignmentTarget", "groupId": "unknown-group"}},
+])
+def test_a_malformed_assignment_is_unknown_without_a_readable_positive_target(malformed: Any) -> None:
+    exclusion = {"target": {"@odata.type": "#microsoft.graph.exclusionGroupAssignmentTarget", "groupId": "excluded-group"}}
+    summary = ep.assignment_summary([malformed, exclusion])
+    assert (summary["assigned"], summary["group_target_count"], summary["exclusion_count"]) == (None, 0, 1)
+    group = {"target": {"groupId": "included-group"}}
+    summary = ep.assignment_summary([malformed, exclusion, group])
+    assert (summary["assigned"], summary["group_target_count"], summary["exclusion_count"]) == (True, 1, 1)
+    assert "included-group" not in str(summary) and "excluded-group" not in str(summary)
 
 
 def test_platform_coverage_counts_devices_policies_and_assignment_knowledge() -> None:

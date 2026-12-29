@@ -1819,10 +1819,11 @@ def _build_effective_admin_records(
 
 
 def _with_assignments(assignments: Any) -> dict[str, Any]:
-    """Assignment fields for a policy record: known only when the assignment read returned that policy's list."""
+    """Assignment fields for a policy with enough evidence to decide whether it is assigned."""
     if not isinstance(assignments, list):
         return {"assignments_known": False}
-    return {"assignments_known": True, **endpoint_posture.assignment_summary(assignments)}
+    summary = endpoint_posture.assignment_summary(assignments)
+    return {"assignments_known": summary["assigned"] is not None, **summary}
 
 
 def _assignments_by_policy(evidence: Evidence) -> dict[str, list[Any]]:
