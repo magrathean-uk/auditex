@@ -110,6 +110,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Teams federation distinguishes the full allow-all marker from domain text in an allow list.
+  SharePoint sharing reuses enum mappings and reads legacy OneDrive settings in a single pass (#423).
 - eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
   distinct case once within the fan-out limit (#410).
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).

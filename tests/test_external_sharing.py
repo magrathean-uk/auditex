@@ -180,6 +180,7 @@ def test_the_anonymous_link_expiry_reads_no_expiry_as_zero(value: Any, days: int
     ("value", "state", "count"),
     [
         ("AllowAllKnownDomains", "open", 0),
+        (" allowallknowndomains ", "open", 0),
         ({}, "open", 0),
         ({"AllowedDomain": []}, "allow_list", 0),
         ("", "unknown", 0),
@@ -188,6 +189,15 @@ def test_the_anonymous_link_expiry_reads_no_expiry_as_zero(value: Any, days: int
         ({"AllowedDomain": [{"Domain": "partner.example"}, {"Domain": "other.example"}]}, "allow_list", 2),
         (["partner.example"], "allow_list", 1),
         ("partner.example, other.example", "allow_list", 2),
+        ("allowallknowndomains.example", "allow_list", 1),
+        (["allowallknowndomains.example"], "allow_list", 1),
+        ({"AllowedDomain": [{"Domain": "*.allowallknowndomains.example"}]}, "allow_list", 1),
+        ("partner.example, AllowAllKnownDomains", "unknown", 0),
+        (["partner.example", "AllowAllKnownDomains"], "unknown", 0),
+        ({"AllowedDomain": "AllowAllKnownDomains"}, "unknown", 0),
+        ({"Description": "AllowAllKnownDomains"}, "unknown", 0),
+        ({"Description": "allowallknowndomains.example"}, "unknown", 0),
+        ({"AllowAllKnownDomains": {}}, "unknown", 0),
         (None, "unknown", 0),
         ({"Surprise": 7}, "unknown", 0),
     ],
@@ -406,6 +416,30 @@ def test_the_tenant_settings_section_records_each_read_and_whether_it_succeeded(
     assert rows["sharepoint_access"]["read_state"] == "blocked" and "sharing_capability" not in rows["sharepoint_access"]
     merged = sharing.tenant_settings(snapshot)
     assert merged["read"] is True and merged["collectors"] == ["onedrive_posture"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_legacy_site_conversion_preserves_selection_and_tenant_settings_precedence(reverse: bool) -> None:
+    copies = [
+        {"sharing_capability": " 1 "},
+        {"sharing_capability": "unknown"},
+        {"sharing_capability": "2", "sharing_capability_source": "site"},
+        {"sharing_capability": "ExistingExternalUserSharingOnly", "sharing_capability_source": "tenant"},
+    ]
+    snapshot = {"onedrive_posture_objects": {"records": list(reversed(copies)) if reverse else copies}}
+    original = copy.deepcopy(snapshot)
+    assert sharing.tenant_settings(snapshot) == {
+        "read": True, "collectors": [], "sharing_capability": sharing.CAPABILITY_GUESTS, "sharing_capability_from_sites": True,
+    }
+    assert snapshot == original
+    snapshot[sharing.SECTION] = {"records": [
+        {"collector": "onedrive_posture", "read_state": "collected", "sharing_capability": ANYONE, "allowed_domain_count": 2},
+        {"collector": "sharepoint_admin", "read_state": "collected", "sharing_capability": sharing.CAPABILITY_DISABLED},
+    ]}
+    assert sharing.tenant_settings(snapshot) == {
+        "read": True, "collectors": ["onedrive_posture", "sharepoint_admin"],
+        "sharing_capability": sharing.CAPABILITY_DISABLED, "allowed_domain_count": 2,
+    }
 
 
 # ---- the OneDrive finding ----------------------------------------------------------------------------
@@ -851,6 +885,18 @@ def test_a_non_boolean_federation_setting_is_not_a_reading_and_is_not_assessed()
 
 def test_federation_to_an_allow_list_is_not_reported() -> None:
     assert not _teams(AllowFederatedUsers=True, AllowedDomains={"AllowedDomain": [{"Domain": "partner.example"}]}, AllowTeamsConsumer=True)
+
+
+@pytest.mark.parametrize("form", ["allowallknowndomains.example", ["allowallknowndomains.example"]])
+def test_domain_names_containing_the_marker_stay_private_and_do_not_raise_open_federation(form: Any) -> None:
+    snapshot = _snapshot(teams_policy={"tenantFederationConfiguration": {"value": [{
+        "Identity": "Global", "AllowFederatedUsers": True, "CustomizeFederation": False, "AllowedDomains": form,
+    }]}})
+    (record,) = snapshot["teams_policy_objects"]["records"]
+    assert (record["allowed_domains_state"], record["allowed_domain_count"]) == ("allow_list", 1)
+    assert "allowallknowndomains.example" not in json.dumps(record)
+    assert not _rules(build_findings([], normalized_snapshot=snapshot), "teams.external_federation_open")
+    assert rule_inputs_gap("teams.external_federation_open", snapshot) is None
 
 
 def test_an_allow_list_that_user_policies_may_replace_is_not_a_pass() -> None:

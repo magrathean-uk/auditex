@@ -2832,6 +2832,8 @@ The federation record now uses `Identity` (`Global`) as its key. Its finding id 
 `allowed_domains_state` (`open`: no allow list; `allow_list`; `unknown`: not collected or an unrecognised
 shape), `allowed_domain_count`, `blocked_domain_count` and `customize_federation` (whether user-level external access
 policies may replace the organisation-wide list; absent when it was not read).
+The `AllowAllKnownDomains` marker must stand alone. An empty object from the cmdlet also means open federation,
+while an explicit allow list with no domains permits no external domains. Only domain counts are retained.
 
 | Rule | Condition | Severity | Not assessed when |
 | --- | --- | --- | --- |
