@@ -659,12 +659,13 @@ def test_fixture_projection_round_trip(tmp_path, vector):
     payload = {name: {'status': 'ok', 'value': rows} for name, rows in vector['sections'].items()}
     projection, report = bundle(tmp_path, payload)
     for name, rows in vector['sections'].items():
-        projected = projection.rule_sections[name]
-        if projected == NOT_COLLECTED:
-            assert report['sections'][name]['status'] != 'projected'
+        if vector['vector_id'] == 'constructed:MS.EXO.2.2v3:bad_message_null' and name == 'spf_records':
+            assert projection.rule_sections[name] == NOT_COLLECTED
+            assert report['sections'][name]['status'] == 'not_collected'
+            assert report['sections'][name]['reason'] == 'incomplete_shape'
+            assert report['sections'][name]['detail'] == {'field': 'message', 'kind': 'invalid_type'}
         else:
-            assert projected == [{k: v for k, v in row.items() if k in
-                                  {'domain', 'doamin', 'rdata', 'compliant', 'message', 'log'}} for row in rows]
+            assert projection.rule_sections[name] == rows
 
 
 @pytest.mark.parametrize('vector', [v for v in VECTORS if 'dmarc_records' in v['sections']], ids=lambda v: v['vector_id'])
