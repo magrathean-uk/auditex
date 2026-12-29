@@ -10,6 +10,7 @@ import hmac
 import json
 import os
 import stat
+import traceback
 from pathlib import Path
 
 import pytest
@@ -358,13 +359,15 @@ def test_invalid_input_stops_before_collection(tmp_path, monkeypatch, capsys, ca
 
     monkeypatch.setattr(cli, "load_certificate_credential", forbidden)
     monkeypatch.setattr(guided, "flow_plan", forbidden)
+    out = tmp_path / "out"
+    flags = ["--out", str(out)]
     if entrypoint == "guided":
-        assert guided.run_guided(guided.build_guided_parser().parse_args([])) == 2
+        assert guided.run_guided(guided.build_guided_parser().parse_args(flags)) == 2
     elif entrypoint == "live-direct":
-        assert cli.run_live(cli.build_parser().parse_args([])) == 2
+        assert cli.run_live(cli.build_parser().parse_args(flags)) == 2
     else:
         with pytest.raises(SystemExit) as caught:
-            (product_cli.main(["run"]) if entrypoint == "product" else cli.main([]))
+            (product_cli.main(["run", *flags]) if entrypoint == "product" else cli.main(flags))
         assert caught.value.code == 2
     captured = capsys.readouterr()
     output = captured.out + captured.err + caplog.text
@@ -374,7 +377,7 @@ def test_invalid_input_stops_before_collection(tmp_path, monkeypatch, capsys, ca
         assert "error: Sensitive-users input: line 2:" in captured.err
     assert all(address not in output for address in CANARIES)
     assert str(path) not in output and path.name not in output
-    assert not (tmp_path / "out").exists()
+    assert not out.exists()
 
 
 @pytest.mark.parametrize("entrypoint", ["engine", "product"])
@@ -418,9 +421,11 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
     run = tmp_path / "runs" / "test-canary"
     private = run / BUNDLE_PATH
     key_file = run / KEY_PATH
-    assert key_file.read_bytes() == KEY_CANARY
+    private_key = key_file.read_bytes()
+    assert private_key == KEY_CANARY
     assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
-    assert private.read_text() == "\n".join(CANARIES) + "\n"
+    private_bytes = private.read_bytes()
+    assert private_bytes == ("\n".join(CANARIES) + "\n").encode()
     assert stat.S_IMODE(private.stat().st_mode) == 0o600
     assert stat.S_IMODE(private.parent.stat().st_mode) == 0o700
     manifest = json.loads((run / "run-manifest.json").read_text())
@@ -432,8 +437,9 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
     assert KEY_PATH in manifest["artifacts"]
     assert KEY_PATH in manifest["redacted_artifacts"]
     assert (run / "operator-inputs/.gitignore").read_text() == "*\n"
-    assert "operator-inputs" not in json.loads((run / "ai_context.json").read_text())["artifacts"]
-    assert BUNDLE_PATH not in json.loads((run / "ai_context.json").read_text())["artifacts"].get("operator-inputs", [])
+    context_artifacts = json.loads((run / "ai_context.json").read_text())["artifacts"]
+    assert "operator-inputs" not in context_artifacts
+    assert BUNDLE_PATH not in context_artifacts.get("operator-inputs", [])
     assert verify_bundle_hashes(run)["status"] == "verified"
     pack = tmp_path / "pack"
     write_enterprise_handoff_pack(run, pack)
@@ -448,10 +454,11 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
             {"path": BUNDLE_PATH, "reason": "redacted_operator_input"},
         ]
     # Neither private content nor its file fingerprint/size may enter the index.
-    private_digest = hashlib.sha256(private.read_bytes()).hexdigest()
-    assert private_digest.encode() not in (run / "index/evidence.sqlite").read_bytes()
-    key_digest = hashlib.sha256(key_file.read_bytes()).hexdigest()
-    assert key_digest.encode() not in (run / "index/evidence.sqlite").read_bytes()
+    private_digest = hashlib.sha256(private_bytes).hexdigest()
+    key_digest = hashlib.sha256(private_key).hexdigest()
+    evidence_index = (run / "index/evidence.sqlite").read_bytes()
+    assert private_digest.encode() not in evidence_index
+    assert key_digest.encode() not in evidence_index
     assert not (pack / "source-artifacts/operator-inputs").exists()
     assert not (pack / "source-artifacts" / BUNDLE_PATH).exists()
     assert verify_enterprise_handoff_pack(pack)["valid"]
@@ -482,15 +489,19 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
     assert not {BUNDLE_PATH, KEY_PATH, "operator-inputs/.gitignore"} & set(integrity["unlisted"])
     # Scan every bundle byte (including SQLite, coverage, events and audit logs), pack,
     # export and explorer. Only the source and the explicitly private copy may contain a canary.
+    encoded_addresses = [address.encode() for address in (*CANARIES, DISCARDED_NAME)]
+    key_hex = KEY_CANARY.hex().encode()
     for artifact in tmp_path.rglob("*"):
-        # The run's pseudonym key is drawn from the same patched generator, so it holds the canary too.
-        if artifact.is_file() and artifact not in (key_file, run / "operator-inputs/pseudonym.key"):
-            data = artifact.read_bytes()
+        if not artifact.is_file() or artifact == key_file:
+            continue
+        data = artifact.read_bytes()
+        # The run's pseudonym key is drawn from the same patched generator, so it holds the key canary too.
+        if artifact != run / "operator-inputs/pseudonym.key":
             assert KEY_CANARY not in data, artifact.relative_to(tmp_path)
-            assert KEY_CANARY.hex().encode() not in data, artifact.relative_to(tmp_path)
-        if artifact.is_file() and artifact not in (path, private, key_file):
-            data = artifact.read_bytes().lower()
-            assert all(address.encode() not in data for address in (*CANARIES, DISCARDED_NAME)), artifact.relative_to(tmp_path)
+            assert key_hex not in data, artifact.relative_to(tmp_path)
+        if artifact not in (path, private):
+            lower = data.lower()
+            assert all(address not in lower for address in encoded_addresses), artifact.relative_to(tmp_path)
 
 
 @pytest.fixture
@@ -598,9 +609,33 @@ def _killed_at(step, action):
             for name in ("rename", "replace", "unlink"):
                 setattr(os, name, dying(getattr(os, name)))
             action()
-        finally:
-            os._exit(0)
-    return os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]) == 9
+        except BaseException:
+            traceback.print_exc()
+            os._exit(1)
+        os._exit(0)
+    status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
+    assert status in {0, 9}, f"interrupted-write child exited with status {status}"
+    return status == 9
+
+
+def test_interrupted_write_child_checks_distinguish_a_late_error_from_completion(tmp_path):
+    def replace_files(destination, *, missing_fifth=False):
+        destination.mkdir()
+        for index in range(1, 6):
+            source = destination / f"pending-{index}"
+            if index != 5 or not missing_fifth:
+                source.write_text("constructed")
+            source.replace(destination / str(index))
+
+    interrupted, completed, failed = (tmp_path / name for name in ("interrupted", "completed", "failed"))
+    assert _killed_at(5, lambda: replace_files(interrupted))
+    assert not _killed_at(6, lambda: replace_files(completed))
+    with pytest.raises(AssertionError, match="interrupted-write child exited with status 1"):
+        _killed_at(6, lambda: replace_files(failed, missing_fifth=True))
+    for directory, count in ((interrupted, 4), (completed, 5), (failed, 4)):
+        assert sorted(path.name for path in directory.iterdir() if path.name.isdecimal()) == [
+            str(index) for index in range(1, count + 1)
+        ]
 
 
 @pytest.mark.parametrize(("first", "then"), [(CANARIES, ()), (CANARIES, CANARIES[:1]), ((), CANARIES)],
@@ -855,11 +890,16 @@ def expected_private_config(root, addresses):
 def test_rule_input_rejects_mutation(tmp_path, monkeypatch, damage, capsys, caplog):
     from auditex.scuba_projection import project_run
 
-    root = rule_input_bundle(tmp_path)
+    addresses = CANARIES[:1] if damage == "bool-count" else CANARIES
+    root = rule_input_bundle(tmp_path, addresses)
     target, key_path = root / BUNDLE_PATH, root / KEY_PATH
     manifest_path = root / "run-manifest.json"
     manifest = json.loads(manifest_path.read_text())
     metadata = manifest["operator_inputs"]["sensitive_users"]
+    if damage == "bool-count":
+        assert type(metadata["count"]) is int and metadata["count"] == 1
+        assert verify_sensitive_users(root)
+        assert private_config(project_run(root)) == expected_private_config(root, addresses)
     if damage == "missing":
         target.unlink()
     elif damage == "tampered":
@@ -1145,7 +1185,8 @@ def test_rule_input_assessment_replay_and_all_public_outputs_are_private(
                   root / BUNDLE_PATH, root / KEY_PATH, replay / BUNDLE_PATH, replay / KEY_PATH}
     for artifact in tmp_path.rglob("*"):
         if artifact.is_file() and artifact not in exemptions:
-            assert all(address.encode() not in artifact.read_bytes().lower() for address in CANARIES), artifact
+            data = artifact.read_bytes().lower()
+            assert all(address.encode() not in data for address in CANARIES), artifact
 
 
 def test_rule_input_verified_configuration_reaches_every_compatible_vector_cell(tmp_path, record_property):
@@ -1235,4 +1276,5 @@ def test_rule_input_met_canaries_with_synthetic_private_policy_evidence(tmp_path
     for artifact in root.rglob("*"):
         if artifact.is_file() and artifact.relative_to(root).as_posix() not in {
             BUNDLE_PATH, KEY_PATH, "raw/exchange_policy.json"}:
-            assert all(address.encode() not in artifact.read_bytes().lower() for address in CANARIES), artifact
+            data = artifact.read_bytes().lower()
+            assert all(address.encode() not in data for address in CANARIES), artifact
