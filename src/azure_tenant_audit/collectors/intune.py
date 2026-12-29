@@ -8,6 +8,7 @@ from ..os_lifecycle import FAMILY_WINDOWS, os_family
 from ._endpoint_reads import (
     assignment_fanout,
     collector_partial,
+    input_rows,
     protection_state_fanout,
     scoped_gap_message,
 )
@@ -67,8 +68,7 @@ class IntuneCollector(Collector):
             collector=self.name,
             client=client,
             name="deviceCompliancePolicyAssignments",
-            source=payload.get("deviceCompliancePolicies"),
-            run_dir=run_dir,
+            inputs=input_rows(payload.get("deviceCompliancePolicies"), run_dir),
             endpoint_for=lambda policy_id: f"/deviceManagement/deviceCompliancePolicies/{policy_id}/assignments",
             endpoint_template="/deviceManagement/deviceCompliancePolicies/{id}/assignments",
             scope="compliance_policies",

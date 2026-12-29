@@ -102,6 +102,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Intune reads saved configuration pages once and shares completed update-ring assignment reads within a run.
+  OneDrive enriches freshly decoded site rows in place and preserves the source site list (#379).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
