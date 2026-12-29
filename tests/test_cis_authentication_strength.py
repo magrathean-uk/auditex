@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit.baselines import rule_inputs_gap
+from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.cis_authentication_strength import (
     FINDING_RULES,
     MFA_STRENGTH,
@@ -88,6 +88,26 @@ def _assert(snapshot: dict[str, Any], mfa: str, phishing_resistant: str) -> None
 )
 def test_built_in_strengths_have_different_requirements(strength: str, phishing: str) -> None:
     _assert(_snapshot(_policy(strength)), "enforced", phishing)
+
+
+@pytest.mark.parametrize(("evidence", "expected"), [
+    ("no_policies", ("fail", "fail")),
+    ("basic_mfa_strength", ("pass", "fail")),
+    ("unread_policies", ("not_assessed", "not_assessed")),
+])
+def test_saved_strength_verdicts_decide_baseline_status_without_findings(evidence: str, expected: tuple[str, str]) -> None:
+    if evidence == "no_policies":
+        snapshot = _snapshot()
+    elif evidence == "basic_mfa_strength":
+        snapshot = _snapshot(_policy(MFA_ID))
+    else:
+        snapshot = _snapshot(policy_reply={"value": [], "collection_truncated": True})
+    ledger = [{"collector": "conditional_access", "coverage_status": "complete_exact_scope"}]
+
+    alignment = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger)
+
+    controls = {row["control_id"]: row["status"] for row in alignment["frameworks"]["cis_m365_v8"]["controls"]}
+    assert (controls["5.2.2.1"], controls["5.2.2.2"]) == expected
 
 
 def test_an_ordinary_mfa_grant_and_security_defaults_do_not_supply_a_strength() -> None:

@@ -41,7 +41,11 @@ from .dns_lookup import (
     sends_no_mail,
     unresolved_sections,
 )
-from .effective_admins import CIS_V8_GLOBAL_ADMIN_COUNT_RULE, cis_v8_global_admin_users
+from .effective_admins import (
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
+    cis_v8_global_admin_count_outside_range,
+    cis_v8_global_admin_users,
+)
 from .effective_admins import (
     SECTION as _ADMIN_SET_SECTION,
 )
@@ -235,6 +239,10 @@ _RULE_VERDICT_FIELDS = {
         "phishing_resistant_role_catalog_verdict",
     ),
     "ca.admin_mfa_role_set_incomplete": ("role_catalog_verdict",),
+}
+_USER_CONSENT_BREACH_VERDICTS = {
+    "consent_policy.user_consent_limited": "limited",
+    "consent_policy.user_consent_unrestricted": "unrestricted",
 }
 # Rules that read the effective administrator set (``normalized/effective_admin_set.json``). Each is
 # evaluated only when the set is ``complete``: a role-assignment, PIM-schedule or group-membership read
@@ -1547,17 +1555,6 @@ BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters",
 _LIMITED_GUEST_INVITE_SETTINGS = frozenset({"none", "adminsandguestinviters"})
 
 
-def _admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
-    """The rule is raised by a switch that is off, so an answer without a readable switch raises nothing and shows nothing."""
-    if snapshot is None:
-        return "inputs_not_available"
-    read = any(
-        record.get("source_name") == "adminConsentRequestPolicy" and isinstance(record.get("is_enabled"), bool)
-        for record in _records(snapshot, "consent_policy_objects")
-    )
-    return None if read else "admin_consent_setting_not_read"
-
-
 def cis_v8_admin_consent_review(record: Mapping[str, Any]) -> bool | None:
     """Whether an enabled workflow sends notifications and has a selected reviewer."""
     enabled = record.get("is_enabled")
@@ -1574,10 +1571,30 @@ def cis_v8_admin_consent_review(record: Mapping[str, Any]) -> bool | None:
     return True if notify is True and count_known else None
 
 
-def _cis_v8_admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+def _admin_consent_evidence(rule_id: str, snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
     records = [row for row in _records(snapshot, "consent_policy_objects") if row.get("source_name") == "adminConsentRequestPolicy"]
-    read = records and all(cis_v8_admin_consent_review(record) is not None for record in records)
-    return None if read else "admin_consent_review_settings_not_read"
+    if rule_id == _ADMIN_CONSENT_RULE:
+        verdicts = [record.get("is_enabled") for record in records]
+        missing = "inputs_not_available" if snapshot is None else "admin_consent_setting_not_read"
+    else:
+        verdicts = [cis_v8_admin_consent_review(record) for record in records]
+        missing = "admin_consent_review_settings_not_read"
+    if any(verdict is False for verdict in verdicts):
+        return False, None
+    if verdicts and all(verdict is True for verdict in verdicts):
+        return True, None
+    return None, missing
+
+
+def _user_consent_evidence(rule_id: str, snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
+    if snapshot is None:
+        return None, "inputs_not_available"
+    verdicts = [row.get("verdict") for row in _records(snapshot, _IDENTITY_CONTROL_SECTION) if row.get("control") == CONTROL_USER_CONSENT]
+    if _USER_CONSENT_BREACH_VERDICTS[rule_id] in verdicts:
+        return False, None
+    if verdicts and all(verdict in ("restricted", "limited", "unrestricted") for verdict in verdicts):
+        return True, None
+    return None, "verdict_unknown:user_consent" if verdicts else "verdict_not_collected:user_consent"
 
 
 # The field of an inbox rule each check reads.
@@ -1782,10 +1799,10 @@ def _inputs_gap(
         return _service_issue_inputs_gap(snapshot)
     if rule_id == _GUEST_INVITE_RULE:
         return _guest_invite_inputs_gap(snapshot)
-    if rule_id == _ADMIN_CONSENT_RULE:
-        return _admin_consent_inputs_gap(snapshot)
-    if rule_id == _CIS_V8_CONSENT_REVIEW_RULE:
-        return _cis_v8_admin_consent_inputs_gap(snapshot)
+    if rule_id in (_ADMIN_CONSENT_RULE, _CIS_V8_CONSENT_REVIEW_RULE):
+        return _admin_consent_evidence(rule_id, snapshot)[1]
+    if rule_id in _USER_CONSENT_BREACH_VERDICTS:
+        return _user_consent_evidence(rule_id, snapshot)[1]
     if rule_id in _INBOX_RULE_FIELDS:
         return _inbox_rule_inputs_gap(rule_id, snapshot)
     if rule_id == _LIFETIME_CAP_RULE:
@@ -1885,6 +1902,29 @@ def rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | N
     return gap
 
 
+def _saved_rule_evidence(
+    rule_id: str, snapshot: Mapping[str, Any] | None
+) -> tuple[bool | None, str | None] | None:
+    """Verdicts that can be recovered when a saved bundle lacks the corresponding finding."""
+    if rule_id == CIS_V8_GLOBAL_ADMIN_COUNT_RULE:
+        users, gap = cis_v8_global_admin_users(snapshot)
+        if cis_v8_global_admin_count_outside_range(len(users), gap):
+            return False, gap
+        return (None, gap) if gap else (True, None)
+    if rule_id in (_ADMIN_CONSENT_RULE, _CIS_V8_CONSENT_REVIEW_RULE):
+        return _admin_consent_evidence(rule_id, snapshot)
+    if rule_id in _USER_CONSENT_BREACH_VERDICTS:
+        return _user_consent_evidence(rule_id, snapshot)
+    if rule_id in _CIS_V8_STRENGTH_RULES.values():
+        gap = _verdict_inputs_gap(snapshot, rule_id)
+        if gap:
+            return None, gap
+        control, = _RULE_VERDICT_CONTROLS[rule_id]
+        record = next(row for row in reversed(_records(snapshot, _IDENTITY_CONTROL_SECTION)) if row.get("control") == control)
+        return record.get("verdict") == VERDICT_ENFORCED, None
+    return None
+
+
 def _rule_evaluation(
     rule_id: str,
     open_by_rule: Mapping[str, list[str]],
@@ -1913,6 +1953,9 @@ def _rule_evaluation(
     if open_by_rule.get(rule_id):
         return {"rule_id": rule_id, "status": "fail", "evaluated": True}
     accepted = bool(accepted_by_rule.get(rule_id))
+    saved = _saved_rule_evidence(rule_id, snapshot)
+    if saved is not None and saved[0] is False and not accepted:
+        return {"rule_id": rule_id, "status": "fail", "evaluated": True}
     collectors = rule_evidence_collectors(rule_id)
     complete_for_rule = set(complete_collectors)
     not_applicable_for_rule = set(not_applicable_collectors or ())
@@ -1932,8 +1975,12 @@ def _rule_evaluation(
         reason = "no_collector_mapping"
     else:
         incomplete = unmet_rule_collectors(rule_id, complete=complete_for_rule, not_applicable=not_applicable_for_rule)
-        reason = (f"collector_not_complete:{','.join(incomplete)}" if incomplete
-                  else _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps))
+        if incomplete:
+            reason = f"collector_not_complete:{','.join(incomplete)}"
+        elif saved is not None:
+            reason = saved[1]
+        else:
+            reason = _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps)
     if accepted and rule_id == _STANDING_PRIVILEGE_RULE and reason == _SCHEDULES_NOT_READ and snapshot is not None:
         # The assignments that were found are the accepted finding itself, not a sign of a cut read.
         reason = standing_privileged_assignments(snapshot)[1]

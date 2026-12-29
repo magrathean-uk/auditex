@@ -66,8 +66,8 @@ from .dns_lookup import (
 )
 from .effective_admins import (
     CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
-    CIS_V8_GLOBAL_ADMIN_MAXIMUM,
     CIS_V8_GLOBAL_ADMIN_MINIMUM,
+    cis_v8_global_admin_count_outside_range,
     cis_v8_global_admin_users,
 )
 from .effective_admins import (
@@ -1533,9 +1533,9 @@ def _build_cis_v8_global_admin_count_finding(
 ) -> list[dict[str, Any]]:
     users, inputs_gap = cis_v8_global_admin_users(snapshot)
     count = len(users)
-    below_minimum = inputs_gap is None and count < CIS_V8_GLOBAL_ADMIN_MINIMUM
-    if not below_minimum and count <= CIS_V8_GLOBAL_ADMIN_MAXIMUM:
+    if not cis_v8_global_admin_count_outside_range(count, inputs_gap):
         return []
+    below_minimum = count < CIS_V8_GLOBAL_ADMIN_MINIMUM
 
     principal_ids = [row["principal_id"] for row in users]
     refs = _normalized_evidence_refs(_ADMIN_SET_SECTION, summary, "identity")
