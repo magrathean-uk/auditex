@@ -250,6 +250,37 @@ def test_a_report_refuses_runs_with_different_pins(tmp_path, capsys) -> None:
     assert "different pins" in capsys.readouterr().err and not (tmp_path / "summary.json").exists()
 
 
+def test_a_report_refused_for_one_provider_writes_nothing_for_the_other(tmp_path, monkeypatch, capsys) -> None:
+    registry, backends = _registry(), _backends(ours=_flipped)
+    for provider in ("gws", "m365"):
+        sweep.run_shard(SPEC, 0, 1, backends, tmp_path / provider / "shard-0-of-1", entries=[], pools=POOLS, registry=registry)
+    monkeypatch.setattr(cli, "make_backends", lambda *args: backends)
+    _minimise_with(monkeypatch, registry)
+    _header(tmp_path)
+    _header(tmp_path, "m365", pool_id="0" * 16)
+    before = sorted(p.name for p in tmp_path.iterdir())
+    assert cli.main(["report", "--out", str(tmp_path), "--minimise", "1"]) == 2
+    assert "m365: the run recorded other pools;" in capsys.readouterr().err
+    assert sorted(p.name for p in tmp_path.iterdir()) == before
+
+
+def test_a_sweep_refuses_a_driver_venv_without_a_finished_install(tmp_path, monkeypatch) -> None:
+    from scuba_parity import goggles_driver, opa_batch
+    monkeypatch.setattr(opa_batch, "require_pinned_opa", lambda opa: None)
+    monkeypatch.setattr(sweep, "gws_upstream", lambda *args: "upstream")
+    python = goggles_driver.venv_python(tmp_path)
+    python.parent.mkdir(parents=True)
+    python.write_text("", encoding="utf-8")
+
+    def backends():
+        return sweep.real_backends("gws", SPEC, opa=tmp_path, scubagoggles=tmp_path, goggles_venv=tmp_path)
+
+    with pytest.raises(ValueError, match="not a finished install"):
+        backends()
+    (tmp_path / goggles_driver.INSTALLED).write_text(goggles_driver._requirements_digest(), encoding="ascii")
+    assert backends().upstream == "upstream"
+
+
 @pytest.mark.parametrize("changes", [
     {"pins": {}}, {"pins": None}, {"pins": {"opa": 1}}, {"pool_id": None}, {"pool_id": ""}, {"builders": None},
     {"spec": None}, {"spec": {**RAW, "provider": "m365"}}, {"spec": {**RAW, "count": "many"}}])

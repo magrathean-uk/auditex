@@ -308,6 +308,7 @@ def report_command(args: argparse.Namespace) -> int:
     headers = {path.stem.removeprefix("run-"): _run_header(path) for path in runs}
     recorded_pins = _recorded_pins(headers)
     incomplete = set()
+    prepared = {}  # every provider is read and checked before the first file is written
     for provider, header in headers.items():
         directory = args.out / provider
         parts = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("shard-*/aggregate.json"))]
@@ -320,18 +321,21 @@ def report_command(args: argparse.Namespace) -> int:
             incomplete.add(provider)
             print(f"scuba-parity-sweep: {provider}: the shards are not one complete set; not publishable", file=sys.stderr)
         aggregates[provider] = summary.merge_aggregates(parts)
+        found = clustering.cluster(_rows(directory))
+        wanted = [c for c in found if not clustering.wholly_documented(c)
+                  and c["signature"]["lane"] != "not_expressible"][:args.minimise]
+        spec = pools = backends = None
+        if wanted or args.rego_coverage:  # only these two regenerate tenants
+            spec, pools = parse_parity_spec(header["spec"]), _run_pools(header)
+            backends = make_backends(provider, spec, args)
+        prepared[provider] = found, wanted, spec, pools, backends
+    for provider, header in headers.items():
+        found, wanted, spec, pools, backends = prepared[provider]
         specs[provider] = {"seed": header["spec"]["seed"], "count": header["spec"]["count"],
                            "as_of": header["spec"]["as_of"], "pool_id": header["pool_id"],
                            "builders": header["builders"],
                            "sha256": hashlib.sha256(json.dumps(header["spec"], sort_keys=True).encode()).hexdigest()[:16]}
-        rows = _rows(directory)
-        found = clustering.cluster(rows)
-        wanted = [c for c in found if not clustering.wholly_documented(c)
-                  and c["signature"]["lane"] != "not_expressible"][:args.minimise]
-        pools = _run_pools(header) if wanted or args.rego_coverage else None  # only these two regenerate tenants
         if wanted:
-            spec = parse_parity_spec(header["spec"])
-            backends = make_backends(provider, spec, args)
             (args.out / "reproducers").mkdir(exist_ok=True)
             for item in wanted:
                 result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests,
@@ -345,8 +349,7 @@ def report_command(args: argparse.Namespace) -> int:
                                                      coverage.cells_of_provider(unreachable, provider))
         cell_hits[provider] = coverage.cell_hits(aggregates[provider]["cells"])
         if args.rego_coverage:
-            spec = parse_parity_spec(header["spec"])
-            rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args), pools)
+            rego_cov[provider] = rego_lines(provider, spec, args, backends, pools)
         sections = _sections_of(provider)
         boosts = coverage.pass2_boosts(cells_cov[provider], sections)
         if boosts:
