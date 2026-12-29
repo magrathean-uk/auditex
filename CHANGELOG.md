@@ -175,6 +175,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 identity, consent and policy rules
 
+- Baseline alignment reuses registration evidence within each run. Administrator MFA evaluation reuses its role
+  directory and skips the user-name lookup when shared exclusions are already accounted for.
 - **Retirement of Microsoft-provided SMS and voice.** Microsoft-provided SMS and voice authentication retires from 1
   February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Two
   new low findings show what depends on it. `ca.strength_sms_voice_only` names each enabled Conditional Access policy

@@ -751,6 +751,39 @@ def test_the_plain_user_mfa_rule_still_needs_only_registration() -> None:
     assert rule_evidence_collectors("identity.user_mfa_not_registered") == ("auth_methods",)
 
 
+def test_registration_evidence_is_checked_once_per_alignment_and_findings_keep_framework_precedence(monkeypatch) -> None:
+    rule = "identity.user_mfa_not_registered"
+    snapshot = {"users": _section({"id": "user-a", "enabled": True, "user_type": "member"})}
+    mappings = {rule: {FRAMEWORK: ["T.1"], "ms_secure_score": ["T.2", "T.3"]}}
+    findings = [{"id": "mfa-user-a", "rule_id": rule, "status": "open",
+                 "framework_thresholds": [{"framework": "ms_secure_score", "breached": False}]}]
+    original = baselines._registration_report_inputs_gap
+    evaluations = []
+
+    def count_inputs_gap(data, rule_id):
+        evaluations.append(rule_id)
+        return original(data, rule_id)
+
+    monkeypatch.setattr(baselines, "_registration_report_inputs_gap", count_inputs_gap)
+
+    def build():
+        return build_baseline_alignment(findings, normalized_snapshot=snapshot, mappings=mappings,
+                                        coverage_ledger=_ledger("auth_methods"))["frameworks"]
+
+    first = build()
+    assert evaluations == [rule]
+    assert first[FRAMEWORK]["controls"][0]["rule_statuses"] == [{"rule_id": rule, "status": "fail", "evaluated": True}]
+    earlier, later = [control["rule_statuses"][0] for control in first["ms_secure_score"]["controls"]]
+    assert earlier == later == {"rule_id": rule, "status": "not_assessed", "evaluated": False,
+                               "reason": "registration_report_incomplete:1"}
+    assert earlier is not later
+
+    snapshot["auth_method_registration_objects"] = _section({"id": "user-a", "is_mfa_registered": True})
+    second = build()
+    assert evaluations == [rule, rule]
+    assert [control["rule_statuses"][0]["status"] for control in second["ms_secure_score"]["controls"]] == ["pass", "pass"]
+
+
 # ---- rules added for previously rule-less findings: each namespace maps to the collector that feeds it ----
 
 _FORMERLY_RULELESS_COLLECTORS = [

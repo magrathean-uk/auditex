@@ -52,6 +52,7 @@ _OTHER_MFA_METHODS = frozenset(
     passkeydeviceboundauthenticator passkeydeviceboundwindowshello passkeysynced
     """.split()
 )
+_CLASSIFIED_METHODS = _PHONE_METHODS | _RESET_ONLY_METHODS | _OTHER_MFA_METHODS
 
 
 def _texts(value: Any) -> list[str] | None:
@@ -139,7 +140,7 @@ def policy_requirement(policy: Mapping[str, Any], strengths: Iterable[Mapping[st
 
 
 def unclassified_methods(methods: Iterable[str]) -> list[str]:
-    return [name for name in methods if name.lower() not in _PHONE_METHODS | _RESET_ONLY_METHODS | _OTHER_MFA_METHODS]
+    return [name for name in methods if name.lower() not in _CLASSIFIED_METHODS]
 
 
 def _phone_only(registered: Any, methods: list[str] | None) -> tuple[str, str | None]:
