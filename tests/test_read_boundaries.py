@@ -1383,7 +1383,9 @@ def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int
             found = [(owner, node) for owner, node in values if _endpoint_text(owner, node) is not None]
             if found:
                 endpoints.extend(found)
-                endpoint_complete &= complete  # one endpoint argument in doubt leaves the request unresolved
+                # An argument that shows an endpoint and may be something else too leaves the request unresolved. One that
+                # shows none (a client, a label) cannot be told from an argument that is no endpoint, and is not counted.
+                endpoint_complete &= complete
         for owner, node in endpoints:
             reads.append((module.label, site.lineno, str(_endpoint_text(owner, node)), params))
         if not (endpoints and endpoint_complete and params_complete):
@@ -1545,7 +1547,7 @@ def test_an_unresolved_request_is_reported_not_passed() -> None:
 @pytest.mark.parametrize(
     ("arguments", "endpoints", "unresolved"),
     [
-        # One endpoint argument may be a value the scan cannot see: the request stays unresolved in either order.
+        # An argument that shows an endpoint may also be a value the scan cannot see: unresolved in either order.
         ('first="/users" if known else build(), second="/groups"', {"/users", "/groups"}, ["run"]),
         ('second="/groups", first="/users" if known else build()', {"/users", "/groups"}, ["run"]),
         # Controls: every endpoint argument literal, and none of them visible.
@@ -1553,7 +1555,7 @@ def test_an_unresolved_request_is_reported_not_passed() -> None:
         ("first=build(), second=known", set(), ["run"]),
     ],
 )
-def test_an_endpoint_argument_in_doubt_is_reported_in_any_order(
+def test_a_partly_visible_endpoint_argument_is_reported_in_any_order(
     arguments: str, endpoints: set[str], unresolved: list[str]
 ) -> None:
     source = f"def run(client, known):\n    return client.get_all({arguments}, params={{'$top': '5'}})\n"
@@ -2891,13 +2893,18 @@ def test_a_class_body_name_resolves_in_the_class_namespace(tmp_path: Path, sourc
 
 
 def test_a_class_namespace_is_not_read_from_its_methods(tmp_path: Path) -> None:
-    # A method reads the module's name, not the class body's; a class-local literal read in the body stays resolved.
-    source = (f"import subprocess\nargv = {_ARGV}\nclass Job:\n    argv = {_SET_MAILBOX}\n    def go(self):\n"
-              '        subprocess.run(argv)\nclass Probe:\n    argv = ["pwsh", "-Command", "Get-Host"]\n    subprocess.run(argv)\n')
-    sites, unresolved = _command_sites_in(_planted(tmp_path, source))
-    assert unresolved == [], unresolved
-    assert _scripts(sites) == ["Get-Date", "Get-Host"]
-    assert _command_violations(sites)[0] == []
+    # A method reads the module's name, not the class body's; a class-local literal read in the body stays resolved. Each
+    # launch has a source of its own: a name read in a class body also counts the module's binding, which would hide the
+    # loss of the method's launch.
+    method = (f"import subprocess\nargv = {_ARGV}\nclass Job:\n    argv = {_SET_MAILBOX}\n    def go(self):\n"
+              "        subprocess.run(argv)\n")
+    body = (f"import subprocess\nargv = {_ARGV}\nclass Probe:\n"
+            '    argv = ["pwsh", "-Command", "Get-Host"]\n    subprocess.run(argv)\n')
+    for source, scripts in ((method, ["Get-Date"]), (body, ["Get-Date", "Get-Host"])):
+        sites, unresolved = _command_sites_in(_planted(tmp_path, source))
+        assert unresolved == [], unresolved
+        assert _scripts(sites) == scripts
+        assert _command_violations(sites)[0] == []
 
 
 _IMPORTER_FORMS = (
