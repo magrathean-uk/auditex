@@ -15,8 +15,9 @@ make fuzz-smoke                                          # every target for 30 s
 
 CLI (the one the Isambard kit calls): `python fuzz/run.py <target> [--seconds N] [--corpus DIR] [--crashes DIR] [-- atheris args]`.
 Other flags: `--engine auto|atheris|fallback`, `--timeout S` (per input; a hang is a crash), `--seed N`, `--stop-on-crash`, `--strict`.
-Arguments after `--` go to libFuzzer. Exit code 0 clean, 77 a new crash was recorded, 2 usage or setup failure, or a worker that
-exited 0 without readable statistics; any other exit code of the worker is passed on. The last
+Arguments after `--` go to libFuzzer. Exit code 0 marks a clean run. The runner returns 77 for a new crash, a known crash
+with `--strict`, or worker exit codes 66, 70, 71 and 77. It returns 2 for usage or setup failure, or a worker that exited
+0 without readable statistics. Other worker exit codes pass through. The last
 output line is `FUZZ-SUMMARY {json}` (engine, execs, execs per second, coverage, crashes); the same JSON is in
 `<crashes>/summary.json`. Run on Linux for anything long; set `AUDITEX_FUZZ_TMP` (for example `/dev/shm`) to move
 the temporary directory. The parent process owns it: per-input sandboxes, template bundles and the throwaway environment sit in it, and it is
