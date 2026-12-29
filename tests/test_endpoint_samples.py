@@ -114,15 +114,24 @@ def test_the_cyber_essentials_update_and_malware_rows_report_evidence_never_a_pa
         assert "pass" not in statuses
 
 
-def test_the_stale_sync_option_reaches_the_findings(tmp_path: Path) -> None:
-    # Every device in the sample that reports a sync time synced on or before 2026-10-20, so a one-day window flags
-    # all of them on any day this test runs; the Mac reports no sync time and stays unknown.
-    rc = cli_main(["--offline", "--sample", str(POSTURE), "--tenant-name", "ci", "--run-name", "strict", "--out", str(tmp_path), "--stale-sync-days", "1"])
-    assert rc == 0
-    stale = {item["id"] for item in _json(tmp_path / "ci-strict", "findings/findings.json") if item["rule_id"] == "intune.device_stale_sync"}
-    assert stale == {f"intune:00000000-0000-4000-8000-00000000d00{number}:device_stale_sync" for number in (1, 2, 3, 4, 6)}
-    with pytest.raises(SystemExit):
-        cli_main(["--offline", "--sample", str(POSTURE), "--tenant-name", "ci", "--out", str(tmp_path), "--stale-sync-days", "0"])
+def test_the_stale_sync_option_reaches_the_findings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AUDITEX_STALE_SYNC_DAYS", raising=False)
+    args = ["--offline", "--sample", str(POSTURE), "--tenant-name", "ci", "--out", str(tmp_path), "--as-of", AS_OF.date().isoformat()]
+    assert cli_main([*args, "--run-name", "strict", "--stale-sync-days", "1"]) == 0
+    assert cli_main([*args, "--run-name", "default"]) == 0
+
+    def stale(run: str) -> dict[str, int]:
+        return {
+            item["id"]: item["evidence"]["stale_after_days"]
+            for item in _json(tmp_path / run, "findings/findings.json")
+            if item["rule_id"] == "intune.device_stale_sync"
+        }
+
+    assert stale("ci-strict") == {f"intune:00000000-0000-4000-8000-00000000d00{number}:device_stale_sync": 1 for number in (1, 2, 3, 4, 6)}
+    assert stale("ci-default") == {"intune:00000000-0000-4000-8000-00000000d001:device_stale_sync": 14}
+    with pytest.raises(SystemExit) as raised:
+        cli_main([*args, "--stale-sync-days", "0"])
+    assert raised.value.code == 2
 
 
 def test_the_samples_use_only_fictional_identifiers_and_reserved_domains() -> None:

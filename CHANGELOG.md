@@ -131,6 +131,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Successful PowerShell reads decode JSON once, preserving the stderr checks and sensitive-output handling (#378).
 - Identity Protection endpoint events report the final pagination outcome. Sign-in activity payload and coverage
   agree on whether an unreadable list was gated by a capability (#430).
+- Intune treats unreadable assignment targets, settings and out-of-range sync times as unknown.
+  A readable all-devices, all-users or group target still establishes assignment (#415).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
