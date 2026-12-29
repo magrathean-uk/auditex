@@ -20,7 +20,8 @@ _REVIEWERS = [{"query": "/users/synthetic-reviewer", "queryType": "MicrosoftGrap
     ({"isEnabled": True, "notifyReviewers": True, "reviewers": []}, _REVIEW_RULE, "pass", "fail"),
     ({"isEnabled": True, "notifyReviewers": True, "reviewers": _REVIEWERS}, None, "pass", "pass"),
 ])
-def test_admin_consent_review_requirements_are_version_specific(settings, finding, v7, v8):
+@pytest.mark.parametrize("retain_findings", [True, False])
+def test_admin_consent_review_requirements_are_version_specific(settings, finding, v7, v8, retain_findings):
     snapshot = build_normalized_snapshot(
         tenant_name="synthetic", run_id="example",
         collector_payloads={"consent_policy": {"adminConsentRequestPolicy": settings}},
@@ -30,8 +31,62 @@ def test_admin_consent_review_requirements_are_version_specific(settings, findin
         [finding] if finding else []
     )
     assert "synthetic-reviewer" not in str(snapshot["consent_policy_objects"])
-    frameworks = build_baseline_alignment(findings, normalized_snapshot=snapshot, coverage_ledger=_READ)["frameworks"]
+    frameworks = build_baseline_alignment(
+        findings if retain_findings else [], normalized_snapshot=snapshot, coverage_ledger=_READ
+    )["frameworks"]
     for version, expected in (("cis_m365_v7", v7), ("cis_m365_v8", v8)):
         control, = [row for row in frameworks[version]["controls"] if row["control_id"] == "5.1.5.2"]
         assert control["status"] == expected
+
+
+@pytest.mark.parametrize(("assignments", "expected"), [
+    ([], "pass"),
+    (["ManagePermissionGrantsForSelf.microsoft-user-default-legacy"], "fail"),
+    (["ManagePermissionGrantsForSelf.microsoft-user-default-low"], "fail"),
+    (["ManagePermissionGrantsForSelf.synthetic-custom"], "not_assessed"),
+])
+def test_saved_user_consent_evidence_retains_its_verdict(assignments, expected):
+    snapshot = build_normalized_snapshot(
+        tenant_name="synthetic", run_id="example",
+        collector_payloads={"consent_policy": {"authorizationPolicy": {
+            "defaultUserRolePermissions": {"permissionGrantPoliciesAssigned": assignments},
+        }}},
+    )
+
+    frameworks = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=_READ)["frameworks"]
+
+    for version in ("cis_m365_v7", "cis_m365_v8"):
+        control, = [row for row in frameworks[version]["controls"] if row["control_id"] == "5.1.5.1"]
+        assert control["status"] == expected
+
+
+def test_a_saved_admin_consent_switch_with_an_unreadable_second_row_does_not_pass():
+    snapshot = build_normalized_snapshot(
+        tenant_name="synthetic", run_id="example",
+        collector_payloads={"consent_policy": {"adminConsentRequestPolicy": {"value": [
+            {"id": "old-good-row", "isEnabled": True, "notifyReviewers": True, "reviewers": _REVIEWERS},
+            {"id": "unreadable-switch", "notifyReviewers": True, "reviewers": _REVIEWERS},
+        ]}}},
+    )
+
+    frameworks = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=_READ)["frameworks"]
+
+    for version in ("cis_m365_v7", "cis_m365_v8"):
+        control, = [row for row in frameworks[version]["controls"] if row["control_id"] == "5.1.5.2"]
+        assert control["status"] == "not_assessed"
+
+
+def test_saved_consent_evidence_does_not_reopen_a_waived_finding():
+    snapshot = build_normalized_snapshot(
+        tenant_name="synthetic", run_id="example",
+        collector_payloads={"consent_policy": {"adminConsentRequestPolicy": {
+            "isEnabled": True, "notifyReviewers": False, "reviewers": _REVIEWERS,
+        }}},
+    )
+    findings = [{**row, "status": "accepted_risk"} for row in build_findings([], normalized_snapshot=snapshot)]
+
+    frameworks = build_baseline_alignment(findings, normalized_snapshot=snapshot, coverage_ledger=_READ)["frameworks"]
+
+    control, = [row for row in frameworks["cis_m365_v8"]["controls"] if row["control_id"] == "5.1.5.2"]
+    assert control["status"] == "accepted_risk"
 

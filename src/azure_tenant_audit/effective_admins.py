@@ -190,8 +190,10 @@ def _key(value: Any) -> str:
     return _text(value).lower()
 
 
-def cis_v8_global_admin_users(snapshot: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
+def cis_v8_global_admin_users(snapshot: Mapping[str, Any] | None) -> tuple[list[dict[str, Any]], str | None]:
     """Observed users holding Global Administrator, and the gap that makes their count a lower bound."""
+    if snapshot is None:
+        return [], "inputs_not_available"
     records = (snapshot.get(SECTION) or {}).get("records") or []
     summary = next((row for row in records if row.get("kind") == SUMMARY_KIND), None)
     if summary is None:
@@ -236,6 +238,11 @@ def cis_v8_global_admin_users(snapshot: Mapping[str, Any]) -> tuple[list[dict[st
         # eligibility is outside this read and could add users to a role-holding group.
         return users, "admin_set_unknown:group_eligible_members_not_collected"
     return users, None
+
+
+def cis_v8_global_admin_count_outside_range(count: int, inputs_gap: str | None) -> bool:
+    """An incomplete count can prove only an upper-bound breach."""
+    return count > CIS_V8_GLOBAL_ADMIN_MAXIMUM or (inputs_gap is None and count < CIS_V8_GLOBAL_ADMIN_MINIMUM)
 
 
 def _record(kind: str, object_id: str, **fields: Any) -> dict[str, Any]:

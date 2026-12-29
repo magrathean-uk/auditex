@@ -971,6 +971,22 @@ def test_cis_v8_global_admin_count_checks_both_bounds(count: int, status: str) -
         _assert_refs_resolve(snapshot, finding)
 
 
+@pytest.mark.parametrize(("count", "complete", "expected"), [
+    (1, True, "fail"), (2, True, "pass"), (5, True, "fail"), (1, False, "not_assessed"), (5, False, "fail"),
+])
+def test_saved_global_admin_count_is_assessed_without_a_v8_finding(count: int, complete: bool, expected: str) -> None:
+    names = [f"ga-{index}" for index in range(count)]
+    snapshot = _snapshot(_identity(names, [_assignment(name) for name in names]), governance=None if complete else {})
+    legacy_findings = [
+        row for row in build_findings([], normalized_snapshot=snapshot) if row.get("rule_id") != CIS_V8_GLOBAL_ADMIN_COUNT_RULE
+    ]
+    ledger = _ledger(*ALL_COLLECTORS) if complete else _ledger("identity")
+
+    alignment = build_baseline_alignment(legacy_findings, normalized_snapshot=snapshot, coverage_ledger=ledger)
+
+    assert _rule_status(alignment, "cis_m365_v8", "1.1.3", CIS_V8_GLOBAL_ADMIN_COUNT_RULE)["status"] == expected
+
+
 def test_cis_v8_counts_disabled_eligible_users_but_v7_requires_enabled_users() -> None:
     snapshot = _snapshot(
         _identity(user_rows=[_user("u1"), _user("u2", accountEnabled=False)], assignments=[_assignment("u1")]),
@@ -1106,8 +1122,9 @@ def test_the_administrator_set_rules_are_the_rules_findings_builds_from_it() -> 
     source = (REPO_ROOT / "src" / "azure_tenant_audit" / "findings.py").read_text(encoding="utf-8")
 
     assert baselines._ADMIN_SET_RULES <= set(templates) and baselines._ADMIN_SET_RULES <= set(mappings)
-    for rule_id in baselines._ADMIN_SET_RULES - {"attack_path.no_mfa_to_tier0"}:
+    for rule_id in baselines._ADMIN_SET_RULES - {"attack_path.no_mfa_to_tier0", CIS_V8_GLOBAL_ADMIN_COUNT_RULE}:
         assert f'"rule_id": "{rule_id}"' in source, rule_id
+    assert '"rule_id": CIS_V8_GLOBAL_ADMIN_COUNT_RULE' in source
     # Every identity.global_admin_* rule is covered, and so is the no-MFA attack path.
     assert {rule for rule in templates if rule.startswith("identity.global_admin_")} <= baselines._ADMIN_SET_RULES
     assert "attack_path.no_mfa_to_tier0" in baselines._ADMIN_SET_RULES
