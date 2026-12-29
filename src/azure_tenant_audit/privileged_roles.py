@@ -245,7 +245,13 @@ def build_privileged_roles(
             try:
                 assignments = sorted(
                     (_assignment(row) for row in instances_by_role.get(role_id, ())),
-                    key=lambda item: (item["PrincipalId"], item.get("StartDateTime") or "", item.get("EndDateTime") or ""),
+                    key=lambda item: (
+                        item["PrincipalId"],
+                        item.get("StartDateTime") or "",
+                        item.get("EndDateTime") or "",
+                        "StartDateTime" in item,
+                        "EndDateTime" in item,
+                    ),
                 )
             except Unreadable:
                 reasons.append(f"{REASON_UNREADABLE_SCHEDULE}:{template_id}")
