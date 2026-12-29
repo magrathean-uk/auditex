@@ -72,6 +72,27 @@ def test_r100_compliant_partial_rule_of_unknown_priority_still_passes(policy_id)
     assert _answer(policy_id, _safelinks(rules, policies, BI_ALL)) == ("met", "policy_flags_ok")
 
 
+@pytest.mark.parametrize("policy_id", SL_POLICIES)
+@pytest.mark.parametrize(("priority", "partial_flags", "expected"), [
+    (0, {flag: False for flag in SL_FLAGS}, ("not_met", "partial_rule_noncompliant")),
+    (5, {flag: False for flag in SL_FLAGS}, ("not_assessed", "rule_priority_tie")),
+    (5, None, ("not_assessed", "rule_priority_tie")),
+    (5, SL_FLAGS, ("met", "policy_flags_ok")),
+    (6, {flag: False for flag in SL_FLAGS}, ("met", "policy_flags_ok")),
+])
+def test_safe_links_partly_scoped_ties_depend_on_whether_the_policy_can_change_the_outcome(policy_id, priority, partial_flags, expected):
+    rules = [_sl_rule("cover", SCOPE_ALL, priority=5), _sl_rule("partial", GROUP_ONLY, priority=priority)]
+    policies = [{"Identity": "cover", **SL_FLAGS}]
+    if partial_flags is not None:
+        policies.append({"Identity": "partial", **partial_flags})
+    forward = assess(policy_id, _safelinks(rules, policies, BI_ALL))
+    reverse = assess(policy_id, _safelinks(list(reversed(rules)), list(reversed(policies)), BI_ALL))
+    assert forward == reverse
+    assert (forward["verdict"], forward["cell"]) == expected
+    if expected[1] == "rule_priority_tie":
+        assert forward["cited_sections"] == ["safe_links_rules"]
+
+
 def test_r100_many_shadowed_orphan_rules_stay_fast():
     import time
     n = 6000
@@ -88,6 +109,40 @@ def test_r100_many_shadowed_orphan_rules_stay_fast():
 
 BI = "built_in_protection_rules"
 BI_MISSING = [pytest.param(None, id="absent"), pytest.param({"collection_status": "not_collected"}, id="marked")]
+
+
+@pytest.mark.parametrize("second", [
+    SCOPE_ALL, {**SCOPE_ALL, "ExceptIfSentTo": ["excluded"]}, {}, None,
+])
+def test_safe_attachments_fallback_needs_exactly_one_readable_builtin_rule(second):
+    policy = "MS.SECURITYSUITE.1.3v1"
+    sections = {
+        "defender_license": True, "accepted_domains": [{"DomainName": "contoso.example"}], "atp_policy_rules": [],
+        "safe_attachment_rules": [], "safe_attachment_policies": [{"Identity": "Built-In Protection Policy", "Action": "Block"}],
+        BI: [SCOPE_ALL],
+    }
+    assert _answer(policy, sections) == ("met", "builtin_compliant")
+    for rows in ([SCOPE_ALL, second], [second, SCOPE_ALL]):
+        unreadable = {**sections, BI: rows}
+        result = assess(policy, unreadable)
+        assert (result["verdict"], result["cell"], result["cited_sections"]) == ("not_assessed", "builtin_rule_unusable", [BI])
+
+        covering = {
+            **unreadable,
+            "safe_attachment_rules": [{"State": "Enabled", "Priority": 0, "SafeAttachmentPolicy": "Custom", **SCOPE_ALL}],
+            "safe_attachment_policies": [*sections["safe_attachment_policies"], {"Identity": "Custom", "Action": "Block"}],
+        }
+        assert _answer(policy, covering) == ("met", "custom_covers_compliant")
+
+
+@pytest.mark.parametrize("exclusions", [[7], [" "], "unreadable"])
+def test_safe_attachments_fallback_requires_readable_exclusion_values(exclusions):
+    sections = {
+        "defender_license": True, "accepted_domains": [{"DomainName": "contoso.example"}], "atp_policy_rules": [],
+        "safe_attachment_rules": [], "safe_attachment_policies": [{"Identity": "Built-In Protection Policy", "Action": "Block"}],
+        BI: [{**SCOPE_ALL, "ExceptIfSentTo": exclusions}],
+    }
+    assert _answer("MS.SECURITYSUITE.1.3v1", sections) == ("not_assessed", "builtin_rule_unusable")
 
 
 def _without_built_in(sections, marker):

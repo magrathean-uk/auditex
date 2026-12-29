@@ -14,8 +14,8 @@ from .helpers import (
     PRESET_RE,
     RECIPIENT_PLACEHOLDER,
     _accepted,
+    _builtin_state,
     _cover,
-    _empty3,
     _licence_cell,
     _state,
 )
@@ -153,6 +153,7 @@ def _safelinks_core(policy_id, sp, sections, trace):
     partial_unread = None
     # Bot review wave 2 (item 59): a non-compliant partial rule of unknown Priority may apply before the covering rule.
     order_unknown = False
+    priority_tie = False
     shadow, preset = _Shadows(partial), _preset_scopes(sections)
 
     def covered(rule):
@@ -167,6 +168,10 @@ def _safelinks_core(policy_id, sp, sections, trace):
         # Repair round 2: a known false flag decides even when another flag is unreadable.
         off = len(pp) == 1 and any(pp[0].get(f) is False for f in sp["flags"])
         readable = off or (len(pp) == 1 and all(type(pp[0].get(f)) is bool for f in sp["flags"]))
+        if cand and _is_num(pr) and pr == low_cov:
+            if (off or not readable) and not covered(r):
+                priority_tie = True
+            continue
         if cand and not (_is_num(pr) and pr < low_cov):
             # After the covering rule this rule never applies. One of unknown Priority may apply first: a compliant
             # policy decides nothing there (v3.6), a non-compliant one leaves the order deciding (item 59) and an
@@ -212,6 +217,10 @@ def _safelinks_core(policy_id, sp, sections, trace):
     if "unusable" in flags:
         return _A(policy_id, ITEM_VALUE, "Data unusable: the applied Safe Links policy lacks a boolean value for a flag the policy reads; the policy was not assessed.",
                   "policy_flag_unusable", ["safe_links_policies"])
+    if priority_tie:
+        return _A(policy_id, "data_unusable_rule_priority_tie",
+                  "Data unusable: a partly scoped Safe Links rule shares the covering rule's Priority and could change the outcome. The policy was not assessed.",
+                  "rule_priority_tie", ["safe_links_rules"])
     if partial_unread == "missing":
         return _A(policy_id, "data_unavailable_applied_policy_not_exported",
                   "Data unavailable: the applied Safe Links policy is not in safe_links_policies; the policy was not assessed.", "policy_not_in_export",
@@ -281,14 +290,17 @@ class _Shadows:
             if not _is_num(pr) or sc is None or not sc[0]:
                 continue
             inc, exc = sc
+            if len(inc) == 1:
+                (kind, values), = inc
+                for value in values:
+                    key = (kind, exc, value)
+                    self._first[key] = min(pr, self._first.get(key, pr))
+                continue
             shape = (tuple(k for k, _ in inc), exc)
             for k, values in inc:
                 for value in values:
                     scopes = postings.setdefault((shape, k, value), {})
                     scopes[inc] = min(pr, scopes.get(inc, pr))
-                    if len(inc) == 1:
-                        key = (k, exc, value)
-                        self._first[key] = min(pr, self._first.get(key, pr))
         self._postings = {key: [(dict(inc), pr) for inc, pr in scopes.items()] for key, scopes in postings.items()}
 
     def _lowest_cover(self, shape, inc):
@@ -312,8 +324,7 @@ class _Shadows:
         inc, exc = sc
         if len(inc) == 1:
             (k, values), never = inc[0], float("inf")
-            if all(min(self._first.get((k, (), v), never), self._first.get((k, exc, v), never)) < pr for v in values):
-                return True
+            return all(min(self._first.get((k, (), v), never), self._first.get((k, exc, v), never)) < pr for v in values)
         keys = tuple(k for k, _ in inc)
         return any(self._lowest_cover(shape, inc) < pr for shape in {(keys, ()), (keys, exc)})
 
@@ -438,19 +449,6 @@ def _preset_reach(sections, excluded):
     if excluded is None:
         return any(all(parts) for parts in seen.values())
     return set().union(*(eop & atp for eop, atp in reach.values()))
-
-
-def _builtin_state(rule):
-    """'q' the Built-In rule excludes no one, 'x' it excludes someone, 'u' an exclusion list is absent or malformed."""
-    if not isinstance(rule, dict):
-        return "u"
-    empty = []
-    for key in EXCEPT_KEYS:
-        value = _empty3(rule, key)
-        if value is None or (value is False and any(type(v) is not str or not v.strip() for v in rule[key])):
-            return "u"
-        empty.append(value)
-    return "q" if all(empty) else "x"
 
 
 def _builtin_exclusions(policy_id, sp, sections, partial):

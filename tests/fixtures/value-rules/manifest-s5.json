@@ -56,9 +56,9 @@
     "MS.SECURITYSUITE.1.2v1:section_not_collected": 18,
     "MS.SECURITYSUITE.1.2v1:standard_covers_compliant": 4,
     "MS.SECURITYSUITE.1.2v1:strict_covers_compliant": 7,
-    "MS.SECURITYSUITE.1.3v1:builtin_compliant": 21,
+    "MS.SECURITYSUITE.1.3v1:builtin_compliant": 20,
     "MS.SECURITYSUITE.1.3v1:builtin_noncompliant": 13,
-    "MS.SECURITYSUITE.1.3v1:builtin_rule_unusable": 6,
+    "MS.SECURITYSUITE.1.3v1:builtin_rule_unusable": 7,
     "MS.SECURITYSUITE.1.3v1:custom_covers_compliant": 15,
     "MS.SECURITYSUITE.1.3v1:custom_noncompliant": 4,
     "MS.SECURITYSUITE.1.3v1:custom_policy_without_rule": 4,
@@ -224,8 +224,8 @@
     "packlic-train": 48
   },
   "by_verdict": {
-    "met": 538,
-    "not_assessed": 1274,
+    "met": 537,
+    "not_assessed": 1275,
     "not_met": 486
   },
   "cells_reached": {
@@ -258,7 +258,7 @@
   "replacement_recipes": [],
   "rows": 2298,
   "selection": "constructed and pack train/validation (including licensed train twins); no test or pilot rows",
-  "sha256": "ca1d30219f199d450bd21db36f826011ca200bbc0ee549627eba4c45ba49bf00",
+  "sha256": "c8b8eaa455a339e8209546f497379351a8886c510c754a67fcf95cda135e5d78",
   "source_sha256": "3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e",
   "spec_version": "v3.9.1+A1"
 }
