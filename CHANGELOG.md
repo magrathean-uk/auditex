@@ -64,7 +64,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   secret was valid for more than two years, with or without a cap. It now follows the app management policies: a tenant
   without an enforced cap of 180 days or less fails it, with a new medium finding.
 - **Breach sweep.** Excluding a Global Administrator who is not an emergency access account, or guests, from a policy is
-  reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear.
+  reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear. The Google
+  Workspace super administrator finding reports and cites the most recent grant within its review window.
 - **Framework tables.** A rule whose input is missing is `not_assessed`, not a pass, also when the finding that says so
   was waived.
 - **Attack routes.** A role limited to one unit or one application is no longer tenant-wide control.
