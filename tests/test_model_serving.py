@@ -153,7 +153,9 @@ def test_assessment_writes_valid_optional_artifact_and_unknown_totals(demo_bundl
     jsonschema.validate(result, schema)
     assert json.loads((demo_bundle / "model_assessment.json").read_text()) == result
     assert (demo_bundle / "model_assessment.json").stat().st_mode & 0o777 == 0o600
-    assert all(snapshot(demo_bundle)[path] == digest for path, digest in before.items())
+    after = snapshot(demo_bundle)
+    assert after.keys() == before.keys() | {"model_assessment.json"}
+    assert {path: after[path] for path in before} == before
     assert build_validation_report(run_dir=demo_bundle, read_only=True)["valid"] is True
     assert verify_bundle_hashes(demo_bundle)["status"] == "verified"
     result["totals"]["unknown"] = 999

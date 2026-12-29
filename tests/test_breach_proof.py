@@ -213,6 +213,18 @@ def test_a_clean_tenant_that_does_not_read_clear_fails_the_proof(rows: list, exp
     assert f"clean tenants not clear {len(expected)}," in capsys.readouterr().out
 
 
+
+def _successful_plant():
+    signal, rule = "m365.consent_grant", "breach.consent_granted_recent"
+    meta = {"provider": "m365", "variant": f"single:{signal}"}
+    labels = {"plants": [{"signal": signal, "object_ids": ["synthetic-app"], "rule_ids": [rule]}]}
+    run = {"valid": True, "findings": [{"rule_id": rule, "evidence": ["synthetic-app"]}],
+           "block": {"signals": [_signal(signal, "found", None)]}}
+    plant = proof.score_tenant("positive", meta, labels, run, 0, {signal: [rule]})
+    assert plant["plants"][0]["found"] is True
+    return plant
+
+
 def test_a_rule_the_sweep_could_not_judge_must_not_pass_a_framework_table(tmp_path: Path) -> None:
     rule = "breach.consent_granted_recent"
     pack = {
@@ -227,12 +239,16 @@ def test_a_rule_the_sweep_could_not_judge_must_not_pass_a_framework_table(tmp_pa
         path.write_text(json.dumps(pack), encoding="utf-8")
         return proof.score_tenant("t", meta, {}, proof.load_run(tmp_path), 0, {})
 
+    plant = _successful_plant()
     row = score()
     assert row["framework_passes"] == [{"signal": "m365.consent_grant", "rule_id": rule, "frameworks": ["mcsb"]}]
-    report = proof.summarise([row], ["m365.consent_grant"])
+    report = proof.summarise([plant, row], ["m365.consent_grant"])
+    assert report["totals"]["found"] == report["totals"]["planted"] == 1
     assert report["ok"] is False and report["totals"]["framework_passes"] == 1
     pack["baseline_alignment"]["frameworks"]["mcsb"]["controls"][0]["rule_statuses"][0]["status"] = "not_assessed"
-    assert score()["framework_passes"] == []
+    corrected = score()
+    assert corrected["framework_passes"] == []
+    assert proof.summarise([plant, corrected], ["m365.consent_grant"])["ok"] is True
 
 
 def test_a_clean_tenant_reading_partial_for_a_part_no_rule_checks_is_expected() -> None:
@@ -252,7 +268,10 @@ def test_a_clean_tenant_reading_partial_for_a_part_no_rule_checks_is_expected() 
 def test_a_crashed_replay_is_a_failure_not_a_pass() -> None:
     meta = {"provider": "m365", "variant": "single:m365.consent_grant", "seed": 1, "index": 0}
     row = proof.score_tenant("t", meta, {"plants": [{"signal": "m365.consent_grant", "object_ids": ["x"]}]}, None, None, {})
-    report = proof.summarise([row], ["m365.consent_grant"])
+    plant = _successful_plant()
+    assert proof.summarise([plant], ["m365.consent_grant"])["ok"] is True
+    report = proof.summarise([plant, row], ["m365.consent_grant"])
+    assert report["totals"]["found"] == report["totals"]["planted"] == 1
     assert report["ok"] is False and report["totals"]["replay_failures"] == 1
 
 
@@ -376,7 +395,8 @@ def test_a_gap_whose_signal_row_is_missing_is_rejected_not_passed() -> None:
     row = _gap_row(FEDERATION_NOT_ASSESSED, [other])
     assert row["gaps"][0]["status"] == "absent" and row["gaps"][0]["matched"] is False
     assert row["gaps"][0]["miss"] == ["signal_missing"]
-    report = proof.summarise([row], ["m365.app_credential"])
+    report = proof.summarise([_successful_plant(), row], ["m365.app_credential"])
+    assert report["totals"]["found"] == report["totals"]["planted"] == 1
     assert report["ok"] is False
     assert report["totals"]["gap_mismatches"] == 1 and report["totals"]["wrongly_clear"] == 0
     assert report["problems"]["gap_mismatches"][0]["miss"] == ["signal_missing"]
@@ -416,7 +436,8 @@ def test_a_gap_that_reads_clear_or_found_is_a_mismatch_and_clear_is_wrongly_clea
     assert clear["gaps"][0]["wrongly_clear"] is True and clear["gaps"][0]["matched"] is False
     found = _gap_row(FEDERATION_NOT_ASSESSED, [_signal("m365.domain_federation", "found", None)])
     assert found["gaps"][0]["wrongly_clear"] is False and found["gaps"][0]["miss"][0] == "status_found_expected_not_assessed"
-    report = proof.summarise([clear, found], ["m365.domain_federation"])
+    report = proof.summarise([_successful_plant(), clear, found], ["m365.domain_federation", "m365.consent_grant"])
+    assert report["totals"]["found"] == report["totals"]["planted"] == 1
     assert report["ok"] is False and report["totals"]["wrongly_clear"] == 1 and report["totals"]["gap_mismatches"] == 2
 
 

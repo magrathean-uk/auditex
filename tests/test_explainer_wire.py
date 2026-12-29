@@ -704,24 +704,37 @@ def test_end_to_end_rederivation_preserves_each_verdict_and_fault(tmp_path, asse
         assert rows[0]["verdict"] == value_rule_verdict(row)
 
 
-@pytest.mark.parametrize("mismatch", ["cell", "reason_text", "verdict"])
-def test_mismatched_public_fields_never_reach_the_report(tmp_path, assessment, mismatch):
+@pytest.mark.parametrize(("mismatch", "error"), [
+    ("cell", "Unsupported value-rule cell or reason"),
+    ("reason_text", "Unsupported value-rule cell or reason"),
+    ("verdict", "Invalid rule pre-check answer"),
+])
+def test_mismatched_public_fields_never_reach_the_report(tmp_path, assessment, mismatch, error):
     row = explained("not_met")
+    root, payload = write_report_run(tmp_path, assessment, row)
+    profiles = ("customer_pack", "shareable", "local")
+    for profile in profiles:
+        output = preview_report(run_dir=str(root), format_name="md", profile=profile)
+        assert "policy_explanations" in output["sections"]
+        assert "Policy explanations" in output["content"]
+
     detail = row["rule_precheck"]
     if mismatch == "cell":
         detail["cell"] = "section_not_collected"
     elif mismatch == "reason_text":
-        detail["reason_text"] = "Planted-by-attacker reason."
+        detail["reason_text"] = "Synthetic unrecognised reason."
     else:
-        detail["cell"] = explained("met")["rule_precheck"]["cell"]
-    root = tmp_path / "report"
-    root.mkdir()
-    (root / "run-manifest.json").write_text('{"run_id":"wire-test"}')
-    payload = deepcopy(assessment)
-    payload["policies"] = [row]
-    payload["totals"] = rule_assessment._totals([row])
+        requirement = next(claim for claim in row["claims"] if claim["id"] == "requirement_met")
+        requirement["value"] = True
+        row["comparison"] = rule_assessment._comparison(row["policy_id"], row, {})
+        payload["totals"] = rule_assessment._totals([row])
+        assert value_rule_verdict(row) == "met" and row["comparison"]["model_status"] == "pass"
+    schema = json.loads((ROOT / ASSESSMENT_SCHEMAS[payload["schema_version"]]).read_text())
+    jsonschema.validate(payload, schema)
+    with pytest.raises(ValueError, match=error):
+        validate_assessment(payload)
     (root / "model_assessment.json").write_text(json.dumps(payload))
-    for profile in ("customer_pack", "shareable", "local"):
+    for profile in profiles:
         output = preview_report(run_dir=str(root), format_name="md", profile=profile)
-        assert "Planted-by-attacker" not in output["content"]
+        assert "Synthetic unrecognised reason" not in output["content"]
         assert "policy_explanations" not in output["sections"]

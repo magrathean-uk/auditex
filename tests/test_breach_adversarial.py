@@ -1,6 +1,7 @@
 """Offline mutation coverage, literal oracle checks and report classification."""
 from __future__ import annotations
 
+import argparse
 import ast
 import hashlib
 import importlib
@@ -490,15 +491,41 @@ def test_import_guard():
                 assert node.func.id not in {"__import__", "exec", "eval"}
 
 
-@pytest.mark.parametrize("abbreviated", ["--spe", "--see", "--ou", "--max-per-ten", "--oper"])
-def test_cli_refuses_abbreviations(abbreviated, capsys):
-    value = "unexpected-argument-value"
+def _abbreviation_control():
+    parser = adversarial.build_parser()
+    subcommands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
+    subcommands.choices["build"].allow_abbrev = True
+    return parser
+
+
+@pytest.mark.parametrize(("abbreviated", "full", "value"), [
+    ("--spe", "--spec", "synthetic-spec.json"),
+    ("--see", "--seed", "700179"),
+    ("--ou", "--out", "synthetic-output"),
+    ("--max-per-ten", "--max-per-tenant", "173"),
+])
+def test_cli_refuses_abbreviations(abbreviated, full, value, capsys):
+    args = ["build", "--spec", "spec.json", "--seed", "3", "--out", "out"]
+    expected = adversarial.build_parser().parse_args([*args, full, value])
+    parsed = _abbreviation_control().parse_args([*args, abbreviated, value])
+    assert parsed == expected
     with pytest.raises(SystemExit) as error:
-        adversarial.build_parser().parse_args(["build", "--spec", "spec.json", "--seed", "3", "--out", "out", abbreviated, value])
+        adversarial.build_parser().parse_args([*args, abbreviated, value])
     assert error.value.code == 2
     stderr = capsys.readouterr().err
     assert stderr.endswith("error: invalid arguments\n")
     assert value not in stderr
+
+
+def test_ambiguous_operator_prefix_is_refused_even_with_abbreviations_enabled(capsys):
+    parser = _abbreviation_control()
+    args = ["build", "--spec", "spec.json", "--seed", "3", "--out", "out"]
+    assert parser.parse_args([*args, "--operator", "synthetic-id"]).operator == "synthetic-id"
+    assert parser.parse_args([*args, "--operators", "synthetic-file"]).operators == Path("synthetic-file")
+    with pytest.raises(SystemExit) as error:
+        parser.parse_args([*args, "--oper", "synthetic-value"])
+    assert error.value.code == 2
+    assert "synthetic-value" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("miss", "outcome"), [
@@ -593,7 +620,7 @@ def test_same_signal_finding_cannot_satisfy_a_different_plant_rule():
     assert adversarial._plant_outcome(row["plants"][0]) == ("evaded_clear", "found")
 
 
-def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path, forwarding_base):
+def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path, forwarding_base, forwarding_tenant):
     out = tmp_path / "out"
     command = ["build", "--spec", str(SMALL), "--seed", "7001", "--out", str(out),
                "--base", forwarding_base, "--operator", "m365.mail_forwarding_rule/external-idn", "--keep-corpus"]
@@ -608,6 +635,9 @@ def test_cli_replays_a_recorded_attempt_and_keeps_both_corpora(tmp_path, forward
     assert (out / "adversarial.md").is_file()
     assert (out / "evasions.jsonl").read_text() == ""
     assert (out / "corpora/mutated/s0-m365/SHA256SUMS").is_file()
+    base = out / "corpora/base" / forwarding_base
+    assert (base / "sample.json").read_bytes() == (forwarding_tenant / "sample.json").read_bytes()
+    assert (base / "labels.json").read_bytes() == (forwarding_tenant / "labels.json").read_bytes()
 
 
 def test_cli_reports_identical_redirect_snapshot_as_no_effect(tmp_path, forwarding_base):
@@ -681,4 +711,5 @@ def test_open_model_round_s2_proposals_load():
     assert sum(op.provider == "gws" for op in ops) == 120
     assert sum(op.kind == "benign" for op in ops) == 151
     assert len({op.id for op in ops}) == 346
-    assert all(op.signal in adversarial.PROOF.catalogue_rules() for op in ops if op.signal)
+    rules = adversarial.PROOF.catalogue_rules()
+    assert {op.signal for op in ops if op.signal} <= rules.keys()

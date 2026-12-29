@@ -108,12 +108,23 @@ def test_the_lists_of_cut_reads_name_no_case(tmp_path: Path) -> None:
     assert summary["truncated_sections"] == ["messageRules", "users"]
 
 
-def test_the_ai_context_is_not_offered_as_free_of_personal_data() -> None:
-    """It says of itself that it can hold personal data; the lists that name it must not say otherwise."""
+def test_the_ai_context_entry_warns_that_it_can_hold_personal_data(tmp_path: Path) -> None:
     from auditex import mcp_server, report_handoff, report_pack
 
-    for module in (mcp_server, report_handoff, report_pack):
-        source = Path(module.__file__).read_text(encoding="utf-8")
-        assert "ai_context.json" in source and "AI-safe" not in source, module.__name__
+    run_dir = _replay(tmp_path, {"app_credentials": {"servicePrincipalCredentials": {"value": [{"id": "sp-1"}]}}})
+    name = "ai_context.json"
+    warning = "It can hold tenant identifiers and personal data."
+    summary = mcp_server.summarize_run_raw(str(run_dir))
+    [citation] = [row for row in summary["citations"] if row["artifact_path"] == name]
+    assert citation["reason"] == f"Context and artifact index for AI tools. {warning}"
+
+    handoff = report_handoff.enterprise_handoff(run_dir)
+    [artifact] = [row for row in handoff["artifacts"] if row["path"] == name]
+    [pack_purpose] = [purpose for path, purpose in report_pack._CUSTOMER_SAFE_SOURCE_ARTIFACTS if path == name]
+    assert artifact["present"] is True
+    assert artifact["purpose"] == pack_purpose == f"Bundle context and artifact index for AI tools. {warning}"
+
+
+def test_the_product_manual_does_not_label_the_ai_context_as_safe() -> None:
     root = Path(__file__).resolve().parents[1]
-    assert "AI-safe context" not in (root / "docs" / "guides" / "product-manual.md").read_text(encoding="utf-8")
+    assert "ai-safe context" not in (root / "docs" / "guides" / "product-manual.md").read_text(encoding="utf-8").casefold()

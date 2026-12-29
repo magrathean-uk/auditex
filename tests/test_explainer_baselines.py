@@ -8,6 +8,7 @@ import json
 import re
 import tempfile
 from copy import deepcopy
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +27,7 @@ for _stored in sorted((FIXTURES / "raw").glob("*.md.gz")):
     (RAW / _stored.name[:-3]).write_bytes(gzip.decompress(_stored.read_bytes()))
 
 
+@cache
 def source_reader():
     return json.loads(gzip.decompress((FIXTURES / "source-reader.json.gz").read_bytes()))
 
@@ -61,6 +63,12 @@ def index():
     return bl.load_baselines(lambda path: (ROOT / path).read_text(encoding="utf-8"))
 
 
+@cache
+def _source_lines(name):
+    return tuple((RAW / name).read_text(encoding="utf-8").splitlines())
+
+
+@cache
 def _sections():
     """Separate heading scanner; no runtime parsing or cleaning functions used."""
     found = {}
@@ -68,7 +76,7 @@ def _sections():
         if path.name == "removedpolicies.md":
             continue
         current = None
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(_source_lines(path.name), 1):
             if line.startswith("#"):
                 heading = line.lstrip("#").strip()
                 match = re.fullmatch(r"(MS\.[A-Z]+\.\d+\.\d+v\d+)( Instructions)?", heading)
@@ -120,7 +128,7 @@ def test_worktree_import_and_vendored_loading_only(index):
 
 
 def test_regeneration_and_frozen_source_identity(index):
-    expected = source_reader()
+    expected = deepcopy(source_reader())
     assert len(expected["policies"]) == len(index["policies"]) == 109
     overrides = json.loads((ROOT / "tests/fixtures/explainer/integration/baseline-command-units.json").read_text())
     for pid, units in overrides.items():
@@ -140,8 +148,7 @@ def test_regeneration_and_frozen_source_identity(index):
     assert json.dumps(rebuilt, sort_keys=True, ensure_ascii=False, indent=2) + "\n" == (ROOT / bl.RESOURCE).read_text()
 
 
-@pytest.mark.parametrize("pid", POLICIES)
-def test_every_policy_independently_matches_markdown(index, pid):
+def assert_policy_matches_markdown(index, pid):
     sections = _sections()
     requirement_lines = []
     for _, line in sections[(pid, False)]:
@@ -154,9 +161,23 @@ def test_every_policy_independently_matches_markdown(index, pid):
     for unit in own:
         source = unit["source"]
         assert source["policy_id"] == pid
-        rows = (RAW / source["file"]).read_text().splitlines()
+        rows = _source_lines(source["file"])
         assert 0 < source["line_start"] <= source["line_end"] <= len(rows)
         assert _clean(unit["text"]) in _clean("\n".join(rows[source["line_start"] - 1:source["line_end"]]))
+
+
+
+@pytest.mark.parametrize("pid", POLICIES)
+def test_every_policy_independently_matches_markdown(index, pid):
+    assert_policy_matches_markdown(index, pid)
+
+
+def test_independent_baseline_comparison_rejects_wrong_instruction(index):
+    changed = deepcopy(index)
+    pid = next(pid for pid in POLICIES if changed["policies"][pid]["instructions"])
+    changed["policies"][pid]["instructions"][0]["text"] = "Synthetic replacement instruction."
+    with pytest.raises(AssertionError):
+        assert_policy_matches_markdown(changed, pid)
 
 
 @pytest.mark.parametrize("pid,target,labels", RANGES)
