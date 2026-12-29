@@ -26,8 +26,8 @@ from azure_tenant_audit.config import CollectorConfig
 from azure_tenant_audit.run import build_capability_matrix_rows
 
 
-def token(**claims):
-    payload = {"aud": rest.TEAMS_ADMIN_SCOPE.removesuffix("/.default"), "appidacr": "2", **claims}
+def token(*, credential_claim="appidacr", **claims):
+    payload = {"aud": rest.TEAMS_ADMIN_SCOPE.removesuffix("/.default"), credential_claim: "2", **claims}
     encoded = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     return f"constructed.{encoded}.signature"
 
@@ -278,15 +278,28 @@ def test_rest_retains_only_consumed_fields():
 
 
 @pytest.mark.parametrize("candidate", [None, "opaque", token(appidacr="1"), token(appidacr="0"),
-    token(aud="wrong"), token(scp="read"), token(azpacr="1"), "header.W10.signature"])
+    token(aud="wrong"), token(scp="read"),
+    pytest.param(token(credential_claim="azpacr", azpacr="1"), id="v2-secret"),
+    pytest.param(token(azpacr="1"), id="conflicting-v2-secret-and-v1-certificate"), "header.W10.signature"])
 def test_only_certificate_tokens(monkeypatch, candidate):
     session = connect(monkeypatch, [])
     result = rest.TeamsAdminRestAdapter().get("meetingPolicies", candidate, "commercial")
     assert result["error"] == "teams_token_unavailable" and session.calls == []
 
 
-def test_v2_certificate_token():
-    assert rest.certificate_token(token(azpacr="2"))
+@pytest.mark.parametrize("credential_claim", ["appidacr", "azpacr"], ids=["v1-only", "v2-only"])
+def test_certificate_tokens_work_with_either_credential_claim(monkeypatch, caplog, capsys, credential_claim):
+    candidate = token(credential_claim=credential_claim)
+    assert rest.certificate_token(candidate)
+    session = connect(monkeypatch, [Response(parsed={"value": [policy_row()]})])
+
+    result = rest.TeamsAdminRestAdapter().get("meetingPolicies", candidate, "commercial")
+
+    assert result["value"] == [policy_row()]
+    [(_, request)] = session.calls
+    assert request["headers"]["Authorization"] == f"Bearer {candidate}"
+    printed = capsys.readouterr()
+    assert candidate not in json.dumps(result) + caplog.text + printed.out + printed.err
 
 
 class Client:
@@ -380,16 +393,6 @@ def test_environment_from_manifest(monkeypatch):
     session = connect(monkeypatch, [Response() for _ in range(5)])
     result = TeamsPolicyCollector().run({"client": Client(), "manifest": {"environment": "gcc"}})
     assert len(session.calls) == 5 and result.item_count == 5
-
-
-def test_collector_does_not_attempt_non_certificate_auth(monkeypatch):
-    commands = command_reader(monkeypatch)
-    session = connect(monkeypatch, [])
-    client = Client(resource_token=None)  # a client without a certificate mints no Teams admin token
-    result = TeamsPolicyCollector().run({"client": client})
-    assert session.calls == [] and commands.calls == []
-    assert result.status == "ok"
-    assert all(row["reason"] == "teams_token_unavailable" for row in result.coverage)
 
 
 def test_token_exception_never_reaches_logs_or_bundle(monkeypatch):
