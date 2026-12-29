@@ -20,6 +20,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **SCuBA evidence.** Teams federation with malformed partner domains or conflicting allow-list aliases stays unknown.
   Google group coverage cannot prove administrator sign-in when a member read failed. Duplicate Microsoft 365 settings
   must agree on JSON types. Malformed cloud discovery withholds only the SCuBA answers that depend on the cloud.
+- **MFA baseline controls.** An older or incomplete MFA record can no longer pass a narrower control when that control's
+  own administrator, phishing-resistant or single-policy verdict is missing or unreadable.
 - **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
   neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
