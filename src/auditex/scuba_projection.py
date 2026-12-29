@@ -847,7 +847,9 @@ class Bundle:
         if not found:
             raise failure or Unavailable("missing_artifact")
         self.complete = complete
-        _require(all(rows == found[0] for rows in found))
+        if len(found) > 1:
+            canonical = _json(found[0])
+            _require(all(_json(rows) == canonical for rows in found[1:]))
         return found[0]
 
 
@@ -1362,8 +1364,8 @@ def _environment(bundle: Bundle) -> tuple[str | None, str]:
         for row in discovery:
             fields = {k: row.get(k) for k in ("discovery_status", "tenant_region_scope", "tenant_region_sub_scope",
                                                "cloud_instance_name")}
-            if (fields["discovery_status"] not in _DISCOVERY_STATUSES
-                    or any(v is not None and not isinstance(v, str) for v in fields.values())):
+            if (any(v is not None and not isinstance(v, str) for v in fields.values())
+                    or fields["discovery_status"] not in _DISCOVERY_STATUSES):
                 return None, "unreadable"  # not a row the collector writes: an unknown status or a field of the wrong type
             if fields["discovery_status"] != "ok":
                 continue

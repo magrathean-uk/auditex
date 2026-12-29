@@ -526,6 +526,26 @@ def test_a_member_is_joined_by_its_stable_id(bundle: Path) -> None:
     assert projection["gws_admins"]["memberships_complete"] is True
 
 
+@pytest.mark.parametrize("side", ["raw", "normalised"])
+@pytest.mark.parametrize("marker", [None, {"status": "failed"}, {"read_state": "failed"}, {"truncated": True},
+                                    {"error_class": "insufficient_permissions"}])
+def test_successful_group_coverage_cannot_override_member_health(bundle: Path, side, marker) -> None:
+    placed(bundle)
+    expected_admin_count = verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.2v1")
+    assert expected_admin_count[0] != "not_assessed"
+    if marker is not None:
+        if side == "raw":
+            raw_directory(bundle, lambda raw: raw["groupMembers"]["value"][0].update(marker))
+        else:
+            edit_rows(bundle, "google_group_members", lambda rows: rows[0].update(marker))
+    projection = project_gws_run(bundle)
+    assert projection["gws_admins"]["memberships_complete"] is (marker is None)
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == (
+        ("not_met", "admin_uses_external_sso") if marker is None else
+        ("not_assessed", "data_unavailable_membership_incomplete"))
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == expected_admin_count
+
+
 @pytest.mark.parametrize("change", ["no_fanout_coverage", "fanout_failed", "member_by_unknown_address"])
 def test_memberships_need_proof_for_every_group(bundle: Path, change) -> None:
     if change == "member_by_unknown_address":

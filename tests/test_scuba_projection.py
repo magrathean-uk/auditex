@@ -2272,6 +2272,8 @@ def test_unaffected_run_case_hashes_match_pre_rule_view_fixture(complete_bundle)
     ({'footprint': [footprint(None, 'DOD', 'microsoftonline.us')]}, 'dod', 'openid_discovery'),   # instance alone
     ({'footprint': [{**footprint('USGov', 'DOD', 'microsoftonline.us'), 'discovery_status': None}]}, None, 'unreadable'),
     ({'footprint': [{**footprint('USGov', 'DOD', 'microsoftonline.us'), 'discovery_status': 'bogus'}]}, None, 'unreadable'),
+    ({'footprint': [{**footprint(), 'discovery_status': ['ok']}]}, None, 'unreadable'),
+    ({'footprint': [{**footprint(), 'discovery_status': {'status': 'ok'}}]}, None, 'unreadable'),
     ({'skus': [['ENTERPRISEPACK_USGOV_DOD']]}, None, 'unreadable'),   # a SKU of the wrong type
     ({'skus': [None]}, None, 'unreadable'),   # a licence row without a SKU
     ({'skus': ['']}, None, 'unreadable'),
@@ -2285,6 +2287,7 @@ def test_scuba_config_m365_environment_derivation(complete_bundle, kwargs, envir
         assert all(case_config(p, pid) == NOT_COLLECTED for pid in gated)
         assert {synthesis['policies'][pid] for pid in gated} == {'environment_ambiguous'}
         assert case_config(p, 'MS.AAD.1.1v1') == AAD_DEFAULT
+        assert case_config(p, 'MS.EXO.1.1v2') is None
     else:
         assert case_config(p, 'MS.TEAMS.2.2v2') == {'M365Environment': environment}
         assert case_config(p, 'MS.AAD.9.1v1')['M365Environment'] == environment
@@ -2329,6 +2332,20 @@ def test_a_failed_duplicate_read_keeps_the_healthy_copy(complete_bundle):
     p = project_run(complete_bundle, redact=False)
     assert p['authorization_policies'] == EXPECTED['authorization_policies']
     assert 'external_identity.authorizationPolicy' in p.report['sections']['authorization_policies']['ignored_failures']
+
+
+@pytest.mark.parametrize('external,consent,eligible', [(False, 0, False), (0, False, False), (False, False, True)])
+def test_duplicate_authorisation_reads_compare_nested_json_types(complete_bundle, external, consent, eligible):
+    from azure_tenant_audit.scuba_assessment import value_rule_verdict
+
+    original = json.loads((complete_bundle / 'raw/consent_policy.json').read_text())['authorizationPolicy']['value'][0]
+    for collector, value in [('external_identity', external), ('consent_policy', consent)]:
+        row = {**original, 'defaultUserRolePermissions': {**original['defaultUserRolePermissions'], 'allowedToCreateApps': value}}
+        operation(complete_bundle, collector, 'authorizationPolicy', [row])
+    projection = project_run(complete_bundle, redact=False)
+    assert projection['authorization_policies'] == (EXPECTED['authorization_policies'] if eligible else NOT_COLLECTED)
+    policy = assess_run(complete_bundle, policies=['MS.AAD.5.1v1'])['policies'][0]
+    assert value_rule_verdict(policy) == ('met' if eligible else 'not_assessed')
 
 
 def test_a_duplicate_read_that_disagrees_or_two_failed_reads_still_withhold(complete_bundle):

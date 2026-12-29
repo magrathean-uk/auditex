@@ -1451,7 +1451,7 @@ _MEMBER_STATUSES = frozenset(("ACTIVE", "ARCHIVED", "SUSPENDED", "UNDEFINED", "U
 _MEMBER_CUT_FLAGS = ("truncated", "collection_truncated", "collection_limit_reached", "partial")
 
 
-def _replayed_member_clean(member: Any) -> bool:
+def _member_read_clean(member: Any) -> bool:
     """A member row that proves its own read finished: a string status of a member resource, no failure marker, and
     every truncation flag either absent or the boolean false (a true or non-boolean flag is not complete evidence)."""
     status = member.get("status", "ACTIVE") if isinstance(member, dict) else None
@@ -1479,6 +1479,8 @@ def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],
     members = raw["groupMembers"]["value"]
     if not _rows_agree(normalised, whole, members, _normalised_member_key, _raw_member_key):
         return {}, False
+    if not (all(map(_member_read_clean, members)) and all(map(_member_read_clean, normalised or ()))):
+        return {}, False
     kept = Counter(member["groupEmail"] for member in members)
     labels = {group["email"]: group["id"] for group in raw["groups"]["value"]}
     coverage, gaps = ctx.coverage(), ctx.gaps()
@@ -1487,12 +1489,9 @@ def _memberships(ctx: _Context, raw: dict[str, Any] | None, known: set[str],
     fanout = {name for collector, name in coverage if collector == _DIRECTORY and name.startswith("groupMembers:")}
     # An offline replay keeps no successful coverage (``read_ok``), so it bypasses the per-group ledger only on positive
     # evidence that every group's read completed: the live collector's own per-group failure list
-    # (``groupMembersErrors``) present, whole and empty (checked above), and every member row a clean member resource,
-    # with no failure marker of its own. A replay without that list, or with any member-level read error, proves
-    # nothing about the groups whose reads failed. A live run, or a replay that does carry fan-out rows, proves every
-    # group's read as before.
-    replayed = (ctx.manifest.get("mode") == "offline" and not fanout and "groupMembersErrors" in raw
-                and all(_replayed_member_clean(member) for member in members))
+    # (``groupMembersErrors``) present, whole and empty (checked above). Both routes require clean member rows, even
+    # when the fan-out ledger reports success. A live run, or a replay with fan-out rows, proves each group's read.
+    replayed = ctx.manifest.get("mode") == "offline" and not fanout and "groupMembersErrors" in raw
     if kept.keys() - labels.keys() or (not replayed and any(
             not ctx.fanout_ok(_DIRECTORY, "groupMembers:" + label, kept[label]) for label in labels)):
         return {}, False
