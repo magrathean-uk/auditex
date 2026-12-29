@@ -1114,7 +1114,7 @@ def _policy_sections(policies: list[Any], markers: dict[str, Any]) -> dict[str, 
     """
     policies = [_requested(policy) for policy in policies]
     two_step = minimise_policy_settings([policy for policy in policies if _is_two_step_policy(policy)])
-    settings = minimise_policy_settings(list(policies))
+    settings = minimise_policy_settings(policies)
     sections: dict[str, Any] = {}
     for name, values in (("twoStepVerificationPolicies", two_step), ("policySettings", settings)):
         section: dict[str, Any] = {"value": values}
@@ -1171,7 +1171,7 @@ class GooglePoliciesCollector:
         return CollectorResult(
             self.name,
             "partial" if partial else "ok",
-            _policy_sections(list(policies), markers),
+            _policy_sections(policies, markers),
             len(policies),
             coverage=coverage,
         )
@@ -2304,15 +2304,9 @@ class GoogleCalendarPostureCollector:
             func=lambda: client.list_calendar_list(top=top),
             subject_scoped=SUBJECT_SCOPE_ADMIN,
         )
-        calendar_ids: list[str] = []
-        for calendar in calendars[:top]:
-            calendar_id = str(calendar.get("id") or "")
-            if calendar_id and calendar_id not in calendar_ids:
-                calendar_ids.append(calendar_id)
-        for resource in resources[:top]:
-            calendar_id = calendar_resource_address(resource)
-            if calendar_id and calendar_id not in calendar_ids:
-                calendar_ids.append(calendar_id)
+        named = [str(calendar.get("id") or "") for calendar in calendars[:top]]
+        named += [calendar_resource_address(resource) for resource in resources[:top]]
+        calendar_ids = [calendar_id for calendar_id in dict.fromkeys(named) if calendar_id]
         # An id two calendars share is read once (the API names a calendar only by its id), and its ACLs cannot be
         # given to either: the read stays visibly incomplete for that id (GWS-R4).
         shared = set(shared_calendar_ids(resources[:top], calendars[:top]))
@@ -2400,16 +2394,13 @@ RAW_SECTION_READS: dict[str, dict[str, str]] = {
 }
 
 
-def _mailbox_row_kept(name: str, payload: dict[str, Any]) -> bool:
-    """Whether the payload holds the mailbox a ``mailboxSettings:<user>`` read names. A kept row carries its own read
-    errors, which a replay reads per mailbox."""
-    read, _, subject = name.partition(":")
-    if read != "mailboxSettings" or not subject:
-        return False
+def _kept_mailboxes(payload: dict[str, Any]) -> set[str]:
+    """The mailboxes the payload holds, named as in their ``mailboxSettings:<user>`` reads. A kept row carries its own
+    read errors, which a replay reads per mailbox."""
     section = payload.get("mailboxSettings")
     rows = section.get("value") if isinstance(section, dict) else None
-    subjects = {subject, UNREADABLE_MAILBOX} if subject == "unknown" else {subject}
-    return isinstance(rows, list) and any(isinstance(row, dict) and row.get("userEmail") in subjects for row in rows)
+    kept = {email for row in rows if isinstance(row, dict) and isinstance(email := row.get("userEmail"), str)} if isinstance(rows, list) else set()
+    return kept | {"unknown"} if UNREADABLE_MAILBOX in kept else kept
 
 
 def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any:
@@ -2425,6 +2416,7 @@ def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any
     if not reads or not isinstance(payload, dict) or not isinstance(coverage, list):
         return payload
     out = dict(payload)
+    kept_mailboxes: set[str] | None = None
     for row in coverage:
         if not isinstance(row, dict) or row.get("collector", collector) != collector:
             continue
@@ -2440,8 +2432,12 @@ def mark_incomplete_sections(collector: str, payload: Any, coverage: Any) -> Any
             continue
         if not isinstance(section, dict) or (row.get("status") == "ok" and not cut):
             continue
-        if _mailbox_row_kept(str(row.get("name") or ""), payload):
-            continue
+        read, _, subject = str(row.get("name") or "").partition(":")
+        if read == "mailboxSettings" and subject:
+            if kept_mailboxes is None:
+                kept_mailboxes = _kept_mailboxes(payload)
+            if subject in kept_mailboxes:
+                continue
         section = out[section_name] = dict(section)
         section["status"] = "partial"
         if cut and section.get("collection_truncated") is not True:
