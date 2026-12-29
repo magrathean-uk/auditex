@@ -116,7 +116,17 @@ def test_stale_notes_are_gone() -> None:
 # The reader-app guide: the one list a customer's tenant administrator follows.
 READER_GUIDE = ROOT / "docs" / "guides" / "reader-app-permissions.md"
 GRANT_ROW = re.compile(r"^\| (?P<api>[^|`]+?) \| `(?P<perm>[^`]+)` \| (?P<type>[^|]+?) \| (?P<consent>[^|]+?) \|")
-OPTIONAL_ROW = re.compile(r"^\| (?P<collector>[a-z_]+) \| `(?P<perm>[^`]+)` \| (?P<api>[^|]+?) \| (?P<type>[^|]+?) \| (?P<consent>[^|]+?) \|")
+OPTIONAL_ROW = re.compile(
+    r"^\| (?P<collector>[a-z_]+)(?: \([^|]+\))? \| `(?P<perm>[^`]+)` \| "
+    r"(?P<api>[^|]+?) \| (?P<type>[^|]+?) \| (?P<consent>[^|]+?) \|"
+)
+OPTIONAL_READER_GRANTS = {
+    "mailbox_forwarding": "Mail.ReadBasic.All",
+    "domains_hybrid": "Domain-InternalFederation.Read.All",
+    "identity_protection": "IdentityRiskyUser.Read.All",
+    "defender_cloud_apps": "ConsentRequest.Read.All",
+    "ediscovery": "eDiscovery.Read.All",
+}
 NON_GRAPH_GRANT = {
     ("Office 365 Exchange Online", "Exchange.ManageAsApp"),
     ("Microsoft Exchange Online Protection", "Exchange.ManageAsApp"),
@@ -196,22 +206,40 @@ def test_reader_guide_lists_exactly_what_the_check_run_needs() -> None:
     assert _needs(full) == recommendation
 
 
-def test_reader_guide_optional_collectors_are_outside_the_grant() -> None:
-    text = READER_GUIDE.read_text(encoding="utf-8")
+def _assert_reader_optional_permissions(text: str) -> None:
     definitions = _load("collector-definitions.json")["collectors"]
+    permissions = _load("collector-permissions.json")["collector_permissions"]
     grant = {perm for _, perm, _, _ in reader_grant(text)}
     collectors = set(reader_check_collectors(text))
     optional = reader_optional(text)
-    assert optional
+    assert len(optional) == len(OPTIONAL_READER_GRANTS)
+    assert {(collector, perm) for collector, perm, *_ in optional} == set(OPTIONAL_READER_GRANTS.items())
     for collector, perm, api, kind, consent in optional:
-        assert collector not in collectors
-        assert perm in definitions[collector]["required_permissions"]
+        if collector in collectors:
+            assert perm in permissions[collector]["optional_graph_scopes"]
+        else:
+            assert perm in definitions[collector]["required_permissions"]
         assert perm not in grant
         assert (api, kind, consent) == ("Microsoft Graph", "Application", "Yes")
         assert not WRITE_CAPABLE.search(perm)
     left_over = _needs(sorted(set(definitions) - collectors)) - grant
     assert left_over - {perm for _, perm, _, _, _ in optional} == {"CopilotSettings-LimitedMode.Read"}
     assert "`CopilotSettings-LimitedMode.Read`, which Microsoft publishes only as a delegated" in text
+
+
+def test_reader_guide_optional_collectors_are_outside_the_grant() -> None:
+    _assert_reader_optional_permissions(READER_GUIDE.read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("collector", OPTIONAL_READER_GRANTS)
+def test_reader_guide_optional_rows_are_required_exactly_once_with_the_documented_grant(collector: str) -> None:
+    text = READER_GUIDE.read_text(encoding="utf-8")
+    row = next(line for line in text.splitlines() if (match := OPTIONAL_ROW.match(line)) and match["collector"] == collector)
+    variants = ("", f"{row}\n{row}", row.replace("| Application |", "| Delegated |"), row.replace("| Yes |", "| No |"))
+    for replacement in variants:
+        assert replacement != row
+        with pytest.raises(AssertionError):
+            _assert_reader_optional_permissions(text.replace(row, replacement, 1))
 
 
 def test_reader_guide_check_rejects_extra_missing_delegated_and_wrong_api_rows() -> None:
