@@ -680,6 +680,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Devices, detection and scores
 
+- The risk summary picks the top five open findings without sorting the whole list. Large runs take less time
+  to score. Scores, grades and the order of tied findings stay the same.
 - macOS 14 is no longer called end of life. Apple left it out of five rounds of security updates and then patched it on
   21 December 2026 (14.8.10), so the end-of-life finding for these devices is replaced by an unknown state: they read
   neither supported nor ended.
