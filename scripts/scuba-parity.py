@@ -367,12 +367,15 @@ def _auditex_verdict(record: dict[str, Any], version: str) -> tuple[str, str]:
 
 
 def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
-    """The writer's own semantic and citation checks for one current-schema Microsoft 365 value-rule row
-    (``validate_assessment``): the catalogue cell, its reason, its citation, and the claims, limitations and
-    recommendations the cell implies, all together. A row that fails them is not a verdict."""
+    """The writer's own semantic and citation checks for one current-schema value-rule row (``validate_assessment``):
+    the catalogue cell, its reason, its citation, and the claims, limitations and recommendations the cell implies,
+    all together. A row that fails them is not a verdict. Google Workspace rows are checked against their own
+    catalogue; the writer has given them only value rules, and only since the schema that names a baseline."""
     from azure_tenant_audit.scuba_assessment import (
         _LATE_EVIDENCE,
         BASELINE_SCHEMA_VERSION,
+        GWS_BASELINE,
+        M365_BASELINE,
         cell_with_earlier_answers,
         policy_catalogue,
     )
@@ -384,18 +387,29 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
         row_for,
         shared_reason,
     )
+    from azure_tenant_audit.value_rules.gws import catalogue as gws_catalogue
+    from azure_tenant_audit.value_rules.gws.manual import released_manual_row
     from azure_tenant_audit.value_rules.record import (
         RULE_FAILURE_CODE,
         RULE_NOT_IMPLEMENTED_CODE,
+        as_pack_response,
         is_shared_reason,
         names_missing_sections,
     )
     try:
         detail, policy_id = record["rule_precheck"], record["policy_id"]
+        google = GWS_ID.fullmatch(policy_id) is not None
+        if google:
+            if version != BASELINE_SCHEMA_VERSION or detail["class"] != "value_rule":
+                return False
+            row_for, shared_reason = gws_catalogue.row_for, gws_catalogue.shared_reason
         # The writer's own catalogue for this schema version: the typed manual row exists only at the baseline
         # schema (validate_assessment).
-        policy = policy_catalogue(include_manual=version == BASELINE_SCHEMA_VERSION)["policies"].get(policy_id)
+        policy = policy_catalogue(GWS_BASELINE if google else M365_BASELINE,
+                                  include_manual=version == BASELINE_SCHEMA_VERSION)["policies"].get(policy_id)
         value_row = row_for(policy_id)
+        if google:  # a manual check saved before its policy had a rule
+            value_row = released_manual_row(policy_id, detail["rule_id"]) or value_row
         if policy is None or value_row is None or not {"cell", "reason_code", "reason_text"} <= detail.keys():
             return False
         name = detail["cell"]
@@ -423,6 +437,10 @@ def _value_rule_row_holds(record: dict[str, Any], version: str) -> bool:
                 return False
         elif section not in citation_variants(cell):
             return False
+        if google:
+            answer = as_pack_response({"verdict": cell["verdict"], "reason_code": detail["reason_code"],
+                                       "cited_sections": section}, policy["criticality"], policy["sections"])
+            return all(record[key] == answer[key] for key in answer)
         late = version in _LATE_EVIDENCE
         for legacy in (False, True):
             for form in ([late, False] if late else [False]):
@@ -460,8 +478,8 @@ def known_reason_codes() -> frozenset[str]:
 
 
 def _row_schema(version: str, gws: bool) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The policy-row schema of the assessment's own (possibly historical) contract. The GWS writer lands with M13;
-    until then a GWS row is held to the same row contract with the GWS id pattern."""
+    """The policy-row schema of the assessment's own (possibly historical) contract. A GWS row is held to the same row
+    contract with the GWS id pattern."""
     from azure_tenant_audit.scuba_assessment import ASSESSMENT_SCHEMAS
     try:
         schema = json.loads((Path(__file__).resolve().parents[1] / ASSESSMENT_SCHEMAS[version]).read_text("utf-8"))
@@ -504,8 +522,8 @@ def load_auditex(path: Path | None = None, *, document: Any = None) -> dict[str,
         except (ValueError, KeyError, TypeError, RecursionError):
             raise ParityError("auditex") from None
         verdict, code = _auditex_verdict(record, version)
-        # The Google Workspace writer lands with M13; until then its rows meet the row contract above and nothing more.
-        if (not gws and record["reason"] == "rule_precheck" and record["rule_precheck"]["class"] == "value_rule"
+        # A Microsoft 365 row of another class met its contract above; Google Workspace has value rules only.
+        if (record["reason"] == "rule_precheck" and (gws or record["rule_precheck"]["class"] == "value_rule")
                 and not _value_rule_row_holds(record, version)):
             verdict, code = INVALID_ROW, INVALID_CODE
         rows[policy_id] = {"verdict": verdict, "reason_code": code}

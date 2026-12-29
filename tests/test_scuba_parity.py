@@ -172,15 +172,13 @@ def test_scubagoggles_two_input_divergences_and_no_events(tmp_path, capsys):
     code, _, err = _run([GOGGLES, GWS_ASSESSMENT, "--out", out], capsys)
     assert (code, err) == (0, "")
     assert _rows(out) == {
-        "GWS.GMAIL.7.5v1": ("documented_divergence", ["D4"], "Pass", "pass", "not_met", "unlisted_reason_code"),
-        "GWS.COMMONCONTROLS.1.4v1": ("documented_divergence", ["D5"], "Pass", "pass", "not_met",
-                                     "unlisted_reason_code"),
-        "GWS.CHAT.5.1v1": ("documented_divergence", ["D19"], "No events found", "no_events", "not_met",
-                           "unlisted_reason_code"),
+        "GWS.GMAIL.7.5v1": ("documented_divergence", ["D4"], "Pass", "pass", "not_met", "unit_violates"),
+        "GWS.COMMONCONTROLS.1.4v1": ("documented_divergence", ["D5"], "Pass", "pass", "not_met", "unit_violates"),
+        "GWS.CHAT.5.1v1": ("documented_divergence", ["D19"], "No events found", "no_events", "not_met", "unit_violates"),
         "GWS.CALENDAR.1.1v1": ("neither_decided", [], "No events found", "no_events", "not_assessed",
-                               "data_unavailable_no_setting_event"),
-        "GWS.MEET.1.1v1": ("auditex_decided", [], "conflicting rows", "conflicting_rows", "met", "unlisted_reason_code"),
-        "GWS.DRIVEDOCS.1.1v1": ("agree", [], "Warning", "fail", "not_met", "unlisted_reason_code"),
+                               "data_unavailable_setting_absent"),
+        "GWS.MEET.1.1v1": ("auditex_decided", [], "conflicting rows", "conflicting_rows", "met", "no_unit_violates"),
+        "GWS.DRIVEDOCS.1.1v1": ("agree", [], "Warning", "fail", "not_met", "unit_violates"),
         # D2 is scoped to its reason code: the same pair with another reason is not documented.
         "GWS.ASSUREDCONTROLS.1.1v1": ("documented_divergence", ["D2"], "Pass", "pass", "not_assessed",
                                       "data_unavailable_setting_absent"),
@@ -386,6 +384,114 @@ def test_a_row_failing_the_writers_checks_is_never_a_confirmed_verdict(tmp_path,
     assert (code, row[0], row[4:]) == (1, "auditex_row_invalid", ("invalid", "row_invalid"))
     report = json.loads((tmp_path / "out" / "scuba-parity.json").read_text(encoding="utf-8"))
     assert report["full_parity"] is False and report["counts"]["auditex_row_invalid"] == 1
+
+
+def _gws_assessment() -> dict:
+    return json.loads(GWS_ASSESSMENT.read_text(encoding="utf-8"))
+
+
+def _gws_row(policy_id: str, value_row: dict, cell_name: str | None, cell: dict, cited: list[str], text: str) -> dict:
+    """A Google Workspace row as the writer gives it: a catalogue answer and the writer's own claims for it."""
+    from azure_tenant_audit.scuba_assessment import GWS_BASELINE, policy_catalogue
+    from azure_tenant_audit.value_rules.record import as_pack_response
+    policy = policy_catalogue(GWS_BASELINE)["policies"][policy_id]
+    row = copy.deepcopy(_gws_assessment()["policies"][0])
+    row["rule_precheck"].update(rule_id=value_row["rule_id"], cell=cell_name, section=cited,
+                                reason_code=cell["reason_code"], reason_text=text)
+    row.update(policy_id=policy_id, **as_pack_response(
+        {"verdict": cell["verdict"], "reason_code": cell["reason_code"], "cited_sections": cited},
+        policy["criticality"], policy["sections"]))
+    return row
+
+
+def _strict_gws(tmp_path, capsys, row: dict, result: str, **changes) -> tuple:
+    """One Google Workspace row against one ScubaGoggles result, under --strict: exit code and the compared row."""
+    cisa = json.loads(GOGGLES.read_text(encoding="utf-8"))
+    cisa["Results"] = {"x": [{"Controls": [{"Control ID": row["policy_id"], "Result": result}]}]}
+    code, _, err = _two_input(tmp_path, capsys, cisa, {**_gws_assessment(), "policies": [row], **changes}, "--strict")
+    assert err == ""
+    return code, _rows(tmp_path / "out")[row["policy_id"]]
+
+
+def test_every_google_workspace_answer_the_writer_can_give_is_read() -> None:
+    from azure_tenant_audit.value_rules.catalogue import citation_variants
+    from azure_tenant_audit.value_rules.gws import catalogue as gws
+    from azure_tenant_audit.value_rules.record import MISSING_SECTIONS
+    for policy_id in gws.rule_policies():
+        value_row = gws.row_for(policy_id)
+        failed = gws.shared_reason("rule_evaluation_failed")
+        answers = [(None, failed, list(value_row["sections"]), failed["reason_text"])]
+        for name, cell in value_row["cells"].items():
+            for cited in citation_variants(cell):
+                text = (MISSING_SECTIONS + ", ".join(cited) + "." if name == "section_not_collected"
+                        else cell["reason_texts"][0])
+                answers.append((name, cell, list(cited), text))
+        for name, cell, cited, text in answers:
+            document = {**_gws_assessment(), "policies": [_gws_row(policy_id, value_row, name, cell, cited, text)]}
+            assert parity.load_auditex(document=document) == {
+                policy_id: {"verdict": cell["verdict"], "reason_code": cell["reason_code"]}}, (policy_id, name)
+
+
+def _tamper_rule(row):
+    row["rule_precheck"]["rule_id"] = "GWS.GMAIL.7.5v1.setting"
+
+
+def _tamper_cell(row):
+    row["rule_precheck"]["cell"] = "no_unit_violates"
+
+
+def _tamper_reason_code(row):
+    row["rule_precheck"]["reason_code"] = "no_unit_violates"
+
+
+def _tamper_rule_class(row):
+    row["rule_precheck"]["class"] = "empty_required_list"
+
+
+def _tamper_criticality(row):
+    row["claims"][1]["value"] = "SHOULD"
+
+
+@pytest.mark.parametrize("tamper", [
+    _tamper_rule, _tamper_cell, _tamper_reason_code, _tamper_cell_text, _tamper_section, _tamper_rule_class,
+    _tamper_citation, _tamper_claim_true, _tamper_criticality])
+def test_a_google_workspace_row_failing_the_writers_checks_is_never_a_verdict(tmp_path, capsys, tamper):
+    """A row with another policy's rule id read as agreement, with full parity and exit 0 under --strict."""
+    row = next(r for r in _gws_assessment()["policies"] if r["policy_id"] == "GWS.DRIVEDOCS.1.1v1")
+    sound = copy.deepcopy(row)
+    tamper(row)
+    (tmp_path / "sound").mkdir()
+    assert _strict_gws(tmp_path / "sound", capsys, sound, "Warning") == (
+        0, ("agree", [], "Warning", "fail", "not_met", "unit_violates"))
+    for result in ("Warning", "Pass"):
+        (tmp_path / result).mkdir()
+        code, got = _strict_gws(tmp_path / result, capsys, row, result)
+        assert (code, got[0], got[4:]) == (1, "auditex_row_invalid", ("invalid", "row_invalid"))
+        report = json.loads((tmp_path / result / "out" / "scuba-parity.json").read_text(encoding="utf-8"))
+        assert report["full_parity"] is False
+
+
+def test_a_google_workspace_row_under_a_schema_without_a_baseline_is_invalid(tmp_path, capsys):
+    row = next(r for r in _gws_assessment()["policies"] if r["policy_id"] == "GWS.DRIVEDOCS.1.1v1")
+    code, got = _strict_gws(tmp_path, capsys, row, "Warning", schema_version="2026-11-22")
+    assert (code, got[0]) == (1, "auditex_row_invalid")
+
+
+@pytest.mark.parametrize(("policy_id", "change", "code", "category"), [
+    ("GWS.GEMINI.3.1v1", {}, 0, "neither_decided"),
+    ("GWS.GEMINI.3.1v1", {"reason_text": "Data unavailable: no read-only Google Workspace API exposes this setting; check "
+                          "it by hand in the Admin console against the baseline text."}, 0, "neither_decided"),
+    ("GWS.GEMINI.3.1v1", {"rule_id": "GWS.MEET.6.3v1.manual_only"}, 1, "auditex_row_invalid"),
+    ("GWS.GEMINI.3.1v1", {"reason_text": "Data unavailable: no API exposes this setting."}, 1, "auditex_row_invalid"),
+    ("GWS.MEET.3.1v1", {}, 1, "auditex_row_invalid")])  # this policy never had a manual answer
+def test_a_manual_answer_saved_before_its_policy_had_a_rule_is_still_read(
+        tmp_path, capsys, policy_id, change, code, category):
+    from azure_tenant_audit.value_rules.gws import catalogue as gws
+    value_row = {**gws.row_for("GWS.MEET.6.3v1"), "rule_id": f"{policy_id}.manual_only"}
+    cell = value_row["cells"]["manual_check"]
+    row = _gws_row(policy_id, value_row, "manual_check", cell, list(cell["cited"]), cell["reason_texts"][0])
+    row["rule_precheck"].update(change)
+    assert (code, category) == (lambda got: (got[0], got[1][0]))(_strict_gws(tmp_path, capsys, row, "N/A"))
 
 
 def test_full_parity_reads_no_when_strict_finds_a_disagreement(tmp_path, capsys):

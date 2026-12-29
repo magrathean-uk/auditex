@@ -57,6 +57,11 @@ def load_unreachable(document: Any) -> list[str]:
     return cells
 
 
+def cells_of_provider(cells: Iterable[str], provider: str) -> list[str]:
+    """The cells of an unreachable list that belong to ``provider``; the shipped list names both providers' cells."""
+    return [cell for cell in cells if cell.startswith("GWS.") == (provider == "gws")]
+
+
 def cell_hits(cells: dict[str, Any]) -> dict[str, int]:
     """``{"policy|verdict/reason": hits}`` from an aggregate's ``cells`` mapping (every CISA class and category)."""
     return {f"{policy}|{cell}": sum(n for by_category in by_class.values() for n in by_category.values())
