@@ -31,6 +31,7 @@ from azure_tenant_audit.assurance import (
 from azure_tenant_audit.collectors import REGISTRY
 from azure_tenant_audit.collectors._endpoint_reads import (
     assignment_fanout,
+    input_rows,
     protection_state_fanout,
     read_endpoints,
 )
@@ -462,13 +463,15 @@ def test_fanout_caps_distinct_eligible_rows_and_keeps_conflicts(assignments: boo
             requests.append(endpoint)
             return {}
 
-    options = dict(collector="intune", client=_Client(), name="fanout", source=source, run_dir=None, endpoint_template="/x/{id}", limit=100)
+    options = dict(collector="intune", client=_Client(), name="fanout", endpoint_template="/x/{id}", limit=100)
     if assignments:
-        section, coverage = assignment_fanout(**options, endpoint_for=lambda ident: f"/x/{ident}", scope="policies")
+        section, coverage = assignment_fanout(
+            **options, inputs=input_rows(source, None), endpoint_for=lambda ident: f"/x/{ident}", scope="policies",
+        )
         assert [(row["policyId"], row["displayName"]) for row in section["value"]] == [(row["id"], row["displayName"]) for row in targets]
         assert requests == [f"/x/{row['id']}" for row in targets]
     else:
-        section, coverage = protection_state_fanout(**options, windows_only=lambda row: True)
+        section, coverage = protection_state_fanout(**options, source=source, run_dir=None, windows_only=lambda row: True)
         assert [(row["deviceId"], row["deviceName"]) for row in section["value"]] == [(row["id"], row["deviceName"]) for row in targets]
         assert requests == [f"/deviceManagement/managedDevices/{row['id']}/windowsProtectionState" for row in targets]
     assert section["collection_truncated"] is conflict
@@ -481,13 +484,21 @@ def test_fanout_caps_distinct_eligible_rows_and_keeps_conflicts(assignments: boo
 
 @pytest.mark.parametrize("assignments", [False, True])
 def test_fanout_checks_input_rows_beyond_the_cap_before_any_request(assignments: bool) -> None:
+    class _NoRequests:
+        def get_json(self, *_args: Any, **_kwargs: Any) -> None:
+            pytest.fail("unreadable fan-out inputs must stop all requests")
+
+        get_all = get_batch = get_json
+
     rows = [{"id": str(index)} for index in range(110)]
-    options = dict(collector="intune", client=object(), name="fanout", source={"value": [*rows, None]}, run_dir=None,
-                   endpoint_template="/x/{id}", limit=100)
+    source = {"value": [*rows, None]}
+    options = dict(collector="intune", client=_NoRequests(), name="fanout", endpoint_template="/x/{id}", limit=100)
     if assignments:
-        section, coverage = assignment_fanout(**options, endpoint_for=lambda ident: f"/x/{ident}", scope="policies")
+        section, coverage = assignment_fanout(
+            **options, inputs=input_rows(source, None), endpoint_for=lambda ident: f"/x/{ident}", scope="policies",
+        )
     else:
-        section, coverage = protection_state_fanout(**options, windows_only=lambda row: True)
+        section, coverage = protection_state_fanout(**options, source=source, run_dir=None, windows_only=lambda row: True)
     assert section["error_class"] == "incomplete_evidence" and "value" not in section
     (derived,) = coverage
     assert (derived["status"], derived["input_record_count"], derived["fanout_target_count"]) == ("partial", 110, 0)
