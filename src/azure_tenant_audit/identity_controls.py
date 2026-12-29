@@ -109,6 +109,7 @@ _MULTI_FACTOR_MODES = frozenset(
 _LEGACY_CLIENT_APP_TYPES = ("exchangeactivesync", "other")
 _MODERN_CLIENT_APP_TYPES = ("browser", "mobileanddesktopclients")
 _ENFORCING_STATES = ("enabled", "enabledforreportingbutnotenforced")
+_LEGACY_GUEST_EXCLUSION = "guestsorexternalusers"
 
 # The directory roles a benchmark asks an administrator MFA policy to include, by role template id (the id of a
 # built-in role definition). These are static lists, not the roles held today: a policy that covers the roles
@@ -272,11 +273,16 @@ def _guest_scope(value: Any) -> dict[str, Any] | None:
     types = _strings(scope.get("guestOrExternalUserTypes"))
     tenants = _mapping(scope.get("externalTenants"))
     membership = tenants.get("membershipKind")
-    if not types and not membership:
+    if set(_lower(types)) == {"none"} or (not types and not membership):
         return None
     result: dict[str, Any] = {"types": types}
     if membership:
         result["tenants"] = str(membership)
+    elif tenants:
+        result["tenant_membership_unreadable"] = True
+    members = tenants.get("members")
+    if isinstance(members, (list, tuple)) and all(isinstance(item, str) and item.strip() for item in members):
+        result["tenant_members"] = frozenset(item.strip().lower() for item in members)
     return result
 
 
@@ -287,9 +293,12 @@ def _strength_reference(grant: Mapping[str, Any]) -> dict[str, Any] | None:
     reference: dict[str, Any] = {"id": str(strength["id"]), "display_name": strength.get("displayName")}
     if strength.get("requirementsSatisfied"):
         reference["requirements_satisfied"] = str(strength["requirementsSatisfied"])
-    combinations = _strings(strength.get("allowedCombinations"))
+    supplied = strength.get("allowedCombinations")
+    combinations = _strings(supplied)
     if combinations:
         reference["allowed_combinations"] = combinations
+    if supplied is not None:
+        reference["allowed_combinations_input"] = supplied
     return reference
 
 
@@ -426,8 +435,14 @@ def compact_targeting(targeting: Mapping[str, Any]) -> dict[str, Any]:
             continue
         if key == "grant":
             grant = {name: item for name, item in _mapping(value).items() if item not in (None, [], {}, "")}
+            if "authentication_strength" in grant:
+                grant["authentication_strength"] = {
+                    name: item for name, item in grant["authentication_strength"].items() if name != "allowed_combinations_input"
+                }
             if grant:
                 result["grant"] = grant
+        elif key in {"include_guests_or_external_users", "exclude_guests_or_external_users"} and value:
+            result[key] = {name: item for name, item in value.items() if name in {"types", "tenants"}}
         elif value not in (None, [], {}, ""):
             result[key] = value
     return result
@@ -522,43 +537,75 @@ def _client_types_cover(client_types: Iterable[str], required: tuple[str, ...]) 
     return "all" in lowered or set(required) <= lowered
 
 
-def _combinations_class(combinations: Iterable[str]) -> str:
+_Combinations = frozenset[frozenset[str]]
+_StrengthDefinitions = dict[str, set[tuple[str, _Combinations]]]
+
+
+def _strength_combinations(value: Any) -> _Combinations:
+    if isinstance(value, str):
+        value = _strings(value) or [value]
+    if value is None:
+        return frozenset()
+    if not isinstance(value, (list, tuple)):
+        value = [None]
+    return frozenset(frozenset(_lower(_strings(item))) if isinstance(item, str) else frozenset() for item in value)
+
+
+def _strength_definitions(evidence: Evidence) -> _StrengthDefinitions:
+    definitions: _StrengthDefinitions = {}
+    if evidence.usable:
+        for row in evidence.rows:
+            strength_id = str(row.get("id") or "").lower()
+            if strength_id:
+                definition = (
+                    str(row.get("requirementsSatisfied") or "").lower(),
+                    _strength_combinations(row.get("allowedCombinations")),
+                )
+                definitions.setdefault(strength_id, set()).add(definition)
+    return definitions
+
+
+def _combinations_class(combinations: _Combinations) -> str:
     """``weak`` if any allowed combination is a known single factor, ``unverified`` if one cannot be rated."""
     result = "mfa"
-    for combination in combinations:
-        modes = [mode.strip().lower() for mode in combination.split(",") if mode.strip()]
-        if len(modes) != 1:
-            continue
-        if modes[0] in _SINGLE_FACTOR_MODES:
-            return "weak"
-        if modes[0] not in _MULTI_FACTOR_MODES:
+    for modes in combinations:
+        if not modes:
             result = "unverified"
+        elif len(modes) == 1:
+            if modes & _SINGLE_FACTOR_MODES:
+                return "weak"
+            if not modes & _MULTI_FACTOR_MODES:
+                result = "unverified"
     return result
 
 
-def _strength_class(strength: Mapping[str, Any], strengths: Evidence) -> str:
-    """``mfa``, ``weak`` (can be met by a single factor) or ``unverified``."""
-    satisfied = str(strength.get("requirements_satisfied") or "").lower()
-    combinations = list(strength.get("allowed_combinations") or [])
-    strength_id = str(strength.get("id") or "")
-    if not satisfied and not combinations and strengths.usable:
-        for row in strengths.rows:
-            if str(row.get("id") or "") == strength_id:
-                satisfied = str(row.get("requirementsSatisfied") or "").lower()
-                combinations = _strings(row.get("allowedCombinations"))
-                break
-    if satisfied == "mfa":
-        return "mfa"
-    if satisfied == "none":
-        return "weak"
+def _strength_assessment(strength: Mapping[str, Any] | None, definitions: _StrengthDefinitions) -> tuple[str, bool]:
+    """Resolve the supplied strength once for its MFA class and phishing resistance."""
+    if strength is None:
+        return "unverified", False
+    strength_id = str(strength.get("id") or "").lower()
+    embedded = (
+        str(strength.get("requirements_satisfied") or "").lower(),
+        _strength_combinations(strength.get("allowed_combinations_input")),
+    )
+    supplied = definitions.get(strength_id, set()) | {embedded}
+    requirements = {requirement for requirement, _ in supplied if requirement}
+    available_combinations = {combinations for _, combinations in supplied if combinations}
+    if len(requirements) > 1 or len(available_combinations) > 1:
+        return "unverified", False
+    if "none" in requirements:
+        return "weak", False
+    combinations = next(iter(available_combinations), frozenset())
     if combinations:
-        return _combinations_class(combinations)
-    if strength_id in _BUILT_IN_MFA_STRENGTH_IDS:
-        return "mfa"
-    return "unverified"
+        classification = _combinations_class(combinations)
+        resistant = classification == "mfa" and all(modes <= _PHISHING_RESISTANT_MODES for modes in combinations)
+        return classification, resistant
+    if "mfa" in requirements or strength_id in _BUILT_IN_MFA_STRENGTH_IDS:
+        return "mfa", strength_id == _PHISHING_RESISTANT_STRENGTH_ID
+    return "unverified", False
 
 
-def _phishing_resistant(targeting: Mapping[str, Any], strengths: Evidence) -> bool:
+def _phishing_resistant(targeting: Mapping[str, Any], strength_resistant: bool) -> bool:
     """Whether the policy's grant requires an authentication strength that only phishing-resistant methods meet.
 
     A built-in control such as ``mfa`` accepts SMS and push, so only an authentication strength counts: the
@@ -566,28 +613,17 @@ def _phishing_resistant(targeting: Mapping[str, Any], strengths: Evidence) -> bo
     Business or a certificate-based multi-factor credential.
     """
     grant = targeting["grant"]
-    strength = grant["authentication_strength"]
-    if not strength or "block" in grant["built_in_controls"]:
+    if not strength_resistant or "block" in grant["built_in_controls"]:
         return False
     if str(grant["operator"] or "").upper() != "AND" and (
         grant["built_in_controls"] or grant["terms_of_use"] or grant["custom_authentication_factors"]
     ):
         # "Require one of": the user may pick the other control, so the strength is not the only way in.
         return False
-    strength_id = str(strength.get("id") or "")
-    combinations = list(strength.get("allowed_combinations") or [])
-    if not combinations and strengths.usable:
-        for row in strengths.rows:
-            if str(row.get("id") or "") == strength_id:
-                combinations = _strings(row.get("allowedCombinations"))
-                break
-    if combinations:
-        modes = [mode.strip().lower() for combination in combinations for mode in combination.split(",") if mode.strip()]
-        return bool(modes) and all(mode in _PHISHING_RESISTANT_MODES for mode in modes)
-    return strength_id == _PHISHING_RESISTANT_STRENGTH_ID
+    return True
 
 
-def _mfa_grant(targeting: Mapping[str, Any], strengths: Evidence) -> tuple[str, str | None]:
+def _mfa_grant(targeting: Mapping[str, Any], strength_class: str) -> tuple[str, str | None]:
     """Classify a policy's grant: ``mfa``, ``not_mfa`` (no MFA alternative), or a reason it falls short.
 
     With "require all" every selected control applies, so one MFA-class control is enough. With
@@ -600,9 +636,8 @@ def _mfa_grant(targeting: Mapping[str, Any], strengths: Evidence) -> tuple[str, 
     alternatives = ["mfa" if control == "mfa" else "other" for control in controls]
     # Terms of use and custom controls are one more way to satisfy the grant, and neither is MFA.
     alternatives.extend("other" for _ in (*grant["terms_of_use"], *grant["custom_authentication_factors"]))
-    strength = grant["authentication_strength"]
-    if strength:
-        alternatives.append(_strength_class(strength, strengths))
+    if grant["authentication_strength"]:
+        alternatives.append(strength_class)
     if not any(item in ("mfa", "weak", "unverified") for item in alternatives):
         return "not_mfa", None
     if str(grant["operator"] or "").upper() == "AND":
@@ -789,12 +824,65 @@ def _excluded_principals(exclusions: Iterable[Mapping[str, Any]], directory: _Di
     return reached
 
 
+def _common_guest_exclusion(
+    policies: list[dict[str, Any]], guest_scopes: Mapping[int, Mapping[str, Any] | None], policy_ids: list[str],
+) -> dict[str, Any] | None:
+    """Find shared guest types and tenants without publishing external tenant IDs."""
+    typed_scopes: list[set[str]] = []
+    names: dict[str, str] = {}
+    enumerated: list[frozenset[str]] = []
+    unread_types = False
+    unread_tenants = False
+    for policy in policies:
+        if any(row["type"] == "user" and str(row["id"]).lower() == _LEGACY_GUEST_EXCLUSION for row in policy["exclusions"]):
+            continue
+        scope = guest_scopes.get(id(policy))
+        if not scope:
+            return None
+        parts = [part for name in scope["types"] for part in _strings(name)]
+        for guest_type in parts:
+            key = guest_type.lower()
+            names[key] = min(names.get(key, guest_type), guest_type)
+        types = set(_lower(parts)) - {"none"}
+        if "unknownfuturevalue" in types:
+            unread_types = True
+        elif types and "all" not in types:
+            typed_scopes.append(types)
+        kind = str(scope.get("tenants") or "all").lower()
+        members = scope.get("tenant_members")
+        if kind == "enumerated" and members is not None:
+            enumerated.append(members)
+        elif scope.get("tenant_membership_unreadable") or kind != "all":
+            unread_tenants = True
+
+    shared_types = typed_scopes[0].intersection(*typed_scopes[1:]) if typed_scopes else set()
+    if typed_scopes and not shared_types:
+        return None
+    if enumerated and not enumerated[0].intersection(*enumerated[1:]):
+        # The tenant restriction concerns external guests. Internal guests can still overlap.
+        shared_types &= {"internalguest"}
+        if typed_scopes and not shared_types:
+            return None
+        unread_tenants = not shared_types
+    row = {
+        "type": "guests_or_external_users",
+        "id": ",".join(names[item] for item in sorted(shared_types)) or "all",
+        "resolved": False,
+        "sanctioned": False,
+        "policy_ids": policy_ids,
+    }
+    if unread_types or (unread_tenants and shared_types != {"internalguest"}):
+        row["possible"] = True
+    return row
+
+
 def _common_exclusions(
     policies: list[dict[str, Any]],
     directory: _Directory | None = None,
     *,
     sanctioned: Collection[str] = frozenset(),
     lookups: Mapping[str, Mapping[str, str]] | None = None,
+    guest_scopes: Mapping[int, Mapping[str, Any] | None],
 ) -> list[dict[str, Any]]:
     """Principals excluded from every qualifying policy; those are the ones the basis does not cover.
 
@@ -813,10 +901,15 @@ def _common_exclusions(
     for policy in policies[1:]:
         common &= {(row["type"], row["id"]) for row in policy["exclusions"]}
     policy_ids = [policy["id"] for policy in policies if policy["id"]]
+    compare_guests = len(policies) > 1 and any(guest_scopes.get(id(policy)) for policy in policies)
     result = []
     for row in policies[0]["exclusions"]:
-        if (row["type"], row["id"]) in common:
+        if (row["type"], row["id"]) in common and not (compare_guests and row["type"] == "guests_or_external_users"):
             result.append({**row, "policy_ids": policy_ids})
+    if compare_guests and not any(kind == "user" and value.lower() == _LEGACY_GUEST_EXCLUSION for kind, value in common):
+        guests = _common_guest_exclusion(policies, guest_scopes, policy_ids)
+        if guests is not None:
+            result.append(guests)
     if directory is None or len(policies) < 2:
         return result
     sanctioned_ids = {str(item).lower() for item in sanctioned}
@@ -1071,11 +1164,14 @@ def evaluate_effective_mfa(
     unverified: list[dict[str, Any]] = []
     unread_conditions: list[str] = []
     coverers: list[_Coverer] = []
+    guest_scopes: dict[int, Mapping[str, Any] | None] = {}
+    strength_definitions = _strength_definitions(authentication_strengths)
     for policy in policy_rows:
         targeting = policy_targeting(policy)
         if targeting["state"].lower() not in _ENFORCING_STATES:
             continue
-        grant_class, grant_reason = _mfa_grant(targeting, authentication_strengths)
+        strength_class, _ = _strength_assessment(targeting["grant"]["authentication_strength"], strength_definitions)
+        grant_class, grant_reason = _mfa_grant(targeting, strength_class)
         if grant_class == "not_mfa":
             continue
         reasons = _scope_reasons(
@@ -1105,11 +1201,13 @@ def evaluate_effective_mfa(
                     )
                 )
         else:
-            qualifying.append(_policy_summary(policy, targeting, lookups, [], sanctioned))
+            summary = _policy_summary(policy, targeting, lookups, [], sanctioned)
+            qualifying.append(summary)
+            guest_scopes[id(summary)] = targeting["exclude_guests_or_external_users"]
 
     policy_view = _policy_view(policies, policy_rows)
     directory = _Directory(admin_scope)
-    excluded_all = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups)
+    excluded_all = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups, guest_scopes=guest_scopes)
     excluded, relied_on = _rescue_exclusions(
         excluded_all, coverers, directory, known=admin_scope is not None and admin_scope.complete, sanctioned=sanctioned
     )
@@ -1224,6 +1322,7 @@ def evaluate_legacy_authentication_block(
     report_only: list[dict[str, Any]] = []
     split_candidates: list[tuple[dict[str, Any], set[str]]] = []
     unread_conditions: list[str] = []
+    guest_scopes: dict[int, Mapping[str, Any] | None] = {}
     for policy in policy_rows:
         targeting = policy_targeting(policy)
         if targeting["state"].lower() not in _ENFORCING_STATES:
@@ -1259,10 +1358,12 @@ def evaluate_legacy_authentication_block(
                 # Would block if its other conditions could be read.
                 unread_conditions.extend(targeting["unread_conditions"])
         else:
-            blocking.append(_policy_summary(policy, targeting, lookups, [], sanctioned))
+            summary = _policy_summary(policy, targeting, lookups, [], sanctioned)
+            blocking.append(summary)
+            guest_scopes[id(summary)] = targeting["exclude_guests_or_external_users"]
 
     policy_view = _policy_view(policies, policy_rows)
-    excluded = _common_exclusions(blocking, _Directory(admin_scope), sanctioned=sanctioned, lookups=lookups)
+    excluded = _common_exclusions(blocking, _Directory(admin_scope), sanctioned=sanctioned, lookups=lookups, guest_scopes=guest_scopes)
     gap = _unsanctioned(excluded)
     # As for MFA: security defaults beside a block policy with gaps establish the verdict, and the policy is not listed
     # as a basis for a Conditional Access benchmark control.
@@ -1331,7 +1432,6 @@ _MFA_ROLE_POLICY_REASONS = frozenset({"not_all_users", "authentication_strength_
 # strength cannot be rated or a condition cannot be read. Each such policy counts for the administrators it does reach
 # (see ``_coverage``).
 _ADMIN_COVERAGE_REASONS = _ADMIN_UNVERIFIED_REASONS | {"covers_only_some_administrator_roles"}
-_LEGACY_GUEST_EXCLUSION = "guestsorexternalusers"
 
 
 def _administrator_reach(targeting: Mapping[str, Any], scope: AdminScope | None) -> tuple[str | None, list[str]]:
@@ -1609,6 +1709,7 @@ def _administrator_outcome(
     *,
     sanctioned: Collection[str],
     lookups: Mapping[str, Mapping[str, str]],
+    guest_scopes: Mapping[int, Mapping[str, Any] | None],
 ) -> tuple[str | None, list[dict[str, Any]], list[_Coverer], list[str]]:
     """How completely the enabled policies cover the administrators: the verdict kind, exclusions, policies relied on, reasons.
 
@@ -1650,7 +1751,8 @@ def _administrator_outcome(
     definite: list[dict[str, Any]] = []
     possible: list[dict[str, Any]] = []
     undecided: list[str] = []
-    for row in _unsanctioned(_common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups)):
+    common_exclusions = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups, guest_scopes=guest_scopes)
+    for row in _unsanctioned(common_exclusions):
         row_id = str(row["id"]).lower()
         if row["type"] == "user" and row_id == _LEGACY_GUEST_EXCLUSION:
             # The older way to exclude every guest and external user: the same as a guest type.
@@ -1771,13 +1873,16 @@ def evaluate_administrator_mfa(
     unverified: list[dict[str, Any]] = []
     unread_conditions: list[str] = []
     coverers: list[_Coverer] = []
+    strength_definitions = _strength_definitions(authentication_strengths)
     for policy in policy_rows:
         targeting = policy_targeting(policy)
         if targeting["state"].lower() not in _ENFORCING_STATES:
             continue
-        grant_class, grant_reason = _mfa_grant(targeting, authentication_strengths)
+        strength_class, strength_resistant = _strength_assessment(targeting["grant"]["authentication_strength"], strength_definitions)
+        grant_class, grant_reason = _mfa_grant(targeting, strength_class)
         if grant_class == "not_mfa":
             continue
+        phishing_resistant = _phishing_resistant(targeting, strength_resistant)
         reach, reasons = _administrator_reach(targeting, admin_scope)
         if not _covers_all_cloud_apps(targeting):
             reasons.append("not_all_cloud_apps")
@@ -1798,7 +1903,7 @@ def evaluate_administrator_mfa(
         else:
             summary = _policy_summary(policy, targeting, lookups, [], sanctioned)
             summary["reach"] = reach
-            summary["phishing_resistant"] = _phishing_resistant(targeting, authentication_strengths)
+            summary["phishing_resistant"] = phishing_resistant
             qualifying.append(summary)
         if set(reasons) <= _ADMIN_COVERAGE_REASONS:
             unread_conditions.extend(targeting["unread_conditions"])
@@ -1807,7 +1912,7 @@ def evaluate_administrator_mfa(
                     targeting=targeting,
                     summary=summary,
                     strength_unverified="authentication_strength_unverified" in reasons,
-                    phishing_resistant=_phishing_resistant(targeting, authentication_strengths),
+                    phishing_resistant=phishing_resistant,
                     full_reach=not reasons,
                     conditions_unread=_CONDITIONS_UNREAD in reasons,
                 )
@@ -1816,7 +1921,8 @@ def evaluate_administrator_mfa(
     policy_view = _policy_view(policies, policy_rows)
     principals = _admin_principals(admin_scope)
     directory = _Directory(admin_scope, principals)
-    outcome_kwargs: dict[str, Any] = {"sanctioned": sanctioned, "lookups": lookups}
+    guest_scopes = {id(coverer.summary): coverer.targeting["exclude_guests_or_external_users"] for coverer in coverers}
+    outcome_kwargs: dict[str, Any] = {"sanctioned": sanctioned, "lookups": lookups, "guest_scopes": guest_scopes}
     kind, exclusions, relied_on, outcome_reasons = _administrator_outcome(
         qualifying, coverers, admin_scope, directory, principals, **outcome_kwargs
     )
@@ -1900,7 +2006,7 @@ def evaluate_administrator_mfa(
             if why
         }
 
-    excluded = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups)
+    excluded = _common_exclusions(qualifying, directory, sanctioned=sanctioned, lookups=lookups, guest_scopes=guest_scopes)
     record = {
         "control": CONTROL_ADMIN_MFA,
         "title": "Administrator MFA enforcement",
@@ -1971,7 +2077,8 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
         record.update({"verdict": "unknown", "reasons": sorted(set(reasons)), "consent_mode": "unknown"})
         return record
 
-    assigned = [str(item) for item in assigned_raw if item not in (None, "")]
+    assigned = [item for item in assigned_raw if isinstance(item, str) and item.strip()]
+    unreadable = len(assigned) != len(assigned_raw)
     definitions = {
         str(item.get("id")).lower(): item.get("displayName")
         for item in permission_grant_policies.rows
@@ -2005,14 +2112,14 @@ def evaluate_user_consent(*, authorization_policy: Evidence, permission_grant_po
         # Users can still consent: CIS 5.1.5.1 asks for no user consent, so this is not ``restricted``. That holds
         # whatever a further assignment allows; the reasons below say that one was not evaluated.
         verdict, mode = "limited", sorted(set(limited.values()))[0]
-    elif custom or built_in or unrecognised:
+    elif custom or built_in or unrecognised or unreadable:
         # What such an assignment lets users do is not known, so it never reads as no consent.
         verdict, mode = "unknown", "custom" if custom else "built_in" if built_in else "unknown"
     else:
         verdict, mode = "restricted", "none"
     if verdict != "unrestricted":
         reasons.extend(reason for found, reason in (
-            (unrecognised, "permission_grant_policy_not_recognised"),
+            (unrecognised or unreadable, "permission_grant_policy_not_recognised"),
             (custom, "custom_permission_grant_policy_not_evaluated"),
             (built_in, "built_in_permission_grant_policy_not_evaluated"),
         ) if found)
