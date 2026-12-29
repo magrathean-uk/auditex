@@ -316,11 +316,26 @@ def test_one_refused_rule_list_is_a_gap_of_its_section_and_the_other_plan_is_sti
     assert read_policy_plans(_collect(client).payload).state == "enabled_rule"
 
 
-@pytest.mark.parametrize("rules", [[None], ["x"], [{}], [_rule("r1", 7)]])
-def test_a_malformed_rule_never_reads_as_a_disabled_one(rules: list[Any]) -> None:
+@pytest.mark.parametrize(("rules", "state"), [
+    ([None], "not_read"), (["x"], "not_read"), ([{}], "rule_state_unknown"), ([_rule("r1", 7)], "rule_state_unknown"),
+])
+def test_a_malformed_rule_never_reads_as_a_disabled_one(rules: list[Any], state: str) -> None:
     result = _collect(PlanGraph({PLANS_URL: [{"id": PLAN_1}], _rules_url(PLAN_1): rules}))
 
-    assert read_policy_plans(result.payload).state == "rule_state_unknown"
+    plans = read_policy_plans(result.payload)
+    assert plans.state == state and plans.reason == f"policy_plans_{state}"
+    assert plans.withholds_negative and plans.enabled_rule_count == 0
+    assert plans.affected_plans == ((PLAN_1, None, 0),)
+    section = result.payload[PLAN_RULES]
+    coverage = _row(result, PLAN_RULES)
+    assert result.status == "ok" and coverage["section_scoped"] is True
+    if state == "not_read":
+        assert plans.error_class == section["error_class"] == coverage["error_class"] == "incomplete_evidence"
+        assert section["status"] == coverage["status"] == "failed" and coverage["item_count"] == 0
+        assert section["value"] == [{"planId": PLAN_1, "rules": [], "error_class": "incomplete_evidence"}]
+    else:
+        assert coverage["status"] == "ok" and plans.error_class is None
+        assert section["value"] == [{"planId": PLAN_1, "rules": rules}]
 
 
 def test_the_row_limit_of_the_operator_cuts_the_lists_and_says_so() -> None:
