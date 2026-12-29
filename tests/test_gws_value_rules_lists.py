@@ -63,6 +63,55 @@ def _answer(policy_id: str, sections: dict) -> tuple[str, str]:
     return record["verdict"], record["cell"]
 
 
+def test_gmail_inheritance_assesses_each_source_once(monkeypatch):
+    from azure_tenant_audit.value_rules.gws import lists
+    from azure_tenant_audit.value_rules.gws.reduce import OFF, ON, Units
+
+    top = "ou:root"
+    child = "ou:child"
+    parent = "ou:parent"
+    other = "ou:other"
+    values = {top: {"test": False}, child: {}, parent: {"test": False}, other: {}}
+    parents = {top: None, child: parent, parent: top, other: top}
+    units = Units(top, True, values, {}, parents=parents)
+    judged = []
+
+    def judge(received, source, value):
+        assert received is units
+        judged.append(source)
+        return value
+
+    monkeypatch.setattr(lists, "service_on", lambda units, unit, service: OFF if unit == top else ON)
+    assert lists._scan(units, "test", "gmail", judge) == "no_unit_violates"
+    assert judged == [parent, top]
+
+
+def test_address_list_index_keeps_exact_ids_and_validates_each_collection_once(monkeypatch):
+    from azure_tenant_audit.value_rules.gws import lists
+    from azure_tenant_audit.value_rules.gws.reduce import Units
+
+    def address(name):
+        return {"id": name, "entry_count": 1, "domain_entry_count": 1}
+
+    top = "ou:root"
+    values = {top: {
+        "gmail_email_address_lists": {"emailAddressList": [address("one"), address("one"), address(48), address(" 48")]},
+        "gmail_rule_states": {"ruleStates": [{"ruleId": name, "enabled": True} for name in ("one", 48)]},
+    }}
+    original = lists._id_index
+    indexed = []
+
+    def index(value, rows, key):
+        indexed.append(rows)
+        return original(value, rows, key)
+
+    monkeypatch.setattr(lists, "_id_index", index)
+    lookup = lists._domain_list_lookup(Units(top, True, values, {}))
+    assert lookup("one") is lookup("one") is True
+    assert lookup(48) is lookup("48") is lookup("missing") is lookup(True) is None
+    assert indexed == ["emailAddressList", "ruleStates"]
+
+
 def test_rows_name_the_kind_and_check():
     assert {pid: (row["kind"], row["sections"], row["params"]["check"])
             for pid, row in catalogue()["policies"].items() if row["kind"] == "gws_list_settings"} == {
