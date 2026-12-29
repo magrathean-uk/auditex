@@ -476,6 +476,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Breach sweep
 
+- When the audit log lists one credential ID with both the SAML signing certificate and password types, the finding
+  reports the signing certificate type. Other conflicting types are reported as `unknown`. In either case, the order
+  of the entries no longer decides the reported type.
 - A new secret or certificate on any application is now reported (`breach.app_credential_added`, medium; low when it
   looks like a rotation), not only on applications with tier-0 privileges. The finding lists the application
   permissions the app holds.

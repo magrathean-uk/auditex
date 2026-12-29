@@ -2455,7 +2455,11 @@ Application audit changes add six filtered activities to the same GET. `Consent 
 `new_credentials[]` entries with `federated_identity_id` and `issuer_host`. An unrelated update has state `no_change`.
 The same two activities, `Update application - Certificates and secrets management` and `Add service principal
 credentials` project `KeyDescription` onto `key_credential_diffs[]`: `object_id`, `old_key_ids` and `new_keys[]`
-entries with `key_id` and `key_type`. The secrets activity is read under two spellings, because Microsoft's reference
+entries with `key_id` and `key_type`. Identical types under the same ID collapse to one entry. An `X509CertAndPassword`
+and `Password` sharing an ID are represented by the signing certificate type in the
+[SAML signing pair documented by Microsoft](https://learn.microsoft.com/en-us/graph/application-saml-sso-configure-api#option-2-create-a-self-signed-certificate-and-upload-it-to-the-service-principal).
+For other conflicting types under one ID, `key_type` is `unknown` and the ID remains eligible for a finding.
+The secrets activity is read under two spellings, because Microsoft's reference
 writes it with a hyphen and the log with an en dash and a trailing space.
 An unreadable grant or credential diff has state `unparsable`. Raw targets carry the corresponding
 `consent_grant`, `federated_credential_diff` or `key_credential_diff` object. The raw and normalised evidence retain no actor

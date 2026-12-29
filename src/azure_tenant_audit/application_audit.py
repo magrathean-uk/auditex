@@ -243,7 +243,11 @@ def _fic_target(target: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _logged_keys(value: Any) -> dict[str, str]:
-    """Key id to key type from one side of a KeyDescription change; the display names are dropped."""
+    """Key id to key type from one side of a KeyDescription change; the display names are dropped.
+
+    Graph documents a shared ID for a SAML signing certificate and its password. If both types are logged, keep the
+    signing certificate type. Other conflicts leave the ID readable and the type unknown.
+    """
     entries = _json(value)
     if not isinstance(entries, list):
         raise ValueError("unreadable key list")
@@ -253,7 +257,11 @@ def _logged_keys(value: Any) -> dict[str, str]:
         key_id = directory_object_id(match[1].strip()) if match else None
         if key_id is None:
             raise ValueError("unreadable key")
-        keys[key_id] = match[2]
+        key_type = match[2]
+        previous = keys.get(key_id, key_type)
+        if previous != key_type:
+            key_type = "X509CertAndPassword" if {previous, key_type} == {"Password", "X509CertAndPassword"} else "unknown"
+        keys[key_id] = key_type
     return keys
 
 
