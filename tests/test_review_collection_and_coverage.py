@@ -29,7 +29,11 @@ from azure_tenant_audit.assurance import (
     build_surface_coverage_map,
 )
 from azure_tenant_audit.collectors import REGISTRY
-from azure_tenant_audit.collectors._endpoint_reads import read_endpoints
+from azure_tenant_audit.collectors._endpoint_reads import (
+    assignment_fanout,
+    protection_state_fanout,
+    read_endpoints,
+)
 from azure_tenant_audit.collectors.app_credentials import AppCredentialsCollector
 from azure_tenant_audit.collectors.base import CollectorResult, run_graph_endpoints
 from azure_tenant_audit.collectors.cross_tenant_access import CrossTenantAccessCollector
@@ -400,6 +404,94 @@ def test_an_assignment_reply_without_a_list_is_a_failed_read(body: dict[str, Any
 
     (read,) = read_endpoints(_Batch(), ["/x/assignments"], rows=True)
     assert (read.status, read.rows, read.error_class) == ("failed", None, "incomplete_evidence")
+
+
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("values", [[], [None], [{"id": "assignment"}, None]])
+def test_a_first_page_requires_object_members(batch: bool, values: list[Any]) -> None:
+    class _Single:
+        def get_all(self, endpoint: str, params: dict[str, Any]) -> list[Any]:
+            return values
+
+    class _Batch:
+        def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [{"status": 200, "body": {"value": values}} for _ in requests]
+
+    (read,) = read_endpoints(_Batch() if batch else _Single(), ["/x/assignments"], rows=True)
+    if values:
+        assert (read.status, read.rows, read.error_class) == ("failed", None, "incomplete_evidence")
+    else:
+        assert (read.status, read.rows, read.error_class) == ("ok", [], None)
+
+
+@pytest.mark.parametrize("values", [[], [None], [{"id": "before-malformed"}, None, {"id": "after-malformed"}]])
+def test_a_later_page_keeps_only_the_prefix_when_a_member_is_malformed(values: list[Any]) -> None:
+    link = "https://graph.microsoft.com/v1.0/x/assignments?$skiptoken=next"
+
+    class _Batch:
+        def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return [{"status": 200, "body": {"value": [], "@odata.nextLink": link}} for _ in requests]
+
+        def iter_items(self, endpoint: str) -> Any:
+            assert endpoint == link
+            return iter(values)
+
+    (read,) = read_endpoints(_Batch(), ["/x/assignments"], rows=True)
+    if values:
+        assert (read.status, read.error_class, read.later_page_failed) == ("failed", "incomplete_evidence", True)
+        assert read.rows == ([{"id": "before-malformed"}] if len(values) > 1 else [])
+    else:
+        assert (read.status, read.rows, read.error_class, read.later_page_failed) == ("ok", [], None, False)
+
+
+@pytest.mark.parametrize("assignments", [False, True])
+@pytest.mark.parametrize("conflict", [False, True])
+def test_fanout_caps_distinct_eligible_rows_and_keeps_conflicts(assignments: bool, conflict: bool) -> None:
+    rows = [{"id": str(index), "displayName": str(index), "deviceName": str(index)} for index in range(100)]
+    changed = [{**rows[0], "displayName": "different", "deviceName": "different"}] if conflict else []
+    source = {"value": [rows[0], dict(rows[0]), *changed, *rows[1:]]}
+    targets = [rows[0], *changed, *rows[1:]][:100]
+    requests = []
+
+    class _Client:
+        def get_all(self, endpoint: str, params: dict[str, Any]) -> list[Any]:
+            requests.append(endpoint)
+            return []
+
+        def get_json(self, endpoint: str) -> dict[str, Any]:
+            requests.append(endpoint)
+            return {}
+
+    options = dict(collector="intune", client=_Client(), name="fanout", source=source, run_dir=None, endpoint_template="/x/{id}", limit=100)
+    if assignments:
+        section, coverage = assignment_fanout(**options, endpoint_for=lambda ident: f"/x/{ident}", scope="policies")
+        assert [(row["policyId"], row["displayName"]) for row in section["value"]] == [(row["id"], row["displayName"]) for row in targets]
+        assert requests == [f"/x/{row['id']}" for row in targets]
+    else:
+        section, coverage = protection_state_fanout(**options, windows_only=lambda row: True)
+        assert [(row["deviceId"], row["deviceName"]) for row in section["value"]] == [(row["id"], row["deviceName"]) for row in targets]
+        assert requests == [f"/deviceManagement/managedDevices/{row['id']}/windowsProtectionState" for row in targets]
+    assert section["collection_truncated"] is conflict
+    summary = section["fanout"]
+    assert (summary["input_record_count"], summary["fanout_total"], summary["fanout_target_count"], summary["fanout_omitted_count"]) == (
+        101 + int(conflict), 100 + int(conflict), 100, int(conflict),
+    )
+    assert coverage[-1]["status"] == ("partial" if conflict else "ok")
+
+
+@pytest.mark.parametrize("assignments", [False, True])
+def test_fanout_checks_input_rows_beyond_the_cap_before_any_request(assignments: bool) -> None:
+    rows = [{"id": str(index)} for index in range(110)]
+    options = dict(collector="intune", client=object(), name="fanout", source={"value": [*rows, None]}, run_dir=None,
+                   endpoint_template="/x/{id}", limit=100)
+    if assignments:
+        section, coverage = assignment_fanout(**options, endpoint_for=lambda ident: f"/x/{ident}", scope="policies")
+    else:
+        section, coverage = protection_state_fanout(**options, windows_only=lambda row: True)
+    assert section["error_class"] == "incomplete_evidence" and "value" not in section
+    (derived,) = coverage
+    assert (derived["status"], derived["input_record_count"], derived["fanout_target_count"]) == ("partial", 110, 0)
+    assert derived["input_issues"] == [{"code": "invalid_inline_record", "record_index": 110}]
 
 
 def test_an_unreadable_ring_assignment_does_not_hide_an_overlong_deferral(tmp_path: Path, monkeypatch) -> None:
