@@ -394,16 +394,20 @@ def test_resumed_coverage_uses_latest_endpoint_observation(tmp_path: Path) -> No
     assert _report(snapshot)["complete"] is True
 
 
-def test_duplicate_inventory_sources_are_not_counted_as_unique_objects(tmp_path: Path) -> None:
-    rows = [{"id": f"sp-{i}"} for i in range(367)]
-    payloads = {name: {"servicePrincipals": _endpoint(tmp_path, name, rows)} for name in ("identity", "app_consent")}
-    coverage = [{"collector": name, "name": "servicePrincipals", "item_count": 367} for name in payloads]
+@pytest.mark.parametrize("order", [("identity", "app_consent"), ("app_consent", "identity")])
+def test_overlapping_inventory_sources_are_not_counted_as_unique_objects(tmp_path: Path, order: tuple[str, str]) -> None:
+    # 31 and 27 rows that share 11 IDs: the largest source is 31, the unique union 47 and the sum 58.
+    ids = {"identity": range(31), "app_consent": range(20, 47)}
+    assert len(set().union(*ids.values())) == 47
+    rows = {name: [{"id": f"sp-{i}"} for i in ids[name]] for name in order}
+    payloads = {name: {"servicePrincipals": _endpoint(tmp_path, name, rows[name])} for name in order}
+    coverage = [{"collector": name, "name": "servicePrincipals", "item_count": len(rows[name])} for name in order]
     snapshot = _snapshot(tmp_path, payloads, coverage_rows=coverage)
-    assert snapshot["snapshot"]["full_counts"]["service_principals"] == 367
+    assert snapshot["snapshot"]["full_counts"]["service_principals"] == 31
     assert snapshot["snapshot"]["full_counts_basis"] == "maximum_per_source_not_unique_union"
     assert snapshot["snapshot"]["sample_counts"]["service_principals"] == 20
-    assert _report(snapshot, "identity.servicePrincipals")["record_count"] == 367
-    assert _report(snapshot, "app_consent.servicePrincipals")["record_count"] == 367
+    assert _report(snapshot, "identity.servicePrincipals")["record_count"] == 31
+    assert _report(snapshot, "app_consent.servicePrincipals")["record_count"] == 27
 
 
 @pytest.mark.parametrize("coverage_only", [False, True])

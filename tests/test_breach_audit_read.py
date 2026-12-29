@@ -210,15 +210,28 @@ def test_wrong_or_empty_activity_list_reads_not_assessed_and_sends_nothing() -> 
 
 
 def test_blocked_read_is_partial_and_rows_are_deduplicated() -> None:
-    client = _AuditClient(fail={"Verify domain"})
-    result = _run(client)
+    class Overlapping(_AuditClient):
+        """A later stream returns the domain event again, before a row of its own."""
+
+        def get_all(self, path, params=None):  # noqa: ANN001
+            rows = super().get_all(path, params)
+            return [DOMAIN_EVENT, *rows] if "'Add partner to company'" in (params or {}).get("$filter", "") else rows
+
+    result = _run(Overlapping(fail={"Verify domain"}))
     # Only the breach row is partial: the collector (and the sign-in and directory-audit rules) is not.
     assert result.status == "ok" and "breach audit read partial" in result.message
     assert next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
     section = result.payload["breachAudits"]
     assert [a["status"] for a in section["activities"]].count("failed") == 1
-    assert sum(1 for item in section["value"] if item["id"] == "Directory_evt-1") == 1
+    # Each activity gives one row, in the pinned order. The repeated event stays only where it was first read.
+    expected = [
+        "Directory_evt-1" if name == "Set federation settings on domain" else f"x-{call}-0"
+        for call, name in enumerate(security.BREACH_AUDIT_ACTIVITIES, start=1) if name != "Verify domain"
+    ]
+    assert sum(a["item_count"] for a in section["activities"]) == len(expected) + 1
+    assert [item["id"] for item in section["value"]] == expected
     row = next(r for r in result.coverage if r["name"] == "breachAudits")
+    assert section["item_count"] == row["item_count"] == len(expected) == 13
     assert row["status"] == "partial" and "Verify domain" in row["error"]
 
 
@@ -275,15 +288,11 @@ def test_offline_replay_writes_the_section_with_its_window(tmp_path: Path) -> No
     assert validation["valid"], validation["issues"]
 
 
-def _iso(moment):  # noqa: ANN001, ANN202
-    return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
 def test_retention_bounds_coverage_and_an_unknown_licence_reads_seven_days() -> None:
-    free = _run(_AuditClient()).payload["breachAudits"]  # 30-day default window, no licence evidence
+    result = _run(_AuditClient())  # 30-day default window, no licence evidence
+    free = result.payload["breachAudits"]
     assert (free["retention_days"], free["retention_basis"], free["retention_limited"]) == (7, "default", True)
     assert free["covered_start"] > free["window_start"]
-    result = _run(_AuditClient())
     row = next(r for r in result.coverage if r["name"] == "breachAudits")
     assert result.status == "ok" and row["status"] == "partial" and "retention is 7 days" in row["error"]
     window = _window(build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"security": result.payload})
