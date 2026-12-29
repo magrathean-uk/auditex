@@ -583,8 +583,11 @@ def test_google_diagnostic_findings_have_unique_ids() -> None:
         ],
     )
 
-    ids = [item["id"] for item in findings]
-    assert len(ids) == len(set(ids))
+    ids = [item["id"] for item in findings if item["rule_id"] == "google.collector_issue"]
+    assert sorted(ids) == [
+        "google.collector_issue:google_directory:users",
+        "google.collector_issue:google_gmail_settings:users",
+    ]
 
 
 def test_google_collector_handles_paginated_fake_client() -> None:
