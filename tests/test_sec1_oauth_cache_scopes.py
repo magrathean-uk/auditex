@@ -548,16 +548,35 @@ def test_a_narrower_cache_saved_inside_another_runs_narrowing_window_is_kept(
 
     real_write = google_auth.secure_write_text
     at_window, resume = threading.Event(), threading.Event()
+    meta_progress = threading.Event()
+    meta_attempts: list[bool] = []
+    early_writes: list[str] = []
     writes: list[str] = []
 
+    backend = secret_hygiene._lock_backend()
+    assert backend is not None
+    backend_name, native_try_lock, release_lock = backend
+
+    def _record_try_lock(descriptor: int) -> bool:
+        held = native_try_lock(descriptor)
+        if threading.current_thread().name == "meta" and not meta_attempts:
+            meta_attempts.append(held)
+            meta_progress.set()
+        return held
+
     def _write_pausing_the_broad_run(target: Any, content: str, **kwargs: Any) -> Any:
-        if threading.current_thread().name == "broad" and not at_window.is_set():
+        name = threading.current_thread().name
+        if name == "broad" and not at_window.is_set():
             at_window.set()  # compared, about to replace
-            assert resume.wait(10)
+            assert resume.wait(20)
+        elif name == "meta" and not resume.is_set():
+            early_writes.append(name)
+            meta_progress.set()
         result = real_write(target, content, **kwargs)
-        writes.append(threading.current_thread().name)
+        writes.append(name)
         return result
 
+    monkeypatch.setattr(secret_hygiene, "_lock_backend", lambda: (backend_name, _record_try_lock, release_lock))
     monkeypatch.setattr(google_auth, "secure_write_text", _write_pausing_the_broad_run)
     outcome: dict[str, Any] = {}
 
@@ -566,16 +585,25 @@ def test_a_narrower_cache_saved_inside_another_runs_narrowing_window_is_kept(
             outcome[name] = google_auth.build_google_credentials(_config(tmp_path, scopes))
         except Exception as exc:  # noqa: BLE001 - recorded for the assertions below
             outcome[name] = exc
+        finally:
+            if name == "meta":
+                meta_progress.set()
 
     broad = threading.Thread(target=_run, args=("broad", DOMAIN_RUN), name="broad")
     meta = threading.Thread(target=_run, args=("meta", (DRIVE_META,)), name="meta")
     broad.start()
-    assert at_window.wait(10)
-    meta.start()
-    meta.join(1.0)  # without the lock the metadata run saves at once; with it, it waits for the broad run
-    resume.set()
-    broad.join(10)
-    meta.join(10)
+    try:
+        assert at_window.wait(10)
+        meta.start()
+        assert meta_progress.wait(10)
+        assert not early_writes
+        assert meta_attempts == [False]
+    finally:
+        resume.set()
+        broad.join(10)
+        if meta.ident is not None:
+            meta.join(10)
+        assert not broad.is_alive() and not meta.is_alive()
 
     assert isinstance(outcome["broad"], RuntimeError)
     assert str(outcome["broad"]) == MISSING_DOMAIN
