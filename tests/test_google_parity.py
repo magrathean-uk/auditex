@@ -198,6 +198,19 @@ def test_without_delegation_only_the_signed_in_mailbox_is_read_and_it_is_labelle
     assert result.status == "partial"
 
 
+@pytest.mark.parametrize(("rows", "unread"), [
+    ([{"primaryEmail": "a@example.com"}, {"id": "u2"}, {"primaryEmail": "not an address"}], 3),
+    ([{"id": "u2"}], 1),  # a list without one usable address is still no proof that every mailbox was read
+    ([{"id": "u2", "suspended": True}], 0),
+])
+def test_without_delegation_a_user_without_an_address_counts_as_not_read(rows: list[dict[str, Any]], unread: int) -> None:
+    result = GoogleGmailSettingsCollector().run({"client": _GmailClient([], delegated=False), "users": rows})
+
+    scope = [row["error"] for row in result.coverage if row["name"] == "mailboxSettingsScope"]
+    assert len(scope) == bool(unread) and all(f"other {unread} users" in error for error in scope)
+    assert result.status == ("partial" if unread else "ok") and "not an address" not in str(result.coverage)
+
+
 def test_a_missing_delegation_raises_one_finding_that_says_to_use_domain_wide_delegation() -> None:
     client = _GmailClient([f"u{i}@example.com" for i in range(4)], delegated=False)
     result = GoogleGmailSettingsCollector().run({"client": client})

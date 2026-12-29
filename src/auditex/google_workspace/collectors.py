@@ -733,7 +733,8 @@ class GoogleGmailSettingsCollector:
                 )
         else:
             targets = ["me"]
-            if emails:
+            unread = len(emails) + unreadable_users
+            if unread:
                 coverage.append(
                     _coverage(
                         self.name,
@@ -744,7 +745,7 @@ class GoogleGmailSettingsCollector:
                         endpoint="gmail.users.settings",
                         error_class="subject_scope",
                         error=(
-                            f"Gmail settings were read for the signed-in mailbox only; the other {len(emails)} users were "
+                            f"Gmail settings were read for the signed-in mailbox only; the other {unread} users were "
                             "not read because these credentials cannot act as another user, and mailbox delegates "
                             "can be listed only under domain-wide delegation. Use domain-wide delegation for per-user "
                             "evidence."

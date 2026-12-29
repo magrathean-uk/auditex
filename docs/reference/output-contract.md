@@ -2509,7 +2509,7 @@ coverage gap, never a silent pass:
   continued), `pagination_failed` (a later page could not be read, so the rows read
   so far are a prefix; on Google Workspace also a page holding a row that is not an object, or a row
   list that is not a list, a `nextPageToken` that is present but not a non-blank string (only an absent or
-  null cursor ends a list), a one-call Directory list (`organizationUnits`, `items`) whose field is
+  null cursor ends a list), a `nextPageToken` that was already followed, a one-call Directory list (`organizationUnits`, `items`) whose field is
   present but not a list or that carries any cursor: the readable rows are kept, the row is `partial` with
   `error_class` `malformed_response`, and the list proves no absence), `next_link_refused` (a next-page link outside Microsoft
   Graph was not followed), `fanout_limit` (a collector's own bound on how many
