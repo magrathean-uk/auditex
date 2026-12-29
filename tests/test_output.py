@@ -251,6 +251,30 @@ def _summary_md(tmp_path: Path, metadata: dict, collectors: list[dict]) -> str:
     return (writer.run_dir / "summary.md").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(("recorded", "expected"), [(None, "fallback"), ("", "fallback"), (" \t", "fallback"), ("old-id", "old-id")])
+def test_resumed_writer_keeps_one_run_id_across_all_recorded_surfaces(tmp_path: Path, recorded, expected: str) -> None:
+    original = AuditWriter(tmp_path, tenant_name="acme", run_name="fallback")
+    original.write_bundle({"mode": "live", "overall_status": "ok"})
+    manifest_path = original.run_dir / "run-manifest.json"
+    prior = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if recorded is None:
+        prior.pop("run_id")
+    else:
+        prior["run_id"] = recorded
+    manifest_path.write_text(json.dumps(prior), encoding="utf-8")
+    original.release_run_lock()
+
+    resumed = AuditWriter(tmp_path, tenant_name="acme", run_dir=original.run_dir)
+    resumed.write_checkpoint("identity", {"status": "ok", "item_count": 1})
+    resumed.write_bundle({"mode": "live", "overall_status": "ok"})
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    summary = json.loads((resumed.run_dir / "summary.json").read_text(encoding="utf-8"))
+    checkpoint = json.loads(resumed.checkpoint_state_path.read_text(encoding="utf-8"))
+    assert resumed.run_id == manifest["run_id"] == summary["run_id"] == checkpoint["run_id"] == expected
+    assert manifest["created_utc"] == prior["created_utc"]
+
+
 def test_summary_md_leads_with_outcome_contract_and_gaps_above_the_register(tmp_path: Path) -> None:
     text = _summary_md(
         tmp_path, {"overall_status": "partial", "contract_status": "valid"},

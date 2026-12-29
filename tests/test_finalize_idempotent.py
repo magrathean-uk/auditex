@@ -234,6 +234,37 @@ def test_ai_context_ignores_sqlite_sidecar_artifacts(tmp_path: Path) -> None:
     assert "index/evidence.sqlite-shm" not in context["artifacts"]["index"]
 
 
+def test_resumed_finalization_withholds_the_previous_contract_result_until_new_validation(tmp_path, monkeypatch) -> None:
+    from azure_tenant_audit import finalize
+
+    original, kwargs = _prepare_bundle_for_finalize(tmp_path)
+    original.write_bundle({**kwargs["bundle_metadata"], "mode": "live", "contract_status": "invalid", "contract_issue_count": 17})
+    manifest_path = original.run_dir / "run-manifest.json"
+    prior = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert (prior["contract_status"], prior["contract_issue_count"]) == ("invalid", 17)
+    original.release_run_lock()
+    writer = AuditWriter(tmp_path, tenant_name="ci-idem", run_dir=original.run_dir)
+    observed = []
+    build_validation_report = finalize.build_validation_report
+
+    def validate(**inputs):
+        preliminary = json.loads(manifest_path.read_text(encoding="utf-8"))
+        summary = (writer.run_dir / "summary.md").read_text(encoding="utf-8")
+        observed.append(preliminary)
+        assert {"contract_status", "contract_issue_count"}.isdisjoint(preliminary)
+        assert "- Contract: not recorded" in summary.splitlines()
+        return build_validation_report(**inputs)
+
+    monkeypatch.setattr(finalize, "build_validation_report", validate)
+    result = finalize_bundle_contract(**{**kwargs, "writer": writer})["validation"]
+    assert len(observed) == 1 and result["valid"]
+    complete = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert (complete["contract_status"], complete["contract_issue_count"]) == ("valid", result["issue_count"])
+    assert "- Contract: valid" in (writer.run_dir / "summary.md").read_text(encoding="utf-8").splitlines()
+    for field in ("run_id", "created_utc"):
+        assert observed[0][field] == complete[field] == prior[field]
+
+
 def test_finalize_bundle_contract_is_idempotent_for_byte_stable_artifacts(
     tmp_path: Path,
 ) -> None:
