@@ -516,24 +516,6 @@ _SUMMARY_DROPPABLE_SECTIONS: dict[str, str | None] = {
     "report_pack_citation_summary": None,
 }
 
-# The bundle artifact a dropped section with no MCP reader is read from locally.
-_SUMMARY_LOCAL_ARTIFACTS = {
-    "report_pack": "reports/report-pack.json",
-    "ai_context": "ai_context.json",
-    "audit_plan": "audit-plan.json",
-    "coverage_ledger": "normalized/coverage_ledger.json",
-    "capability_matrix": "capability-matrix.json",
-    "diagnostics": "diagnostics.json",
-    "validation": "validation.json",
-    "data_handling": "data-handling.json",
-    "live_readiness": "live-readiness.json",
-    "toolchain_readiness": "toolchain-readiness.json",
-    "auth_context": "auth-context.json",
-    "summary_md": "summary.md",
-    "report_pack_citation_summary": "reports/report-pack.json",
-}
-
-
 _MANIFEST_ARTIFACTS = "manifest.artifacts"
 
 
@@ -592,11 +574,15 @@ def _drop_whole_sections(capped: dict[str, Any], omitted: dict[str, Any], fits: 
                 capped[key] = verdict
                 entry["fields_kept"] = list(verdict)
             reader = _SUMMARY_DROPPABLE_SECTIONS[key]
+            path = capped.get("report_pack_path" if key == "report_pack_citation_summary" else f"{key}_path")
             if reader is not None:
                 entry["read_with"] = reader
-            elif key in _SUMMARY_LOCAL_ARTIFACTS:
-                entry["artifact"] = _SUMMARY_LOCAL_ARTIFACTS[key]
-            path = capped.get(f"{key}_path")
+            elif isinstance(path, str) and isinstance(root := capped.get("run_dir"), str):
+                artifact = Path(path)
+                if artifact.is_relative_to(root):
+                    artifact = artifact.relative_to(root)
+                if not artifact.is_absolute() and ".." not in artifact.parts:
+                    entry["artifact"] = artifact.as_posix()
         if isinstance(value, list):
             entry["items"] = len(value)
         elif isinstance(value, dict) and isinstance(value.get("findings"), list):
@@ -899,42 +885,46 @@ def summarize_run_raw(run_dir: str) -> dict[str, Any]:
     evidence_missing: list[str] = []
     unreadable_artifacts: list[str] = []
     seen_paths: set[str] = set()
-    for path_key, artifact_path, payload_key in (
-        ("manifest_path", "run-manifest.json", "manifest"),
-        ("summary_path", "summary.json", "summary"),
-        ("summary_md_path", "summary.md", "summary_md"),
-        ("diagnostics_path", "diagnostics.json", "diagnostics"),
-        ("capability_matrix_path", "capability-matrix.json", "capability_matrix"),
-        ("toolchain_readiness_path", "toolchain-readiness.json", "toolchain_readiness"),
-        ("live_readiness_path", "live-readiness.json", "live_readiness"),
-        ("audit_plan_path", "audit-plan.json", "audit_plan"),
-        ("api_inventory_path", "api-inventory.json", "api_inventory"),
-        ("data_handling_path", "data-handling.json", "data_handling"),
-        ("auth_context_path", "auth-context.json", "auth_context"),
-        ("coverage_ledger_path", "coverage.json", "coverage_ledger"),
-        ("ai_context_path", "ai_context.json", "ai_context"),
-        ("validation_path", "validation.json", "validation"),
-        ("blockers_path", "blockers/blockers.json", "blockers"),
-        ("findings_path", "findings/findings.json", "findings"),
-        ("report_pack_path", "reports/report-pack.json", "report_pack"),
-        ("action_plan_path", "reports/action-plan.json", "action_plan"),
-        ("evidence_db_path", "index/evidence.sqlite", "evidence_db_path"),
+    for payload_key, artifact_path, shapes in (
+        ("manifest", "run-manifest.json", (dict,)),
+        ("summary", "summary.json", (dict,)),
+        ("summary_md", "summary.md", ()),
+        ("diagnostics", "diagnostics.json", (list,)),
+        ("capability_matrix", "capability-matrix.json", (list, dict)),
+        ("toolchain_readiness", "toolchain-readiness.json", (dict,)),
+        ("live_readiness", "live-readiness.json", (dict,)),
+        ("audit_plan", "audit-plan.json", (dict,)),
+        ("api_inventory", "api-inventory.json", (dict,)),
+        ("data_handling", "data-handling.json", (dict,)),
+        ("auth_context", "auth-context.json", (dict,)),
+        ("coverage_ledger", "coverage.json", (dict,)),
+        ("ai_context", "ai_context.json", (dict,)),
+        ("validation", "validation.json", (dict,)),
+        ("blockers", "blockers/blockers.json", (list, dict)),
+        ("findings", "findings/findings.json", (list, dict)),
+        ("report_pack", "reports/report-pack.json", (dict,)),
+        ("action_plan", "reports/action-plan.json", (list, dict)),
+        ("evidence_db_path", "index/evidence.sqlite", ()),
     ):
+        path_key = payload_key if payload_key == "evidence_db_path" else f"{payload_key}_path"
         path_value = bundle.get(path_key)
-        if isinstance(path_value, str) and artifact_path.endswith(".json"):
-            if unreadable := run.unreadable(Path(path_value), dict, list):
+        if not isinstance(path_value, str) or not path_value:
+            continue
+        path = Path(path_value)
+        if shapes:
+            if unreadable := run.unreadable(path, *shapes):
                 # The bundle reader gives a damaged file as an empty one, which would read as nothing recorded.
                 bundle.pop(payload_key, None)
                 unreadable_artifacts.append(unreadable)
                 if payload_key == "validation":
                     bundle.pop("contract_validation", None)
                 continue
-        if payload_key not in bundle:
-            continue
-        if isinstance(path_value, str) and path_value and artifact_path not in seen_paths:
-            citations.append({"artifact_path": artifact_path, "reason": _SUMMARY_ARTIFACT_REASONS[artifact_path]})
-            seen_paths.add(artifact_path)
-    for required_artifact in ("run-manifest.json", "summary.json"):
+        relative = relative_source(path, run.run_dir)
+        if payload_key in bundle and relative not in seen_paths:
+            citations.append({"artifact_path": relative, "reason": _SUMMARY_ARTIFACT_REASONS[artifact_path]})
+            seen_paths.add(relative)
+    for path_key in ("manifest_path", "summary_path"):
+        required_artifact = relative_source(Path(bundle[path_key]), run.run_dir)
         if required_artifact not in seen_paths and required_artifact not in unreadable_artifacts:
             evidence_missing.append(required_artifact)
     if unreadable_artifacts:
