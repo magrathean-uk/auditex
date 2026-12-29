@@ -934,6 +934,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - `auditex` with an unknown first word exits with status 2 and prints `auditex: unknown command; run auditex --help
   for the list`.
 
+- `schemas/model_assessment.schema.json` (version `2026-11-27`) now requires exactly the six `gws_*` projection sections
+  in a Google Workspace assessment and binds policy ids to the envelope baseline. `auditex` already refused files that
+  break either rule, so no valid file is refused and no written field changes; a check with the schema alone is stricter.
+
 #### Notifications
 
 - Exit code: `auditex notify send --execute` returns 1 for the statuses `failed`, `blocked` and `partially_sent` (0
@@ -1389,7 +1393,9 @@ assessment uses this version with `baseline: "cisa-scubagoggles-v1.1.0"` and
 `cisa-scuba-m365-v3.9.1` as a baseline. Every policy id and the projection section catalogue
 must match the envelope baseline. `2026-11-27` widens `policy_id` to `^(MS|GWS)\.[A-Z]+\.\d+\.\d+v\d+$`; a
 Google Workspace file holds only `GWS.*` ids and the six `gws_*` projection sections of
-`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). A Microsoft 365 run or ScubaGear export assessment
+`configs/scuba-gws-policy-sections.json` (see "SCuBA answers for Google Workspace"). The schema file itself requires
+exactly those six sections and binds each policy id to the baseline: `GWS.*` ids to `cisa-scubagoggles-v1.1.0` and
+`MS.*` ids to `cisa-scuba-m365-v3.9.1`. A Microsoft 365 run or ScubaGear export assessment
 that includes the manual audit retention policy uses `2026-11-27` with `baseline: "cisa-scuba-m365-v3.9.1"`.
 Other Microsoft 365 selections use `2026-11-22` with an implicit Microsoft 365 baseline. The in-memory export
 assessment includes the same manual row by default and honours explicit policy selections like the file adapter. The historical schema is preserved in `schemas/model_assessment-2026-11-22.schema.json`.

@@ -17,11 +17,14 @@ from test_gws_scuba_projection import (
 )
 
 from auditex.cli import main
-from auditex.google_workspace.scuba_projection import project_gws_run
+from auditex.google_workspace.scuba_projection import SECTIONS, project_gws_run
 from auditex.report_policies import _load_policy_section
 from auditex.rule_assessment import assess_run
 from azure_tenant_audit.scuba_assessment import (
+    GWS_BASELINE,
+    M365_BASELINE,
     derive_explainer,
+    policy_catalogue,
     validate_assessment,
     value_rule_verdict,
 )
@@ -204,6 +207,57 @@ def test_google_schema_refuses_invalid_metadata(tmp_path: Path, mutation: str) -
         jsonschema.validate(result, SCHEMA)
     with pytest.raises(ValueError):
         validate_assessment(result)
+
+
+def _google_assessment(root: Path) -> dict:
+    write(root, "run-manifest.json", {"run_id": "google", "platform": "google_workspace"})
+    return assess_run(root, policies=[POLICY])
+
+
+def _m365_assessment(root: Path) -> dict:
+    write(root, "run-manifest.json", {"run_id": "m365"})
+    result = assess_run(root, policies=["MS.POWERBI.1.1v1"])
+    result.update(schema_version="2026-11-27", baseline=M365_BASELINE)
+    return result
+
+
+def _refused_by_schema_and_validator(result: dict) -> None:
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(SCHEMA).validate(result)
+    with pytest.raises(ValueError):
+        validate_assessment(result)
+
+
+def test_schema_names_the_google_sections_of_the_catalogue() -> None:
+    sections = SCHEMA["$defs"]["gws_projection"]["properties"]["sections"]
+    catalogue = {s for policy in policy_catalogue(GWS_BASELINE)["policies"].values() for s in policy["sections"]}
+    assert set(sections["properties"]) == set(sections["required"]) == set(SECTIONS) == catalogue
+
+
+def test_schema_requires_exactly_the_google_sections(tmp_path: Path) -> None:
+    result = _google_assessment(tmp_path)
+    complete = result["projection"]["sections"]
+    for order in (sorted(complete), sorted(complete, reverse=True)):
+        result["projection"]["sections"] = {name: complete[name] for name in order}
+        jsonschema.Draft202012Validator(SCHEMA).validate(result)
+        validate_assessment(result)
+    for sections in (
+        {}, *({k: v for k, v in complete.items() if k != name} for name in SECTIONS),
+        {**complete, "gws_unknown": complete["gws_dns"]},
+    ):
+        result["projection"]["sections"] = sections
+        _refused_by_schema_and_validator(result)
+
+
+def test_schema_binds_policy_ids_to_the_baseline(tmp_path: Path) -> None:
+    google, m365 = _google_assessment(tmp_path / "google"), _m365_assessment(tmp_path / "m365")
+    google_rows, m365_rows = google["policies"], m365["policies"]
+    for result, own, foreign in ((google, google_rows, m365_rows), (m365, m365_rows, google_rows)):
+        jsonschema.Draft202012Validator(SCHEMA).validate(result)
+        validate_assessment(result)
+        for rows in (foreign, own + foreign, foreign + own):
+            result["policies"] = rows
+            _refused_by_schema_and_validator(result)
 
 
 def test_gws_row_is_refused_in_an_explicit_m365_baseline(tmp_path: Path) -> None:
