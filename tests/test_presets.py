@@ -137,16 +137,45 @@ def test_rule_inventory_lists_sorted_rows(monkeypatch, capsys) -> None:
 
 
 def test_rule_inventory_filters_by_tag(monkeypatch, capsys) -> None:
+    fixtures = [
+        {"name": "zeta.rule", "tags": ["security", "identity"]},
+        {"name": "excluded.rule", "tags": ["security"]},
+        {"name": "alpha.rule", "tags": ["identity"]},
+    ]
     monkeypatch.setattr(
-        "auditex.cli.list_rule_inventory",
-        lambda **_: [{"name": "alpha.rule", "tags": ["identity"]}],
+        "auditex.rules._all_rule_rows",
+        lambda _path: fixtures,
     )
 
     rc = auditex_cli.main(["rules", "inventory", "--tag", "identity"])
 
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["rules"][0]["name"] == "alpha.rule"
+    assert payload["rules"] == [fixtures[2], fixtures[0]]
+
+
+def test_collector_exclusions_are_built_once_per_selection(monkeypatch) -> None:
+    from azure_tenant_audit import presets
+
+    calls = []
+
+    def observed_set(values):
+        calls.append(tuple(values))
+        return set(values)
+
+    monkeypatch.setattr(presets, "set", observed_set, raising=False)
+    monkeypatch.setattr(presets, "load_collector_presets", lambda: {
+        "sample": {"include": ["c", "a", "b"], "exclude": ["b"]},
+    })
+
+    assert presets.preset_collectors("sample") == ["c", "a"]
+    assert calls == [("b",)]
+
+    calls.clear()
+    assert presets.resolve_collector_selection(
+        available=["a", "b", "c"], profile_default_collectors=("c", "b", "a", "c"), excluded_collectors=["b"],
+    ) == ["c", "a"]
+    assert calls == [("a", "b", "c"), ("b",)]
 
 
 def test_rule_inventory_lists_generated_m365_and_google_rules() -> None:
