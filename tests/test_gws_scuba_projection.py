@@ -802,6 +802,46 @@ def test_bounds_give_oversize(bundle: Path) -> None:
         project_gws_run(bundle, max_items=0)
 
 
+@pytest.mark.parametrize("value,max_chars,max_items,reason", [
+    ({}, 2, 1, None),
+    ({"word": "é"}, len('{"word":"é"}'), 1, None),
+    ({"word": "é"}, len('{"word":"é"}') - 1, 1, "oversize"),
+    ({"nested": {"items": [1, 2]}}, 100, 1, "oversize"),
+    ({"nested": {"items": [1, 2]}}, 100, 2, None),
+    ({"bad": "\ud800"}, 100, 1, "incomplete_shape"),
+    ({"bad": float("nan")}, 100, 1, "incomplete_shape"),
+    ({"bad": object()}, 100, 1, "incomplete_shape"),
+])
+def test_projection_reuses_validated_character_count(bundle: Path, monkeypatch, value, max_chars, max_items, reason):
+    from auditex import scuba_projection
+    from auditex.google_workspace import scuba_projection as google_projection
+
+    section = "gws_setting_events"
+    serialise = scuba_projection._json
+    calls = []
+
+    def observed(candidate):
+        if candidate is value:
+            calls.append(candidate)
+        return serialise(candidate)
+
+    monkeypatch.setitem(google_projection._BUILDERS, section, lambda _: value)
+    monkeypatch.setattr(google_projection, "_json", observed)
+    monkeypatch.setattr(scuba_projection, "_json", observed)
+    projection = project_gws_run(bundle, max_chars=max_chars, max_items=max_items)
+    assert len(calls) == 1
+    row = projection.report["sections"][section]
+    assert row["reason"] == reason
+    if reason is None:
+        assert row["status"] == "projected" and projection[section] == value
+    else:
+        assert row["status"] == "not_collected" and projection[section] == NOT_COLLECTED
+    if reason == "incomplete_shape":
+        assert row["detail"] == {"field": "$", "kind": "unseen_shape"}
+    else:
+        assert "detail" not in row
+
+
 @pytest.mark.parametrize("section,name", [("gws_policies", "google_policy_settings"),
                                           ("gws_setting_events", "google_setting_events"),
                                           ("gws_sso", "google_sso_assignments"),

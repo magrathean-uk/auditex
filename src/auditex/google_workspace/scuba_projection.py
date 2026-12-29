@@ -1583,6 +1583,16 @@ _BUILDERS: dict[str, Callable[[_Context], dict[str, Any]]] = {
     "gws_admins": _admins, "gws_sso": _sso}
 
 
+def _validate_projection_section(value: dict[str, Any], max_items: int, max_chars: int) -> None:
+    try:
+        text = _json(value)
+        text.encode()  # reject lone surrogates as well as non-finite numbers
+    except (ValueError, UnicodeError, TypeError, RecursionError):
+        raise Unavailable() from None
+    if _oversize(value, max_items, max_chars, json_chars=len(text)):
+        raise Unavailable("oversize")
+
+
 @guarded_operation
 def project_gws_run(run_dir: str | Path, *,
                     max_items: int = DEFAULT_MAX_ITEMS, max_chars: int = DEFAULT_MAX_CHARS,
@@ -1622,12 +1632,7 @@ def project_gws_run(run_dir: str | Path, *,
             if failure is not None or ctx is None:
                 raise failure or Unavailable()
             value = _BUILDERS[section](ctx)
-            try:
-                _json(value).encode()  # a lone surrogate or a non-finite number is not interchange data
-            except (ValueError, UnicodeError, TypeError, RecursionError):
-                raise Unavailable() from None
-            if _oversize(value, max_items, max_chars):
-                raise Unavailable("oversize")
+            _validate_projection_section(value, max_items, max_chars)
         except (Unavailable, ValueError, TypeError, KeyError, OverflowError) as exc:
             result[section] = dict(NOT_COLLECTED)
             reason = getattr(exc, "reason", "incomplete_shape")
