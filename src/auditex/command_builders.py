@@ -39,7 +39,8 @@ def _csv(value: str | Sequence[str] | None) -> str | None:
         return None
     if isinstance(value, str):
         return value or None
-    rendered = ",".join(str(item).strip() for item in value if str(item).strip())
+    tokens = (str(item).strip() for item in value)
+    rendered = ",".join(filter(None, tokens))
     return rendered or None
 
 
@@ -130,11 +131,19 @@ class GoogleRunCommandSpec:
     python_executable: str | None = None
 
 
+def _add_google_selection(command: list[str], spec: GoogleRunCommandSpec) -> None:
+    _add_option(command, "--collector-preset", spec.collector_preset)
+    _add_option(command, "--collectors", _csv(spec.collectors))
+    _add_option(command, "--exclude", _csv(spec.exclude))
+
+
 def build_google_run_command(spec: GoogleRunCommandSpec) -> list[str]:
     if spec.google_command not in SUPPORTED_GOOGLE_COMMANDS:
         raise ValueError(f"Unsupported Google command '{spec.google_command}'. Supported commands: {', '.join(SUPPORTED_GOOGLE_COMMANDS)}")
     if spec.auth not in SUPPORTED_GOOGLE_AUTH:
         raise ValueError(f"Unsupported Google auth '{spec.auth}'. Supported auth modes: {', '.join(SUPPORTED_GOOGLE_AUTH)}")
+    if spec.google_command == "probe" and spec.offline:
+        raise ValueError("Google probes require a live audit connection. Use the run command for offline samples.")
     command = [
         _python_executable(spec.python_executable),
         _SAFE_PATH,
@@ -152,14 +161,13 @@ def build_google_run_command(spec: GoogleRunCommandSpec) -> list[str]:
     _add_option(command, "--oauth-client", spec.oauth_client)
     _add_option(command, "--token-cache", spec.token_cache)
     if spec.google_command == "doctor":
+        _add_google_selection(command, spec)
         _add_bool(command, "--json", spec.json_output)
         return command
     _add_option(command, "--tenant-name", spec.tenant_name)
     _add_option(command, "--out", spec.out_dir)
     _add_option(command, "--run-name", spec.run_name)
-    _add_option(command, "--collector-preset", spec.collector_preset)
-    _add_option(command, "--collectors", _csv(spec.collectors))
-    _add_option(command, "--exclude", _csv(spec.exclude))
+    _add_google_selection(command, spec)
     _add_option(command, "--top", spec.top)
     _add_option(command, "--page-size", spec.page_size)
     _add_option(command, "--since", spec.since)
