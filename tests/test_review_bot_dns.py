@@ -208,6 +208,77 @@ def test_deadline_holds_while_the_request_blocks_before_headers():
     assert _wait_closed(late), "a response that arrives after the deadline is closed by the fetch thread"
 
 
+class _FailingRaw:
+    def read1(self, amount=None, decode_content=None):
+        raise OSError("connection reset")
+
+
+def test_a_response_whose_read_fails_is_closed():
+    response = _Response(threading.Event())
+    response.raw = _FailingRaw()
+    session = type("S", (), {"get": lambda self, url, **kw: response})()
+    result, _elapsed = _timed_fetch(session)
+    assert result == (None, "", "OSError: connection reset")
+    assert _wait_closed(response)
+
+
+@pytest.mark.parametrize(("status", "expected"), [(200, "a" * exposure_lookup.MAX_POLICY_BYTES), (301, ""), (302, "")])
+def test_a_body_past_the_cap_drops_its_connection_and_a_whole_body_keeps_it_for_the_next_fetch(status, expected):
+    """A real socket and the real requests/urllib3 stack. The responses are held here, so that it is the fetch thread
+    that closes them and not the garbage collector."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    connections, dropped, responses = [], threading.Event(), []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            connections.append(self.client_address)
+            if self.path == "/small":
+                self.send_response(200)
+                self.send_header("Content-Length", "2")
+                self.end_headers()
+                self.wfile.write(b"ok")
+                return
+            self.send_response(int(self.path.rpartition("/")[2]))
+            self.send_header("Location", "/small")
+            self.send_header("Content-Length", str(1 << 40))
+            self.end_headers()
+            try:
+                while not dropped.is_set():
+                    self.wfile.write(b"a" * 65536)
+            except OSError:
+                dropped.set()
+            self.close_connection = True
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    fetcher = exposure_lookup.RequestsHttpsFetcher(deadline=10.0, timeout=5.0)
+
+    def fetch(path):
+        def request():
+            responses.append(fetcher.session.get(
+                f"http://127.0.0.1:{server.server_port}{path}", stream=True, timeout=5.0, allow_redirects=False,
+                hooks={"response": exposure_lookup._drop_redirect_body}))
+            return responses[-1]
+        return fetcher._fetch_within_deadline(request, time.monotonic())
+
+    try:
+        assert fetch("/small") == fetch("/small") == (200, "ok", None)
+        assert len(connections) == 2 and len(set(connections)) == 1, "the second fetch reuses the connection"
+        assert fetch(f"/large/{status}") == (status, expected, None)
+        assert dropped.wait(5.0), "the fetch thread closes the response that it cut at the cap"
+    finally:
+        dropped.set()
+        server.shutdown()
+        server.server_close()
+
+
 def test_deadline_ends_a_real_endless_chunked_trailer():
     """A real socket and the real requests/urllib3 stack: the trailer never ends, so one read1 never returns."""
     import socket as socket_module
