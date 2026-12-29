@@ -742,6 +742,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   from such a value reads as `data_unusable_setting_value`.
 - The value of `provisioning.conflicting_accounts_management` can now carry `conflictingAccountsManagement` as well as
   `option`.
+- Changed answers, codes unchanged: COMMONCONTROLS.1.1 to 1.5 judge a 2-step verification setting saved under its
+  snake_case name (`allow_enrollment`, `enforced_from`, `allowed_sign_in_factor_set`, `enrollment_grace_period`) as they
+  judge the camelCase one. Before, such a field was not seen: on the top unit Google's default was judged in its place, and
+  on another unit the answer was withheld. The raw and normalised evidence keep the name that was read (issue 361).
 - New finding rule `google.dns_dmarc_pct_partial` (medium, category `dns`, collector `google_dns_posture`,
   `returned_value` is the percentage).
 - New rule ids: `google.dns_spf_passthrough` (high; `returned_value` is the qualifier, or `absent`) and
@@ -3101,8 +3105,9 @@ Docs 17 (3 manual), Gemini 5, Gmail 36, Groups 6, Meet 9 (1 manual) and Sites 1.
 
 **Projection.** `auditex.google_workspace.scuba_projection.project_gws_run` reads the bundle through the guarded
 run-file reader with the same scan bounds as the Microsoft 365 projection, writes nothing and uses no network. It
-reshapes, bounds and redacts; it reduces nothing, applies no default and compares nothing with the baseline. It
-builds six sections:
+reshapes, bounds and redacts; it reduces nothing, applies no default and compares nothing with the baseline. The
+snake_case names that older evidence can hold for 2-step verification fields become the camelCase names the rules read;
+two names that disagree give no value. It builds six sections:
 
 | section | content | built from |
 | --- | --- | --- |
