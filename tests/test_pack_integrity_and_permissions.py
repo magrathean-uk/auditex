@@ -937,11 +937,12 @@ def test_the_rendered_report_and_the_explorer_are_private_inside_the_run(bundle:
     (bundle / "reports").chmod(0o700)
 
     rendered = render_report(run_dir=str(bundle), format_name="html", profile="local")
-    page = write_explorer([bundle], bundle / "reports" / "explorer-direct.html")
+    page = write_explorer([bundle], bundle / "reports" / "explorer.html")
+    assert stat.S_IMODE(page.lstat().st_mode) == 0o600, page
     via_cli = auditex_cli.main(["report", "explorer", str(bundle)])
 
     assert via_cli == 0
-    for path in (Path(rendered["output_path"]), page, bundle / "reports" / "explorer.html"):
+    for path in (Path(rendered["output_path"]), page):
         assert stat.S_IMODE(path.lstat().st_mode) == 0o600, path
     dirs, files = _modes(bundle)
     assert {name: mode for name, mode in files.items() if mode != 0o600} == {}
