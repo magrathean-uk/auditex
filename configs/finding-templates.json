@@ -133,6 +133,32 @@
     ],
     "expected_value": "The default sharing link type is Specific people."
   },
+  "sharepoint.cis_v8_domain_allowlist_required": {
+    "risk_rating": "medium",
+    "description": "SharePoint external sharing is active and the tenant lacks a populated domain allow list. An empty allow list, a block list, or no list does not meet CIS Microsoft 365 Foundations v8 control 7.2.5.",
+    "impact": "The tenant lacks an approved destination list for external sharing.",
+    "remediation": "Disable external sharing if it is unnecessary. Otherwise, select Allow only specific domains in the SharePoint admin center and enter the approved partner domains.",
+    "references": [
+      "CIS Microsoft 365 Foundations v8, 7.2.5"
+    ],
+    "control_ids": [
+      "AUDITEX-SPO-V8-DOMAIN-ALLOWLIST"
+    ],
+    "expected_value": "External sharing is disabled or is limited to a non-empty allow list of domains."
+  },
+  "sharepoint.cis_v8_default_link_scope_broad": {
+    "risk_rating": "high",
+    "description": "The tenant defaults to an anyone link or explicitly has no default link type. CIS Microsoft 365 Foundations v8 control 7.2.6 accepts links for specific people or people in the organisation.",
+    "impact": "A user sharing a file may start without a default that limits who can open the link.",
+    "remediation": "In the SharePoint admin center, set the default sharing link type to Specific people or People in your organisation.",
+    "references": [
+      "CIS Microsoft 365 Foundations v8, 7.2.6"
+    ],
+    "control_ids": [
+      "AUDITEX-SPO-V8-DEFAULT-LINK-SCOPE"
+    ],
+    "expected_value": "The default sharing link type is Direct or Internal."
+  },
   "attack_path.app_owner_to_tier0": {
     "risk_rating": "critical",
     "description": "A principal that is not a tier-0 administrator owns an application or service principal that holds tier-0 rights, so it can add a credential and act with those rights.",

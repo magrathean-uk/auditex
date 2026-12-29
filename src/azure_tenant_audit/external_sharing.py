@@ -197,18 +197,17 @@ def _domain_count(value: Any) -> int | None:
     if value is None:
         return None
     if isinstance(value, (list, tuple, set)):
-        return len([item for item in value if str(item).strip()])
+        if not all(isinstance(item, str) for item in value):
+            return None
+        return sum(bool(item.strip()) for item in value)
     if isinstance(value, str):
         return len([item for item in re.split(r"[\s,;]+", value) if item])
     return None
 
 
-def _lookup(settings: Mapping[str, Any], setting: str) -> tuple[bool, Any]:
+def _setting_values(settings: list[tuple[str, Any]], setting: str) -> list[Any]:
     wanted = {_key(name) for name in _SETTING_NAMES[setting]}
-    for name, value in settings.items():
-        if _key(name) in wanted:
-            return True, value
-    return False, None
+    return [value for name, value in settings if name in wanted]
 
 
 def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
@@ -220,6 +219,7 @@ def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
     """
     fields: dict[str, Any] = {}
     unrecognised: dict[str, str] = {}
+    observed = [(_key(name), value) for name, value in settings.items()]
     parsers = {
         "sharing_capability": canonical_sharing_capability,
         "onedrive_sharing_capability": canonical_sharing_capability,
@@ -230,17 +230,22 @@ def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
         "folder_anonymous_link_type": canonical_anonymous_link_type,
     }
     for setting, parse in parsers.items():
-        present, raw = _lookup(settings, setting)
-        if not present or raw in (None, ""):
+        supplied = _setting_values(observed, setting)
+        if not supplied:
             continue
+        raw = supplied[0]
         parsed = parse(raw)
-        if parsed is None:
+        if setting in {"sharing_capability", "sharing_domain_restriction_mode", "default_sharing_link_type"} and any(
+            parse(value) != parsed for value in supplied[1:]
+        ):
+            unrecognised[setting] = "conflicting values"
+        elif parsed is None and raw not in (None, ""):
             unrecognised[setting] = str(raw)[:80]
-        else:
+        if parsed is not None:
             fields[setting] = parsed
-    for name, value in settings.items():
+    for name, value in observed:
         for setting, wanted in _NEWER_LINK_SCOPES.items():
-            if _key(name) != wanted:
+            if name != wanted:
                 continue
             # A null or empty value is unusable, not absent: it must not let the older setting pass alone.
             if type(value) is int and value in _SHARING_SCOPE_BY_NUMBER:
@@ -248,8 +253,16 @@ def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 unrecognised[setting] = str(value)[:80]
     for setting, count_name in (("allowed_domains", "allowed_domain_count"), ("blocked_domains", "blocked_domain_count")):
-        present, raw = _lookup(settings, setting)
-        count = _domain_count(raw) if present else None
+        supplied = _setting_values(observed, setting)
+        if not supplied:
+            continue
+        raw = supplied[0]
+        count = _domain_count(raw)
+        if setting == "allowed_domains":
+            if any(_domain_count(value) != count for value in supplied[1:]):
+                unrecognised[count_name] = "conflicting values"
+            elif count is None and raw is not None:
+                unrecognised[count_name] = "unusable list"
         if count is not None:
             fields[count_name] = count
     if unrecognised:
@@ -260,11 +273,17 @@ def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
 # Rules that read a tenant sharing setting. Each rule lists what it needs before it can say anything; a
 # requirement is a group of settings of which any one will do (OneDrive reads its own capability when
 # the payload has it and SharePoint's otherwise).
+CIS_V8_ALLOWLIST_RULE = "sharepoint.cis_v8_domain_allowlist_required"
+CIS_V8_DEFAULT_LINK_RULE = "sharepoint.cis_v8_default_link_scope_broad"
+CIS_V8_SHARING_RULES = frozenset({CIS_V8_ALLOWLIST_RULE, CIS_V8_DEFAULT_LINK_RULE})
+
 SETTING_RULES: dict[str, tuple[tuple[str, ...], ...]] = {
     "onedrive.external_sharing_enabled": (("onedrive_sharing_capability", "sharing_capability"),),
     "sharepoint.external_sharing_broad": (("sharing_capability",),),
     "sharepoint.sharing_domains_unrestricted": (("sharing_capability",), ("sharing_domain_restriction_mode",)),
     "sharepoint.default_link_type_broad": (("default_sharing_link_type",),),
+    CIS_V8_ALLOWLIST_RULE: (("sharing_capability",),),
+    CIS_V8_DEFAULT_LINK_RULE: (("default_sharing_link_type",),),
 }
 
 ADMIN_COLLECTOR = "sharepoint_admin"
@@ -325,6 +344,8 @@ def tenant_settings(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
 
 def setting_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
     """Why a sharing-setting rule cannot be judged from ``snapshot``, or ``None`` when it can."""
+    if rule_id in CIS_V8_SHARING_RULES:
+        return cis_v8_sharing_verdict(rule_id, snapshot)[1]
     if snapshot is None:
         return "inputs_not_available"
     needed = SETTING_RULES.get(rule_id)
@@ -339,6 +360,67 @@ def setting_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str 
     if rule_id == "sharepoint.default_link_type_broad" and settings.get("default_sharing_link_type") == "direct":
         return _newer_link_scope_gap(settings)
     return None
+
+
+def _consistent_setting(rows: list[dict[str, Any]], name: str) -> tuple[Any, str | None]:
+    for row in rows:
+        unrecognised = row.get("unrecognised")
+        if isinstance(unrecognised, Mapping) and name in unrecognised:
+            return None, f"sharing_setting_unusable:{name}"
+    values = [row[name] for row in rows if row.get(name) is not None]
+    if not values:
+        return None, f"sharing_setting_not_read:{name}"
+    if any(value != values[0] or type(value) is not type(values[0]) for value in values[1:]):
+        return None, f"sharing_settings_disagree:{name}"
+    return values[0], None
+
+
+def cis_v8_sharing_verdict(rule_id: str, snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
+    """The two CIS v8 SharePoint settings checks and the reason an input prevents a decision."""
+    if snapshot is None:
+        return None, "inputs_not_available"
+    rows = [row for row in _records(snapshot, SECTION) if row.get("read_state") == "collected"]
+    if not rows:
+        return None, "sharepoint_settings_not_collected"
+    if rule_id == CIS_V8_DEFAULT_LINK_RULE:
+        setting = "default_sharing_link_type"
+        value, gap = _consistent_setting(rows, setting)
+        if gap:
+            return None, gap
+        link_type = canonical_link_type(value)
+        if link_type is None:
+            return None, f"sharing_setting_unusable:{setting}"
+        if link_type not in {"direct", "internal"}:
+            return False, None
+        for newer in _NEWER_LINK_SCOPES:
+            scope, gap = _consistent_setting(rows, newer)
+            if gap and gap != f"sharing_setting_not_read:{newer}":
+                return None, gap
+            if scope not in (None, "not_set", "organization", "specific_people"):
+                return None, f"sharing_settings_disagree:{setting}"
+        return True, None
+    capability, gap = _consistent_setting(rows, "sharing_capability")
+    if gap:
+        return None, gap
+    rank = capability_rank(capability)
+    if rank is None:
+        return None, "sharing_setting_unusable:sharing_capability"
+    if rank == 0:
+        return True, None
+    mode, gap = _consistent_setting(rows, "sharing_domain_restriction_mode")
+    if gap:
+        return None, gap
+    mode = canonical_domain_restriction_mode(mode)
+    if mode is None:
+        return None, "sharing_setting_unusable:sharing_domain_restriction_mode"
+    if mode != "allowList":
+        return False, None
+    count, gap = _consistent_setting(rows, "allowed_domain_count")
+    if gap:
+        return None, gap
+    if type(count) is not int or count < 0:
+        return None, "sharing_setting_unusable:allowed_domain_count"
+    return count > 0, None
 
 
 def _newer_link_scope_gap(settings: Mapping[str, Any]) -> str | None:
