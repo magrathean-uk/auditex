@@ -2,6 +2,7 @@
 it one such rule left every mailbox check of the tenant open, those that do not need the folder included."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -339,6 +340,48 @@ def test_a_finding_is_matched_to_its_own_rule_exactly() -> None:
     assert own("mailbox_forwarding:u1:a:b:hide_from_user") == ["u1/a:b"]
     assert own("mailbox_forwarding:u2:a:hide_from_user") == ["U2/a"]
     assert own("mailbox_forwarding:u1:A:hide_from_user") == []
+
+
+def test_inbox_rule_lookup_keeps_one_scan_for_the_first_rule_and_indexes_later_rules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from auditex import compare
+    from auditex.run_bundle import RunBundle
+
+    rows = [
+        {"user_id": "Mailbox", "rule_id": "Exact", "marker": 1},
+        {"user_id": "MAILBOX", "rule_id": "Exact", "marker": 2},
+        {"user_id": "mailbox", "rule_id": "exact", "marker": 3},
+        {"user_id": "Other", "rule_id": "Exact", "marker": 4},
+        None,
+    ]
+    (tmp_path / "normalized").mkdir()
+    artifact = tmp_path / "normalized" / "inbox_rule_objects.json"
+    artifact.write_text(json.dumps({"records": rows}), encoding="utf-8")
+    held = compare.NormalizedSections(RunBundle(tmp_path))
+    scanned = 0
+    get_key = compare._inbox_rule_key
+
+    def count_key(row: dict) -> tuple[str, str]:
+        nonlocal scanned
+        scanned += 1
+        return get_key(row)
+
+    def markers(sections, rule: str) -> list[int]:
+        finding = {"id": f"mailbox_forwarding:mailbox:{rule}:hide_from_user", "rule_id": HIDE}
+        own = compare._own_inbox_rule_only(finding, sections)
+        return [row["marker"] for row in own["inbox_rule_objects"]["records"]]
+
+    monkeypatch.setattr(compare, "_inbox_rule_key", count_key)
+    assert markers(held, "Exact") == markers(held, "Exact") == [1, 2]
+    assert scanned == 4 and held._inbox_by_key is None
+    assert markers(held, "exact") == [3]
+    for rule, expected in [("Exact", [1, 2]), ("exact", [3]), ("EXACT", [])]:
+        assert markers(held, rule) == expected
+    assert scanned == 8
+    artifact.write_text(json.dumps({"records": []}), encoding="utf-8")
+    empty = compare.NormalizedSections(RunBundle(tmp_path))
+    assert markers(empty, "Exact") == markers(empty, "exact") == []
 
 
 @pytest.mark.parametrize(("days_ago", "listed"), [(5, "newly_assessed"), (-1, "new")])

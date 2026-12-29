@@ -483,6 +483,8 @@ class NormalizedSections(Mapping[str, Any]):
     def __init__(self, bundle: RunBundle) -> None:
         self._bundle = bundle
         self._cache: dict[str, Any] = {}
+        self._first_inbox_lookup: tuple[tuple[str, str], list[dict[str, Any]]] | None = None
+        self._inbox_by_key: dict[tuple[str, str], list[dict[str, Any]]] | None = None
 
     def __getitem__(self, name: str) -> Any:
         if name not in self._cache:
@@ -503,6 +505,23 @@ class NormalizedSections(Mapping[str, Any]):
 
     def __len__(self) -> int:
         return sum(1 for _ in self)
+
+    def inbox_rules(self, rows: list[Any], wanted: tuple[str, str]) -> list[dict[str, Any]]:
+        if self._inbox_by_key is None:
+            first = self._first_inbox_lookup
+            if first is None:
+                matches = [row for row in rows if isinstance(row, dict) and _inbox_rule_key(row) == wanted]
+                self._first_inbox_lookup = (wanted, matches)
+                return matches
+            if first[0] == wanted:
+                return first[1]
+            # A single requested rule needs no index. Repeated lookups of different rules share one index for this run.
+            self._inbox_by_key = {}
+            for row in rows:
+                if isinstance(row, dict):
+                    self._inbox_by_key.setdefault(_inbox_rule_key(row), []).append(row)
+            self._first_inbox_lookup = None
+        return self._inbox_by_key.get(wanted, [])
 
 
 # Google Workspace rules whose verdict also needs collectors beyond the finding's own, and the snapshot
@@ -577,7 +596,7 @@ def unevaluated_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
     An accepted or closed one counts too: accepting that a field is missing does not bring the evidence back.
     """
-    return _findings_unevaluated_rules([{**row, "status": "open"} for row in rows])
+    return _findings_unevaluated_rules(rows)
 
 
 def rule_coverage(bundle: RunBundle) -> dict[str, dict[str, Any]]:
@@ -747,6 +766,10 @@ _INBOX_RULE_CHECKS = frozenset({
 })
 
 
+def _inbox_rule_key(row: Mapping[str, Any]) -> tuple[str, str]:
+    return str(row.get("user_id")).casefold(), str(row.get("rule_id"))
+
+
 def _own_inbox_rule_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """The run's sections with only the inbox rule that a finding is about, or with none when the run does not hold it.
 
@@ -758,7 +781,12 @@ def _own_inbox_rule_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any]
     payload, user, _, rest = snapshot.get(mail.SECTION), *str(finding.get("id") or "").partition(":")[2].partition(":")
     wanted = (user.casefold(), rest.rpartition(":")[0])
     rows = payload.get("records") if isinstance(payload, Mapping) else None
-    own = [row for row in rows if isinstance(row, dict) and (str(row.get("user_id")).casefold(), str(row.get("rule_id"))) == wanted] if isinstance(rows, list) else []
+    own = []
+    if isinstance(rows, list):
+        if isinstance(snapshot, NormalizedSections):
+            own = snapshot.inbox_rules(rows, wanted)
+        else:
+            own = [row for row in rows if isinstance(row, dict) and _inbox_rule_key(row) == wanted]
     return ChainMap({mail.SECTION: {**(payload if isinstance(payload, Mapping) else {}), "records": own}}, snapshot)  # type: ignore[arg-type, dict-item]
 
 
@@ -984,11 +1012,13 @@ def match_renamed_findings(
     matched = dict(baseline)
     for rule_id, ids in _TENANT_FINDING_IDS.items():
         now = next((key for key in ids if key in current and key not in baseline), None)
+        if now is None:
+            continue
         old = [
             key for key, row in baseline.items()
             if row.get("rule_id") == rule_id and key not in current and not _own_finding(row)
         ]
-        if now is None or not old:
+        if not old:
             continue
         matched[now] = min((baseline[key] for key in old), key=lambda row: _SEVERITY_ORDER.index(_severity(row)))
         for key in old:

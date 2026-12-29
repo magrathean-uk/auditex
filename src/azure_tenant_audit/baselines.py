@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import UTC, datetime
 from functools import lru_cache
 from pathlib import Path
@@ -1940,7 +1940,7 @@ def _platform_rules(
     return {requirement: rules for requirement, rules in rows.items() if rules}
 
 
-def _findings_unevaluated_rules(findings: list[dict[str, Any]]) -> dict[str, str]:
+def _findings_unevaluated_rules(findings: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """Rules a ``google.evidence_unknown`` finding says Google returned no usable evidence for.
 
     A waiver accepts the gap; it does not supply the evidence, so the finding counts whatever its status.
