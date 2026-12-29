@@ -71,7 +71,6 @@ VERDICT_MAP = {"Pass": "pass", "Fail": "fail", "Warning": "fail", "N/A": "not_as
 UNMAPPABLE_REGO_POLICIES = (
     "MS.AAD.2.2v1", "MS.AAD.4.1v1", "MS.AAD.8.3v1", "MS.POWERPLATFORM.3.2v1",
     "MS.POWERPLATFORM.4.1v1", "MS.SECURITYSUITE.3.5v1", "MS.SECURITYSUITE.4.2v1",
-    "MS.SECURITYSUITE.5.2v1",
 )
 
 _PROVIDER_SECTIONS = {
@@ -194,13 +193,15 @@ def _finite_float(value: str) -> float:
     return number
 
 
-def _shallow_and_clean(value: Any) -> None:
+def _shallow_and_clean(value: Any, *, reject_duplicates: bool = False) -> None:
     stack = [(value, 0)]
     while stack:
         item, depth = stack.pop()
         if depth > 64:
             raise ValueError(_INVALID)
         if isinstance(item, dict):
+            if reject_duplicates and isinstance(item, _Pairs) and item.duplicates:
+                raise ValueError(_INVALID)
             for key, child in item.items():
                 if any(0xD800 <= ord(c) <= 0xDFFF for c in key):
                     raise ValueError(_INVALID)
@@ -360,7 +361,7 @@ def load_results(path: str | Path) -> LoadedResults:
         if len(payload) > _MAX_EXPORT_BYTES:
             raise ValueError(_INVALID)
         node = _parse(payload.decode("utf-8-sig"))
-        _shallow_and_clean(node)
+        _shallow_and_clean(node, reject_duplicates=True)
         digest = sha256(payload).hexdigest()
         if isinstance(node, list):
             return LoadedResults(node, "testresults", digest)
@@ -954,12 +955,14 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
     _valid_map(verdict_map)
     if kind == "scubaresults" and not scubaresults_layout_ok(rows):
         return {}, {}, []
-    baseline, reasons, unmappable = {}, {}, set()
+    baseline, reasons, unmappable, conflicts = {}, {}, set(), set()
     def put(pid: Any, status: str, reason: str | None) -> None:
         if not isinstance(pid, str) or not _POLICY.fullmatch(pid):
             return
         if catalogue_ids is not None and pid not in catalogue_ids:
             unmappable.add(pid)
+            return
+        if pid in conflicts:
             return
         prefix = _product_prefix(pid)
         if prefix and (prefix + "_successful_commands" in repaired_keys or
@@ -967,6 +970,9 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
                        not isinstance(raw.get(prefix + "_successful_commands"), list) or
                        not all(isinstance(item, str) for item in raw.get(prefix + "_successful_commands", []))):
             status, reason = "not_assessed", "ledger_unavailable"
+        if pid in baseline and (status, reason) != (baseline[pid], reasons.get(pid)):
+            conflicts.add(pid)
+            status, reason = "not_assessed", "conflicting_results"
         baseline[pid] = status
         if status == "not_assessed" and reason:
             reasons[pid] = reason
@@ -1004,11 +1010,13 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
                 put(pid, "not_assessed", "error")
                 continue
             if row.get("RequirementMet") is True:
-                put(pid, "pass", None)
+                status = verdict_map["Pass"]
+                put(pid, status, "other" if status == "not_assessed" else None)
             elif row.get("RequirementMet") is False:
                 criticality = row.get("Criticality")
                 if criticality == "Shall":
-                    put(pid, "fail", None)
+                    status = verdict_map["Fail"]
+                    put(pid, status, "other" if status == "not_assessed" else None)
                 elif criticality == "Should":
                     status = verdict_map["Warning"]
                     put(pid, status, "warning" if status == "not_assessed" else None)
@@ -1092,7 +1100,7 @@ def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str
                      "counts": dict(Counter(baseline.values())), "map": dict(verdict_map), "not_assessed_reasons": reasons},
         "canonicalised": extras["canonicalised"], "pruning": pruning_block,
         "disposition": disposition, "ceiling": ceiling,
-        "unmappable": {"ids": sorted(set(UNMAPPABLE_REGO_POLICIES) | set(unmappable)),
+        "unmappable": {"ids": sorted((set(UNMAPPABLE_REGO_POLICIES) | set(unmappable)) - catalogue.keys()),
                        "note": "not in the shipped catalogue (no model row, no trained shape)"},
         "pinned_reference": {"scubagear_revision": PINNED_REVISION, "module_version": "2.0.0"},
         "notes": ["not a validated run bundle", "auditex validate does not apply",

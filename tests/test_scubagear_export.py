@@ -13,6 +13,7 @@ import subprocess
 import sys
 from copy import deepcopy
 from hashlib import sha256
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -126,10 +127,12 @@ def test_manual_export_selection_uses_baseline_schema(tmp_path):
 
 def test_fixture_ceiling_and_policy_disposition(tmp_path):
     catalogue = policy_catalogue()["policies"]
+    complete_catalogue = policy_catalogue(include_manual=True)["policies"]
     assert len(catalogue) == 102
+    assert len(complete_catalogue) == 103
     assert set(SECTION_LEDGERS) == {s for p in catalogue.values() for s in p["sections"]} - {"scuba_config"}
     assert len({pid for pid, p in catalogue.items() if "scuba_config" in p["sections"]}) == 19
-    assert set(UNMAPPABLE_REGO_POLICIES).isdisjoint(catalogue)
+    assert set(UNMAPPABLE_REGO_POLICIES).isdisjoint(complete_catalogue)
     for source, disposition_file, expected in ((PROVIDER, "policy-disposition.json", 44),
                                                (REAL, "policy-disposition-realformat.json", 43)):
         result, sidecar, prompts = _assess(tmp_path / source.stem, source)
@@ -149,7 +152,10 @@ def test_fixture_ceiling_and_policy_disposition(tmp_path):
                 pid for pid, item in catalogue.items() if all(section in PACK_SHAPE_DIGESTS for section in item["sections"])}
         assert sidecar["pruning"]["totals"]["pruned_keys"] == sum(
             row["pruned_keys"] for row in sidecar["pruning"]["sections"].values())
-        assert set(sidecar["unmappable"]["ids"]) >= set(UNMAPPABLE_REGO_POLICIES)
+        assert set(sidecar["unmappable"]["ids"]) == {
+            "MS.AAD.2.2v1", "MS.AAD.4.1v1", "MS.AAD.8.3v1", "MS.POWERPLATFORM.3.2v1",
+            "MS.POWERPLATFORM.4.1v1", "MS.SECURITYSUITE.3.5v1", "MS.SECURITYSUITE.4.2v1",
+        }
     clean = {p["policy_id"]: p["case_sha256"] for p in _assess(tmp_path / "clean-prompts")[2]}
     real = {p["policy_id"]: p["case_sha256"] for p in _assess(tmp_path / "real-prompts", REAL)[2]}
     assert {pid for pid in clean if clean[pid] != real[pid]} == {
@@ -819,6 +825,84 @@ def test_baselines_map_and_reasons():
     for invalid in ({"Pass": "pass"}, {**VERDICT_MAP, "Other": "pass"}, {**VERDICT_MAP, "Warning": "maybe"}):
         with pytest.raises(ValueError):
             build_baseline(rows, raw, kind="testresults", verdict_map=invalid)
+
+
+@pytest.mark.parametrize("format_name", ["embedded", "scubaresults", "testresults"])
+def test_repeated_reference_results_resolve_independently_of_order(tmp_path, format_name):
+    policy_id = "MS.EXO.13.1v1"
+    wrapper = json.loads(RESULTS.read_text())
+    expected, _, _ = _assess(tmp_path / "without-reference", PROVIDER, policies=[policy_id])
+    assessment = expected["policies"][0]
+    assert assessment["comparison"]["model_status"] == "pass"
+    orders = {
+        row for source in (("Pass", "Fail"), ("Pass", "Fail", "Pass"), ("Pass", "Fail", "Fail"))
+        for row in permutations(source)
+    } | {("Pass", "Pass"), ("Fail", "Fail", "Fail")}
+    for index, labels in enumerate(sorted(orders)):
+        reference = {**wrapper, "Results": {"EXO": [{"Controls": [
+            {"Control ID": policy_id, "Result": label} for label in labels
+        ]}]}}
+        if format_name == "testresults":
+            reference = [{"PolicyId": policy_id, "Criticality": "Shall", "Commandlet": ["Get-Mock"],
+                          "RequirementMet": label == "Pass"} for label in labels]
+        path = _save(tmp_path, reference, f"reference-{index}.json")
+        source, kwargs = (path, {}) if format_name == "embedded" else (PROVIDER, {"results_path": path})
+        result, report, _ = _assess(tmp_path / f"reference-{index}", source, policies=[policy_id], **kwargs)
+        row = result["policies"][0]
+        assert row["rule_precheck"] == assessment["rule_precheck"]
+        assert row["claims"] == assessment["claims"]
+        conflict = len(set(labels)) > 1
+        status = "not_assessed" if conflict else labels[0].lower()
+        comparison = "not_assessed" if conflict else "agree" if status == "pass" else "disagree"
+        assert row["comparison"] == {
+            "baseline_status": status, "baseline_match": "exact", "model_status": "pass", "result": comparison,
+        }
+        assert report["verdicts"]["counts"] == {status: 1}
+        assert report["verdicts"]["not_assessed_reasons"] == ({policy_id: "conflicting_results"} if conflict else {})
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_fields_make_separate_results_unreadable_without_changing_auditex(tmp_path, reverse):
+    policy_id = "MS.EXO.13.1v1"
+    expected, _, _ = _assess(tmp_path / "without-reference", PROVIDER, policies=[policy_id])
+    yes, no = ("false", "true") if reverse else ("true", "false")
+    tenant, other = ("other", "tenant") if reverse else ("tenant", "other")
+    testresults = (
+        '[{"PolicyId":"' + policy_id + '","Criticality":"Shall","Commandlet":["Get-Mock"],'
+        '"RequirementMet":' + yes + ',"RequirementMet":' + no + '}]'
+    )
+    scubaresults = (
+        '{"MetaData":{"TenantId":"' + tenant + '","TenantId":"' + other + '"},'
+        '"Results":{"EXO":[{"Controls":[{"Control ID":"' + policy_id + '","Result":"Pass"}]}]}}'
+    )
+    for index, document in enumerate((testresults, scubaresults)):
+        path = tmp_path / f"separate-{index}.json"
+        path.write_text(document, encoding="utf-8")
+        result, report, _ = _assess(tmp_path / f"rejected-{index}", PROVIDER, policies=[policy_id], results_path=path)
+        assert result["policies"] == expected["policies"]
+        assert report["verdicts"]["source"] == "results_file"
+        assert report["verdicts"]["state"] == "unreadable_file"
+        assert report["verdicts"]["counts"] == report["verdicts"]["not_assessed_reasons"] == {}
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_verdict_map_applies_pass_and_fail_consistently_to_both_result_formats(custom):
+    raw = json.loads(PROVIDER.read_text())
+    ids = ("MS.AAD.7.1v1", "MS.AAD.7.2v1", "MS.AAD.7.3v1", "MS.AAD.7.4v1")
+    scuba_rows = {"AAD": [{"Controls": [
+        {"Control ID": pid, "Result": label} for pid, label in zip(ids, ("Pass", "Fail", "Warning", "N/A"), strict=True)
+    ]}]}
+    test_rows = [
+        {"PolicyId": pid, "RequirementMet": index == 0, "Commandlet": ["Get-Mock"], "Criticality": criticality}
+        for index, (pid, criticality) in enumerate(zip(ids, ("Shall", "Shall", "Should", "May"), strict=True))
+    ]
+    mapping = {**VERDICT_MAP, "Pass": "not_assessed", "Fail": "not_assessed"} if custom else VERDICT_MAP
+    scuba = build_baseline(scuba_rows, raw, kind="scubaresults", verdict_map=mapping)
+    test = build_baseline(test_rows, raw, kind="testresults", verdict_map=mapping)
+    assert scuba == test
+    statuses = ("not_assessed", "not_assessed", "fail", "not_assessed") if custom else ("pass", "fail", "fail", "not_assessed")
+    reasons = {ids[0]: "other", ids[1]: "other", ids[3]: "manual"} if custom else {ids[3]: "manual"}
+    assert scuba == (dict(zip(ids, statuses, strict=True)), reasons, [])
 
 
 def test_verdict_precedence_and_dropped_criticality(tmp_path):
