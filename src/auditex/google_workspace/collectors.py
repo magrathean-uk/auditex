@@ -707,14 +707,12 @@ class GoogleGmailSettingsCollector:
         skipped_inactive = 0
         for user in users:
             user_email = str(user.get("primaryEmail") or user.get("email") or "")
-            if not user_email:
-                continue
             if user.get("suspended") or user.get("archived"):
                 skipped_inactive += 1
                 continue
             if not gmail_mailbox_identifier(user_email):
-                # A Directory address that names no single mailbox is never used as a delegated subject, a coverage
-                # name or a bundle value: it is one unreadable mailbox.
+                # A Directory address that names no single mailbox, or none at all, is never used as a delegated subject, a
+                # coverage name or a bundle value: it is one unreadable mailbox.
                 unreadable_users += 1
                 continue
             emails.append(user_email)
@@ -2066,7 +2064,7 @@ def _record_drive_permission_reads(collector: str, drive_files: Any, coverage: l
     status = "ok"
     if errors:
         classes = [str(item.get("error_class") or "client_error") for item in errors]
-        error_class = max(set(classes), key=classes.count)
+        error_class = max(sorted(set(classes)), key=classes.count)  # of two equally common classes, the first by name
         status = "failed" if not reads else "partial"
         # Error classes only: a request error names the file's id and the request URL.
         error = (

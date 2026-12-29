@@ -897,6 +897,38 @@ def test_b6_a_first_page_failure_never_publishes_the_request_url() -> None:
     )
 
 
+def _http_error(status: int) -> _HttpError:
+    error = _HttpError()
+    error.resp = type("Resp", (), {"status": status})()
+    return error
+
+
+@pytest.mark.parametrize(("later", "error_class", "text"), [
+    (_http_error(403), "insufficient_permissions", "The Cloud Identity policies read failed (HTTP 403)."),
+    (_http_error(503), "google_transient", "The Cloud Identity policies read failed (HTTP 503)."),
+    ({"policies": "unreadable"}, "malformed_response", "The Cloud Identity policies read returned no readable policies, so no setting could be read."),
+    ({"policies": [{}]}, "malformed_response", "The Cloud Identity policies read returned no readable policies, so no setting could be read."),
+])
+def test_a_probe_that_read_no_policy_names_the_error_of_the_later_page(
+    later: Any, error_class: str, text: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from auditex.google_workspace import client as google_client
+    from auditex.google_workspace.run import _preflight_call
+
+    monkeypatch.setattr(google_client, "_sleep", lambda _seconds: None)
+    service = _ScriptedPolicies([{"nextPageToken": "p2"}, later], repeat_last=True)
+    probe = _preflight_call("google_policies", "policySettings", lambda: _client(service).list_policies(limit=5))
+    assert (probe["status"], probe["error_class"], probe["error"]) == ("failed", error_class, text)
+    assert "C0example01" not in json.dumps(probe)
+
+    # A readable policy on the later page is a complete read, and one before the failed page is kept.
+    good = _ScriptedPolicies([{"nextPageToken": "p2"}, {"policies": [_gmail_row()]}])
+    assert _preflight_call("google_policies", "policySettings", lambda: _client(good).list_policies(limit=5))["status"] == "ok"
+    kept = _ScriptedPolicies([{"policies": [_gmail_row()], "nextPageToken": "p2"}, later], repeat_last=True)
+    partial = _preflight_call("google_policies", "policySettings", lambda: _client(kept).list_policies(limit=5))
+    assert (partial["status"], partial["error_class"], partial["item_count"]) == ("partial", error_class, 1)
+
+
 def test_b7_a_malformed_two_step_target_answers_unknown_instead_of_aborting() -> None:
     row = {"policyQuery": ["unreadable"], "setting": {"type": "settings/security.two_step_verification_enforcement", "value": {}}}
     result, _service = _collect([{"policies": [row, _gmail_row()]}])

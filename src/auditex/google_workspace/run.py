@@ -580,7 +580,7 @@ def _preflight_call(collector: str, name: str, func: Any) -> dict[str, Any]:
         # Drive files whose sharing could not be read: their exposure is unknown, so the read is not complete.
         classes = [str(item.get("error_class") or "client_error") for item in permission_errors]
         status = "partial"
-        error_class = max(set(classes), key=classes.count)
+        error_class = max(sorted(set(classes)), key=classes.count)
         error = f"Sharing of {len(permission_errors)} Drive files could not be read ({', '.join(sorted(set(classes)))})."
     row = {
         "collector": collector,

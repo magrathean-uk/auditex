@@ -694,6 +694,17 @@ def unreadable_cursor_error() -> PolicyReadError:
     return PolicyReadError(UNREADABLE_CURSOR_TEXT, error_class=POLICY_MALFORMED_ERROR_CLASS)
 
 
+REPEATED_CURSOR_TEXT = (
+    "This Google list answer gave a continuation cursor for the second time, so the list never ends; the rows read are "
+    "kept, but the list is not complete."
+)
+
+
+def repeated_cursor_error() -> PolicyReadError:
+    """A fixed error for a cursor that was already followed: asking again would only return the same pages."""
+    return PolicyReadError(REPEATED_CURSOR_TEXT, error_class=POLICY_MALFORMED_ERROR_CLASS)
+
+
 def _page_cursor(payload: dict[str, Any]) -> tuple[str | None, bool]:
     """The page's continuation cursor and whether it could be read.
 
@@ -895,6 +906,7 @@ class GoogleWorkspaceClient:
         limit = limit or None
         rows: list[dict[str, Any]] = []
         token: str | None = None
+        followed: set[str] = set()
         first_page = True
         # A row that is not an object (null, a list, a string, a number) or a row list that is not a list is unread
         # evidence: the rows read are kept, but the list is recorded as partial, never as complete (LIVE-FIX-5 B1).
@@ -937,6 +949,9 @@ class GoogleWorkspaceClient:
                 return finish(rows[:limit], truncated=len(rows) > limit or bool(token))
             if not token:
                 return finish(rows)
+            if token in followed:
+                return CollectedRows(rows, truncated=True, result_limit=limit, page_error=repeated_cursor_error())
+            followed.add(token)
 
     def list_directory(self, resource: str, *, top: int | None = None) -> list[dict[str, Any]]:
         service = self._service("admin", "directory_v1")
@@ -1317,7 +1332,8 @@ class GoogleWorkspaceClient:
         bounds it; only the preflight probe passes a ``limit``. Otherwise ``POLICY_SETTINGS_ROW_CAP``,
         ``POLICY_PAGE_BUDGET`` and cursor repeat detection stop a runaway read. A read cut by any of them, by a later
         page error or by a later page whose shape cannot be read comes back marked, so the collector and the probe
-        record it as incomplete. A first page that cannot be read, or no policies at all, raises ``malformed_response``.
+        record it as incomplete. A first page that cannot be read, or no policies at all, raises ``malformed_response``. A
+        probe that got no policy because a later page failed raises the error of that page.
         Any error raised carries a fixed message (see :func:`policy_read_error`).
         """
         try:
@@ -1343,6 +1359,8 @@ class GoogleWorkspaceClient:
 
                 readable = [row for row in rows if policy_row_readable(row)]
                 if not readable:
+                    if rows.page_error is not None and not isinstance(rows.page_error, PolicyReadError):
+                        raise rows.page_error  # a later page was refused or failed, which is why nothing was read
                     raise policy_malformed_error(later_page=False)
                 if len(readable) < len(rows) and rows.page_error is None:
                     rows.page_error = PolicyReadError(POLICY_UNREADABLE_ROWS_TEXT, error_class=POLICY_MALFORMED_ERROR_CLASS)
