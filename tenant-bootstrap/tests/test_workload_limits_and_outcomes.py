@@ -104,6 +104,12 @@ def test_a_negative_day_limit_is_refused(workload, value, capsys) -> None:  # no
     assert stopped.value.code == 2 and "--days" in capsys.readouterr().err
 
 
+def test_zero_day_sample_does_not_need_existing_users_or_groups(workload) -> None:  # noqa: ANN001
+    log = Log()
+    workload.seed_sample_data(None, log, example_config(), {}, ["team"], max_days=0, dry_run=False)
+    assert all(value == 0 for value in log.last("sample.seed.done").values())
+
+
 def test_each_teams_channel_list_is_read_once_and_the_targets_keep_their_order(workload) -> None:  # noqa: ANN001
     graph = SampleGraph(lambda team, day: ["Projects", "Private", "General", "Incidents"])
     done = seed_samples(workload, graph, None, configured=180, teams=16)
@@ -214,6 +220,10 @@ class ConflictGraph:
             raise RuntimeError(f"GET {path} failed: 403 {{}}")
         if self.state == "timeout":
             raise requests.Timeout("no answer")
+        if self.state == "wrong-name":
+            return {"value": [{"id": "old", "displayName": "An unrelated policy", "state": "enabled"}]}
+        if self.state == "malformed":
+            return {"value": None}
         return {"value": [{"id": "old", "displayName": name, "state": self.state}]}
 
 
@@ -224,7 +234,7 @@ def seed_policies(workload, graph: ConflictGraph) -> dict:  # noqa: ANN001
     return workload.seed_security(graph, Log(), cfg, groups, False, disable_security_defaults_flag=True)
 
 
-@pytest.mark.parametrize("state", [None, "disabled", "enabledForReportingButNotEnforced", "unreadable", "timeout"])
+@pytest.mark.parametrize("state", [None, "disabled", "enabledForReportingButNotEnforced", "unreadable", "timeout", "wrong-name", "malformed"])
 def test_conflicts_without_a_confirmed_enforced_policy_fail_and_restore_the_defaults(workload, state) -> None:  # noqa: ANN001
     graph = ConflictGraph(None, state)
     summary = seed_policies(workload, graph)
@@ -316,8 +326,11 @@ def run_step(tmp_path: Path, step: str, cfg: dict, lab: dict) -> tuple[list[str]
     return result["calls"], events
 
 
-@pytest.mark.parametrize(("seats", "assigned", "skipped"), [(2, 2, ["target-user-missing", "no-available-seats"]),
-                                                            (9, 3, ["target-user-missing"])])
+@pytest.mark.parametrize(("seats", "assigned", "skipped"), [
+    (0, 0, ["target-user-missing", "seat-limit-reached", "seat-limit-reached", "seat-limit-reached"]),
+    (2, 2, ["target-user-missing", "seat-limit-reached"]),
+    (9, 3, ["target-user-missing"]),
+])
 def test_powershell_mailbox_licences_count_only_real_assignments(tmp_path, seats, assigned, skipped) -> None:  # noqa: ANN001
     cfg = example_config()
     # The licensed user comes last, so it is still told apart from a skipped one after the seats have run out.

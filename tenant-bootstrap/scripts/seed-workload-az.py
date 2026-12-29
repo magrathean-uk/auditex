@@ -1202,11 +1202,15 @@ def _enforced_policy_exists(client: GraphClient, logger: JsonlLogger, display_na
     """Read a policy back by name; only an enabled one counts, and a failed read confirms nothing."""
     path = f"/identity/conditionalAccess/policies?$filter=displayName eq '{_safe_graph_filter_value(display_name)}'&$select=id,displayName,state"
     try:
-        found = client.request("GET", path).get("value", [])
+        reply = client.request("GET", path)
     except (RuntimeError, requests.RequestException) as exc:
         logger.event("security.policy.lookup.failed", "warn", policy=display_name, reason=str(exc)[:360])
         return False
-    return any(policy.get("state") == "enabled" for policy in found)
+    found = reply.get("value") if isinstance(reply, dict) else None
+    return isinstance(found, list) and any(
+        isinstance(policy, dict) and policy.get("displayName") == display_name and policy.get("state") == "enabled"
+        for policy in found
+    )
 
 
 def seed_security(
@@ -1360,6 +1364,25 @@ def seed_security(
 
 
 def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_ids: dict[str, str], team_ids: list[str], *, max_days: int | None, dry_run: bool) -> None:
+    days = int(cfg["counts"]["daysOfHistory"])
+    if max_days is not None:
+        days = min(days, max_days)
+    sample_counts = {
+        "mailCreated": 0,
+        "mailSkipped": 0,
+        "eventsCreated": 0,
+        "eventsSkipped": 0,
+        "contactsCreated": 0,
+        "contactsSkipped": 0,
+        "oneDriveCreated": 0,
+        "oneDriveSkipped": 0,
+        "teamMessagesCreated": 0,
+        "teamMessagesSkipped": 0,
+    }
+    if days == 0:
+        logger.event("sample.seed.done", "success", users=0, days=0, mailboxUsers=0, **sample_counts)
+        return
+
     all_users_group = group_ids.get(cfg["groupNames"]["allUsers"])
     if not all_users_group:
         logger.event("sample.skip", "error", reason="all-users-group-missing")
@@ -1388,24 +1411,8 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
         "Proposal Draft",
         "Follow-up and Open Actions",
     ]
-    days = int(cfg["counts"]["daysOfHistory"])
-    if max_days is not None:  # zero is a limit too: it creates no history
-        days = min(days, max_days)
-    sample_counts = {
-        "mailCreated": 0,
-        "mailSkipped": 0,
-        "eventsCreated": 0,
-        "eventsSkipped": 0,
-        "contactsCreated": 0,
-        "contactsSkipped": 0,
-        "oneDriveCreated": 0,
-        "oneDriveSkipped": 0,
-        "teamMessagesCreated": 0,
-        "teamMessagesSkipped": 0,
-    }
-
-    # A team's channel list is kept once it holds every channel that gets messages. Until then it is read each day, because
-    # Graph can list a channel that this kit has just created only after a while.
+    # Read each day until Graph lists every target. Once complete, keep the same channel IDs in their listed order. A rename
+    # keeps the target ID, and a deleted channel causes one skipped post and a refresh at the start of the next day.
     channel_names = {"General", "Incidents", "Projects"}
     channels_by_team: dict[str, list[dict]] = {}
 
@@ -2588,8 +2595,6 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.interactive and not args.client_id:
         parser.error("--interactive requires --client-id")
-    if args.days is not None and args.days < 0:
-        parser.error("--days must be zero or more")
     selected_steps = [step.strip().lower() for step in args.steps.split(",") if step.strip()]
     allowed = {"licenses", "windows365", "teams", "intune", "security", "sample", "devices", "exchange"}
     unknown = [step for step in selected_steps if step not in allowed]
@@ -2604,6 +2609,7 @@ def main(argv: list[str]) -> int:
     logger = JsonlLogger(run_dir / "workload-seed-az-log.jsonl")
     debug_logger = DebugLogger(run_dir / "workload-seed-az-debug.log")
     manifest_path = run_dir / "workload-seed-az-manifest.json"
+    bootstrap_run_id = os.environ.get("AUDITEX_BOOTSTRAP_RUN_ID")
 
     logger.event("workload_seed.started", "started", runName=args.run_name, steps=selected_steps, dry_run=args.dry_run)
     interactive_scopes = [scope.strip() for scope in str(args.scopes).split(",") if scope.strip()]
@@ -2646,6 +2652,8 @@ def main(argv: list[str]) -> int:
             "error": exc.reason,
             "completedAt": utc_now(),
         }
+        if bootstrap_run_id:
+            refused["bootstrapRunId"] = bootstrap_run_id
         manifest_path.write_text(json.dumps(refused, indent=2, sort_keys=True), encoding="utf-8")
         logger.event("workload_seed.refused", "error", reason=exc.reason, tenantId=cfg["tenant"].get("tenantId"))
         print(f"seed-workload-az: refused before any write: {exc.reason}", file=sys.stderr)
@@ -2802,6 +2810,8 @@ def main(argv: list[str]) -> int:
         },
         "windows365": windows365_summary,
     }
+    if bootstrap_run_id:
+        manifest["bootstrapRunId"] = bootstrap_run_id
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     logger.event("workload_seed.completed", "error" if security_failed else "success", runName=args.run_name)
     print(json.dumps(manifest, indent=2, sort_keys=True))

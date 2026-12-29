@@ -174,6 +174,10 @@ Without a matching publisher, upload by hand after `make dist-check` passes: `tw
 
 The supported layout is this repository checkout. `tenant-bootstrap/scripts/run-audit-collector.sh` runs the engine in `src/` with `configs/collector-definitions.json` and `configs/collector-permissions.json` from the repository root. The kit has no collector files of its own. Outside a checkout, the script runs the installed `azure_tenant_audit` with the files of that package.
 
+The lab audit wrappers use `exchange_policy` for read-only Exchange evidence. The reader app needs the Exchange grants and role in [Reader app permissions](../guides/reader-app-permissions.md), and the machine needs PowerShell and ExchangeOnlineManagement. A missing grant or session leaves an evidence gap.
+
+Both Bash bootstrap wrappers write a local parent manifest and record the same `bootstrapRunId` in the identity and workload manifests. Verification checks that the seeding evidence belongs to the current invocation. For an offline fixture replay, pass the parent run folder with `--bootstrap-run-dir`. The replay attaches matching completed seed records from its sibling folders and can still read seed records kept directly in a legacy run folder.
+
 Of the Intune objects that the seeders can create, `intune_depth` reads the iOS and Android app protection policies, and the `windows365` probe reads the Cloud PCs and their provisioning policies. No collector reads device categories or enrollment configurations.
 
 The response plane is hidden by default and guarded separately. Do not enable it for an ordinary audit. Agent command templates under `agent/` hold read-only audit commands only; lab seeding is not offered there.

@@ -305,25 +305,50 @@ def _load_expected_definitions(cfg: dict, scripts_dir: Path, policy_root: Path) 
     }
 
 
-def _resolve_child_manifest(
-    run_dir: Path,
-    base_name: str,
-    *,
-    run_suffix: str,
-) -> Path:
-    """The wrappers give each seeder its own folder beside the run folder. Where that exists, a file of the same name in
-    the run folder itself comes from another run and is not read."""
-    child_dir = run_dir.parent / f"{run_dir.name}-{run_suffix}"
-    return (child_dir if child_dir.is_dir() else run_dir) / base_name
+def _seed_directory(run_dir: Path, stage: str, bootstrap_manifest: dict) -> Path | None:
+    """Find the matching stage in either layout, using invocation IDs when the wrapper wrote one."""
+    sibling = run_dir.with_name(f"{run_dir.name}-{stage}")
+    run_id = bootstrap_manifest.get("bootstrapRunId")
+    if not run_id:
+        return sibling if sibling.is_dir() else run_dir
+    steps = bootstrap_manifest.get("steps")
+    if isinstance(steps, dict) and steps.get(f"skip{stage.capitalize()}") is True:
+        return None
+    for folder in (sibling, run_dir):
+        manifest = _read_evidence(folder / f"{stage}-seed-az-manifest.json")
+        if (
+            manifest.get("bootstrapRunId") == run_id
+            and manifest.get("runName") in (run_dir.name, sibling.name)
+            and str(manifest.get("tenantId") or "").lower() == str(bootstrap_manifest.get("tenantId") or "").lower()
+            and _parse_time(manifest.get("completedAt")) is not None
+        ):
+            return folder
+    return None
 
 
-def _collect_artifacts(run_dir: Path, bootstrap_root: Path, dry_run: bool, logger: JsonlLogger) -> tuple[dict[str, str], list[str], str | None]:
-    identity_manifest = _read_json(_resolve_child_manifest(run_dir, "identity-seed-az-manifest.json", run_suffix="identity"))
-    workload_manifest = _read_json(_resolve_child_manifest(run_dir, "workload-seed-az-manifest.json", run_suffix="workload"))
-    exchange_manifest = _read_json(_resolve_child_manifest(run_dir, "exchange-baseline-manifest.json", run_suffix="workload"))
-    policy_artifact_manifest = _read_json(_resolve_child_manifest(run_dir, "enterprise-policy-artifact-plan.json", run_suffix="workload"))
-    scenario_manifest = _read_json(_resolve_child_manifest(run_dir, "enterprise-scenario-plan.json", run_suffix="workload"))
-    bootstrap_manifest = _read_json(run_dir / "run-manifest.json")
+def _collect_artifacts(
+    run_dir: Path, bootstrap_root: Path, dry_run: bool, logger: JsonlLogger, *,
+    bootstrap_manifest: dict, identity_dir: Path | None, workload_dir: Path | None,
+) -> tuple[dict[str, str], list[str], str | None]:
+    def artifact_path(folder: Path | None, name: str) -> str:
+        return str(folder / name) if folder is not None else ""
+
+    def read_artifact(path: str) -> dict:
+        return _read_evidence(Path(path)) if path else {}
+
+    identity_path = artifact_path(identity_dir, "identity-seed-az-manifest.json")
+    workload_path = artifact_path(workload_dir, "workload-seed-az-manifest.json")
+    workload_manifest = read_artifact(workload_path)
+    exchange = workload_manifest.get("exchange")
+    exchange_dir = None if isinstance(exchange, dict) and exchange.get("plansEnabled") is False else workload_dir
+    exchange_path = artifact_path(exchange_dir, "exchange-baseline-manifest.json")
+    policy_artifact_path = artifact_path(workload_dir, "enterprise-policy-artifact-plan.json")
+    scenario_path = artifact_path(workload_dir, "enterprise-scenario-plan.json")
+
+    identity_manifest = read_artifact(identity_path)
+    exchange_manifest = read_artifact(exchange_path)
+    policy_artifact_manifest = read_artifact(policy_artifact_path)
+    scenario_manifest = read_artifact(scenario_path)
 
     mdm_artifact = ""
     if isinstance(workload_manifest, dict):
@@ -358,11 +383,11 @@ def _collect_artifacts(run_dir: Path, bootstrap_root: Path, dry_run: bool, logge
         warnings.append("scenario-plan-missing")
 
     artifacts = {
-        "identityManifest": str(_resolve_child_manifest(run_dir, "identity-seed-az-manifest.json", run_suffix="identity")),
-        "workloadManifest": str(_resolve_child_manifest(run_dir, "workload-seed-az-manifest.json", run_suffix="workload")),
-        "exchangeManifest": str(_resolve_child_manifest(run_dir, "exchange-baseline-manifest.json", run_suffix="workload")),
-        "policyArtifactManifest": str(_resolve_child_manifest(run_dir, "enterprise-policy-artifact-plan.json", run_suffix="workload")),
-        "scenarioManifest": str(_resolve_child_manifest(run_dir, "enterprise-scenario-plan.json", run_suffix="workload")),
+        "identityManifest": identity_path,
+        "workloadManifest": workload_path,
+        "exchangeManifest": exchange_path,
+        "policyArtifactManifest": policy_artifact_path,
+        "scenarioManifest": scenario_path,
         "mdmManifest": resolve_artifact_path(mdm_artifact),
         "bootstrapManifest": str(run_dir / "run-manifest.json") if (run_dir / "run-manifest.json").exists() else "",
         "verificationManifest": str(run_dir / "population-verification-manifest.json"),
@@ -417,7 +442,7 @@ def _check(name: str, status: str, expected: object, observed: object, details: 
     return payload
 
 
-def _artifact_checks(expected: dict, run_dir: Path, dry_run: bool) -> list[dict[str, Any]]:
+def _artifact_checks(expected: dict, workload_dir: Path | None, dry_run: bool) -> list[dict[str, Any]]:
     """Compare the plans that the workload step wrote with the lab's minimum catalogue and the configured scenario days.
 
     A dry run compares the plans that the current configuration would give.
@@ -430,8 +455,8 @@ def _artifact_checks(expected: dict, run_dir: Path, dry_run: bool) -> list[dict[
         "scenarioEvents": planned["scenarioEvents"],
     }
     if not dry_run:
-        policy_plan = _read_json(_resolve_child_manifest(run_dir, "enterprise-policy-artifact-plan.json", run_suffix="workload"))
-        scenario_plan = _read_json(_resolve_child_manifest(run_dir, "enterprise-scenario-plan.json", run_suffix="workload"))
+        policy_plan = _read_evidence(workload_dir / "enterprise-policy-artifact-plan.json") if workload_dir else {}
+        scenario_plan = _read_evidence(workload_dir / "enterprise-scenario-plan.json") if workload_dir else {}
         observed = {name: (policy_plan.get("counts") or {}).get(name) for name in MINIMUM_ARTIFACT_POLICIES}
         observed["scenarioEvents"] = len(scenario_plan["plannedEvents"]) if "plannedEvents" in scenario_plan else None
 
@@ -501,7 +526,9 @@ def _read_managed_device_ids(client: GraphClient, logger: JsonlLogger) -> tuple[
     return device_ids, ""
 
 
-def _current_windows365_dir(run_dir: Path, tenant_id: str, run_started_at: datetime | None) -> tuple[Path | None, str]:
+def _current_windows365_dir(
+    run_dir: Path, tenant_id: str, run_started_at: datetime | None, bootstrap_manifest: dict,
+) -> tuple[Path | None, str]:
     """Return the folder whose workload manifest says that this run recorded a Cloud PC, or None and the reason.
 
     The workload step writes to the run folder or to its -workload sibling. Its manifest has to name that folder and
@@ -510,11 +537,12 @@ def _current_windows365_dir(run_dir: Path, tenant_id: str, run_started_at: datet
     """
     run_dir = Path(os.path.abspath(run_dir))
     if run_started_at is None:
-        run_started_at = _parse_time(_read_evidence(run_dir / "run-manifest.json").get("startedAt"))
+        run_started_at = _parse_time(bootstrap_manifest.get("startedAt"))
     if run_started_at is None:
         return None, "run-start-unknown"
 
     current: list[tuple[datetime, Path, dict]] = []
+    run_id = bootstrap_manifest.get("bootstrapRunId")
     for folder in (run_dir, run_dir.with_name(f"{run_dir.name}-workload")):
         manifest = _read_evidence(folder / "workload-seed-az-manifest.json")
         completed_at = _parse_time(manifest.get("completedAt"))
@@ -522,6 +550,7 @@ def _current_windows365_dir(run_dir: Path, tenant_id: str, run_started_at: datet
             manifest.get("runName") == folder.name
             and str(manifest.get("tenantId") or "").lower() == tenant_id.lower()
             and manifest.get("dryRun") is False
+            and (not run_id or manifest.get("bootstrapRunId") == run_id)
             and completed_at is not None
             and completed_at >= run_started_at
         ):
@@ -596,6 +625,11 @@ def verify(
     scripts_dir = bootstrap_root / "scripts"
     policy_root = bootstrap_root / "policies"
     expected = _load_expected_definitions(cfg, scripts_dir, policy_root)
+    bootstrap_manifest = _read_evidence(run_dir / "run-manifest.json")
+    if (run_id := os.environ.get("AUDITEX_BOOTSTRAP_RUN_ID")) and bootstrap_manifest.get("bootstrapRunId") != run_id:
+        raise RuntimeError("The run folder no longer belongs to this bootstrap invocation.")
+    identity_dir = _seed_directory(run_dir, "identity", bootstrap_manifest)
+    workload_dir = _seed_directory(run_dir, "workload", bootstrap_manifest)
 
     checks: list[dict[str, Any]] = []
     failing = 0
@@ -687,7 +721,7 @@ def verify(
         devices_count = _count(client, "/devices?$select=id,displayName,operatingSystem&$top=999")
         managed_device_ids, managed_devices_problem = _read_managed_device_ids(client, logger)
         windows365_dir, windows365_unavailable = _current_windows365_dir(
-            run_dir, str(cfg.get("tenant", {}).get("tenantId") or ""), run_started_at
+            run_dir, str(cfg.get("tenant", {}).get("tenantId") or ""), run_started_at, bootstrap_manifest,
         )
         windows365_evidence = _resolve_windows365_managed_device_evidence(windows365_dir)
         if windows365_dir and not windows365_evidence["provisioningArtifactPresent"]:
@@ -923,11 +957,14 @@ def verify(
             ]
         )
 
-    artifact_checks = _artifact_checks(expected, run_dir, dry_run)
+    artifact_checks = _artifact_checks(expected, workload_dir, dry_run)
     checks.extend(artifact_checks)
     failing += sum(check["status"] == "fail" for check in artifact_checks)
 
-    artifacts, warnings, _ = _collect_artifacts(run_dir, bootstrap_root, dry_run, logger)
+    artifacts, warnings, _ = _collect_artifacts(
+        run_dir, bootstrap_root, dry_run, logger,
+        bootstrap_manifest=bootstrap_manifest, identity_dir=identity_dir, workload_dir=workload_dir,
+    )
     for warning in warnings:
         checks.append(_check("artifacts." + warning.split(":")[0], "warn", True, False, {"note": warning}))
 

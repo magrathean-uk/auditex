@@ -62,6 +62,7 @@ function Add-UserLicense {
   # that were really assigned: assigned, already-assigned, target-user-missing or no-available-seats.
   param(
     $User,
+    [Parameter(Mandatory)][string]$UserPrincipalName,
     [Parameter(Mandatory)]$Sku,
     [Parameter(Mandatory)][int]$AvailableSeats,
     [string[]]$DisabledPlans = @()
@@ -78,7 +79,7 @@ function Add-UserLicense {
     removeLicenses = @()
   } | ConvertTo-Json -Depth 10
 
-  Invoke-BootstrapCommand -Name "assign-license-user-$($User.UserPrincipalName)" -Module "graph" -Step "licensing" -Action {
+  Invoke-BootstrapCommand -Name "assign-license-user-$UserPrincipalName" -Module "graph" -Step "licensing" -Action {
     Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/users/$($User.Id)/assignLicense" -Body $payload
   } | Out-Null
   return "assigned"
@@ -109,7 +110,7 @@ function Assign-LicenseToUser {
 
   $sku = Resolve-SkuByPattern -Pattern $SkuPattern
   $available = [int]$sku.prepaidUnits.enabled - [int]$sku.consumedUnits
-  $outcome = Add-UserLicense -User $user -Sku $sku -AvailableSeats $available -DisabledPlans $DisabledPlans
+  $outcome = Add-UserLicense -User $user -UserPrincipalName $upn -Sku $sku -AvailableSeats $available -DisabledPlans $DisabledPlans
   if ($outcome -eq "already-assigned") {
     Write-BootstrapEvent -Message "license.user.alreadyAssigned" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$SkuPattern}
   } elseif ($outcome -ne "assigned") {
@@ -165,10 +166,9 @@ function Assign-MailboxSeedLicenses {
   }
 
   $sku = Resolve-SkuByPattern -Pattern $cfg.licenses.mailboxSeed
-  $available = [int]$sku.prepaidUnits.enabled - [int]$sku.consumedUnits
+  $available = [Math]::Max(0, ([int]$sku.prepaidUnits.enabled - [int]$sku.consumedUnits))
   if ($available -lt 1) {
     Write-BootstrapEvent -Message "license.mailboxSeed.skip" -Status "warn" -Step "licensing" -Details @{reason="no-available-seats"; sku=$cfg.licenses.mailboxSeed}
-    return
   }
 
   $maxUsers = if ($cfg.licenses.mailboxSeedMaxUsers) { [int]$cfg.licenses.mailboxSeedMaxUsers } else { $available }
@@ -179,7 +179,7 @@ function Assign-MailboxSeedLicenses {
   foreach ($alias in $targetAliases) {
     $upn = if ($alias -like "*@*") { $alias } else { "$alias@$($cfg.tenant.tenantDomain)" }
     $user = Get-MgUser -Filter "userPrincipalName eq '$($upn.Replace("'", "''"))'" -Property "id,userPrincipalName,assignedLicenses" -ErrorAction SilentlyContinue
-    $outcome = Add-UserLicense -User $user -Sku $sku -AvailableSeats ($available - $assigned)
+    $outcome = Add-UserLicense -User $user -UserPrincipalName $upn -Sku $sku -AvailableSeats ($available - $assigned)
     if ($outcome -eq "assigned") {
       $assigned += 1
     } elseif ($outcome -eq "already-assigned") {
@@ -187,7 +187,12 @@ function Assign-MailboxSeedLicenses {
       Write-BootstrapEvent -Message "license.mailboxSeed.alreadyAssigned" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$cfg.licenses.mailboxSeed}
     } else {
       $skipped += 1
-      Write-BootstrapEvent -Message "license.mailboxSeed.skipUser" -Status "warn" -Step "licensing" -Details @{reason=$outcome; userPrincipalName=$upn; sku=$cfg.licenses.mailboxSeed}
+      $details = if ($outcome -eq "no-available-seats") {
+        @{reason="seat-limit-reached"; alias=$alias; sku=$cfg.licenses.mailboxSeed}
+      } else {
+        @{reason=$outcome; userPrincipalName=$upn}
+      }
+      Write-BootstrapEvent -Message "license.mailboxSeed.skipUser" -Status "warn" -Step "licensing" -Details $details
     }
   }
 

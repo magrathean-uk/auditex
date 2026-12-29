@@ -71,7 +71,6 @@ WORKLOAD_CLIENT_ID=""
 SKIP_LOGIN=0
 TOKEN_ENV_PATH="${ROOT_DIR}/.secrets/lab-populator-token.env"
 AUTH_SOURCE="unset"
-RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 IDENTITY_STATUS="skipped"
 WORKLOAD_STATUS="skipped"
 VERIFY_STATUS="skipped"
@@ -332,17 +331,28 @@ BOOTSTRAP_LOG_DIR="${ROOT_DIR}/runs/${RUN_NAME}"
 BOOTSTRAP_SHELL_LOG="${BOOTSTRAP_LOG_DIR}/bootstrap-shell.log"
 BOOTSTRAP_DEBUG_LOG="${BOOTSTRAP_LOG_DIR}/bootstrap-debug.log"
 BOOTSTRAP_MANIFEST="${BOOTSTRAP_LOG_DIR}/run-manifest.json"
+RUN_METADATA="$(python3 -I - <<'PY'
+from datetime import UTC, datetime
+from uuid import uuid4
+
+print(datetime.now(UTC).isoformat(timespec="microseconds"), uuid4().hex)
+PY
+)"
+read -r RUN_STARTED_AT AUDITEX_BOOTSTRAP_RUN_ID <<< "$RUN_METADATA"
+export AUDITEX_BOOTSTRAP_RUN_ID
 mkdir -p "${BOOTSTRAP_LOG_DIR}"
 touch "$BOOTSTRAP_SHELL_LOG" "$BOOTSTRAP_DEBUG_LOG"
 
 python3 - "$BOOTSTRAP_MANIFEST" "$RUN_NAME" "$TENANT_NAME" "$TENANT_ID" "$TENANT_DOMAIN" \
   "$RUN_STARTED_AT" "$DRY_RUN" "$STEPS" "$SKIP_IDENTITY" "$SKIP_WORKLOAD" "$SKIP_VERIFY" "$SKIP_AUDIT" "$AUTH_SOURCE" "$TOKEN_ENV_PATH" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
 path, run_name, tenant_name, tenant_id, tenant_domain, started_at, dry_run, steps, skip_identity, skip_workload, skip_verify, skip_audit, auth_source, token_env = sys.argv[1:15]
 payload = {
+    "bootstrapRunId": os.environ["AUDITEX_BOOTSTRAP_RUN_ID"],
     "runName": run_name,
     "tenantName": tenant_name,
     "tenantId": tenant_id,
@@ -429,11 +439,14 @@ emit_manifest() {
   python3 - "$BOOTSTRAP_MANIFEST" "$RUN_NAME" "$TENANT_NAME" "$TENANT_ID" "$TENANT_DOMAIN" \
     "$RUN_STARTED_AT" "$completed_at" "$status" "$IDENTITY_STATUS" "$WORKLOAD_STATUS" "$VERIFY_STATUS" "$AUDIT_STATUS" "$AUTH_SOURCE" "$TOKEN_ENV_PATH" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
 path, run_name, tenant_name, tenant_id, tenant_domain, started_at, completed_at, status, identity_status, workload_status, verification_status, audit_status, auth_source, token_env = sys.argv[1:15]
 payload = json.loads(Path(path).read_text(encoding="utf-8"))
+if payload.get("bootstrapRunId") != os.environ["AUDITEX_BOOTSTRAP_RUN_ID"]:
+    raise SystemExit("The run folder now belongs to another bootstrap invocation.")
 payload.update(
     {
         "runName": run_name,

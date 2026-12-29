@@ -109,12 +109,22 @@ def test_seeding_and_verification_use_the_same_folders_with_a_config_from_elsewh
         assert Path(seed[stage]["manifest_path"]).parent == runs / f"lab-{stage}"
 
 
-def test_the_largest_lab_names_the_folder_of_each_seeder(kit):
+def test_the_largest_lab_names_the_folder_of_each_seeder(kit, replay):
     proc = kit.run("run-enterprise-lab-max.sh", "--run-name", "max", "--skip-verify")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     for script, stage in (("identity_seed_az.py", "identity"), ("seed-workload-az.py", "workload")):
         (command,) = kit.commands(script)
         assert f"--run-dir {kit.root / 'runs' / f'max-{stage}'}" in command
+    run = kit.root / "runs" / "max"
+    parent = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    seed = replay._bootstrap_seed_provenance(run)
+    assert seed["identity"]["runName"] == "max-identity" and seed["workload"]["runName"] == "max-workload"
+
+    proc = kit.run("run-enterprise-lab-max.sh", "--run-name", "max", "--skip-identity", "--skip-workload", "--skip-verify")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    new_parent = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
+    assert new_parent["bootstrapRunId"] != parent["bootstrapRunId"]
+    assert replay._bootstrap_seed_provenance(run) is None
 
 
 def test_the_verifier_reads_the_plans_of_the_workload_folder_and_not_older_ones(verify_lab, tmp_path):  # noqa: F811
@@ -130,6 +140,23 @@ def test_the_verifier_reads_the_plans_of_the_workload_folder_and_not_older_ones(
     checks, _ = verify_lab.run()
     assert {checks[name] for name in names[:3]} == {"fail"}
     assert checks["artifacts.scenarioEvents"] == "warn"  # this run wrote none, so the older plan is no evidence
+
+
+def test_verifier_withholds_cloud_pc_and_artifact_plans_from_another_invocation(verify_lab):  # noqa: F811
+    verify_lab.cloud_pc(bootstrapRunId="old-invocation")
+    run_dir = verify_lab.run_dir
+    sibling = run_dir.with_name(f"{run_dir.name}-workload")
+    parent = {"startedAt": "2026-12-28T10:00:00Z", "bootstrapRunId": "current-invocation", "tenantId": LAB_TENANT}
+    (run_dir / "run-manifest.json").write_text(json.dumps(parent), encoding="utf-8")
+    plans = verify_lab.plans
+    (sibling / "enterprise-policy-artifact-plan.json").write_text(json.dumps({"counts": plans["policies"]}), encoding="utf-8")
+    (sibling / "enterprise-scenario-plan.json").write_text(json.dumps({"plannedEvents": [{}] * plans["events"]}), encoding="utf-8")
+
+    manifest, _ = verify_lab.run_manifest()
+    checks = {check["name"]: check for check in manifest["checks"]}
+    assert checks["devices.managed"]["status"] == "warn"
+    assert checks["artifacts.exchangePolicies"]["status"] == checks["artifacts.scenarioEvents"]["status"] == "warn"
+    assert manifest["artifacts"]["workloadManifest"] == manifest["artifacts"]["policyArtifactManifest"] == ""
 
 
 # ---- options are checked before the identity step -----------------------------------------------------------------
@@ -153,7 +180,7 @@ def test_bad_workload_options_stop_before_the_identities_are_seeded(kit, wrapper
 @pytest.mark.parametrize("wrapper", SEED_WRAPPERS)
 def test_a_skipped_workload_step_does_not_check_its_options(kit, wrapper):
     dry_run = ("--dry-run", "--skip-audit") if wrapper == SEED_WRAPPERS[0] else ()
-    proc = kit.run(wrapper, *dry_run, "--run-name", "skip", "--skip-workload", "--skip-verify", "--steps", "nonsense")
+    proc = kit.run(wrapper, *dry_run, "--run-name", "skip", "--skip-workload", "--skip-verify", "--steps", "nonsense", "--days", "-5")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert len(kit.commands("identity_seed_az.py")) == 1
 
@@ -349,6 +376,16 @@ def test_seed_provenance_leaves_out_a_stage_the_bootstrap_skipped(replay, tmp_pa
     parent_path = run / "run-manifest.json"
     parent = json.loads(parent_path.read_text(encoding="utf-8"))
     parent["components"] = {"identityStatus": "completed", "workloadStatus": "skipped"}
+    parent_path.write_text(json.dumps(parent), encoding="utf-8")
+    seed = replay._bootstrap_seed_provenance(run)
+    assert "identity" in seed and "workload" not in seed
+
+
+def test_replay_excludes_seed_manifest_from_a_different_invocation(replay, tmp_path):
+    run = _seed_run(tmp_path / "runs", identity={"bootstrapRunId": "current"}, workload={"bootstrapRunId": "old"})
+    parent_path = run / "run-manifest.json"
+    parent = json.loads(parent_path.read_text(encoding="utf-8"))
+    parent["bootstrapRunId"] = "current"
     parent_path.write_text(json.dumps(parent), encoding="utf-8")
     seed = replay._bootstrap_seed_provenance(run)
     assert "identity" in seed and "workload" not in seed

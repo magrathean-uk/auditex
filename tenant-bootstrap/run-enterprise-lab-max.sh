@@ -101,16 +101,6 @@ if [[ "$SKIP_WORKLOAD" -eq 0 && -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
   exit 2
 fi
 
-if [[ "$SKIP_VERIFY" -eq 0 ]]; then
-  # Keep the precision of workload manifest times when a run name is reused.
-  RUN_STARTED_AT="$(python3 -I - <<'PY'
-from datetime import UTC, datetime
-
-print(datetime.now(UTC).isoformat(timespec="microseconds"))
-PY
-)"
-fi
-
 if [[ -f "${ROOT_DIR}/scripts/token-env.sh" ]]; then
   # shellcheck source=/dev/null
   source "${ROOT_DIR}/scripts/token-env.sh"
@@ -154,11 +144,40 @@ if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   fi
 fi
 
+RUN_DIR="${ROOT_DIR}/runs/${RUN_NAME}"
+RUN_METADATA="$(python3 -I - "$RUN_DIR" "$CONFIG" "$RUN_NAME" "$LIVE" "$SKIP_IDENTITY" "$SKIP_WORKLOAD" <<'PY'
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+run_dir, config, run_name, live, skip_identity, skip_workload = sys.argv[1:]
+tenant = json.loads(Path(config).read_text(encoding="utf-8"))["tenant"]
+started_at = datetime.now(UTC).isoformat(timespec="microseconds")
+run_id = uuid4().hex
+payload = {
+    "bootstrapRunId": run_id,
+    "runName": run_name,
+    "tenantId": tenant["tenantId"],
+    "startedAt": started_at,
+    "dryRun": live == "0",
+    "steps": {"skipIdentity": skip_identity == "1", "skipWorkload": skip_workload == "1"},
+}
+folder = Path(run_dir)
+folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+(folder / "run-manifest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+print(started_at, run_id)
+PY
+)"
+read -r RUN_STARTED_AT AUDITEX_BOOTSTRAP_RUN_ID <<< "$RUN_METADATA"
+export AUDITEX_BOOTSTRAP_RUN_ID
+
 if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
   python3 "${ROOT_DIR}/scripts/identity_seed_az.py" \
     --config "$CONFIG" \
     --run-name "${RUN_NAME}-identity" \
-    --run-dir "${ROOT_DIR}/runs/${RUN_NAME}-identity" \
+    --run-dir "${RUN_DIR}-identity" \
     ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
 fi
 
@@ -170,7 +189,7 @@ if [[ "$SKIP_VERIFY" -eq 0 ]]; then
   VERIFY_ARGS=(
     --config "$CONFIG"
     --run-name "$RUN_NAME"
-    --run-dir "${ROOT_DIR}/runs/${RUN_NAME}"
+    --run-dir "$RUN_DIR"
     --bootstrap-root "$ROOT_DIR"
     --run-started-at "$RUN_STARTED_AT"
   )

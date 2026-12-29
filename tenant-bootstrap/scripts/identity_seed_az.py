@@ -734,6 +734,8 @@ def main(argv: list[str]) -> int:
         "plannedDynamicGroups": len(dynamic_groups),
         "startedAt": utc_now(),
     }
+    if bootstrap_run_id := os.environ.get("AUDITEX_BOOTSTRAP_RUN_ID"):
+        manifest["bootstrapRunId"] = bootstrap_run_id
     manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
     logger.event("identity_seed.started", "started", **manifest)
 

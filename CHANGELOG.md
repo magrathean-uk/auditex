@@ -956,8 +956,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   is read back as enforced. Otherwise the run ends as failed, and the security defaults it switched off are switched on again
   if no enforced policy is in place (#546).
 - Lab kit: sample data. `--days 0` creates no history; it used to create the whole configured history. A negative number
-  is refused before anything is seeded. A team's channel list is no longer read every day once it holds every channel
-  that gets messages; it is read again after one of them is gone (#546).
+  is refused before anything is seeded. Once a team lists all three target channels, the sample seeder keeps their IDs.
+  A renamed channel retains its ID. If a post returns 404, the seeder counts it as skipped and refreshes the list on the
+  next day (#546).
 - Lab kit: PowerShell counts. The mailbox licence step counts only licences it assigned, and the sample-data step
   reports the mails it sent, not every member times every day (#546).
 - Lab kit: PowerShell route. `run-bootstrap.ps1` sets up the security baseline straight after the identities, no
@@ -983,7 +984,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   `Exchange.ManageAsApp` with the Global Reader role on the reader app (#543).
 - Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests in the sibling `-identity` and
   `-workload` folders are attached when the run manifest confirms their run, tenant and completion after the run started.
-  Evidence from a skipped seeding step is left out (#543).
+  Both Bash bootstrap wrappers give the parent and seeder manifests a matching `bootstrapRunId` so verification and
+  replay can exclude artifacts from an earlier invocation that used the same run name (#543).
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
 - Lab kit: verification targets. The verifier counts managed devices over every page and reports a read that failed

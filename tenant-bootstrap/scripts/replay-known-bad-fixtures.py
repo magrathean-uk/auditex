@@ -96,7 +96,9 @@ def _seed_manifests(run_dir: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
     parent = _load_json(run_manifest) if run_manifest.exists() else {}
     parent_run, parent_tenant = parent.get("runName"), parent.get("tenantId")
     started_at = _manifest_time(parent.get("startedAt"))
+    bootstrap_run_id = parent.get("bootstrapRunId")
     components = parent.get("components")
+    steps = parent.get("steps")
     found: dict[str, tuple[Path, dict[str, Any]]] = {}
     runs: dict[str, str] = {}
     for stage in ("identity", "workload"):
@@ -108,7 +110,8 @@ def _seed_manifests(run_dir: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
         if path.parent == beside and not (parent_run and parent_tenant and started_at is not None):
             print(f"seed manifest ignored, the parent run identity or start time is missing: {path}", file=sys.stderr)
             continue
-        if isinstance(components, dict) and components.get(f"{stage}Status") == "skipped":
+        skipped = isinstance(steps, dict) and steps.get(f"skip{stage.capitalize()}") is True
+        if skipped or (isinstance(components, dict) and components.get(f"{stage}Status") == "skipped"):
             print(f"seed manifest ignored, the parent run skipped the stage: {path}", file=sys.stderr)
             continue
         manifest = _load_json(path)
@@ -116,6 +119,9 @@ def _seed_manifests(run_dir: Path) -> dict[str, tuple[Path, dict[str, Any]]]:
         tenant = manifest.get("tenantId")
         if not run or not tenant or run != (parent_run or run) or not _same_text(tenant, parent_tenant or tenant):
             print(f"seed manifest ignored, it belongs to another run or tenant: {path}", file=sys.stderr)
+            continue
+        if bootstrap_run_id and manifest.get("bootstrapRunId") != bootstrap_run_id:
+            print(f"seed manifest ignored, it belongs to another bootstrap invocation: {path}", file=sys.stderr)
             continue
         if started_at is not None:
             completed_at = _manifest_time(manifest.get("completedAt"))
