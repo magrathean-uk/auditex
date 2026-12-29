@@ -30,7 +30,7 @@ from azure_tenant_audit.bundle_integrity import (
     verify_bundle_hashes,
 )
 from azure_tenant_audit.cli import run_offline
-from azure_tenant_audit.contracts import build_validation_report
+from azure_tenant_audit.contracts import _proof_row_ref, build_validation_report
 from azure_tenant_audit.evidence_refs import (
     EvidenceIndex,
     confidence_for,
@@ -78,9 +78,9 @@ def _ref(artifact: str, key: str = "k", **extra: Any) -> dict[str, Any]:
 def test_a_record_resolves_by_its_key_its_id_or_the_evidence_index_key(run_dir: Path) -> None:
     index = EvidenceIndex(run_dir)
 
-    for key in ("user:1", "1", "users:1", "users:Ada", "users:0", "2", "users:Grace", "users:mail", "users:2"):
+    for key in ("user:1", "1", "users:1", "users:Ada", "2", "users:Grace", "users:mail", "users:2"):
         assert index.resolve(_ref("normalized/users.json", key)).resolved, key
-    for key in ("user:9", "Ada", "Grace", "", "users:9"):
+    for key in ("user:9", "Ada", "Grace", "", "users:0", "users:9"):
         result = index.resolve(_ref("normalized/users.json", key))
         assert not result.resolved and result.reason == "record_not_found", key
 
@@ -105,6 +105,54 @@ def test_a_json_pointer_must_exist_and_takes_precedence_over_the_record_key(run_
     assert not index.resolve(_ref("raw/identity.json", json_pointer="/users/value/01")).resolved
     assert not index.resolve(_ref("raw/identity.json", json_pointer="users")).resolved
     assert resolve_json_pointer({"a": [1]}, "") == (True, {"a": [1]})
+
+
+@pytest.mark.parametrize("canonical", [{"id": "0"}, {"name": "0"}, {"key": "records:0"}])
+def test_canonical_names_outrank_positional_aliases_and_deleted_names_do_not_move(run_dir: Path, canonical: dict) -> None:
+    relative = "normalized/records.json"
+    named = {**canonical, "collected_at": "2026-11-04T00:00:00Z"}
+    anonymous = {"collected_at": "2026-11-02T00:00:00Z"}
+    replacement = {"name": "different-record", "collected_at": "2026-11-03T00:00:00Z"}
+    for rows in ([anonymous, named], [named, anonymous]):
+        _write(run_dir / relative, {"records": rows})
+        result = EvidenceIndex(run_dir).resolve(_ref(relative, "records:0"))
+        assert result.resolved and result.collected_at == named["collected_at"]
+
+    _write(run_dir / relative, {"records": [replacement, anonymous]})
+    index = EvidenceIndex(run_dir)
+    assert index.resolve(_ref(relative, "records:0")).reason == "record_not_found"
+    assert index.resolve(_ref(relative, "records:1")).collected_at == anonymous["collected_at"]
+
+
+def test_empty_root_pointer_stays_distinct_from_null_or_absent_in_a_primed_batch(run_dir: Path) -> None:
+    relative = "normalized/records.json"
+    _write(run_dir / relative, {"collected_at": "2026-11-01T00:00:00Z",
+                               "records": [{"key": "row", "collected_at": "2026-11-02T00:00:00Z"}]})
+    refs = [_ref(relative, "row"), _ref(relative, "row", json_pointer=None),
+            _ref(relative, "row", json_pointer=""), _ref(relative, "missing", json_pointer=""),
+            _ref(relative, "row", json_pointer="/missing")]
+    expected = [(True, "2026-11-02T00:00:00Z", None), (True, "2026-11-02T00:00:00Z", None),
+                (True, "2026-11-01T00:00:00Z", None), (True, "2026-11-01T00:00:00Z", None),
+                (False, None, "json_pointer_not_found")]
+    index = EvidenceIndex(run_dir)
+    index.prime(reversed(refs))
+    for reference, wanted in zip(refs, expected, strict=True):
+        for result in (EvidenceIndex(run_dir).resolve(reference), index.resolve(_proof_row_ref(reference))):
+            assert (result.resolved, result.collected_at, result.reason) == wanted
+
+
+@pytest.mark.parametrize("segment", ["01", "²", "١", "１", "-", "9" * 5_000],
+                         ids=["leading-zero", "superscript", "arabic-indic", "fullwidth", "append-marker", "very-large"])
+def test_array_pointer_rejects_invalid_indices_without_reusing_the_record_key(run_dir: Path, segment: str) -> None:
+    relative = "normalized/records.json"
+    _write(run_dir / relative, {"records": [{"key": "row"}, {"key": "other"}], "١": "mapping member"})
+    invalid = _ref(relative, "row", json_pointer=f"/records/{segment}")
+    valid = [_ref(relative, "unlisted", json_pointer=path) for path in ("/records/0", "/١")]
+    index = EvidenceIndex(run_dir)
+    index.prime([invalid, *valid])
+
+    assert EvidenceIndex(run_dir).resolve(invalid).reason == index.resolve(invalid).reason == "json_pointer_not_found"
+    assert all(index.resolve(reference).resolved for reference in valid)
 
 
 def test_a_jsonl_row_is_addressed_by_one_based_line_or_by_key(run_dir: Path) -> None:
