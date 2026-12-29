@@ -394,13 +394,13 @@ def test_resumed_coverage_uses_latest_endpoint_observation(tmp_path: Path) -> No
     assert _report(snapshot)["complete"] is True
 
 
-@pytest.mark.parametrize("reverse", [False, True])
-def test_duplicate_inventory_sources_are_not_counted_as_unique_objects(tmp_path: Path, reverse: bool) -> None:
-    inventories = [("identity", range(31)), ("app_consent", range(20, 47))]
-    if reverse:
-        inventories.reverse()
-    payloads = {name: {"servicePrincipals": _endpoint(tmp_path, name, [{"id": f"sp-{i}"} for i in ids])} for name, ids in inventories}
-    coverage = [{"collector": name, "name": "servicePrincipals", "item_count": len(ids)} for name, ids in inventories]
+@pytest.mark.parametrize("order", [("identity", "app_consent"), ("app_consent", "identity")])
+def test_overlapping_inventory_sources_are_not_counted_as_unique_objects(tmp_path: Path, order: tuple[str, str]) -> None:
+    # 31 and 27 rows share 11 IDs, so the unique union is 47 and the sum is 58.
+    catalogs = {"identity": range(31), "app_consent": range(20, 47)}
+    rows = {name: [{"id": f"sp-{i}"} for i in catalogs[name]] for name in order}
+    payloads = {name: {"servicePrincipals": _endpoint(tmp_path, name, rows[name])} for name in order}
+    coverage = [{"collector": name, "name": "servicePrincipals", "item_count": len(rows[name])} for name in order]
     snapshot = _snapshot(tmp_path, payloads, coverage_rows=coverage)
     assert snapshot["snapshot"]["full_counts"]["service_principals"] == 31
     assert snapshot["snapshot"]["full_counts_basis"] == "maximum_per_source_not_unique_union"
