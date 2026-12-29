@@ -65,9 +65,13 @@ def test_anonymized_record_key_includes_refresh_date_for_traceability() -> None:
         {"User Principal Name": _ANON, "Report Refresh Date": "2026-05-09"},
     ]
     snapshot = _snapshot({"oneDriveUsageAccountDetail": rows})
-    ids = [r["id"] for r in snapshot["usage_report_objects"]["records"]]
-    assert any("2026-05-08" in i for i in ids)
-    assert any("2026-05-09" in i for i in ids)
+    actual = [(row["id"], row["key"], row["report_refresh_date"]) for row in snapshot["usage_report_objects"]["records"]]
+    assert actual == [
+        ("anonymized:oneDriveUsageAccountDetail:2026-05-08:1",
+         "usage_report_object:anonymized:oneDriveUsageAccountDetail:2026-05-08:1", "2026-05-08"),
+        ("anonymized:oneDriveUsageAccountDetail:2026-05-09:2",
+         "usage_report_object:anonymized:oneDriveUsageAccountDetail:2026-05-09:2", "2026-05-09"),
+    ]
 
 
 def test_anonymized_record_key_falls_back_to_index_when_date_missing() -> None:
@@ -89,4 +93,4 @@ def test_empty_principal_name_treated_as_anonymized() -> None:
     ]
     snapshot = _snapshot({"oneDriveUsageAccountDetail": rows})
     ids = [r["id"] for r in snapshot["usage_report_objects"]["records"]]
-    assert len(set(ids)) == 2
+    assert ids == ["anonymized:oneDriveUsageAccountDetail:2026-05-08:1", "anonymized:oneDriveUsageAccountDetail:2026-05-08:2"]
