@@ -269,6 +269,12 @@ def test_a_recorded_spelling_is_no_part_of_a_longer_word() -> None:
     assert _with_people("李伟", text="李伟明") == "李伟明"
 
 
+@pytest.mark.parametrize("separator", ["@", "%40", r"\u0040", r"\U0040", "&#64;", "＠"])
+def test_plain_and_encoded_addresses_are_masked_in_prose(separator: str) -> None:
+    text = f"Contact example-user{separator}example.invalid for details."
+    assert redaction.redact_output(text) == f"Contact ***{separator}example.invalid for details."
+
+
 @pytest.mark.parametrize("name", ["Finance / HR", "Al", "7 / 7 / 77"])
 def test_a_spelling_that_is_no_safe_key_stays(name: str) -> None:
     """A group of the same name, a name of two Latin letters, and one without a letter."""
