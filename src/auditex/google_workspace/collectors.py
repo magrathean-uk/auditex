@@ -1853,7 +1853,10 @@ class GoogleDnsPostureCollector:
 
     @staticmethod
     def _directories(rows: Any) -> tuple[list[dict[str, Any]], dict[str, tuple[bool, bool | None]], bool]:
-        """Minimise the Directory rows and identify the verified base domains and aliases."""
+        """Minimise the Directory rows and identify the verified base domains and aliases.
+
+        Only a name that the Directory calls verified (a true ``verified``) is looked up. One without a readable flag is
+        a gap in the list."""
         domains: list[dict[str, Any]] = []
         base: dict[str, tuple[bool, bool | None]] = {}
         aliases: dict[str, tuple[bool, bool | None]] = {}
@@ -1865,7 +1868,7 @@ class GoogleDnsPostureCollector:
                 malformed = True
                 continue
             name = row.get("domainName", row.get("domain"))
-            verified, primary = row.get("verified", True), row.get("isPrimary")
+            verified, primary = row.get("verified"), row.get("isPrimary")
             if not is_safe_domain_name(name) or type(verified) is not bool or (
                 "isPrimary" in row and type(primary) is not bool
             ):
@@ -1882,10 +1885,10 @@ class GoogleDnsPostureCollector:
             kept_aliases = []
             for alias in domain_aliases:
                 alias_name = alias.get("domainAliasName") if isinstance(alias, dict) else None
-                if not is_safe_domain_name(alias_name) or type(alias.get("verified", True)) is not bool:
+                if not is_safe_domain_name(alias_name) or type(alias.get("verified")) is not bool:
                     malformed = True
                     continue
-                if alias.get("verified", True):
+                if alias["verified"]:
                     alias_name = alias_name.lower()
                     aliases[alias_name] = (True, False)
                     kept_aliases.append({"domainAliasName": alias_name, "verified": True})

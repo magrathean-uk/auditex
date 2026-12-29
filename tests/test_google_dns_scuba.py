@@ -165,8 +165,8 @@ def test_domains_alias_and_selectors_reach_normalised_evidence() -> None:
 
 def test_cut_inventory_keeps_all_the_aliases_of_a_read_domain_and_the_existing_dkim_fallbacks() -> None:
     directory = FakeDirectory([
-        {"domainName": "example.com", "domainAliases": [{"domainAliasName": "example.org"}]},
-        {"domainName": "example.net"},
+        {"domainName": "example.com", "verified": True, "domainAliases": [{"domainAliasName": "example.org", "verified": True}]},
+        {"domainName": "example.net", "verified": True},
     ])
     resolver = FakeResolver({"s1._domainkey.example.com": ["v=DKIM1; p=QUJD"]})
     result = GoogleDnsPostureCollector().run({"client": directory, "dns_resolver": resolver, "top": 1})
@@ -225,6 +225,33 @@ def test_unreadable_directory_inventory_cannot_look_complete(rows: Any) -> None:
     assert (replayed["name"], replayed["error_class"]) == ("domains", "malformed_response")
 
 
+@pytest.mark.parametrize("flag", [{}, {"verified": None}, {"verified": "true"}, {"verified": "false"}, {"verified": 1}, {"verified": 0}],
+                         ids=["omitted", "null", "text true", "text false", "one", "zero"])
+def test_a_name_without_a_readable_verification_flag_is_never_looked_up(flag: dict[str, Any]) -> None:
+    rows = [
+        {"domainName": "good.example", "isPrimary": True, "verified": True, "domainAliases": [
+            {"domainAliasName": "alias.example", "verified": True}, {"domainAliasName": "claimed-alias.example", **flag}]},
+        {"domainName": "claimed.example", **flag, "domainAliases": [{"domainAliasName": "under-claimed.example", "verified": True}]},
+        {"domainName": "pending.example", "verified": False},
+    ]
+    resolver = FakeResolver({})
+    result = GoogleDnsPostureCollector().run({"client": FakeDirectory(rows), "dns_resolver": resolver})
+
+    asked = " ".join(resolver.names)
+    assert "good.example" in asked and "_dmarc.alias.example" in asked
+    assert "claimed" not in asked and "pending" not in asked and "claimed" not in json.dumps(result.payload["domainPosture"])
+    assert [row["domain"] for row in result.payload["domainPosture"]["value"]] == ["good.example", "alias.example"]
+    assert result.status == "partial"
+    (replayed,) = replay_coverage_rows("google_dns_posture", result.payload)
+    assert (replayed["name"], replayed["error_class"]) == ("domains", "malformed_response")
+
+
+def test_a_domain_given_on_the_command_line_needs_no_directory_flag() -> None:
+    resolver = FakeResolver({})
+    result = GoogleDnsPostureCollector().run({"domain": "example.com", "dns_resolver": resolver})
+    assert [row["domain"] for row in result.payload["domainPosture"]["value"]] == ["example.com"]
+
+
 def test_live_domains_envelope_cannot_silently_discard_a_bad_row(monkeypatch: pytest.MonkeyPatch) -> None:
     class Service:
         def domains(self) -> Service:
@@ -234,7 +261,7 @@ def test_live_domains_envelope_cannot_silently_discard_a_bad_row(monkeypatch: py
             return self
 
         def execute(self) -> dict[str, Any]:
-            return {"domains": [{"domainName": "example.com"}, None]}
+            return {"domains": [{"domainName": "example.com", "verified": True}, None]}
 
     monkeypatch.setattr(GoogleWorkspaceClient, "_service", lambda *_args: Service())
     result = GoogleDnsPostureCollector().run({
