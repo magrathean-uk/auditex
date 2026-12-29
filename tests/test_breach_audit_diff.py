@@ -107,17 +107,28 @@ def test_recent_consent_uses_granted_scopes(permission_names, severity, risky): 
     assert "raw actor name" not in json.dumps(hit)
 
 
-@pytest.mark.parametrize("types", [("X509CertAndPassword", "Password"), ("AsymmetricX509Cert", "X509CertAndPassword")])
+@pytest.mark.parametrize(("types", "expected_type"), [
+    (("X509CertAndPassword", "Password"), "X509CertAndPassword"),
+    (("AsymmetricX509Cert", "X509CertAndPassword"), "unknown"),
+    (("AsymmetricX509Cert", "X509CertAndPassword", "Password"), "unknown"),
+])
 @pytest.mark.parametrize("swapped", [False, True])
-def test_a_key_listed_twice_reads_the_same_in_either_order(types, swapped):  # noqa: ANN001
+def test_a_repeated_key_id_reads_the_same_in_either_order(
+    types: tuple[str, ...], expected_type: str, swapped: bool,
+) -> None:
     # A SAML signing certificate and the password that protects it share one id; the public half has its own.
-    entries = [f"[KeyIdentifier={CRED_1},KeyType={kind},KeyUsage=Sign,DisplayName=x]" for kind in types]
+    entries = []
+    for kind in types:
+        usage = "Sign" if kind == "X509CertAndPassword" else "Verify"
+        entries.append(f"[KeyIdentifier={CRED_1},KeyType={kind},KeyUsage={usage},DisplayName=x]")
     entries.append(f"[KeyIdentifier={CRED_2},KeyType=AsymmetricX509Cert,KeyUsage=Verify,DisplayName=x]")
     change = {"displayName": "KeyDescription", "oldValue": "[]", "newValue": json.dumps(entries[::-1] if swapped else entries)}
     snap = snapshot(event("Update service principal", PRINCIPAL, [change]))
 
     hits = [row["returned_value"] for row in findings(snap, "breach.app_credential_added")]
-    assert sorted((hit["key_id"], hit["key_type"]) for hit in hits) == sorted([(CRED_1, types[0]), (CRED_2, "AsymmetricX509Cert")])
+    assert sorted((hit["key_id"], hit["key_type"]) for hit in hits) == sorted([
+        (CRED_1, expected_type), (CRED_2, "AsymmetricX509Cert"),
+    ])
 
 
 def test_a_password_with_an_id_of_its_own_is_still_a_password() -> None:
