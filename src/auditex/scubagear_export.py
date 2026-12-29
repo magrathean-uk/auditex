@@ -157,14 +157,21 @@ def _canonical_export(value: Any) -> str:
 
 
 def _repair_locations(value: Any, marker: str, root: str | None = None) -> set[str]:
-    if value == marker:
-        return {root or "unrecognisedField"}
-    if isinstance(value, dict):
-        return set().union(*(_repair_locations(child, marker, root or key) for key, children in _occurrences(value)
-                             for child in children))
-    if isinstance(value, list):
-        return set().union(*(_repair_locations(child, marker, root) for child in value))
-    return set()
+    locations: set[str] = set()
+
+    def collect(item: Any, section: str | None) -> None:
+        if item == marker:
+            locations.add(section or "unrecognisedField")
+        elif isinstance(item, dict):
+            for key, children in _occurrences(item):
+                for child in children:
+                    collect(child, section or key)
+        elif isinstance(item, list):
+            for child in item:
+                collect(child, section)
+
+    collect(value, root)
+    return locations
 
 
 def _matches_inside_strings(text: str, matches: list[re.Match[str]]) -> bool:

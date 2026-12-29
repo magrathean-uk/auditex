@@ -90,6 +90,15 @@ def _save(tmp_path, value, name="export.json"):
     return path
 
 
+def _cases(projection, catalogue, selected):
+    cases = []
+    for pid in selected:
+        case = rule_assessment.build_case(pid, projection, "unused", catalogue=catalogue)
+        cases.append({"policy_id": pid, "case": case,
+                      "case_sha256": sha256(canonical(case).encode("utf-8", "surrogatepass")).hexdigest()})
+    return cases
+
+
 def _assess(tmp_path, source=PROVIDER, **kwargs):
     tmp_path.mkdir(parents=True, exist_ok=True)
     out = tmp_path / "assessment"
@@ -102,12 +111,7 @@ def _assess(tmp_path, source=PROVIDER, **kwargs):
         load_export(source), catalogue["policies"], redact=True,
         max_items=kwargs.get("projection_max_items", DEFAULT_MAX_ITEMS),
         max_chars=kwargs.get("projection_max_chars", DEFAULT_MAX_CHARS))
-    cases = []
-    for pid in selected:
-        case = rule_assessment.build_case(pid, projection, "unused", catalogue=catalogue)
-        cases.append({"policy_id": pid, "case": case,
-                      "case_sha256": sha256(canonical(case).encode("utf-8", "surrogatepass")).hexdigest()})
-    return result, sidecar, cases
+    return result, sidecar, _cases(projection, catalogue, selected)
 
 
 
@@ -290,12 +294,12 @@ def test_repair_scan_is_linear_for_many_matches_after_large_string(tmp_path):
     raw = json.loads(PROVIDER.read_text())
     raw["tenant_details"]["Padding"] = "x" * 3_000_000
     raw["tenant_details"]["Nested"] = {f"Field{i}": [] for i in range(800)}
-    content = json.dumps(raw)
-    for i in range(800):
-        content = content.replace(f'"Field{i}": []', f'"Field{i}": ', 1)
+    original = json.dumps(raw)
+    content, damaged = re.subn(r'("Field[0-9]+": )\[\]', r'\g<1>', original)
+    assert damaged == 800 and len(content) == len(original) - 2 * damaged
     start = perf_counter()
     loaded = load_export(_save_text(tmp_path, content))
-    assert loaded.repaired and loaded.repaired_masked_count >= 800
+    assert loaded.repaired and loaded.repaired_masked_count == damaged
     assert perf_counter() - start < 12
 
 
@@ -2311,29 +2315,36 @@ def test_export_environment_is_retained_only_when_recognised(tmp_path, environme
 def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour(
         tmp_path, monkeypatch, source, environment, redact):
     from auditex import scubagear_export
-    from auditex.rule_assessment import build_case, precheck_case
+    from auditex.rule_assessment import precheck_case
     from azure_tenant_audit.value_rules.catalogue import row_for
 
     monkeypatch.delenv('AUDITEX_DISABLE_VALUE_RULES', raising=False)
     raw = json.loads(source.read_text())
     raw['scuba_config']['M365Environment'] = environment
     export = _save(tmp_path, raw)
+    catalogue = policy_catalogue()
+    source_names = {entry['DisplayName'] for entry in raw['privileged_users'].values()}
 
-    def signatures(label):
-        projection, _ = project_export(load_export(export), policy_catalogue()['policies'], redact=redact)
-        prompts = _assess(tmp_path / label, export)[2]
+    def signatures():
+        projection, _ = project_export(load_export(export), catalogue['policies'], redact=redact)
+        prompts = _cases(projection, catalogue, catalogue['policies'])
         assert len(prompts) == 102
         prechecks = {}
         for prompt in prompts:
             pid = prompt['policy_id']
             row = row_for(pid)
             rule_input = {s: deepcopy(rule_policy_section(projection, pid, s)) for s in row['sections']} if row else None
-            precheck = precheck_case(build_case(pid, projection, 'unused'), absent_fields=True, empty_lists=True,
+            precheck = precheck_case(prompt['case'], absent_fields=True, empty_lists=True,
                                      value_rules=True, rule_projection=rule_input)
             prechecks[pid] = precheck['rule_precheck'] if precheck else None
+            if pid == 'MS.AAD.7.1v1':
+                observed = next(item['observed'] for item in prompt['case']['evidence'] if item['section'] == 'privileged_users')
+                observed_names = {entry['DisplayName'] for entry in observed.values()}
+                assert len(observed_names) == len(source_names)
+                assert observed_names.isdisjoint(source_names) if redact else observed_names == source_names
         return projection, {p['policy_id']: p['case_sha256'] for p in prompts}, prechecks
 
-    projection, prompts, prechecks = signatures('current')
+    projection, prompts, prechecks = signatures()
     config_view = scubagear_export._config_view
 
     def without_environment_retention(raw, catalogue, max_items, max_chars, *, rule_view=False):
@@ -2343,7 +2354,7 @@ def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour
 
     with monkeypatch.context() as baseline_patch:
         baseline_patch.setattr(scubagear_export, '_config_view', without_environment_retention)
-        baseline_projection, baseline_prompts, baseline_prechecks = signatures('baseline')
+        baseline_projection, baseline_prompts, baseline_prechecks = signatures()
     assert prompts == baseline_prompts
     changed = {pid for pid in prechecks if prechecks[pid] != baseline_prechecks[pid]}
     teams = {'MS.TEAMS.2.2v2', 'MS.TEAMS.2.3v2', 'MS.TEAMS.4.1v1'}
@@ -2366,7 +2377,9 @@ def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour
         assert prechecks['MS.AAD.9.1v1']['reason_code'] == 'data_unavailable_no_licence'
         assert prechecks['MS.AAD.9.1v1']['section'] == ['service_plans']
 
-    result = assess_scubagear_export(export, tmp_path / 'assessed')
+    out = tmp_path / 'assessed'
+    result = assess_scubagear_export(export, out)
+    assert result == json.loads((out / 'model_assessment.json').read_text())
     actual = {row['policy_id']: row.get('rule_precheck') for row in result['policies']}
     manual = actual.pop('MS.SECURITYSUITE.5.2v1')
     assert manual['cell'] == 'manual_check'
