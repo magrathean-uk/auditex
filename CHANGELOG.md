@@ -919,6 +919,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   `--interactive` uses the delegated sign-in even when a stored token exists.
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
+- Lab kit: verification targets. The verifier counts managed devices over every page and reports a read that failed
+  part-way as unreadable. Cloud PC evidence counts as one device, and only when the current workload run of this tenant
+  wrote it. Teams are looked for on the expected groups, not on any group (#548).
 - Lab kit: populator app. It asks for `Application.Read.All` instead of `Application.ReadWrite.All`, and its client
   secret lasts 14 days instead of a year. Remove the old permission and secrets from an existing app by hand.
 - Lab kit: logs. Run folders and logs can be read only by the account that made them.

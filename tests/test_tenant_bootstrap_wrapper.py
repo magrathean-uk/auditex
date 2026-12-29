@@ -6,6 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -396,6 +397,18 @@ def test_enterprise_lab_max_live_reaches_the_seeder_guard_under_bash_3(kit):
     # The fake az returns no usable token, so the identity seeder must refuse before any write.
     assert "identity_seed_az: refused before any write" in output
     assert proc.returncode != 0
+
+
+def test_enterprise_lab_max_tells_the_verifier_when_the_run_began(kit):
+    """Without it, a run that skips the workload step could pass on the Cloud PC of an earlier run of that name."""
+    recorder = kit.tmp / "verifier-argv.txt"
+    (kit.root / "scripts" / "verify-population-az.py").write_text(
+        f"import pathlib, sys\npathlib.Path({str(recorder)!r}).write_text(chr(10).join(sys.argv[1:]))\n", encoding="utf-8")
+    proc = kit.run("run-enterprise-lab-max.sh", "--live", "--run-name", "labmax", "--skip-identity", "--skip-workload")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    argv = recorder.read_text(encoding="utf-8").splitlines()
+    started = datetime.fromisoformat(argv[argv.index("--run-started-at") + 1])
+    assert timedelta(0) <= datetime.now(UTC) - started < timedelta(minutes=5)
 
 
 def test_token_env_loader_never_puts_the_token_in_a_process_argv(kit):
