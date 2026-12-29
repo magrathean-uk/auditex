@@ -24,6 +24,7 @@ from auditex.google_workspace.collectors import (
 )
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
 from auditex.google_workspace.run import GoogleRunConfig, run_google_live
+from auditex.setup_guide import build_setup_guide
 from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.collection_gaps import list_truncations
 
@@ -235,7 +236,9 @@ def test_a_collector_that_returns_many_rows_is_not_truncated_by_coincidence() ->
     assert snapshot["truncated_sections"] == []
 
 
-def _live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, top: int | None) -> tuple[int, Path]:
+def _live(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, top: int | None, collectors: str = "google_directory,google_devices",
+) -> tuple[int, Path]:
     client, _calls = _client(users=30, groups=12, devices=25, tokens=4)
     monkeypatch.setattr(google_run, "REGISTRY", {"google_directory": GoogleDirectoryCollector(), "google_devices": GoogleDevicesCollector()})
     monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
@@ -250,7 +253,7 @@ def _live(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, top: int | None) -> t
             customer_id="C1",
             subject="admin@example.com",
             service_account_key=tmp_path / "service-account.json",
-            collectors="google_directory,google_devices",
+            collectors=collectors,
             top=top,
             page_size=10,
         )
@@ -267,6 +270,27 @@ def test_a_google_run_without_a_limit_is_ok(tmp_path: Path, monkeypatch: pytest.
     assert "top_limit" not in manifest
     assert manifest["coverage_gaps"] == []
     assert not (run_dir / "normalized" / "collection_gaps.json").exists()
+
+
+def test_a_collector_named_twice_is_read_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    once_rc, once = _live(tmp_path / "once", monkeypatch, None)
+    rc, run_dir = _live(tmp_path / "twice", monkeypatch, None, "google_directory,google_devices, google_directory")
+
+    def read(folder: Path, name: str) -> Any:
+        return json.loads((folder / name).read_text(encoding="utf-8"))
+
+    assert rc == once_rc == 0
+    assert read(run_dir, "validation.json")["issues"] == []
+    assert read(run_dir, "run-manifest.json")["selected_collectors"] == ["google_directory", "google_devices"]
+    counts = [(row["name"], row["item_count"], row["coverage_rows"]) for row in read(run_dir, "summary.json")["collectors"]]
+    assert [name for name, *_ in counts] == ["google_directory", "google_devices"]
+    assert counts == [(row["name"], row["item_count"], row["coverage_rows"]) for row in read(once, "summary.json")["collectors"]]
+
+
+def test_the_setup_guide_names_a_repeated_collector_once_as_the_run_does() -> None:
+    once = build_setup_guide(provider="google", collectors="google_directory,google_devices")
+    assert once["selected_collectors"] == ["google_directory", "google_devices"]
+    assert build_setup_guide(provider="google", collectors="google_directory,google_devices,google_directory") == once
 
 
 def test_a_google_run_with_a_limit_is_partial_and_records_the_gap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
