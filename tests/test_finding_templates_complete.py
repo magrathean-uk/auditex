@@ -6,7 +6,7 @@ Every ``rule_id`` emitted by ``src/azure_tenant_audit/findings.py`` must have:
    remediation, control_ids).
 2. A control-mapping entry in ``configs/control-mappings.json`` that meets the
    coverage floor: at least one of ``nist_800_53`` or ``iso_27001``.
-   Benchmark keys (``cis_m365_v7``, ``cisa_scuba``, ``ms_secure_score``,
+   Benchmark keys (``cis_m365_v7``, ``cis_m365_v8``, ``cisa_scuba``, ``ms_secure_score``,
    ``ms_zero_trust``, ``mcsb``) are only added where a verified control exists;
    tests/test_framework_baselines.py checks those against
    configs/framework-catalog.json.
@@ -23,7 +23,10 @@ from pathlib import Path
 
 import pytest
 
+from azure_tenant_audit.baselines import _CIS_V8_CONSENT_REVIEW_RULE
 from azure_tenant_audit.breach import catalogue
+from azure_tenant_audit.cis_authentication_strength import FINDING_RULES
+from azure_tenant_audit.effective_admins import CIS_V8_GLOBAL_ADMIN_COUNT_RULE
 
 _REPO = Path(__file__).resolve().parent.parent
 _FINDINGS_SRC = (_REPO / "src" / "azure_tenant_audit" / "findings.py").read_text(
@@ -54,7 +57,8 @@ _BREACH_RULE_IDS = {
     if isinstance(node, ast.Constant) and isinstance(node.value, str)
     and node.value.startswith("breach.") and node.value.removeprefix("breach.").replace("_", "").isalnum()
 }
-_EMITTED_RULE_IDS = sorted(_literal_rule_ids(_FINDINGS_SRC) | _BREACH_RULE_IDS)
+_CIS_V8_RULE_IDS = {CIS_V8_GLOBAL_ADMIN_COUNT_RULE, _CIS_V8_CONSENT_REVIEW_RULE, *FINDING_RULES.values()}
+_EMITTED_RULE_IDS = sorted(_literal_rule_ids(_FINDINGS_SRC) | _BREACH_RULE_IDS | _CIS_V8_RULE_IDS)
 
 
 def test_at_least_one_rule_id_is_emitted() -> None:

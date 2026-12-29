@@ -391,6 +391,12 @@ Version `2026-12-25` (the release after 2026.12.1) covers the paragraph "Added i
 - Rows and fields that are no longer written: per-site `sitePermissions` rows, the Google `aliases:<user>` coverage rows, and the descriptions of Google groups and calendars in the normalised records.
 - Verdicts: controls that read `pass` or `met` on missing or unusable evidence no longer do. The changelog lists them under "Verdicts that change".
 
+Findings and SharePoint `framework_thresholds` can carry `cis_m365_v8`. The report pack adds
+`baseline_alignment.frameworks.cis_m365_v8` beside the existing `cis_m365_v7` results. Both keys use the same
+control-row schema. New v8 rules check the Global Administrator count, consent workflow safeguards and SharePoint
+sharing settings. Saved consent settings may have `notify_reviewers` and `reviewer_count`. An enabled workflow in
+an older bundle needs evidence for those settings before it can pass v8.
+
 The normalized `identity_control_verdicts` section can carry `cis_v8_mfa_strength` and
 `cis_v8_phishing_resistant_mfa`. Each uses the `enforced`, `not_enforced` and `unknown` vocabulary. One enabled policy
 must establish the required authentication strength and scope. Excluded users and groups need documentary review,

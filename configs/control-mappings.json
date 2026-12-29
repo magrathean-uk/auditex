@@ -452,11 +452,17 @@
   "sharepoint.cis_v8_domain_allowlist_required": {
     "cis_m365_v8": [
       "7.2.5"
+    ],
+    "nist_800_53": [
+      "AC-21"
     ]
   },
   "sharepoint.cis_v8_default_link_scope_broad": {
     "cis_m365_v8": [
       "7.2.6"
+    ],
+    "nist_800_53": [
+      "AC-3"
     ]
   },
   "sharepoint.external_sharing_broad": {
@@ -1998,6 +2004,10 @@
   "consent_policy.cis_v8_admin_consent_safeguards_missing": {
     "cis_m365_v8": [
       "5.1.5.2"
+    ],
+    "nist_800_53": [
+      "AC-3",
+      "AC-6"
     ]
   },
   "consent_policy.user_consent_unrestricted": {
@@ -2111,6 +2121,10 @@
   "identity.cis_v8_global_admin_count_outside_range": {
     "cis_m365_v8": [
       "1.1.3"
+    ],
+    "nist_800_53": [
+      "AC-2",
+      "AC-6"
     ]
   },
   "identity.global_admin_singleton": {
@@ -2334,11 +2348,17 @@
   "ca.cis_v8_mfa_strength_not_enforced": {
     "cis_m365_v8": [
       "5.2.2.1"
+    ],
+    "nist_800_53": [
+      "IA-2"
     ]
   },
   "ca.cis_v8_phishing_resistant_mfa_not_enforced": {
     "cis_m365_v8": [
       "5.2.2.2"
+    ],
+    "nist_800_53": [
+      "IA-2"
     ]
   },
   "ca.mfa_not_enforced": {
