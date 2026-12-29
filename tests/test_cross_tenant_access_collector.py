@@ -261,8 +261,10 @@ def test_a_settings_group_that_is_no_object_is_unknown(section: Any, tmp_path: P
 
     snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run", collector_payloads={"cross_tenant_access": payload})
     (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
-    # The default accepts MFA, but the partner sets its own trust, which nobody could read.
-    assert partner.get("inbound_trust_mfa_accepted") is None
+    # The default accepts MFA, but the partner sets its own trust, which nobody could read. An unknown flag has no key.
+    assert "inbound_trust_mfa_accepted" not in partner
+    (default,) = snapshot["cross_tenant_default_objects"]["records"]
+    assert default["inbound_trust_mfa_accepted"] is True and not [key for key in default if key.startswith("automatic_user_consent")]
     assert "inbound_trust_mfa_accepted" not in (partner.get("inherited_from_default") or [])
     statuses = _replayed_statuses(payload, tmp_path)
     assert statuses["cross_tenant_access.partner_inbound_no_mfa"] == {("not_assessed", "partner_mfa_trust_not_read")}

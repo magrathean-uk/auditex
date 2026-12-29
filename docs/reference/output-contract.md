@@ -463,9 +463,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - No field, status or exit code was removed or changed.
 - `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json`, and the raw
   `cross_tenant_access` sections: each `b2b_*_access` value can now also be scoped or unknown; new
-  `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications. The trust, automatic
-  consent and `is_service_default` flags of the default are null, not false, when Graph returned no Boolean for them. A
-  raw partner trust flag is then `unknown`, and null in the normalised record, without the value of the default.
+  `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications. When Graph
+  returned no Boolean for a trust, automatic consent or `is_service_default` flag of the default, the raw flag is null,
+  not false, and the normalised record leaves its key out; the two automatic consent keys were always there before. A raw
+  partner trust flag that cannot be read is the text `unknown`; the normalised record leaves its key out as well, does not
+  take the value of the default and does not name the key in `inherited_from_default`.
 - `normalized/identity_control_verdicts.json`, `administrator_mfa`: new `undecided_reasons` (per narrower verdict
   field) and `undecided_conditions`. `ca.enforcement_unverified` adds the same reason codes to
   `returned_value.reasons` after the existing `<field>_unknown` entries.
