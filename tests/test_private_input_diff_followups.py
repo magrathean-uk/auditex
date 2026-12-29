@@ -72,7 +72,7 @@ def test_cli_diff_refuses_unsafe_report_pack(tmp_path, capsys, monkeypatch):
     original = diffing._load_json
 
     def spy(run, relative, *args, **kwargs):
-        reached.append(relative)
+        reached.append((Path(run), relative))
         return original(run, relative, *args, **kwargs)
 
     monkeypatch.setattr(diffing, "_load_json", spy)
@@ -86,6 +86,6 @@ def test_cli_diff_refuses_unsafe_report_pack(tmp_path, capsys, monkeypatch):
             pytest.fail("unsafe input escaped the CLI as an exception")
         captured = capsys.readouterr()
         assert code == 2, variant
-        assert "reports/report-pack.json" in reached, variant  # the changed loader ran, not an earlier admission
+        assert (after, "reports/report-pack.json") in reached, variant
         assert '"resolved"' not in captured.out
         assert str(tmp_path) not in captured.err

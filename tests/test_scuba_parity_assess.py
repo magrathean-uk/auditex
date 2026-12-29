@@ -26,6 +26,7 @@ from auditex.scubagear_export import assess_export_in_memory, load_export  # noq
 
 EXPORT = ROOT / "tests" / "fixtures" / "scubagear-export" / "mocktenant-provider-export.json"
 GWS_SAMPLE = ROOT / "examples" / "google_workspace_sample.json"
+PRESENT, ABSENT, MANUAL = "MS.AAD.1.1v1", "MS.AAD.999.9v1", "MS.SECURITYSUITE.5.2v1"
 _spec = importlib.util.spec_from_file_location("scuba_parity_tool", ROOT / "scripts" / "scuba-parity.py")
 tool = importlib.util.module_from_spec(_spec)
 sys.modules["scuba_parity_tool"] = tool
@@ -56,6 +57,7 @@ def _variant(base: dict, seed: int) -> dict:
 def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
     base = json.loads(EXPORT.read_text())
     documents = [base, *(_variant(base, seed) for seed in range(49))]
+    seen = set()
     with assess.catalogue_cache():
         for number, document in enumerate(documents):
             path = tmp_path / f"e{number}.json"
@@ -64,6 +66,7 @@ def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
             expected = assess.verdicts_of_assessment(reference)
             got = assess.assess_export(document)
             assert got == expected, number
+            seen.add(json.dumps(got, sort_keys=True))
             assert len(got) == 103
             assert got["MS.SECURITYSUITE.5.2v1"] == {
                 "verdict": "not_assessed", "reason_code": "data_unavailable_manual_check"}
@@ -71,28 +74,44 @@ def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
                 theirs = tool.load_auditex(document=reference)
                 assert {k: (v["verdict"], v["reason_code"]) for k, v in got.items()} == {
                     k: (v["verdict"], v["reason_code"]) for k, v in theirs.items()}
-    assert len({json.dumps(assess.assess_export(d), sort_keys=True) for d in documents}) > 5  # the variants do vary
+    assert len(seen) > 5  # the variants do vary
 
 
-def test_export_in_memory_refuses_what_load_export_refuses(tmp_path) -> None:
-    for document in ({}, {"Raw": {}}, {"x": float("nan")}):
-        with pytest.raises(ValueError, match="Invalid ScubaGear export"):
-            assess_export_in_memory(document)
+@pytest.mark.parametrize("document", [{}, {"Raw": {}}, {"x": float("nan")}])
+def test_export_in_memory_refuses_what_load_export_refuses(tmp_path, document) -> None:
     path = tmp_path / "bad.json"
-    path.write_text("{}")
+    path.write_text(json.dumps(document))
     with pytest.raises(ValueError, match="Invalid ScubaGear export"):
         load_export(path)
+    with pytest.raises(ValueError, match="Invalid ScubaGear export"):
+        assess_export_in_memory(document)
 
 
-def test_policy_subset_and_unknown_policy() -> None:
+@pytest.mark.parametrize("policies", [[PRESENT], [MANUAL], [ABSENT, MANUAL, PRESENT], [PRESENT, ABSENT, MANUAL]])
+def test_policy_subset_and_unknown_policy(tmp_path, policies) -> None:
     document = json.loads(EXPORT.read_text())
-    one = assess.assess_export(document, policies=["MS.AAD.1.1v1"])
-    assert list(one) == ["MS.AAD.1.1v1"] and one["MS.AAD.1.1v1"] == assess.assess_export(document)["MS.AAD.1.1v1"]
-    manual = assess.assess_export(document, policies=["MS.SECURITYSUITE.5.2v1"])
-    assert manual == {"MS.SECURITYSUITE.5.2v1": {
-        "verdict": "not_assessed", "reason_code": "data_unavailable_manual_check"}}
-    with pytest.raises(ValueError):
-        assess.assess_export(document, policies=["nope"])
+    selected = assess.assess_export(document, policies=policies)
+    written = assess_scubagear_export(EXPORT, tmp_path / "out", policies=policies)
+    assert list(selected) == [row["policy_id"] for row in written["policies"]] == policies
+    assert selected == assess.verdicts_of_assessment(written)
+    expected = {
+        PRESENT: assess.assess_export(document)[PRESENT],
+        ABSENT: {"verdict": "not_assessed", "reason_code": "policy_not_in_catalogue"},
+        MANUAL: {"verdict": "not_assessed", "reason_code": "data_unavailable_manual_check"},
+    }
+    assert selected == {policy: expected[policy] for policy in policies}
+    if ABSENT in policies:
+        absent = written["policies"][policies.index(ABSENT)]
+        assert (absent["validation_status"], absent["reason"]) == ("skipped", "policy_not_in_catalogue")
+
+
+@pytest.mark.parametrize("policies", [[], ["nope"], [PRESENT, PRESENT]])
+def test_policy_selection_refuses_empty_malformed_and_repeated_ids_on_both_paths(tmp_path, policies) -> None:
+    document = json.loads(EXPORT.read_text())
+    with pytest.raises(ValueError, match="Policies must be unique SCuBA policy IDs"):
+        assess_scubagear_export(EXPORT, tmp_path / "out", policies=policies)
+    with pytest.raises(ValueError, match="Policies must be unique SCuBA policy IDs"):
+        assess.assess_export(document, policies=policies)
 
 
 def test_gws_sections_equal_the_cli_path(tmp_path) -> None:

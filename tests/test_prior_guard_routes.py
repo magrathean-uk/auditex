@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from support import RunBundleBuilder
 
-from auditex import cli, mcp_server
+from auditex import cli, mcp_server, run_bundle
 from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
 from auditex.mcp_registry import register_mcp_tools
 from auditex.report_pack import _copy_source_artifact
@@ -201,16 +201,17 @@ def test_all_manifest_path_fields_refuse_private_inputs(run: Path, field: str, p
 @pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
 def test_manifest_refusal_precedes_open(run: Path, monkeypatch, field: str, private: str) -> None:
     _seal(run, **{field: private})
-    protected = (run / private).resolve()
-    original_open = Path.open
+    original_read = run_bundle.read_run_file
+    reached = []
 
-    def guarded_open(path: Path, *args, **kwargs):
-        if path.resolve() == protected:
-            pytest.fail("private input was opened by the bundle reader")
-        return original_open(path, *args, **kwargs)
+    def read_artifact(run_dir, relative, *args, **kwargs):
+        reached.append((Path(run_dir), Path(relative).as_posix()))
+        return original_read(run_dir, relative, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "open", guarded_open)
+    monkeypatch.setattr(run_bundle, "read_run_file", read_artifact)
     _refused(lambda: mcp_server.summarize_run(str(run)), field)
+    assert (run, "run-manifest.json") in reached
+    assert (run, private) not in reached
 
 
 @pytest.mark.parametrize("value", [False, 0, [], {}])

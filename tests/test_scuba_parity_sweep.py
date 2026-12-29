@@ -797,7 +797,7 @@ def _env(name: str) -> Path:
     return Path(value)
 
 
-def test_real_m365_upstream_classes_equal_the_reporter_results() -> None:
+def test_real_m365_upstream_classes_equal_the_reporter_results(tmp_path) -> None:
     opa, gear = _env("AUDITEX_TEST_OPA"), _env("AUDITEX_TEST_SCUBAGEAR")
     fixtures = ROOT / "tests" / "fixtures" / "scubagear-export"
     export = json.loads((fixtures / "mocktenant-provider-export.json").read_text())
@@ -807,6 +807,24 @@ def test_real_m365_upstream_classes_equal_the_reporter_results() -> None:
     from azure_tenant_audit.scuba_assessment import policy_catalogue
     assert len(answers[0]) >= 80 and set(answers[0]) & set(policy_catalogue()["policies"])  # the mock export is sparse
     assert {t.result for t in answers[0].values()} <= set(compare.CISA_RESULTS) | {"conflicting rows"}
+    # The fixture has two Global Administrators, including one federated account. AAD 7.1 passes and 7.3 fails.
+    expected = {"MS.AAD.7.1v1": ("Pass", "pass"), "MS.AAD.7.3v1": ("Fail", "fail")}
+    assert {pid: (answers[0][pid].result, answers[0][pid].klass) for pid in expected} == expected
+
+    report = json.loads((fixtures / "mocktenant-scubaresults.json").read_text())
+    assert report["Raw"] == export
+    controls = [row for row in report["Results"]["AAD"][0]["Controls"] if row["Control ID"] in expected]
+    assert {row["Control ID"]: row["Result"] for row in controls} == {"MS.AAD.7.1v1": "Pass", "MS.AAD.7.3v1": "Warning"}
+    for row, overlay in zip(controls, ("Omitted", "Incorrect result"), strict=True):
+        row["OriginalResult"], row["Result"] = row["Result"], overlay
+    report["Results"]["AAD"][0]["Controls"] = controls
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report), encoding="utf-8")
+    reported = importlib.import_module("scuba-parity").load_cisa(path)["rows"]
+    assert reported == {"MS.AAD.7.1v1": {"result": "Omitted", "verdict": "pass"},
+                        "MS.AAD.7.3v1": {"result": "Incorrect result", "verdict": "fail"}}
+    assert {pid: row["verdict"] for pid, row in reported.items()} == {pid: answers[0][pid].klass for pid in expected}
+
     coverage_result = coverage.rego_coverage(opa, "aad", [sweep.scubagear_rego(gear) / "AADConfig.rego",
                                                          sweep.scubagear_rego(gear) / "Utils"], [export])
     assert 0 < coverage_result["covered"] <= coverage_result["total"] and "AADConfig.rego" in coverage_result["files"]

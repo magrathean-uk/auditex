@@ -4,20 +4,18 @@
 """
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
 from .value_rules import assess
-from .value_rules.aad_pilot import ALL_APPS, _eval_entry
+from .value_rules.aad_pilot import ALL_APPS, _eval_entry, _password_lifetime_days
 
 CAP_DAYS = 180
 NOT_READ = "app_management_policy_not_read"
 _SCOPES = {"applicationRestrictions": "ApplicationRestrictions", "servicePrincipalRestrictions": "ServicePrincipalRestrictions"}
 _FIELDS = {"restrictionType": "RestrictionType", "state": "State", "maxLifetime": "MaxLifetime",
            "restrictForAppsCreatedAfterDateTime": "RestrictForAppsCreatedAfterDateTime"}
-_DAYS = re.compile(r"P(\d+)D")
 # What says that a section is not all there: the marks for which ``auditex assess`` withholds it.
 _INCOMPLETE = ("error", "error_class", "resolver_error", "collection_truncated", "bounded_sample", "@odata.nextLink",
                "truncation_reason", "incomplete", "partial")
@@ -53,7 +51,7 @@ def _rows(payload: Mapping[str, Any], name: str) -> list[dict[str, Any]]:
     section = payload.get(name)
     # A list that is kept in chunks holds only a sample here.
     if (not isinstance(section, dict) or not _whole(section) or section.get("chunk_files") or section.get("sample_truncated")
-            or section.get("status", "ok") not in {"ok", "success", "collected"}):
+            or section.get("status", "ok") not in ("ok", "success", "collected")):
         raise _Unreadable(name)
     rows = section["value"] if "value" in section else [{key: value for key, value in section.items() if key != "status"}]
     if not isinstance(rows, list) or any(not isinstance(row, dict) or not row for row in rows):
@@ -94,7 +92,7 @@ def _sections(payload: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
         if not isinstance(ids, list) or any(not isinstance(item, dict) or not _text(item.get("id")) for item in ids):
             raise _Unreadable("appliesTo")
         targets[policy_id] = [{"Id": item["id"]} for item in ids]
-    if any(row.get("id") not in targets for row in policies):
+    if any(not _text(row.get("id")) or row["id"] not in targets for row in policies):
         raise _Unreadable("appliesTo")
     return {
         "default_app_management_policy": [
@@ -131,7 +129,7 @@ def _met_only_by_181_days(sections: Mapping[str, list[dict[str, Any]]]) -> bool:
     a limit it does not count (switched off, for no application, or where no password can be added) counts here no more."""
     stricter = deepcopy(dict(sections))
     for entry in _entries(stricter):
-        if (days := _DAYS.fullmatch(str(entry.get("MaxLifetime")))) and int(days.group(1)) == CAP_DAYS + 1:
+        if _password_lifetime_days(entry.get("MaxLifetime")) == CAP_DAYS + 1:
             entry["MaxLifetime"] = f"P{CAP_DAYS + 2}D"
     return assess("MS.AAD.5.6v1", stricter)["verdict"] != "met"
 

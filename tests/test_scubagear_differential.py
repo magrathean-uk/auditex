@@ -231,13 +231,18 @@ def test_witness_sweep(pinned, tmp_path):
         descriptors = [d for d in shapes[section] if sha256(_json(d).encode()).hexdigest() in PACK_SHAPE_DIGESTS[section]]
         choices_by_section[section] = descriptors if len(descriptors) <= 6 else [descriptors[0], descriptors[-1]] + [
             descriptors[i] for i in randomizer.sample(range(len(descriptors)), 4)]
+    exports = []
     for index in range(12):
         export = deepcopy(clean)
+        mode = (index + index // 6) % 2  # revisit each descriptor with the opposite value mode
         for section in PRUNE_PROOF:
             choices = choices_by_section[section]
-            export[section] = _descriptor_value(choices[index % len(choices)], section, mode=index % 2)
+            export[section] = _descriptor_value(choices[index % len(choices)], section, mode=mode)
             _inject_all(export[section], {"ExtraScalar"}, "mock")
             _inject_all(export[section], {"ExtraObject"}, {"Nested": "mock"})
+        exports.append(export)
+    assert len({_json(export) for export in exports}) == 12
+    for index, export in enumerate(exports):
         full, pruned = _pair(export)
         assert not evaluate_pair(opa, rego, full, pruned, tmp_path / f"sweep-{index}")
 

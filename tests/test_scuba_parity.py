@@ -46,8 +46,26 @@ def _run(argv, capsys):
 
 def _rows(out_dir: Path) -> dict[str, tuple]:
     report = json.loads((out_dir / "scuba-parity.json").read_text(encoding="utf-8"))
+    policy_ids = [row["policy_id"] for row in report["rows"]]
+    assert len(policy_ids) == len(set(policy_ids)), "duplicate policy ID in parity output"
+    assert policy_ids == sorted(policy_ids), "parity output must be in policy ID order"
     return {row["policy_id"]: (row["category"], row["divergences"], row["cisa_result"], row["cisa_verdict"],
                                row["auditex_verdict"], row["auditex_reason_code"]) for row in report["rows"]}
+
+
+@pytest.mark.parametrize("changes", [(1, 0), (2, 0, 1), (0, 1, 2)])
+def test_parity_rows_detect_reordering_and_either_position_of_a_conflicting_duplicate(tmp_path, changes):
+    rows = [
+        {"policy_id": "MS.AAD.7.1v1", "category": "agree", "divergences": [], "cisa_result": "Pass",
+         "cisa_verdict": "pass", "auditex_verdict": "met", "auditex_reason_code": "ga_count_in_range"},
+        {"policy_id": "MS.AAD.7.2v1", "category": "documented_divergence", "divergences": ["D107"],
+         "cisa_result": "Fail", "cisa_verdict": "fail", "auditex_verdict": "met",
+         "auditex_reason_code": "least_privilege_ok"},
+    ]
+    rows.append({**rows[0], "cisa_result": "Fail", "cisa_verdict": "fail"})
+    (tmp_path / "scuba-parity.json").write_text(json.dumps({"rows": [rows[i] for i in changes]}), encoding="utf-8")
+    with pytest.raises(AssertionError, match="duplicate policy ID|policy ID order"):
+        _rows(tmp_path)
 
 
 def test_vocabularies_are_explicit_literals():

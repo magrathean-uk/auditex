@@ -57,6 +57,34 @@ function Assign-LicenseToGroup {
   } | Out-Null
 }
 
+function Add-UserLicense {
+  # Works from the user and SKU the caller has just read, and returns what happened, so that a caller counts only licences
+  # that were really assigned: assigned, already-assigned, target-user-missing or no-available-seats.
+  param(
+    $User,
+    [Parameter(Mandatory)][string]$UserPrincipalName,
+    [Parameter(Mandatory)]$Sku,
+    [Parameter(Mandatory)][int]$AvailableSeats,
+    [string[]]$DisabledPlans = @()
+  )
+  if (-not $User) { return "target-user-missing" }
+  if ($User.AssignedLicenses | Where-Object { $_.SkuId -eq $Sku.skuId }) { return "already-assigned" }
+  if ($AvailableSeats -lt 1) { return "no-available-seats" }
+
+  $payload = @{
+    addLicenses = @(@{
+      disabledPlans = $DisabledPlans
+      skuId = $Sku.skuId
+    })
+    removeLicenses = @()
+  } | ConvertTo-Json -Depth 10
+
+  Invoke-BootstrapCommand -Name "assign-license-user-$UserPrincipalName" -Module "graph" -Step "licensing" -Action {
+    Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/users/$($User.Id)/assignLicense" -Body $payload
+  } | Out-Null
+  return "assigned"
+}
+
 function Assign-LicenseToUser {
   param(
     [string]$UserAliasOrUpn,
@@ -81,28 +109,13 @@ function Assign-LicenseToUser {
   }
 
   $sku = Resolve-SkuByPattern -Pattern $SkuPattern
-  if ($user.AssignedLicenses | Where-Object { $_.SkuId -eq $sku.skuId }) {
-    Write-BootstrapEvent -Message "license.user.alreadyAssigned" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$SkuPattern}
-    return
-  }
-
   $available = [int]$sku.prepaidUnits.enabled - [int]$sku.consumedUnits
-  if ($available -lt 1) {
-    Write-BootstrapEvent -Message "license.user.skip" -Status "warn" -Step "licensing" -Details @{reason="no-available-seats"; userPrincipalName=$upn; sku=$SkuPattern}
-    return
+  $outcome = Add-UserLicense -User $user -UserPrincipalName $upn -Sku $sku -AvailableSeats $available -DisabledPlans $DisabledPlans
+  if ($outcome -eq "already-assigned") {
+    Write-BootstrapEvent -Message "license.user.alreadyAssigned" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$SkuPattern}
+  } elseif ($outcome -ne "assigned") {
+    Write-BootstrapEvent -Message "license.user.skip" -Status "warn" -Step "licensing" -Details @{reason=$outcome; userPrincipalName=$upn; sku=$SkuPattern}
   }
-
-  $payload = @{
-    addLicenses = @(@{
-      disabledPlans = $DisabledPlans
-      skuId = $sku.skuId
-    })
-    removeLicenses = @()
-  } | ConvertTo-Json -Depth 10
-
-  Invoke-BootstrapCommand -Name "assign-license-user-$upn" -Module "graph" -Step "licensing" -Action {
-    Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/users/$($user.Id)/assignLicense" -Body $payload
-  } | Out-Null
 }
 
 function Test-CloudPcBusinessAllowed {
@@ -153,10 +166,9 @@ function Assign-MailboxSeedLicenses {
   }
 
   $sku = Resolve-SkuByPattern -Pattern $cfg.licenses.mailboxSeed
-  $available = [int]$sku.prepaidUnits.enabled - [int]$sku.consumedUnits
+  $available = [Math]::Max(0, ([int]$sku.prepaidUnits.enabled - [int]$sku.consumedUnits))
   if ($available -lt 1) {
     Write-BootstrapEvent -Message "license.mailboxSeed.skip" -Status "warn" -Step "licensing" -Details @{reason="no-available-seats"; sku=$cfg.licenses.mailboxSeed}
-    return
   }
 
   $maxUsers = if ($cfg.licenses.mailboxSeedMaxUsers) { [int]$cfg.licenses.mailboxSeedMaxUsers } else { $available }
@@ -165,26 +177,23 @@ function Assign-MailboxSeedLicenses {
   $alreadyAssigned = 0
   $skipped = 0
   foreach ($alias in $targetAliases) {
-    if ($assigned -ge $available) {
-      $skipped += 1
-      Write-BootstrapEvent -Message "license.mailboxSeed.skipUser" -Status "warn" -Step "licensing" -Details @{reason="seat-limit-reached"; alias=$alias; sku=$cfg.licenses.mailboxSeed}
-      continue
-    }
     $upn = if ($alias -like "*@*") { $alias } else { "$alias@$($cfg.tenant.tenantDomain)" }
     $user = Get-MgUser -Filter "userPrincipalName eq '$($upn.Replace("'", "''"))'" -Property "id,userPrincipalName,assignedLicenses" -ErrorAction SilentlyContinue
-    if (-not $user) {
-      $skipped += 1
-      Write-BootstrapEvent -Message "license.mailboxSeed.skipUser" -Status "warn" -Step "licensing" -Details @{reason="target-user-missing"; userPrincipalName=$upn}
-      continue
-    }
-    if ($user.AssignedLicenses | Where-Object { $_.SkuId -eq $sku.skuId }) {
+    $outcome = Add-UserLicense -User $user -UserPrincipalName $upn -Sku $sku -AvailableSeats ($available - $assigned)
+    if ($outcome -eq "assigned") {
+      $assigned += 1
+    } elseif ($outcome -eq "already-assigned") {
       $alreadyAssigned += 1
       Write-BootstrapEvent -Message "license.mailboxSeed.alreadyAssigned" -Status "success" -Step "licensing" -Details @{userPrincipalName=$upn; sku=$cfg.licenses.mailboxSeed}
-      continue
+    } else {
+      $skipped += 1
+      $details = if ($outcome -eq "no-available-seats") {
+        @{reason="seat-limit-reached"; alias=$alias; sku=$cfg.licenses.mailboxSeed}
+      } else {
+        @{reason=$outcome; userPrincipalName=$upn}
+      }
+      Write-BootstrapEvent -Message "license.mailboxSeed.skipUser" -Status "warn" -Step "licensing" -Details $details
     }
-
-    Assign-LicenseToUser -UserAliasOrUpn $upn -SkuPattern $cfg.licenses.mailboxSeed
-    $assigned += 1
   }
 
   Write-BootstrapEvent -Message "license.mailboxSeed.summary" -Status "success" -Step "licensing" -Details @{sku=$cfg.licenses.mailboxSeed; targeted=$targetAliases.Count; assigned=$assigned; alreadyAssigned=$alreadyAssigned; skipped=$skipped; availableAtStart=$available}

@@ -84,17 +84,20 @@ def test_tenants_are_deterministic_and_rows_are_well_formed(gws_pools) -> None:
 
 def test_realistic_and_boundary_shapes_are_reached(gws_pools) -> None:
     mutators, group_rows, nested, absent = set(), 0, 0, 0
+    row_level = set()
     for index in range(100):
         tenant = _tenant(gws_pools, index)
         rows = tenant.sections["gws_policies"].get("policies", [])
-        mutators |= {d["mutator"] for d in tenant.draws if d["section"] == "gws_policies" and d["origin"] == "boundary"}
+        for draw in tenant.draws:
+            if draw["section"] == "gws_policies" and draw["origin"] == "boundary":
+                mutators.add(draw["mutator"])
+                if "." not in draw["path"]:
+                    row_level.add(draw["mutator"])
         group_rows += any(r["unit_kind"] == "group" for r in rows)
         nested += any(r["unit_kind"] == "org_unit" and r["unit"] != "ou:root" for r in rows)
         absent += len({r["section"] for r in rows}) < len(gs.setting_table())
     # a tie, a duplicate row or an oversize copy repeats a scope, which Google never returns: those draws are dropped
     assert {"empty_list", "unusable_value", "leaf_mutation", "unusual_rank"} <= mutators
-    row_level = {d["mutator"] for index in range(100) for d in _tenant(gws_pools, index).draws
-                 if d["section"] == "gws_policies" and d["origin"] == "boundary" and "." not in d["path"]}
     assert not {"tied_rows", "duplicate_row", "oversize_list"} & row_level  # a value's own list is not a row
     assert group_rows > 20 and nested > 50 and absent > 80  # defaults are left implicit, not written out
 

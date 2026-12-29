@@ -74,10 +74,12 @@ cases whose labels are the deterministic output of CISA's ScubaGear policy engin
   it is not a runtime dependency. Tests check the Rego file hashes against the pinned
   hash inventory in `auditex/scubagear_prune_proof.py`.
   The compressed fixtures under `tests/fixtures/value-rules/` contain 16,980 rows across
-  `vectors-v2`, `vectors-v39` and `vectors-s4` to `vectors-s9` (`.jsonl.xz`), plus the 2,233-row
-  `vectors-v391-sample.jsonl.xz` cut from the spec's 26,898 vectors, constructed and pack train/validation kinds only
-  (every cell, with ADDENDUM-A2's three constructed vectors and exact label overrides;
-  `scripts/build-value-rule-sample-v391.py`). They include
+  `vectors-v2`, `vectors-v39` and `vectors-s4` to `vectors-s9` (`.jsonl.xz`), plus the 2,242-row
+  `vectors-v391-sample.jsonl.xz`: 2,233 rows cut from the spec's 26,898 vectors, constructed and pack train/validation
+  kinds only (every cell, with ADDENDUM-A2's three constructed vectors and exact label overrides), and nine constructed
+  rows from review R003. `review-overlay-v391.jsonl` holds those nine rows and the 101 reviewed changes to selected rows.
+  `scripts/build-value-rule-sample-v391.py` applies it, and writes nothing unless the result has the reviewed hashes.
+  They include
   prepared rows for the three policies that were held and are now enabled.
   Only constructed synthetic rows and model-pack train/validation rows are included;
   pack rows derive from ScubaGear fixtures under CC0 1.0 Universal. Held-out test rows,

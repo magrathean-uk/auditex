@@ -138,3 +138,25 @@ def test_bootstrap_installs_no_sign_in_tool() -> None:
     for removed in ("azure-cli", "cli-microsoft365", "ensure_azure_cli", "npm install"):
         assert removed not in script
     assert "Install-Module ExchangeOnlineManagement" in script
+
+
+PASSWORD_SOURCES = {"env": ("--certificate-password-env", CANARY), "file": ("--certificate-password-file", CANARY)}
+
+
+@pytest.mark.parametrize("order", [("env", "file"), ("file", "env")])
+def test_tenant_audit_full_refuses_two_password_sources(tmp_path: Path, order: tuple[str, str]) -> None:
+    result, log = _run_full(tmp_path, *CERTIFICATE_ARGS, *(word for source in order for word in PASSWORD_SOURCES[source]))
+
+    assert result.returncode == 1
+    assert "Use one of --certificate-password-env and --certificate-password-file." in result.stderr
+    assert CANARY not in result.stdout + result.stderr
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("source", ["env", "file", None])
+def test_tenant_audit_full_accepts_one_password_source_or_none(tmp_path: Path, source: str | None) -> None:
+    result, log = _run_full(tmp_path, *CERTIFICATE_ARGS, *PASSWORD_SOURCES.get(source, ()))
+
+    assert result.returncode == 0, result.stderr
+    assert (" ".join(PASSWORD_SOURCES[source]) if source else "--certificate-thumbprint") in log.read_text(encoding="utf-8")
+    assert ("--certificate-password" in log.read_text(encoding="utf-8")) is bool(source)

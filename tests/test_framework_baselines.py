@@ -13,6 +13,7 @@ from azure_tenant_audit.baselines import (
     BASELINE_FRAMEWORK_KEYS,
     build_baseline_alignment,
     build_secure_score_reconciliation,
+    latest_secure_score,
 )
 from azure_tenant_audit.contracts import (
     _KNOWN_FRAMEWORK_KEYS,
@@ -293,9 +294,90 @@ def test_secure_score_low_overall_finding_uses_latest_snapshot() -> None:
     assert finding["framework_mappings"]["mcsb"] == ["PV-2"]
 
 
+@pytest.mark.parametrize(("current", "maximum", "returned"), [
+    (49.9, 100, "49.9/100 (49.9%)"), (49.96, 100, "49.96/100 (under 50%)"), (499.5, 1000, "499.5/1000 (under 50%)"),
+    (50, 100, None), (0.5, 1, None), (35.5, 71, None), (50.04, 100, None),
+])
+def test_secure_score_is_judged_before_it_is_rounded(current: float, maximum: float, returned: str | None) -> None:
+    snapshot = _secure_score_snapshot(current=current)
+    newest = max(snapshot["security_scores"]["records"], key=lambda record: str(record["created"]))
+    newest["max_score"] = maximum
+    findings = [item for item in build_findings([], normalized_snapshot=snapshot) if item["rule_id"] == "secure_score.low_overall"]
+    assert [item["returned_value"] for item in findings] == ([returned] if returned else [])
+
+
 def test_secure_score_at_or_above_half_emits_no_finding() -> None:
     findings = build_findings([], normalized_snapshot=_secure_score_snapshot(current=50.0))
     assert not [item for item in findings if item["rule_id"] == "secure_score.low_overall"]
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("older", "newer"),
+    [
+        ("2026-10-01T01:00:00+02:00", "2026-10-01T00:00:00Z"),
+        ("2026-10-01T00:00:00Z", "2026-10-01T00:00:00.005Z"),
+        ("2026-10-01T01:00:00.000+01:00", "2026-10-01T00:00:00Z"),
+        ("invalid timestamp", "2026-10-01T00:00:00Z"),
+    ],
+)
+def test_latest_secure_score_orders_instants_before_using_the_id(older: str, newer: str, reverse: bool) -> None:
+    snapshot = _secure_score_snapshot()
+    records = snapshot["security_scores"]["records"]
+    by_id = {row["id"]: row for row in records}
+    first, second = by_id["score-old"], by_id["score-new"]
+    first.update(id="a", created=older)
+    second.update(id="b", created=newer)
+    records[:] = [second, first] if reverse else [first, second]
+
+    latest = latest_secure_score(snapshot)
+    assert latest is not None
+    assert latest["record"] is second
+    assert latest["current_score"] == 30.0
+
+    second["current_score"] = "unavailable"
+    assert latest_secure_score(snapshot) is None
+
+
+def test_secure_score_without_a_readable_timestamp_is_unavailable() -> None:
+    snapshot = _secure_score_snapshot()
+    for row in snapshot["security_scores"]["records"]:
+        row["created"] = "invalid"
+    assert latest_secure_score(snapshot) is None
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("scores", "maxima", "expected"),
+    [
+        ([0, 0], [10, 10], (0.0, 10.0, "not_implemented")),
+        ([10, 10], [10], (10.0, 10.0, "implemented")),
+        ([0, 10], [10], (None, 10.0, "no_data")),
+        ([10], [9, 10], (None, None, "no_data")),
+        ([11], [10], (None, 10.0, "no_data")),
+        ([-1], [10], (None, 10.0, "no_data")),
+        (["NaN"], [10], (None, 10.0, "no_data")),
+        (["Infinity"], [10], (None, 10.0, "no_data")),
+        ([True], [10], (None, 10.0, "no_data")),
+        ([2], ["Infinity"], (None, None, "no_data")),
+    ],
+)
+def test_secure_score_control_readings_reject_conflicts_and_invalid_values(scores, maxima, expected, reverse):
+    snapshot = _secure_score_snapshot()
+    latest = latest_secure_score(snapshot)
+    assert latest is not None
+    latest["record"]["control_scores"] = [
+        {"control_name": "AdminMFAV2", "score": score} for score in (scores[::-1] if reverse else scores)
+    ]
+    snapshot["security_score_control_profiles"]["records"] = [
+        {"id": "AdminMFAV2", "max_score": maximum} for maximum in (maxima[::-1] if reverse else maxima)
+    ]
+
+    result = build_secure_score_reconciliation([], snapshot)
+    row = next(row for row in result["controls"] if row["control_profile_id"] == "AdminMFAV2")
+    assert (row["microsoft_score"], row["microsoft_max_score"], row["microsoft_state"]) == expected
+    if expected[-1] == "no_data":
+        assert row["agreement"] == "no_microsoft_data"
 
 
 def test_secure_score_reconciliation_from_synthetic_snapshot() -> None:

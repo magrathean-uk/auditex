@@ -52,12 +52,9 @@ AMBIGUOUS_SELECTIONS = [
 ]
 
 
-@pytest.fixture(autouse=True, params=[False, True], ids=["legacy-switch-unset", "legacy-switch-ignored"])
-def offline(monkeypatch, request):
-    if request.param:
-        monkeypatch.setenv("AUDITEX_DISABLE_VALUE_RULES", "1")
-    else:
-        monkeypatch.delenv("AUDITEX_DISABLE_VALUE_RULES", raising=False)
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    monkeypatch.delenv("AUDITEX_DISABLE_VALUE_RULES", raising=False)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("A6 must not call a model or network")
@@ -75,14 +72,22 @@ def answer(root, policies=POLICIES):
 
 
 def test_catalogue_exact_scope_and_constant():
-    expected = {p for p in policy_catalogue()["policies"] if p.startswith(("MS.POWERBI.", "MS.POWERPLATFORM."))}
+    policies = policy_catalogue()["policies"]
+    expected = {p for p in policies if p.startswith(("MS.POWERBI.", "MS.POWERPLATFORM."))}
     assert set(POLICIES) == expected
     assert len(POLICIES) == 16  # Launch's 15 counts only seven of the eight Power BI policies.
     assert ENTRY["reason_code"] == CODE and ENTRY["reason_text"] == TEXT
     assert OPTIONAL_SECTIONS == {"powerbi_access_denied_reason", "powerbi_tenant_settings",
                                  "environment_creation", "environment_list", "dlp_policies", "tenant_isolation"}
-    assert all(set(p["sections"]) <= set(policy_catalogue()["policies"][pid]["sections"])
+    assert all(set(p["sections"]) <= set(policies[pid]["sections"])
                for pid, p in ENTRY["policies"].items())
+
+
+def test_retired_value_rules_switch_leaves_the_optional_collection_answers_unchanged(tmp_path, monkeypatch):
+    manifest(tmp_path, selected_collectors=["identity"])
+    without_switch = answer(tmp_path)["policies"]
+    monkeypatch.setenv("AUDITEX_DISABLE_VALUE_RULES", "1")
+    assert answer(tmp_path)["policies"] == without_switch
 
 
 @pytest.mark.parametrize("metadata,omitted", [
@@ -230,7 +235,7 @@ def test_legacy_bundles_validate(tmp_path, monkeypatch):
     validate_assessment(result)
 
 
-def test_model_fixture_bytes_and_other_policy_outputs_unchanged(tmp_path):
+def test_model_fixture_bytes_and_other_policy_outputs_unchanged(tmp_path, monkeypatch):
     rows = []
     for line in (ROOT / "tests/fixtures/model-serving-cases.jsonl").read_text().splitlines():
         item = json.loads(line)
@@ -242,8 +247,14 @@ def test_model_fixture_bytes_and_other_policy_outputs_unchanged(tmp_path):
     before = project_run(tmp_path)
     manifest(tmp_path, selected_collectors=["identity"])
     after = project_run(tmp_path)
-    for pid in policy_catalogue()["policies"]:
-        cases = [build_case(pid, p, "synthetic") for p in (before, after)]
+    catalogue = policy_catalogue()
+
+    def unexpected_catalogue(*args, **kwargs):
+        pytest.fail("building a case must reuse the supplied catalogue")
+
+    monkeypatch.setattr("auditex.rule_assessment.policy_catalogue", unexpected_catalogue)
+    for pid in catalogue["policies"]:
+        cases = [build_case(pid, p, "synthetic", catalogue=catalogue) for p in (before, after)]
         assert canonical(cases[0]) == canonical(cases[1])
         if pid in POLICIES:
             continue

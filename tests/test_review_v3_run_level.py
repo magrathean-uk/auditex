@@ -146,7 +146,7 @@ def _section_gaps(run_dir: Path) -> dict[tuple[str, str], dict[str, Any]]:
     }
 
 
-def _assert_named_everywhere(run_dir: Path, section: tuple[str, str], *, collector_status: str = "ok") -> None:
+def _assert_named_everywhere(run_dir: Path, section: tuple[str, str]) -> None:
     """The gap is a section gap in the manifest, collection_gaps.json, the handoff and the gate, and the run stays ok."""
     collector, name = section
     manifest = load(run_dir, "run-manifest.json")

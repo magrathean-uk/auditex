@@ -201,15 +201,12 @@ class Context:
         self.wtc_lines = wtc_lines
         if self.shared:
             self.wtc_lines = wtc_lines = list(self.shared["remediation_steps"])
-        groups, lines_full = [], []
+        lines_full = []
         for pid in [self.policy_id] + self.xref_ids:
             p = res.bl["policies"].get(pid)
             if not p:
                 continue
-            for ln, is_code in p["line_groups"]:
-                groups.append((ln, is_code))
-                lines_full.append(ln)
-        self.stream = Stream(groups)
+            lines_full.extend(ln for ln, _ in p["line_groups"])
         # What a model arm can actually see: the prompt's approved_remediation lines. For not_met, checks e and e3 match steps against THIS stream (DF-2: a template
         # step must be a subset of what the prompt carries), not against the wider baseline reader's text.
         self.command_units = frozenset((res.pol_meta.get(self.policy_id) or {}).get("command_units", [])) & frozenset(self.approved_lines_prompt)
@@ -247,5 +244,4 @@ class Context:
         self.W = Whitelist(texts, counts)
         self._texts = texts
         self.public_text = " \n ".join(t for t in texts[5:] if isinstance(t, str))
-        self.prompt_text = json.dumps(self.data, ensure_ascii=False)
         self.prompt_idents = identifiers(" \n ".join(self.prompt_strings))

@@ -391,27 +391,24 @@ def _allowed_exemptions(sections, key, cfgkey):
 
 
 def _ca_obj(c, p, sections, inventory=None, allowed_sets=None):
-    """One policy object: (status, flags). status: pass, near_miss, fail, unknown; `ctl` = every C conjunct true and the S ones not all false-or-unknown
-    irrelevant: a controlling object carries the control (union candidate)."""
-    res = [(n, k, *_conj(n, p, sections, inventory)) for n, k in c["conj"]]
-    vals = [r[2] for r in res]
+    """Return one policy's outcome, whether it carries the control, and whether it is restricted."""
+    res = [(kind, _conj(name, p, sections, inventory)[0]) for name, kind in c["conj"]]
+    vals = [value for _, value in res]
     rst = _restricted(c, p)      # v3.9 (N1): True, False or None (unknown)
-    ctl = all(r[2] == "t" for r in res if r[1] == "C") and rst is False
-    divs = [r[3] for r in res if r[3]]
-    uids = [r[3] for r in res if r[2] == "u"]      # v3.9 (N7b): the divergence ids of the unknown conjuncts (None where an unknown conjunct names none)
+    ctl = all(value == "t" for kind, value in res if kind == "C") and rst is False
     if "f" in vals:
-        return "fail", ctl, divs, rst, uids
+        return "fail", ctl, rst
     if "u" in vals:
-        return "unknown", ctl, divs, rst, uids
+        return "unknown", ctl, rst
     ex = [_exempt(k, p, sections, c["key"], allowed_sets) for k in c["ex"]]
     excl = any(_exclusions_present(k, p) for k in c["ex"])
     if "f" in ex:
-        return "near_miss", True, divs, rst, uids
+        return "near_miss", True, rst
     if "u" in ex:
-        return "unknown", True, divs, rst, uids + [None]
+        return "unknown", True, rst
     if rst is None:
-        return "unknown", False, divs, rst, uids + [None]      # v3.9 (N1): an unreadable restriction field: the object cannot count as a pass
-    return ("pass_excl" if excl else "pass"), True, divs, rst, uids
+        return "unknown", False, rst      # v3.9 (N1): an unreadable restriction field: the object cannot count as a pass
+    return ("pass_excl" if excl else "pass"), True, rst
 
 
 FOREIGN = {"user_risk_high": "UserRiskLevels", "signin_risk_high": "SignInRiskLevels", "agent_risk_high": "AgentIdRiskLevels", "client_legacy": "ClientAppTypes",
@@ -546,8 +543,8 @@ def _ca_exists(policy_id, sp, sections):
     inventory = _role_inventory(sections) if any(n == "roles_cover" for n, _ in c["conj"]) else None
     allowed_sets = {}
     res = [_ca_obj(c, p, sections, inventory, allowed_sets) for p in objs]
-    passing = [r for r in res if r[0] in ("pass", "pass_excl") and not r[3]]      # v3.7 (F1, F2): a passing object restricted by a condition the policy does not read never counts (v3.9, N1: platforms, locations, devices and the rest of `_restricted`)
-    restricted_pass = [r for r in res if r[0] in ("pass", "pass_excl") and r[3]]
+    passing = [r for r in res if r[0] in ("pass", "pass_excl") and not r[2]]      # v3.7 (F1, F2): a passing object restricted by a condition the policy does not read never counts (v3.9, N1: platforms, locations, devices and the rest of `_restricted`)
+    restricted_pass = [r for r in res if r[0] in ("pass", "pass_excl") and r[2]]
     if passing:
         clean = any(r[0] == "pass" for r in passing)
         return _rec(policy_id, "met", "policy_meets_requirement" if clean else "policy_meets_with_declared_exclusions",

@@ -464,6 +464,13 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json`, and the raw
   `cross_tenant_access` sections: each `b2b_*_access` value can now also be scoped or unknown; new
   `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications.
+  Trust, automatic consent and `is_service_default` flags are Boolean when read. An unreadable default flag is null
+  in raw evidence and omitted in the normalised record. The two normalised consent keys were previously always present.
+  A raw partner trust flag is also Boolean when read and null otherwise. If the raw partner record lists the flag name
+  in `unreadable_trust_flags`, the normalised record omits it and does not inherit the default. With no such marker,
+  an absent or null partner flag still inherits a readable default and appears in `inherited_from_default`.
+  Earlier bundles keep their recorded Boolean values. Values converted to Boolean by earlier collectors cannot be
+  distinguished from the Booleans Graph actually returned.
 - `normalized/identity_control_verdicts.json`, `administrator_mfa`: new `undecided_reasons` (per narrower verdict
   field) and `undecided_conditions`. `ca.enforcement_unverified` adds the same reason codes to
   `returned_value.reasons` after the existing `<field>_unknown` entries.
@@ -502,7 +509,7 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - New `not_assessed` reasons in `rule_statuses`: `superseded_by:ca.admin_mfa_not_enforced`,
   `application_permission_not_identified`, `consent_client_owners_not_read`, `cross_tenant_access_scoped`,
   `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read`,
-  `partner_mfa_trust_not_read`, `guest_invite_setting_not_read`, `secure_score_not_returned`,
+  `partner_mfa_trust_not_read`, `automatic_user_consent_not_read`, `guest_invite_setting_not_read`, `secure_score_not_returned`,
   `role_schedules_not_read_in_full`, `role_assignment_schedules_not_returned`, `role_assignment_schedule_incomplete`,
   `role_assignment_end_date_not_read`, `role_group_members_not_known`, `remoteDomains_not_read_in_full`,
   `remote_domains_not_returned`, `remote_domain_auto_forward_not_returned`, `transportRules_not_read_in_full`,
@@ -958,6 +965,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Commands and runs
 
+- An empty run folder argument (`""`, as an unset shell variable gives) is refused with exit status 2 and `Refusing
+  <argument>: unsafe input.`, where `<argument>` is `run-dir`, or `compare`, `baseline` or `current` for those options. It
+  was read as the current directory. Six `report` commands, `probe summarize` and `notify send` exited 0 even when that held
+  no run. Inside a run folder `report ce-plus`, `customer-pack` and `explorer`, `export run`, `assess`, `explain` and
+  `compare` did too. `.` still names the current directory.
 - Response features: `response_message_trace_cmdlet` of the probe is `supported` when the module can open a session; its messages
   changed. `user_audit_history` without `--since` and `--until` is refused with `missing_argument`.
 - Manifest, additive: `resumed_utc` on a resumed run. Changed meaning: `created_utc` of a resumed run stays the date
@@ -1022,6 +1034,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Devices, detection and scores
 
+- `secure_score.low_overall` compares the score before it is rounded. Its `returned_value` ends in `(under 50%)` for a score
+  that is below half and rounds to 50%. `baseline_alignment.secure_score.overall.percentage` stays rounded.
+- `baseline_alignment.secure_score` chooses the latest dated score by UTC instant and ID. Conflicting or unreadable
+  control readings have `microsoft_state: no_data` and `agreement: no_microsoft_data`.
 - `os_lifecycle_unknown_reasons` in `device_posture_summary`: macOS 14 devices now count under `release_not_in_table` (they were
   past end of life), and so do iOS and iPadOS 15 and 16 devices (they were supported).
 - An iPhone on iOS 17 now raises `intune.device_os_end_of_life` (medium). It read as supported, because iPads still get updates. New
@@ -2287,7 +2303,7 @@ A rule reads `not_assessed` with a reason, never `pass`, when an input it judges
 - `tenant_domains_unknown` (`sharepoint.external_principal`): an external principal is one outside the tenant's verified domains, which `domains_hybrid` reads. The rule is gated on `domains_hybrid` and needs a verified domain record in `normalized/domain_hybrid_objects.json`; the run's tenant name is added to the domain list only next to one that was read. `auditex compare` and `gate-drift` do not call a finding resolved when the later run's domain read failed (`rule_collector_<status>:domains_hybrid`, `rule_inputs:tenant_domains_unknown`).
 - `risk_detail_hidden` (`security.risky_signin`): every sampled sign-in has a `hidden` risk level (no Microsoft Entra ID P2), so the rule, which skips a sign-in that reports no risk, judged nothing.
 - `application_permission_not_identified`, `consent_client_owners_not_read` (`app_consent.high_privilege`): an application permission is known by its id only, or the owners of an application that holds a delegated grant were not read.
-- `cross_tenant_access_scoped`, `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read` (`cross_tenant_access.default_b2b_*`), and `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded` and `partner_mfa_trust_not_read` (`cross_tenant_access.partner_inbound_no_mfa`): the setting names some users or applications only, was not returned, or comes from a bundle that did not record what it applies to. In `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json` a `b2b_*_access` value is `allowed` or `blocked` for everyone and every application, `scoped` for some of them, or `unknown`; `b2b_*_access_scope` keeps the access type and the targets of `users_and_groups` and `applications`.
+- `cross_tenant_access_scoped`, `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read` (`cross_tenant_access.default_b2b_*`), and `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded` and `partner_mfa_trust_not_read` (`cross_tenant_access.partner_inbound_no_mfa`), and `automatic_user_consent_not_read` and `cross_tenant_default_policy_not_read` (`cross_tenant_access.auto_user_consent_*`): the setting names some users or applications only, was not returned, or comes from a bundle that did not record what it applies to. In `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json` a `b2b_*_access` value is `allowed` or `blocked` for everyone and every application, `scoped` for some of them, or `unknown`; `b2b_*_access_scope` keeps the access type and the targets of `users_and_groups` and `applications`.
 - `guest_invite_setting_not_read` (`external_identity.broad_guest_invite_policy`): `allowInvitesFrom` is missing or not a known value.
 - `admin_consent_setting_not_read` (`consent_policy.admin_consent_workflow_disabled`): `isEnabled` of the admin consent request policy is missing or not a boolean.
 - `app_management_policy_not_read`, `app_password_lifetime_unknown:<reason>` (`consent_policy.app_password_lifetime_not_capped`): the default or a custom app management policy, or the applications a custom one applies to, was not read in full, or it cannot be said whether a cap applies. `<reason>` is `limit_of_181_days`, `password_addition_not_readable` (no lifetime is set, and whether new passwords are blocked could not be read), or the cell of `MS.AAD.5.6v1` that `auditex assess` gives for the same policies, such as `moot_addition_blocked` when no new password can be added at all.
@@ -2403,6 +2419,12 @@ without it, the section is withheld but its previously written files remain.
 `normalized/snapshot.json` and the AI-safe summary expose
 `normalization_complete`, `normalization_issue_count`,
 `normalization_incomplete_sections` and `collection_limited_sections`.
+Conditional Access policy rows without a usable ID add the `missing_policy_id` issue. They produce no policy or
+relationship record. For policies with an ID, each graph record holds the relationships from its own row, even when
+other policies share that ID. A target on both sides of a policy has separate `include` and `exclude` relationships.
+Delegated permission grant records in `normalized/application_consents.json` contain `owner_count` only when complete
+owner observations agree on the service principal's owner IDs. An empty complete list gives zero. Absent, truncated,
+malformed or conflicting observations leave the count out while retaining the readable ownership edges.
 Normalization completeness describes collected evidence, not the whole tenant;
 `result_limit`, collection errors and fan-out limits still bound coverage, and
 each cut list is recorded under "Collection limits and coverage gaps" below.
@@ -2446,7 +2468,11 @@ Application audit changes add six filtered activities to the same GET. `Consent 
 `new_credentials[]` entries with `federated_identity_id` and `issuer_host`. An unrelated update has state `no_change`.
 The same two activities, `Update application - Certificates and secrets management` and `Add service principal
 credentials` project `KeyDescription` onto `key_credential_diffs[]`: `object_id`, `old_key_ids` and `new_keys[]`
-entries with `key_id` and `key_type`. The secrets activity is read under two spellings, because Microsoft's reference
+entries with `key_id` and `key_type`. Identical types under the same ID collapse to one entry. An `X509CertAndPassword`
+and `Password` sharing an ID are represented by the signing certificate type in the
+[SAML signing pair documented by Microsoft](https://learn.microsoft.com/en-us/graph/application-saml-sso-configure-api#option-2-create-a-self-signed-certificate-and-upload-it-to-the-service-principal).
+For other conflicting types under one ID, `key_type` is `unknown` and the ID remains eligible for a finding.
+The secrets activity is read under two spellings, because Microsoft's reference
 writes it with a hyphen and the log with an en dash and a trailing space.
 An unreadable grant or credential diff has state `unparsable`. Raw targets carry the corresponding
 `consent_grant`, `federated_credential_diff` or `key_credential_diff` object. The raw and normalised evidence retain no actor

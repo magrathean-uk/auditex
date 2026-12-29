@@ -23,6 +23,10 @@ if ($RunEvidence -and -not $DryRun -and (-not $AuditClientId -or -not $AuditCert
   throw "-RunEvidence needs the reader app with its certificate: pass -AuditClientId, -AuditCertificatePath and -AuditCertificateThumbprint. Nothing was written."
 }
 
+if ($AuditCertificatePasswordEnv -and $AuditCertificatePasswordFile) {
+  throw "Pass only one of -AuditCertificatePasswordEnv and -AuditCertificatePasswordFile. Nothing was written."
+}
+
 $scripts = @()
 
 if ($RunApps) { $scripts += "01-create-workload-apps.ps1" }
@@ -52,20 +56,25 @@ if ($TenantName) {
   $sharedConfig | ConvertTo-Json -Depth 20 | Set-Content -Path $runtimeConfigPath -NoNewline
 }
 
-
-foreach ($script in $scripts) {
-  $path = Join-Path $PSScriptRoot "scripts/$script"
-  $options = @{}
-  if ($script -eq "09-collect-evidence.ps1") {
-    $options = @{
-      AuditClientId = $AuditClientId
-      AuditCertificatePath = $AuditCertificatePath
-      AuditCertificateThumbprint = $AuditCertificateThumbprint
-      AuditCertificatePasswordEnv = $AuditCertificatePasswordEnv
-      AuditCertificatePasswordFile = $AuditCertificatePasswordFile
+# The ID tells the steps of this run from the records that an earlier run left in the same folder.
+$global:BootstrapInvocationId = [guid]::NewGuid().ToString()
+try {
+  foreach ($script in $scripts) {
+    $path = Join-Path $PSScriptRoot "scripts/$script"
+    $options = @{}
+    if ($script -eq "09-collect-evidence.ps1") {
+      $options = @{
+        AuditClientId = $AuditClientId
+        AuditCertificatePath = $AuditCertificatePath
+        AuditCertificateThumbprint = $AuditCertificateThumbprint
+        AuditCertificatePasswordEnv = $AuditCertificatePasswordEnv
+        AuditCertificatePasswordFile = $AuditCertificatePasswordFile
+      }
+    }
+    if (Test-Path $path) {
+      & $path -ConfigPath $runtimeConfigPath -RunName $runName -RunDirectory $runDirectory -DryRun:$DryRun @options
     }
   }
-  if (Test-Path $path) {
-    & $path -ConfigPath $runtimeConfigPath -RunName $runName -RunDirectory $runDirectory -DryRun:$DryRun @options
-  }
+} finally {
+  Remove-Variable -Name BootstrapInvocationId -Scope Global
 }

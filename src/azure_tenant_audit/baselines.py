@@ -434,14 +434,13 @@ def _records(snapshot: Mapping[str, Any] | None, section: str) -> list[dict[str,
 
 
 def _number(value: Any) -> float | None:
-    if isinstance(value, bool):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
         return None
-    if isinstance(value, (int, float)):
-        return float(value)
     try:
-        return float(str(value))
-    except (TypeError, ValueError):
+        number = float(value)
+    except (OverflowError, ValueError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def latest_secure_score(normalized_snapshot: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -449,10 +448,17 @@ def latest_secure_score(normalized_snapshot: Mapping[str, Any] | None) -> dict[s
 
     An older score never stands in for a newest one that cannot be read: it would be judged as today's.
     """
-    records = _records(normalized_snapshot, "security_scores")
-    if not records:
+    dated = []
+    for record in _records(normalized_snapshot, "security_scores"):
+        try:
+            instant = endpoint_posture.parse_timestamp(record.get("created"))
+        except OverflowError:
+            continue
+        if instant is not None:
+            dated.append((instant, record))
+    if not dated:
         return None
-    record = max(records, key=lambda item: (str(item.get("created") or ""), str(item.get("id") or "")))
+    _, record = max(dated, key=lambda entry: (entry[0], str(entry[1].get("id") or "")))
     current, maximum = _number(record.get("current_score")), _number(record.get("max_score"))
     # A score outside 0 to the maximum, or one that is no finite number, is no reading of the score.
     if current is None or maximum is None or not 0 < maximum < math.inf or not 0 <= current <= maximum:
@@ -552,6 +558,35 @@ def _microsoft_state(score: float | None, maximum: float | None, percent: float 
     return "partial"
 
 
+def _control_maximum(profiles: list[dict[str, Any]]) -> tuple[float | None, bool]:
+    maxima: set[float | None] = set()
+    for profile in profiles:
+        raw = profile.get("max_score")
+        maximum = _number(raw)
+        if raw not in (None, "") and (maximum is None or maximum <= 0):
+            return None, False
+        maxima.add(maximum)
+    if len(maxima) > 1:
+        return None, False
+    return next(iter(maxima), None), True
+
+
+def _control_reading(
+    records: list[Mapping[str, Any]], maximum: float | None,
+) -> tuple[float | None, float | None]:
+    readings = set()
+    for record in records:
+        raw_score = record.get("score")
+        raw_percent = record.get("score_in_percentage")
+        score, percent = _number(raw_score), _number(raw_percent)
+        if raw_score not in (None, "") and (score is None or score < 0 or (maximum is not None and score > maximum)):
+            return None, None
+        if raw_percent not in (None, "") and (percent is None or not 0 <= percent <= 100):
+            return None, None
+        readings.add((score, percent))
+    return next(iter(readings)) if len(readings) == 1 else (None, None)
+
+
 def _agreement(auditex_state: str, microsoft_state: str) -> str:
     if microsoft_state == "no_data":
         return "no_microsoft_data"
@@ -596,34 +631,33 @@ def build_secure_score_reconciliation(
                 rules_by_control[str(control_id)].add(str(finding.get("rule_id") or finding.get("id") or ""))
 
     latest = latest_secure_score(normalized_snapshot)
-    control_scores: dict[str, dict[str, Any]] = {}
-    if latest:
-        for row in latest["record"].get("control_scores") or []:
+    control_scores: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    latest_controls = latest["record"].get("control_scores") if latest else None
+    if isinstance(latest_controls, list):
+        for row in latest_controls:
             if isinstance(row, Mapping) and row.get("control_name"):
-                control_scores[str(row["control_name"])] = dict(row)
-    profiles = {
-        str(record.get("id")): record
-        for record in _records(normalized_snapshot, "security_score_control_profiles")
-        if record.get("id")
-    }
+                control_scores[str(row["control_name"])].append(row)
+    profiles: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for record in _records(normalized_snapshot, "security_score_control_profiles"):
+        if record.get("id"):
+            profiles[str(record["id"])].append(record)
     open_by_rule, _ = _open_findings_by_rule(findings)
 
     rows: list[dict[str, Any]] = []
     for control_id in sorted(rules_by_control):
         rule_ids = sorted(item for item in rules_by_control[control_id] if item)
         open_ids = sorted({finding_id for rule_id in rule_ids for finding_id in open_by_rule.get(rule_id, [])})
-        control_score = control_scores.get(control_id, {})
-        profile = profiles.get(control_id, {})
-        score = _number(control_score.get("score"))
-        maximum = _number(profile.get("max_score"))
-        percent = _number(control_score.get("score_in_percentage"))
+        control_profiles = profiles.get(control_id, [])
+        maximum, usable_maximum = _control_maximum(control_profiles)
+        score, percent = _control_reading(control_scores.get(control_id, []), maximum) if usable_maximum else (None, None)
         microsoft_state = _microsoft_state(score, maximum, percent)
         status = (control_statuses or {}).get(control_id)
         auditex_state = "fail" if open_ids else {"pass": "no_finding", "accepted_risk": "accepted_risk"}.get(str(status), _NOT_ASSESSED)
         rows.append(
             {
                 "control_profile_id": control_id,
-                "title": profile.get("title") or framework_control_title("ms_secure_score", control_id),
+                "title": next((row["title"] for row in reversed(control_profiles) if row.get("title")), None)
+                or framework_control_title("ms_secure_score", control_id),
                 "microsoft_score": score,
                 "microsoft_max_score": maximum,
                 "microsoft_state": microsoft_state,
@@ -1639,6 +1673,10 @@ _CROSS_TENANT_DEFAULT_RULES = {
     "cross_tenant_access.default_b2b_direct_connect_inbound_open": "b2b_direct_connect_inbound_access",
     "cross_tenant_access.default_b2b_direct_connect_outbound_open": "b2b_direct_connect_outbound_access",
 }
+_CROSS_TENANT_CONSENT_RULES = {
+    "cross_tenant_access.auto_user_consent_inbound_enabled": "automatic_user_consent_inbound_allowed",
+    "cross_tenant_access.auto_user_consent_outbound_enabled": "automatic_user_consent_outbound_allowed",
+}
 _CROSS_TENANT_PARTNER_RULE = "cross_tenant_access.partner_inbound_no_mfa"
 
 
@@ -1671,6 +1709,9 @@ def _cross_tenant_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -
     records = _records(snapshot, "cross_tenant_default_objects")
     if not records:
         return "cross_tenant_default_policy_not_read"
+    if rule_id in _CROSS_TENANT_CONSENT_RULES:
+        flag = _CROSS_TENANT_CONSENT_RULES[rule_id]
+        return None if all(isinstance(record.get(flag), bool) for record in records) else "automatic_user_consent_not_read"
     key = _CROSS_TENANT_DEFAULT_RULES[rule_id]
     return next((gap for record in records if (gap := _cross_tenant_access_gap(record, key))), None)
 
@@ -1710,7 +1751,7 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return None if latest_secure_score(snapshot) else "secure_score_not_returned"
     if rule_id in exchange_protection.MAIL_FLOW_RULES:
         return exchange_protection.mail_flow_inputs_gap(rule_id, snapshot)
-    if rule_id in _CROSS_TENANT_DEFAULT_RULES or rule_id == _CROSS_TENANT_PARTNER_RULE:
+    if rule_id in {*_CROSS_TENANT_DEFAULT_RULES, *_CROSS_TENANT_CONSENT_RULES, _CROSS_TENANT_PARTNER_RULE}:
         return _cross_tenant_inputs_gap(snapshot, rule_id)
     if rule_id in _BREAK_GLASS_RULES:
         return _break_glass_inputs_gap(snapshot, rule_id)

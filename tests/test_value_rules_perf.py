@@ -407,24 +407,40 @@ def _replace(value, path, new):
     return copy
 
 
+def test_replacement_sites_include_each_selected_dict_key_and_list_index():
+    evidence = {"scalar": 2, "list": [{"nested": 1}, [False, True], "third"],
+                "object": {"second": {"third": {"unvisited": 0}}}}
+    paths = list(_sites(evidence))
+    assert paths == [
+        ("scalar",), ("list",), ("list", 0), ("list", 0, "nested"), ("list", 1), ("list", 1, 0), ("list", 1, 1),
+        ("object",), ("object", "second"), ("object", "second", "third"),
+    ]
+
+
 @pytest.mark.parametrize("pid", _first_per_kind())
 def test_deep_nesting_and_huge_strings_never_raise(pid):
     base = _build(pid, 3)
     variants = _variants()
     start = time.perf_counter()
-    calls = 0
-    for path in _sites(base):
-        for new in variants.values():
+    sites = list(_sites(base))
+    scheduled = set(sites)
+    assert len(sites) == len(scheduled)
+    for parent in [(), *sites]:
+        if len(parent) == 3:
+            continue
+        value = base
+        for key in parent:
+            value = value[key]
+        children = value.keys() if isinstance(value, dict) else range(min(2, len(value))) if isinstance(value, list) else ()
+        assert {(*parent, key) for key in children} <= scheduled
+    exercised = set()
+    for path in sites:
+        for kind, new in variants.items():
             sections = _replace(base, path, new)
             record = assess(pid, sections)
             assert record is not None and record["policy_id"] == pid
-            calls += 1
-    for name in base:
-        for new in variants.values():
-            record = assess(pid, {**base, name: new})
-            assert record is not None
-            calls += 1
-    assert calls > 10
+            exercised.add((path, kind))
+    assert exercised == {(path, kind) for path in scheduled for kind in variants}
     assert time.perf_counter() - start < 20
 
 

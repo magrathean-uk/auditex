@@ -140,6 +140,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   and owners for up to 1,000 service principals instead of ten.
 - A cross-tenant default that blocks or allows only some users or applications is no longer reported as blocked or
   allowed for everyone. The rule reads not assessed and the targets are kept.
+- The two automatic consent rules of the cross-tenant default are not assessed when Microsoft Graph returns no readable
+  policy or Boolean for the setting. A non-object policy reply is a failed read. An unreadable partner trust override
+  is named in `unreadable_trust_flags` in the raw evidence and remains unknown after inheritance is resolved.
 - A mail flow rule that adds an outside address to the To line is reported as an external redirect.
 - The mail-forwarding controls read not assessed when Exchange did not return the values behind them.
 - The guest invitation controls fail when every member may invite guests, and read not assessed when the setting was
@@ -290,6 +293,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### SharePoint, mailboxes and Conditional Access
 
+- Conditional Access graph records keep both directions for a target on both sides of a policy and preserve the
+  relationships for each policy row that shares an ID. Rows without a usable ID make policy evidence partial.
 - In a tenant with hundreds of domains, the check of an inbox rule takes less time, mostly for rules that only forward. A
   rule that deletes or hides mail from a named sender still builds one address list from all domains.
 - Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings and two blockers for every mailbox. A read
@@ -476,6 +481,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Breach sweep
 
+- When the audit log lists one credential ID with both the SAML signing certificate and password types, the finding
+  reports the signing certificate type. Other conflicting types are reported as `unknown`. In either case, the order
+  of the entries no longer decides the reported type.
 - A new secret or certificate on any application is now reported (`breach.app_credential_added`, medium; low when it
   looks like a rotation), not only on applications with tier-0 privileges. The finding lists the application
   permissions the app holds.
@@ -648,6 +656,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 #### Commands and runs
 
 - Tenant text repair allocates a replacement container only when a key or value needs repair (#531).
+- A command that is given an empty run folder, as an unset variable in a script does, refuses it with exit status 2. It read the
+  current directory instead: `report analyze ""` gave a score, and `report render ""` wrote a report, with no run there.
 - Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
   `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
   probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.
@@ -720,6 +730,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 - The risk summary picks the top five open findings without sorting the whole list. Large runs take less time
   to score. Scores, grades and the order of tied findings stay the same.
+- A Secure Score just below half, such as 49.96%, raises `secure_score.low_overall`. It was rounded to 50% first and passed.
+- Secure Score selects the latest dated reading by its UTC instant. Conflicting or invalid control scores are marked as unavailable (#501).
 - macOS 14 is no longer called end of life. Apple left it out of five rounds of security updates and then patched it on
   21 December 2026 (14.8.10), so the end-of-life finding for these devices is replaced by an unknown state: they read
   neither supported nor ended.
@@ -764,6 +776,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- Replaying a missing, malformed or conflicting service principal owner list leaves the delegated grant's owner count
+  unknown. A complete empty list still records zero owners. Provider rows are compared by content only when their ID repeats.
 - A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
   calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
@@ -952,6 +966,15 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
   Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
   create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.
+- Lab kit: an enforced Conditional Access policy that cannot be created because one already exists counts only when it
+  is read back as enforced. Otherwise the run ends as failed, and the security defaults it switched off are switched on again
+  if no enforced policy is in place (#546).
+- Lab kit: sample data. `--days 0` creates no history; it used to create the whole configured history. A negative number
+  is refused before anything is seeded. Once a team lists all three target channels, the sample seeder keeps their IDs.
+  A renamed channel retains its ID. If a post returns 404, the seeder counts it as skipped and refreshes the list on the
+  next day (#546).
+- Lab kit: PowerShell counts. The mailbox licence step counts only licences it assigned, and the sample-data step
+  reports the mails it sent, not every member times every day (#546).
 - Lab kit: PowerShell route. `run-bootstrap.ps1` sets up the security baseline straight after the identities, no
   longer stops at the sample-data step, keeps one manifest for all steps, and collects evidence with the reader app's
   certificate (`-AuditClientId`, `-AuditCertificatePath`, `-AuditCertificateThumbprint`). A failed collector is
@@ -965,6 +988,18 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   counts as skipped (#544).
 - Lab kit: sign-ins. The m365 commands run only when the m365 sign-in belongs to the configured lab tenant.
   `--interactive` uses the delegated sign-in even when a stored token exists.
+- Lab kit: run folders. The seeders write into the folders that the verifier reads, also when the config lies outside
+  the kit. The audit wrappers inspect and name the folder of their own run, not its parent or the newest one. A second
+  PowerShell bootstrap run in the same folder starts a new manifest (#543).
+- Lab kit: options. Bad workload steps, day counts and a missing client ID are refused before the identities are
+  seeded. `run-bootstrap.ps1` and `scripts/tenant-audit-full` refuse two sources for the certificate password (#543).
+- Lab kit: Exchange evidence. The audit wrappers select `exchange_policy` by default instead of the retired `exchange`
+  collector. For that part the lab audit needs PowerShell, the ExchangeOnlineManagement module, and
+  `Exchange.ManageAsApp` with the Global Reader role on the reader app (#543).
+- Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests in the sibling `-identity` and
+  `-workload` folders are attached when the run manifest confirms their run, tenant and completion after the run started.
+  Both Bash bootstrap wrappers give the parent and seeder manifests a matching `bootstrapRunId` so verification and
+  replay can exclude artifacts from an earlier invocation that used the same run name (#543).
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
 - Lab kit: verification targets. The verifier counts managed devices over every page and reports a read that failed

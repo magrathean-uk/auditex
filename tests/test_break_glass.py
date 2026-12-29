@@ -76,6 +76,18 @@ def _names(finding: dict[str, Any]) -> list[str]:
 # ---- which policies are judged -----------------------------------------------------------------------
 
 
+def test_active_break_glass_roles_preserve_order_and_copy_each_set() -> None:
+    roles = {BG2: {"active-role-2"}, BG1: {"active-role-1"}}
+    accounts = break_glass.BreakGlassAccounts(source="operator", state="assessed", label_of={}, active_roles_held=roles)
+
+    assert list(accounts.active_roles_held) == [BG2, BG1]
+    assert accounts.active_roles_held == roles
+    roles[BG1].clear()
+    accounts.active_roles_held[BG2].add("other")
+    assert accounts.active_roles_held[BG1] == {"active-role-1"}
+    assert roles[BG2] == {"active-role-2"}
+
+
 def test_only_enabled_mfa_device_or_block_policies_that_reach_the_accounts_are_judged() -> None:
     session_only = _policy("session-only")
     session_only["grantControls"] = None

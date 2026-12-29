@@ -191,6 +191,15 @@ def _bind(context, path: str, field: str) -> None:
         raise RunArgumentRefusal(field, condition) from None
 
 
+def _bind_named_runs(context, value: Any, field: str) -> None:
+    """Bind each run folder the caller named. An empty one (an unset shell variable, say) is refused: it would be read
+    as the current directory, which nobody named. ``--resume-from`` keeps its own meaning of empty: no resume."""
+    if field != "resume-from" and any(item == "" for item in (value if isinstance(value, (list, tuple)) else [value])):
+        raise RunArgumentRefusal(field, None)
+    for path in _values(value):
+        _bind(context, path, field)
+
+
 def bind_run_or_not_found(context, path: str, shown: str, hint: str = "") -> None:
     """Bind a run for a tool call. A refusal stays exactly as it was, except a path that plainly holds no run
     (nothing there, or a plain file where a run folder was named), which raises :class:`RunNotFoundError` naming
@@ -302,9 +311,7 @@ def parse_guarded(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.
             flags = set(action.option_strings)
             selected = flags & explicit & _RUN_FLAGS
             if selected:
-                field = sorted(selected)[0][2:]
-                for path in _values(getattr(args, action.dest, None)):
-                    _bind(context, path, field)
+                _bind_named_runs(context, getattr(args, action.dest, None), sorted(selected)[0][2:])
         for action in actions:
             if "--expect-manifest-sha256" in action.option_strings and "--expect-manifest-sha256" in explicit:
                 for item in _values(getattr(args, action.dest, None)):
@@ -315,8 +322,7 @@ def parse_guarded(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.
         # Explicit positional run roots are known before any file arguments are read.
         for action in actions:
             if not action.option_strings and action.dest in {"run_dir", "run_a", "run_b"}:
-                for path in _values(getattr(args, action.dest, None)):
-                    _bind(context, path, "run-dir")
+                _bind_named_runs(context, getattr(args, action.dest, None), "run-dir")
         for action in actions:
             selected = set(action.option_strings) & explicit & _OUTPUT_FLAGS
             if selected:

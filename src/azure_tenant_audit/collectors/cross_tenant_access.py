@@ -119,6 +119,8 @@ class CrossTenantAccessCollector(Collector):
         status["duration_ms"] = round((time.perf_counter() - start) * 1000, 2)
         if isinstance(response, dict):
             return response, status
+        # An answer that is no object says nothing about the policy, so it is a failed read and never an empty policy.
+        status.update(status="failed", error_class="malformed_response", error="The policy reply was not a JSON object.")
         return None, status
 
     @staticmethod
@@ -318,36 +320,49 @@ def _access_settings(payload: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _default_flag(section: Any, key: str) -> bool | None:
+    """Return the flag only when Graph supplies a Boolean."""
+    value = section.get(key) if isinstance(section, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+_TRUST_FLAGS = {
+    "inbound_trust_mfa_accepted": "isMfaAccepted",
+    "inbound_trust_compliant_device_accepted": "isCompliantDeviceAccepted",
+    "inbound_trust_hybrid_aad_joined_accepted": "isHybridAzureADJoinedDeviceAccepted",
+}
+
+
 def _normalize_default_policy(payload: dict[str, Any]) -> dict[str, Any]:
-    inbound_trust = payload.get("inboundTrust") or {}
-    auto_consent = payload.get("automaticUserConsentSettings") or {}
+    inbound_trust = payload.get("inboundTrust")
+    auto_consent = payload.get("automaticUserConsentSettings")
     return {
         "id": "default",
-        "is_service_default": bool(payload.get("isServiceDefault")),
+        "is_service_default": _default_flag(payload, "isServiceDefault"),
         **_access_settings(payload),
-        "inbound_trust_mfa_accepted": bool(inbound_trust.get("isMfaAccepted")),
-        "inbound_trust_compliant_device_accepted": bool(inbound_trust.get("isCompliantDeviceAccepted")),
-        "inbound_trust_hybrid_aad_joined_accepted": bool(inbound_trust.get("isHybridAzureADJoinedDeviceAccepted")),
-        "automatic_user_consent_inbound_allowed": bool(auto_consent.get("inboundAllowed")),
-        "automatic_user_consent_outbound_allowed": bool(auto_consent.get("outboundAllowed")),
+        **{key: _default_flag(inbound_trust, field) for key, field in _TRUST_FLAGS.items()},
+        "automatic_user_consent_inbound_allowed": _default_flag(auto_consent, "inboundAllowed"),
+        "automatic_user_consent_outbound_allowed": _default_flag(auto_consent, "outboundAllowed"),
     }
 
 
-def _inherited_flag(section: Any, key: str) -> bool | None:
-    """A partner trust flag; None when the partner leaves it (or the whole section) null to inherit the default."""
-    if not isinstance(section, dict) or section.get(key) is None:
-        return None
-    return bool(section.get(key))
+def _partner_trust_flags(section: Any) -> dict[str, Any]:
+    """Keep Boolean overrides and name the unreadable values that must not inherit a default."""
+    flags: dict[str, Any] = {key: _default_flag(section, field) for key, field in _TRUST_FLAGS.items()}
+    if isinstance(section, dict):
+        unreadable = [key for key, field in _TRUST_FLAGS.items() if flags[key] is None and section.get(field) is not None]
+    else:
+        unreadable = list(_TRUST_FLAGS) if section is not None else []
+    if unreadable:
+        flags["unreadable_trust_flags"] = unreadable
+    return flags
 
 
 def _normalize_partner_configuration(payload: dict[str, Any]) -> dict[str, Any]:
-    inbound_trust = payload.get("inboundTrust")
     return {
         "id": str(payload.get("tenantId") or ""),
         "tenant_id": payload.get("tenantId"),
         "is_service_provider": flag if isinstance(flag := payload.get("isServiceProvider"), bool) else None,
         **_access_settings(payload),
-        "inbound_trust_mfa_accepted": _inherited_flag(inbound_trust, "isMfaAccepted"),
-        "inbound_trust_compliant_device_accepted": _inherited_flag(inbound_trust, "isCompliantDeviceAccepted"),
-        "inbound_trust_hybrid_aad_joined_accepted": _inherited_flag(inbound_trust, "isHybridAzureADJoinedDeviceAccepted"),
+        **_partner_trust_flags(payload.get("inboundTrust")),
     }

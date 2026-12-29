@@ -20,7 +20,7 @@ The lab audit runs one way only: the reader app with its certificate (DEC-107).
   --certificate-thumbprint SHA1  Thumbprint of the certificate on the app registration (required)
   --certificate-password-env NAME  Environment variable holding the key password (optional)
   --certificate-password-file FILE File holding the key password (optional)
-  --collectors LIST        Comma-separated collectors (default: identity,security,intune,teams,exchange)
+  --collectors LIST        Comma-separated collectors (default: identity,security,intune,teams,exchange_policy)
   --include-exchange       Accepted for older callers and ignored; use --collectors exchange_policy
   --top N                  Max items per endpoint (default: 500)
   --out PATH               Output directory (default: tenant-bootstrap/audit-output)
@@ -33,7 +33,7 @@ USAGE
 
 TENANT_NAME="tenant"
 TENANT_ID="${AZURE_TENANT_ID:-}"
-COLLECTORS="identity,security,intune,teams,exchange"
+COLLECTORS="identity,security,intune,teams,exchange_policy"
 TOP="500"
 OUT_DIR=""
 RUN_NAME=""

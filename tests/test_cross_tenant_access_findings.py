@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -28,6 +30,8 @@ def test_normalize_emits_default_and_partner_records() -> None:
             "b2b_direct_connect_outbound_access": "blocked",
             "b2b_direct_connect_inbound_access": "blocked",
             "inbound_trust_mfa_accepted": True,
+            "automatic_user_consent_inbound_allowed": False,
+            "automatic_user_consent_outbound_allowed": True,
         },
         partners=[
             {
@@ -35,12 +39,43 @@ def test_normalize_emits_default_and_partner_records() -> None:
                 "b2b_direct_connect_inbound_access": "allowed",
                 "b2b_direct_connect_outbound_access": "blocked",
                 "is_service_provider": False,
+                "inbound_trust_mfa_accepted": None,
             }
         ],
     )
 
-    assert snapshot.get("cross_tenant_default_objects") is not None
-    assert snapshot.get("cross_tenant_partner_objects") is not None
+    (default,) = snapshot["cross_tenant_default_objects"]["records"]
+    (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
+    assert (default["kind"], default["id"]) == ("cross_tenant_default", "default")
+    assert (partner["kind"], partner["tenant_id"]) == ("cross_tenant_partner", "11111111-1111-1111-1111-111111111111")
+    keys = ("b2b_collaboration_outbound_access", "b2b_collaboration_inbound_access",
+            "b2b_direct_connect_outbound_access", "b2b_direct_connect_inbound_access", "inbound_trust_mfa_accepted")
+    assert [default[key] for key in keys] == ["allowed", "blocked", "blocked", "blocked", True]
+    assert default["automatic_user_consent_inbound_allowed"] is False
+    assert default["automatic_user_consent_outbound_allowed"] is True
+    assert [partner[key] for key in keys] == ["allowed", "blocked", "blocked", "allowed", True]
+    assert partner["inherited_from_default"] == [
+        "b2b_collaboration_outbound_access", "b2b_collaboration_inbound_access", "inbound_trust_mfa_accepted",
+    ]
+
+
+@pytest.mark.parametrize("fields", [
+    {"inbound_trust_mfa_accepted": "true"},
+    {"unreadable_trust_flags": "inbound_trust_mfa_accepted"},
+    {"unreadable_trust_flags": ["not_a_trust_flag"]},
+    {"inbound_trust_mfa_accepted": True, "unreadable_trust_flags": ["inbound_trust_mfa_accepted"]},
+])
+def test_unreadable_or_contradictory_replay_flags_do_not_inherit(fields: dict[str, object]) -> None:
+    snapshot = _snapshot(
+        default={"inbound_trust_mfa_accepted": True, "is_service_default": "false"},
+        partners=[{"tenant_id": "11111111-1111-1111-1111-111111111111", **fields}],
+    )
+
+    (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
+    (default,) = snapshot["cross_tenant_default_objects"]["records"]
+    assert "inbound_trust_mfa_accepted" not in partner
+    assert "inherited_from_default" not in partner
+    assert "is_service_default" not in default
 
 
 def test_findings_flag_default_b2b_direct_connect_open() -> None:

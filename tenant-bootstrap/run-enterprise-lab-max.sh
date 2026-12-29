@@ -22,7 +22,7 @@ Usage: ./run-enterprise-lab-max.sh [options]
 
   --live              Run live tenant writes. Default is dry-run.
   --run-name NAME     Use a specific run name.
-  --days N            Limit sample-data days for this run.
+  --days N            Limit sample-data days for this run; 0 creates none.
   --disable-security-defaults
                      Disable Entra security defaults before enforced CA policy creation.
                      They stay on, or are switched on again, when no enforced policy can be created.
@@ -96,14 +96,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ "$SKIP_VERIFY" -eq 0 ]]; then
-  # Keep the precision of workload manifest times when a run name is reused.
-  RUN_STARTED_AT="$(python3 -I - <<'PY'
-from datetime import UTC, datetime
-
-print(datetime.now(UTC).isoformat(timespec="microseconds"))
-PY
-)"
+if [[ "$SKIP_WORKLOAD" -eq 0 && -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
+  echo "--days must be zero or more" >&2
+  exit 2
 fi
 
 if [[ -f "${ROOT_DIR}/scripts/token-env.sh" ]]; then
@@ -123,17 +118,12 @@ if [[ "$LIVE" -eq 0 ]]; then
   MODE_ARGS+=(--dry-run)
 fi
 
-if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
-  python3 "${ROOT_DIR}/scripts/identity_seed_az.py" \
-    --config "$CONFIG" \
-    --run-name "${RUN_NAME}-identity" \
-    ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
-fi
-
+# The workload options are checked before the identity seeder writes anything.
 if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   WORKLOAD_ARGS=(
     --config "$CONFIG"
     --run-name "${RUN_NAME}-workload"
+    --run-dir "${ROOT_DIR}/runs/${RUN_NAME}-workload"
     --steps "$STEPS"
   )
   if [[ -n "$DAYS" ]]; then
@@ -148,6 +138,50 @@ if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   if [[ -n "$CLIENT_ID" ]]; then
     WORKLOAD_ARGS+=(--client-id "$CLIENT_ID")
   fi
+  if ! python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}" --validate-only; then
+    echo "The workload options were refused. Nothing was seeded." >&2
+    exit 2
+  fi
+fi
+
+RUN_DIR="${ROOT_DIR}/runs/${RUN_NAME}"
+RUN_METADATA="$(python3 -I - "$RUN_DIR" "$CONFIG" "$RUN_NAME" "$LIVE" "$SKIP_IDENTITY" "$SKIP_WORKLOAD" <<'PY'
+import json
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+run_dir, config, run_name, live, skip_identity, skip_workload = sys.argv[1:]
+tenant = json.loads(Path(config).read_text(encoding="utf-8"))["tenant"]
+started_at = datetime.now(UTC).isoformat(timespec="microseconds")
+run_id = uuid4().hex
+payload = {
+    "bootstrapRunId": run_id,
+    "runName": run_name,
+    "tenantId": tenant["tenantId"],
+    "startedAt": started_at,
+    "dryRun": live == "0",
+    "steps": {"skipIdentity": skip_identity == "1", "skipWorkload": skip_workload == "1"},
+}
+folder = Path(run_dir)
+folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+(folder / "run-manifest.json").write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+print(started_at, run_id)
+PY
+)"
+read -r RUN_STARTED_AT AUDITEX_BOOTSTRAP_RUN_ID <<< "$RUN_METADATA"
+export AUDITEX_BOOTSTRAP_RUN_ID
+
+if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
+  python3 "${ROOT_DIR}/scripts/identity_seed_az.py" \
+    --config "$CONFIG" \
+    --run-name "${RUN_NAME}-identity" \
+    --run-dir "${RUN_DIR}-identity" \
+    ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
+fi
+
+if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
   python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}" ${MODE_ARGS[@]+"${MODE_ARGS[@]}"}
 fi
 
@@ -155,7 +189,7 @@ if [[ "$SKIP_VERIFY" -eq 0 ]]; then
   VERIFY_ARGS=(
     --config "$CONFIG"
     --run-name "$RUN_NAME"
-    --run-dir "${ROOT_DIR}/runs/${RUN_NAME}"
+    --run-dir "$RUN_DIR"
     --bootstrap-root "$ROOT_DIR"
     --run-started-at "$RUN_STARTED_AT"
   )

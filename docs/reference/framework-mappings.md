@@ -261,10 +261,15 @@ the maximum score, and a `microsoft_state` (`implemented`, `partial`, `not_imple
   been assessed in this run.
 - `auditex_not_assessed`: Microsoft scores the control as fully implemented, but not every mapped rule could be
   evaluated. This is no second opinion.
-- `no_microsoft_data`: the snapshot has no score for that control.
+- `no_microsoft_data`: the snapshot has no usable score for that control. Identical readings are combined, while
+  conflicting scores or maxima and invalid numbers leave the control undecided.
+
+Auditex orders dated snapshots by their UTC instant and breaks ties by snapshot ID. An unusable score in the latest
+dated snapshot does not fall back to an older reading.
 
 The `secure_score.low_overall` rule raises a finding when the latest snapshot's
-`currentScore / maxScore` is below 50%.
+`currentScore / maxScore` is below 50%. The score is compared before it is rounded: 49.96% is below, although the
+report shows 50%. The finding then says `under 50%`.
 
 ## Mapping a new rule
 

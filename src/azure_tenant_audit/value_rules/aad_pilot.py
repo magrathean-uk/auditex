@@ -238,6 +238,16 @@ def _scope_entries(pol, cred, rtype):
     return (out, un)
 
 
+def _password_lifetime_days(value: object) -> int | None:
+    match = _DAYS.match(value) if type(value) is str else None
+    if match is None:
+        return None
+    try:
+        return int(match.group(1))
+    except ValueError:
+        return None
+
+
 def _eval_entry(e: dict, maxd: int | None) -> tuple[str, str]:
     st = e.get('State')
     if st == 'disabled':
@@ -252,10 +262,10 @@ def _eval_entry(e: dict, maxd: int | None) -> tuple[str, str]:
     if type(d) is not str:
         return ('un', 'a restriction date cannot be read')
     if maxd:
-        m = _DAYS.match(e.get('MaxLifetime')) if type(e.get('MaxLifetime')) is str else None
-        if not m:
+        days = _password_lifetime_days(e.get('MaxLifetime'))
+        if days is None:
             return ('un', 'a lifetime is not a whole number of days')
-        if int(m.group(1)) > maxd:
+        if days > maxd:
             return ('bad', 'a lifetime exceeds the limit')
     return ('ok', '')
 

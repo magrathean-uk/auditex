@@ -18,8 +18,7 @@ from synth_tenants.spec import parse_parity_spec, parse_spec  # noqa: E402
 
 AS_OF = "2026-11-25"
 SECTIONS = ("gws_directory", "gws_admins", "gws_sso", "gws_dns", "gws_setting_events")
-# Offline replay writes no per-group member-read coverage, so a tenant with any group never proves its memberships.
-KNOWN_OFFLINE_LEAD = "GWS.COMMONCONTROLS.6.1v1"
+ADMIN_SIGN_IN = "GWS.COMMONCONTROLS.6.1v1"
 
 
 def _spec(count: int, mix=(0.4, 0.4, 0.2), **extra):
@@ -168,8 +167,31 @@ def test_offline_path_agrees_with_the_model_sections(gws_pools, base_sample, tmp
         ruled = assess.assess_gws_sections({k: tenant.sections[k] for k in assess.GWS_SECTIONS if k in tenant.sections})
         decided = {k for k, v in ruled.items() if v["reason_code"] != "required_evidence_section_not_collected"}
         assert len(decided) > 30
-        differ = {k for k in decided if ours[k] != ruled[k]}
-        assert differ <= {KNOWN_OFFLINE_LEAD}, {k: (ours[k], ruled[k]) for k in differ}
+        assert ADMIN_SIGN_IN in decided
+        assert {k: ours[k] for k in decided} == {k: ruled[k] for k in decided}
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_group_targeted_sign_in_abstains_when_memberships_are_missing(gws_pools, base_sample, tmp_path, complete) -> None:
+    from auditex import cli
+
+    assess = importlib.import_module("scuba_parity.assess")
+    tenant = model.build_model(_spec(1, mix=(0.0, 1.0, 0.0)), 0, gws_pools)
+    sections = tenant.sections
+    sections["gws_directory"]["groups"].append("group:witness")
+    sections["gws_admins"] = {"complete": True, "super_admin_count": 1, "memberships_complete": complete,
+                              "privileged": [{"user": "p1", "org_unit": "ou:root", "groups": ["group:witness"]}]}
+    sections["gws_sso"] = {"complete": True, "assignments": [{"target": "group:witness", "sso_mode": "SAML_SSO"}]}
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps(sample_of(base_sample, sections)), encoding="utf-8")
+    code = cli.main(["google", "run", "--offline", "--as-of", AS_OF, "--sample", str(sample), "--domain",
+                     sections["gws_directory"]["domain"], "--tenant-name", "x", "--run-name", "r", "--out", str(tmp_path)])
+    assert code == (0 if complete else 1)
+    replayed, projected = assess.gws_reference(tmp_path / "x-r")
+    assert projected["gws_admins"]["memberships_complete"] is complete
+    expected = ({"verdict": "not_met", "reason_code": "admin_uses_external_sso"} if complete else
+                {"verdict": "not_assessed", "reason_code": "data_unavailable_membership_incomplete"})
+    assert replayed[ADMIN_SIGN_IN] == assess.assess_gws_sections(sections, policies=[ADMIN_SIGN_IN])[ADMIN_SIGN_IN] == expected
 
 
 def test_upstream_reads_the_rendered_tenants_without_driver_errors(gws_pools, base_sample) -> None:

@@ -45,7 +45,13 @@ def test_private_writer_temporaries_are_named_without_hash_or_size(tmp_path, dir
     assert {"path": relative, "reason": "redacted_operator_input"} in manifest["excluded"]
     assert "reports/a.json" in {row["path"] for row in manifest["artifacts"]}
     assert hashlib.sha256(CANARY).hexdigest() not in json.dumps(manifest)
-    assert relative not in verify_bundle_hashes(run)["unlisted"]
+    (run / "bundle-hashes.json").write_text(json.dumps(manifest))
+    initial = verify_bundle_hashes(run)
+    assert initial["status"] == "verified" and initial["unlisted"] == []
+
+    (run / "reports" / "added.json").write_text("{}\n")
+    after = verify_bundle_hashes(run)
+    assert after["status"] == "mismatch" and after["unlisted"] == ["reports/added.json"]
 
 
 @pytest.mark.parametrize("relative", [
@@ -194,15 +200,18 @@ def test_case_renamed_writer_temporary_follows_the_real_filesystem(tmp_path):
         assert f"operator-inputs/{canonical}" not in {row["path"] for row in manifest["artifacts"]}
 
 
-def test_upper_case_unrelated_file_is_never_exempt(tmp_path):
+def test_upper_case_file_is_classified_for_the_actual_filesystem(tmp_path):
     run = _run(tmp_path)
     (run / "operator-inputs").mkdir()
-    (run / "operator-inputs" / f".SENSITIVE-USERS.TXT.{HEX}.TMP").write_bytes(b"{}\n")
+    relative = f"operator-inputs/.SENSITIVE-USERS.TXT.{HEX}.TMP"
+    (run / relative).write_bytes(b"{}\n")
     manifest = build_bundle_hash_manifest(run)
     paths = {row["path"] for row in manifest["artifacts"]}
-    insensitive = _fs_is_case_insensitive(run / "operator-inputs")
-    # With no lower-case file standing beside it there is nothing it can alias, on either filesystem.
-    assert f"operator-inputs/.SENSITIVE-USERS.TXT.{HEX}.TMP" in paths or insensitive
+    private = {"path": relative, "reason": "redacted_operator_input"}
+    if _fs_is_case_insensitive(run / "operator-inputs"):
+        assert private in manifest["excluded"] and relative not in paths
+    else:
+        assert relative in paths and private not in manifest["excluded"]
 
 
 def test_symlinked_lowercase_name_is_not_an_alias(tmp_path):

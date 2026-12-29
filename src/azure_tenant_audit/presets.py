@@ -33,7 +33,8 @@ def preset_collectors(name: str) -> list[str]:
     preset = load_collector_presets().get(name)
     if preset is None:
         raise ValueError(f"Unknown collector preset '{name}'.")
-    return [collector for collector in preset["include"] if collector not in set(preset["exclude"])]
+    excluded = set(preset["exclude"])
+    return [collector for collector in preset["include"] if collector not in excluded]
 
 
 def resolve_collector_selection(
@@ -62,7 +63,8 @@ def resolve_collector_selection(
         base = _normalize_names(profile_default_collectors)
 
     available_set = set(available)
-    resolved = [name for name in base if name in available_set and name not in set(excluded_collectors)]
+    excluded_set = set(excluded_collectors)
+    resolved = [name for name in base if name in available_set and name not in excluded_set]
     resolved = list(dict.fromkeys(resolved))
     if not resolved:
         if preset_name:

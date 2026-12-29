@@ -117,6 +117,15 @@ There is no hosted CI for changes; checks run locally, and the only hosted relea
 
 Record the clean commit and keep a copy of the reviewed `dist/SHA256SUMS` outside the build directory before preparing an authorised tag. Before pushing, compare all four rebuilt hashes with that copy and confirm the tag points to the reviewed commit. Stop on any difference. Record missing acceptance inputs as unverified. After publication, download both distributions afresh from PyPI and check them against the signed list as described in [release verification](release-verification.md).
 
+### Installed guides and rule data
+
+Keep the operator guides and output contract in the wheel so readers can use the documentation for their installed
+version offline. Both shipped-file manifests list these resources and their paths.
+
+Build the installed rule, baseline and collection data from the reviewed files without compacting them. The replay
+fixtures pin those bytes. Revisit a separate distribution or a compact build representation when there is a documented
+download or storage budget that requires it.
+
 ### Acceptance replays
 
 `make acceptance` runs the Microsoft 365 replay kit and the rule contract checks, then runs the explainer acceptance jobs from `tests/explainer_checks/README.md` serially. `make value-rule-acceptance` runs the rule checks on their own. `make test` deselects both acceptance markers through `pytest.ini`. Run the full acceptance target at each milestone close; `make release-check` runs it at the release gate.
@@ -173,6 +182,10 @@ Without a matching publisher, upload by hand after `make dist-check` passes: `tw
 `tenant-bootstrap/` seeds lab tenant data and contains writable operations. `run-enterprise-audit.sh` runs bootstrap before audit by default; it is not a production audit shortcut. Inspect its `--help` and the selected configuration before any separately authorized lab work. Keep lab credentials and outputs separate from customer audits, in the git-ignored `runs` and `.secrets` folders under `tenant-bootstrap`. Its only `azure_tenant_audit` is a forwarder to `src/azure_tenant_audit`.
 
 The supported layout is this repository checkout. `tenant-bootstrap/scripts/run-audit-collector.sh` runs the engine in `src/` with `configs/collector-definitions.json` and `configs/collector-permissions.json` from the repository root. The kit has no collector files of its own. Outside a checkout, the script runs the installed `azure_tenant_audit` with the files of that package.
+
+The lab audit wrappers use `exchange_policy` for read-only Exchange evidence. The reader app needs the Exchange grants and role in [Reader app permissions](../guides/reader-app-permissions.md), and the machine needs PowerShell and ExchangeOnlineManagement. A missing grant or session leaves an evidence gap.
+
+Both Bash bootstrap wrappers write a local parent manifest and record the same `bootstrapRunId` in the identity and workload manifests. Verification checks that the seeding evidence belongs to the current invocation. For an offline fixture replay, pass the parent run folder with `--bootstrap-run-dir`. The replay attaches matching completed seed records from its sibling folders and can still read seed records kept directly in a legacy run folder.
 
 Of the Intune objects that the seeders can create, `intune_depth` reads the iOS and Android app protection policies, and the `windows365` probe reads the Cloud PCs and their provisioning policies. No collector reads device categories or enrollment configurations.
 
