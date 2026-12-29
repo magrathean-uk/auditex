@@ -10,6 +10,7 @@ src/azure_tenant_audit/waivers.py,cisagov/ScubaGear,CC0-1.0,inspired by accepted
 configs/control-mappings.json,cisagov/ScubaGear,CC0-1.0,inspired by framework-mapping concept only,keep
 src/auditex/rules.py,maester365/maester,MIT,inspired by rule inventory/filtering concept only,rewrite
 configs/rule-packs.json,"maester365/maester; CompliantSec/M365SAT",MIT,inspired by generic rule registry/routing concept only,rewrite
+src/azure_tenant_audit/cis_authentication_strength.py,https://github.com/maester365/maester/tree/c6372a4d9fedbf9f47d1b2167f099d5da2e54cde/tests/cis,MIT,"CIS v8 audit criteria for 5.2.2.1 and 5.2.2.2 independently implemented over Auditex evidence states",keep
 configs/collector-presets.json,microsoft/EntraExporter,MIT,inspired by named collection preset concept only,rewrite
 src/azure_tenant_audit/graph.py,microsoft/EntraExporter,MIT,inspired by Microsoft Graph batch API usage only,keep
 src/auditex/evidence_db.py,dirkjanm/ROADtools,MIT,inspired by offline evidence index concept only,rewrite

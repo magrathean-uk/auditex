@@ -391,6 +391,14 @@ Version `2026-12-25` (the release after 2026.12.1) covers the paragraph "Added i
 - Rows and fields that are no longer written: per-site `sitePermissions` rows, the Google `aliases:<user>` coverage rows, and the descriptions of Google groups and calendars in the normalised records.
 - Verdicts: controls that read `pass` or `met` on missing or unusable evidence no longer do. The changelog lists them under "Verdicts that change".
 
+The normalized `identity_control_verdicts` section can carry `cis_v8_mfa_strength` and
+`cis_v8_phishing_resistant_mfa`. Each uses the `enforced`, `not_enforced` and `unknown` vocabulary. One enabled policy
+must establish the required authentication strength and scope. Excluded users and groups need documentary review,
+including when the operator identifies an excluded user as an emergency access account. An incomplete policy read,
+an unverified strength or a policy plan rule that may satisfy the control holds the affected verdict open.
+The CIS v8 findings are `ca.cis_v8_mfa_strength_not_enforced` and
+`ca.cis_v8_phishing_resistant_mfa_not_enforced`.
+
 Version `2026-12-05` (2.5.0) adds breach-sweep evidence for federation configuration, inbound partner synchronisation, directory audit changes, Google OAuth authorisation spread and security-mail rules. The report pack adds optional `context_rows`. See the breach sweep sections below for the evidence shapes.
 
 The optional `operator_inputs.sensitive_users`, `operator_inputs.partner_domains`

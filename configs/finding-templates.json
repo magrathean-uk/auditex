@@ -941,6 +941,34 @@
     ],
     "expected_value": "Security defaults are enabled, or an enabled Conditional Access policy requires MFA for all users on all cloud apps and excludes only the emergency access accounts the operator listed."
   },
+  "ca.cis_v8_mfa_strength_not_enforced": {
+    "risk_rating": "high",
+    "description": "No enabled Conditional Access policy with the required scope mandates one of the three built-in MFA authentication strengths. The evidence includes all standalone policies and shows no enabled policy plan rule.",
+    "impact": "An ordinary MFA grant leaves the permitted authentication methods outside the policy's control.",
+    "remediation": "Review the evidence for one enabled policy covering all users and resources. Require the built-in Multifactor authentication, Passwordless MFA or Phishing-resistant MFA strength. Review and document any principal exclusions.",
+    "references": [
+      "CIS Microsoft 365 Foundations v8.0.0 5.2.2.1",
+      "Microsoft Entra Conditional Access authentication strengths"
+    ],
+    "control_ids": [
+      "AUDITEX-CA-CIS-V8-MFA-STRENGTH"
+    ],
+    "expected_value": "One enabled Conditional Access policy mandates a built-in MFA strength for all users and resources. Any additional grant controls must also be required."
+  },
+  "ca.cis_v8_phishing_resistant_mfa_not_enforced": {
+    "risk_rating": "high",
+    "description": "No enabled Conditional Access policy with the required scope mandates an authentication strength limited to phishing-resistant methods. The evidence includes all standalone policies and shows no enabled policy plan rule.",
+    "impact": "An authentication strength that accepts push notifications or one-time codes does not guarantee phishing-resistant sign-in.",
+    "remediation": "Review the evidence for one enabled policy covering all users and resources. Require the built-in Phishing-resistant MFA strength or a custom strength limited to verified phishing-resistant methods. Review and document any principal exclusions.",
+    "references": [
+      "CIS Microsoft 365 Foundations v8.0.0 5.2.2.2",
+      "Microsoft Entra Conditional Access authentication strengths"
+    ],
+    "control_ids": [
+      "AUDITEX-CA-CIS-V8-PHISHING-RESISTANT-MFA"
+    ],
+    "expected_value": "One enabled Conditional Access policy mandates a phishing-resistant MFA strength for all users and resources. Any additional grant controls must also be required."
+  },
   "ca.mfa_split_across_policies": {
     "risk_rating": "low",
     "description": "Every user is required to use MFA, but only by combining policies: an enabled all-users, all-apps MFA policy excludes an administrator role (or an administrator) that a separate, role-targeted MFA policy requires MFA of. Cyber Essentials and the tenant verdict read the combined result, and this rule is not raised for it. CIS Microsoft 365 Foundations v7.0.0 5.2.2.2 and ScubaGear MS.AAD.3.2v2 look for one all-users policy that excludes nobody but documented emergency access accounts (ScubaGear fails any role exclusion), so they read this rule. Group and guest exclusions are not covered by a role policy and still raise ca.mfa_not_enforced. Auditex does not judge the rules of Conditional Access policy plans (preview): where one is enabled, or the plans could not be read, the answer is unknown and this rule is not raised.",

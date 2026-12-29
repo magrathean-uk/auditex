@@ -49,6 +49,7 @@ from .baselines import (
     standing_privileged_assignments,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
+from .cis_authentication_strength import FINDING_RULES as _CIS_V8_STRENGTH_RULES
 from .conditional_access_plans import (
     NOT_COLLECTED_LIMITATION,
     STATE_NOT_COLLECTED,
@@ -2192,13 +2193,35 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
     holds only with exclusions (``enforced_with_exclusions``, ``blocked_with_exclusions``) or only in part
     (``limited`` user consent): the rule's control must not pass on a policy that leaves principals out. An
     ``unknown`` verdict never raises that rule and never passes: it raises the matching
-    ``*_unverified`` rule so the gap is visible instead of silent.
+    ``*_unverified`` rule for the general identity controls. The CIS v8 rules show the gap in baseline alignment.
     """
     verdicts = _verdict_records(normalized_snapshot)
     findings: list[dict[str, Any]] = []
 
     def _verdict_ref(control: str, collector: str) -> list[dict[str, Any]]:
         return _normalized_evidence_refs(_IDENTITY_CONTROL_SECTION, verdicts[control], collector)
+
+    for control, rule in _CIS_V8_STRENGTH_RULES.items():
+        verdict = verdicts.get(control)
+        if verdict and verdict.get("verdict") == "not_enforced":
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"conditional_access:{control}:not_enforced",
+                        "rule_id": rule,
+                        "severity": "high",
+                        "category": "identity",
+                        "title": f"{verdict['title']} is missing",
+                        "status": "open",
+                        "collector": "conditional_access",
+                        "affected_objects": ["Tenant MFA enforcement"],
+                        "evidence": verdict,
+                        "returned_value": {"verdict": verdict["verdict"], "basis": verdict.get("basis") or []},
+                        "evidence_refs": _verdict_ref(control, "conditional_access"),
+                        **_metadata_for(rule),
+                    }
+                )
+            )
 
     mfa = verdicts.get("effective_mfa")
     if mfa and mfa.get("verdict") in {"not_enforced", "enforced_with_exclusions"}:

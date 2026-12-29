@@ -770,6 +770,8 @@ cisascuba
 cism365v3
 cism365v7
 cism365v8
+cisv8mfastrength
+cisv8phishingresistantmfa
 citation
 citationcount
 citations
@@ -2825,6 +2827,7 @@ notificationlevel
 notificationrecipients
 notificationrecommended
 notificationtype
+notifyreviewers
 notifyunusable
 notifyuser
 notifyusertype
@@ -3228,6 +3231,7 @@ policyrisklevelsunreadable
 policyrowvalidation
 policysampletruncated
 policyscope
+policyscopeunread
 policyscopeunusable
 policysections
 policysettings
@@ -3680,6 +3684,7 @@ revd
 reviewartifacts
 reviewcommands
 reviewedcontrols
+reviewercount
 reviewerindex
 reviewersummary
 reviewpolicyagainstbaselinetext

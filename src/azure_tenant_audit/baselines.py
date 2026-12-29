@@ -28,6 +28,7 @@ from . import break_glass, endpoint_posture, exchange_protection, sms_voice_reti
 from .app_password_lifetime import NOT_READ as APP_POLICY_NOT_READ
 from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
+from .cis_authentication_strength import FINDING_RULES as _CIS_V8_STRENGTH_RULES
 from .collection_gaps import bounded_sample_gap
 from .conditional_access_plans import clear_reason
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
@@ -213,6 +214,7 @@ _DETECTION_RULE_SIGNALS = {
 # diagnostic an ``unknown`` MFA or legacy-authentication verdict raises, so it is clean only when
 # both verdicts are known. Mirrors ``_UNVERIFIED_CONTROL_RULES`` in findings.py (a test keeps them in step).
 _RULE_VERDICT_CONTROLS = {
+    **{rule: (control,) for control, rule in _CIS_V8_STRENGTH_RULES.items()},
     "ca.mfa_not_enforced": (CONTROL_EFFECTIVE_MFA,),
     "ca.mfa_split_across_policies": (CONTROL_EFFECTIVE_MFA,),
     "ca.admin_mfa_not_enforced": (CONTROL_ADMIN_MFA,),
@@ -864,13 +866,19 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
     if snapshot is None:
         return "inputs_not_available"
     verdicts = {str(record.get("control")): record for record in _records(snapshot, _IDENTITY_CONTROL_SECTION)}
+    cis_v8_strength_rule = rule_id in _CIS_V8_STRENGTH_RULES.values()
     for control in _RULE_VERDICT_CONTROLS[rule_id]:
         record = verdicts.get(control)
         if record is None:
             return f"verdict_not_collected:{control}"
-        if str(record.get("verdict") or "unknown") == "unknown":
+        verdict = str(record.get("verdict") or "unknown")
+        if verdict == "unknown" or cis_v8_strength_rule and verdict not in (VERDICT_ENFORCED, VERDICT_NOT_ENFORCED):
             # The policies alone answer the question, and only the policy plans keep it open: the reason names them.
             plans_reason = clear_reason(record.get("policy_plans")) if "policies_only_verdict" in record else None
+            if cis_v8_strength_rule and verdict == "unknown":
+                reasons = record.get("reasons")
+                if isinstance(reasons, list) and len(reasons) == 1 and isinstance(reasons[0], str):
+                    return reasons[0]
             return plans_reason or f"verdict_unknown:{control}"
         if rule_id in _RULE_VERDICT_FIELDS and control == CONTROL_ADMIN_MFA and record.get("verdict") == "not_enforced":
             # The narrower question is moot, not met, while administrators need no MFA at all.

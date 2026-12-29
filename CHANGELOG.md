@@ -17,6 +17,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Verdicts that change
 
+- **CIS Microsoft 365 v8 MFA strengths.** New Conditional Access checks for all-user MFA strength and phishing-resistant
+  MFA strength evaluate one enabled policy covering all resources. Principal exclusions that require documentary review
+  leave the verdict open, as do incomplete evidence and policy plans that might supply the requirement (#303).
 - Power BI requires a complete group GUID. Power Platform DLP coverage requires non-blank environment identifiers.
   Google service states must use ASCII. Malformed values in these checks yield `not_assessed` when they leave the
   rules without enough evidence to decide (#446).
