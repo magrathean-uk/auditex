@@ -264,6 +264,20 @@ def test_intune_forbidden_without_licensing_data_stays_auth_scope() -> None:
     assert _reconciled_blocker({}) == "auth_scope"
 
 
+@pytest.mark.parametrize("bad_sku", [None, 7, {}, {"skuPartNumber": []},
+                                     {"skuPartNumber": "SPE_E5", "capabilityStatus": []},
+                                     {"skuPartNumber": "OTHER", "servicePlans": [None]}])
+def test_unreadable_skus_do_not_prove_absence_or_hide_an_entitlement(bad_sku) -> None:
+    inactive = {"skuPartNumber": "SPE_E5", "capabilityStatus": "Suspended"}
+    entitled = {"skuPartNumber": "SPE_E5", "capabilityStatus": "Enabled"}
+    assert intune_license_state(_licensing([])) == "absent"
+    assert intune_license_state(_licensing([bad_sku])) == "unknown"
+    assert intune_license_state(_licensing([inactive, bad_sku])) == "unknown"
+    assert intune_license_state(_licensing([bad_sku, inactive])) == "unknown"
+    assert intune_license_state(_licensing([entitled, bad_sku])) == "present"
+    assert intune_license_state(_licensing([bad_sku, entitled])) == "present"
+
+
 def test_missing_scope_wins_over_licence_signal() -> None:
     row = {
         "collector": "intune",
