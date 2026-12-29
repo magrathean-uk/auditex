@@ -6,7 +6,7 @@ import re
 from .catalogue import row_for
 from .record import _not_collected, _rec
 
-GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 KNOWN_STATES = ("preMigration", "migrationInProgress", "unknownFutureValue")   # Graph enum; any other string is reported as unrecognised
 
 def _groups_state(entry):
@@ -19,7 +19,7 @@ def _groups_state(entry):
         return "unusable"
     if not groups:
         return "none"
-    ok = all(isinstance(g, dict) and isinstance(g.get("graphId"), str) and GUID.match(g["graphId"]) for g in groups)
+    ok = all(isinstance(g, dict) and isinstance(g.get("graphId"), str) and GUID.fullmatch(g["graphId"]) for g in groups)
     return "listed" if ok else "unusable"
 
 

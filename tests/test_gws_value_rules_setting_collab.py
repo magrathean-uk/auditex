@@ -425,6 +425,8 @@ def test_gemini_read_and_service_gates(pid):
     assert _ask_gated(pid, [_status('DISABLED'), _gemini_record(pid, bad)]) == (
         'not_applicable', 'service_off_everywhere')
     assert _ask(pid, top, _status('DISABLED', 'ou:a'), _gemini_record(pid, bad, 'ou:a')) == MET
+    assert _ask(pid, top, _status('D\u0131SABLED', 'ou:a'), _gemini_record(pid, bad, 'ou:a')) == (
+        'not_assessed', 'service_status_absent')
     assert gws.assess(pid, {})['cell'] == 'section_not_collected'
     sections = _sections([])
     sections['gws_policies'] = {'collection_status': 'not_collected'}

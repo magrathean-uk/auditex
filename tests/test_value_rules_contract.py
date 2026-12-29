@@ -264,6 +264,31 @@ def test_two_reason_codes_are_paired_with_their_own_text(code, text, assessment)
             validate_assessment(assessment_for(assessment, bad))
 
 
+
+@pytest.mark.parametrize("policy", ["MS.POWERBI.2.1v1", "MS.POWERBI.3.1v1", "MS.POWERBI.4.1v1", "MS.POWERBI.4.2v1"])
+def test_power_bi_groups_require_whole_guid_values(policy):
+    setting = {"settingName": loader.row_for(policy)["params"]["setting_name"], "enabled": True}
+    sections = {"powerbi_license_found": True, "powerbi_access_denied_reason": "",
+                "powerbi_tenant_settings": [setting]}
+    valid = "11223344-5566-7788-99AA-BBCCDDEEFF00"
+    for group_ids, verdict, cell in [
+        ([valid], "met", "og.enabled_groups_listed"),
+        ([valid + "\n"], "not_assessed", "og.enabled_groups_unusable"),
+        ([valid, valid + "\n"], "not_assessed", "og.enabled_groups_unusable"),
+        ([], "not_met", "og.enabled_no_groups"),
+    ]:
+        setting["enabledSecurityGroups"] = [{"graphId": value} for value in group_ids]
+        record = assess(policy, sections)
+        assert (record["verdict"], record["cell"]) == (verdict, cell)
+        checked(record)
+    setting.update(enabled=False, enabledSecurityGroups=[{"graphId": valid + "\n"}])
+    assert assess(policy, sections)["cell"] == "og.disabled"
+    sections["powerbi_license_found"] = False
+    assert assess(policy, sections)["cell"] == "licence_false"
+    sections.update(powerbi_license_found=True, powerbi_access_denied_reason="Synthetic denial")
+    assert assess(policy, sections)["reason_code"] == "data_unavailable_access_denied"
+
+
 @pytest.mark.parametrize("sections,cell,code,text,kind,recommendation", [
     ({"powerbi_license_found": False, "powerbi_access_denied_reason": "", "powerbi_tenant_settings": []},
      "licence_false", "data_unavailable_no_licence",

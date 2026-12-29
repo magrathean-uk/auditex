@@ -1958,6 +1958,11 @@ relax the frozen model shape gate; collected sections can reach rules while rema
 | Power Platform | `dlp_policies`, `environment_creation`, `environment_list` and `tenant_isolation` have adapters. Environment `display_name` is discarded; only machine identifiers and rule settings are retained. `domain_settings` remains absent on the run path. |
 | Power BI | `powerbi_access_denied_reason`, `powerbi_license_found` and `powerbi_tenant_settings` have adapters for explicit access/licence state and tenant settings. |
 
+Power BI policies `MS.POWERBI.2.1v1`, `MS.POWERBI.3.1v1`, `MS.POWERBI.4.1v1`, and `MS.POWERBI.4.2v1`
+require each group in an enabled setting's restriction list to supply a complete GUID. For Power Platform DLP
+coverage, a blank environment identifier makes the relevant policy scope or inventory entry unusable. Coverage
+established by a separate usable policy still applies. An empty exclusion list is a valid scope.
+
 All product rows make zero model calls. Shadow mode and its flag are removed.
 Historical model/shadow records still validate under their recorded contracts, with the original
 attempt, hash and nested-policy consistency checks.
@@ -3249,8 +3254,9 @@ complete (`data_unavailable_<read>_read_incomplete`); the service read as off in
 (`data_unavailable_service_status_absent`); a unit or domain that positively violates (`not_met`, `unit_violates` or
 `domain_violates`), which wins over unusable values elsewhere; a unit whose service state is unknown, an unusable value
 (`data_unusable_*`) or an absent top-level value with no pinned default (`data_unavailable_setting_absent`); otherwise
-`met`. The kinds refine it: `gws_dns` answers a positively read `domain_violates` before a malformed section or a cut
-read; `setting_event` answers `data_unusable_section_shape` when the organisational unit tree is incomplete or broken,
+`met`. Service status accepts ASCII `ENABLED` and `DISABLED` in any letter case. A supplied non-ASCII value is
+unknown. The kinds refine the decision order: `gws_dns` answers a positively read `domain_violates` before a
+malformed section or a cut read; `setting_event` answers `data_unusable_section_shape` when the organisational unit tree is incomplete or broken,
 and counts a top-unit violation only when every setting the policy reads has a readable, current top-level event (a
 child-unit or group violation counts on its own). It also answers `data_unavailable_unit_without_event` before `met`
 while an organisational unit below the top level has no logged change of a setting the policy reads: an override older
