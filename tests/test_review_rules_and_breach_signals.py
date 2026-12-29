@@ -350,7 +350,9 @@ def _admins_snapshot(enabled: dict[str, bool], *, empty_group: bool = False) -> 
 def test_a_disabled_global_administrator_does_not_count_towards_the_minimum() -> None:
     (finding,) = _by_rule(_admins_snapshot({"ga-1": True, "ga-2": False}), "identity.global_admin_singleton")
 
-    assert all(row["observed"] == 1 and row["breached"] for row in finding["framework_thresholds"])
+    thresholds = [(row["framework"], row["minimum"], row["observed"], row["breached"] is True)
+                  for row in finding["framework_thresholds"]]
+    assert sorted(thresholds) == [("cis_m365_v7", 2, 1, True), ("cisa_scuba", 2, 1, True)]
     assert finding["returned_value"]["principal_ids"] == ["ga-1", "ga-2"]
     assert "not counted: 1." in finding["description"]
 

@@ -942,16 +942,19 @@ def test_a_licence_limited_identity_run_reads_the_sign_in_rules_not_assessed_wit
 
     alignment = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger)
 
-    rows = {
-        rule["rule_id"]: rule
-        for entry in alignment["frameworks"].values()
+    rule_ids = {"identity.stale_enabled_account", "identity.privileged_stale_account", "identity.stale_guest"}
+    rows = [
+        (framework, control["control_id"], rule)
+        for framework, entry in alignment["frameworks"].items()
         for control in entry["controls"]
         for rule in control["rule_statuses"]
-        if rule["rule_id"] in {"identity.stale_enabled_account", "identity.privileged_stale_account", "identity.stale_guest"}
-    }
-    assert set(rows) == {"identity.stale_enabled_account", "identity.privileged_stale_account", "identity.stale_guest"}
-    for rule_id, row in rows.items():
-        assert row["status"] == "not_assessed" and row["reason"] == "signin_activity_unavailable", rule_id
+        if rule["rule_id"] in rule_ids
+    ]
+    assert {row["rule_id"] for _, _, row in rows} == rule_ids
+    for framework, control_id, row in rows:
+        assert (row["status"], row["evaluated"], row["reason"]) == (
+            "not_assessed", False, "signin_activity_unavailable",
+        ), (framework, control_id, row["rule_id"])
     # The administrator rules are still evaluated.
     assert baselines._rule_evaluation(
         "identity.global_admin_sprawl", {}, {}, {"auth_methods"}, snapshot, licence_limited_collectors={"identity"}
@@ -1241,12 +1244,13 @@ def test_security_defaults_beside_a_policy_with_gaps_do_not_make_the_policy_a_be
     assert _mfa(gapped, scope=scope)["basis"] == ["conditional_access_policy"]
 
 
-def test_security_defaults_beside_a_clean_policy_keep_both_bases_and_the_benchmarks_pass() -> None:
-    mfa = evaluate_effective_mfa(
-        policies=_collected(_policy()), security_defaults=_defaults(True), authentication_strengths=_collected(), lookups=LOOKUPS
-    )
+def test_security_defaults_beside_a_clean_policy_keep_both_bases_and_the_benchmarks_pass(tmp_path: Path) -> None:
+    snapshot, _findings, controls = _run(tmp_path, [_policy()], defaults=True)
 
-    assert mfa["basis"] == ["security_defaults", "conditional_access_policy"]
+    mfa = _verdicts(snapshot)["effective_mfa"]
+    assert (mfa["verdict"], mfa["basis"]) == ("enforced", ["security_defaults", "conditional_access_policy"])
+    assert _status(controls, "cis_m365_v7", "5.2.2.2") == "pass"
+    assert _status(controls, "cisa_scuba", "MS.AAD.3.2v2") == "pass"
 
 
 def test_security_defaults_beside_a_policy_with_gaps_leave_the_benchmark_controls_not_assessed(tmp_path: Path) -> None:
@@ -1264,9 +1268,9 @@ def test_security_defaults_beside_a_policy_with_gaps_leave_the_benchmark_control
         ("cisa_scuba", "MS.AAD.1.1v1"),
     ):
         assert _status(controls, framework, control_id) != "pass", (framework, control_id)
-    assert _rule_row(controls, "cis_m365_v7", "5.2.2.2", "ca.mfa_not_enforced")["reason"] == (
-        "conditional_access_policy_required:basis_security_defaults"
-    )
+    for framework, control_id in (("cis_m365_v7", "5.2.2.2"), ("cisa_scuba", "MS.AAD.3.2v2")):
+        row = _rule_row(controls, framework, control_id, "ca.mfa_not_enforced")
+        assert (row["status"], row["reason"]) == ("not_assessed", "conditional_access_policy_required:basis_security_defaults")
 
 
 def test_two_block_policies_that_each_name_one_legacy_client_type_are_a_split_block_not_an_unblocked_tenant() -> None:

@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit.cli import run_offline
+from azure_tenant_audit.collectors.auth_methods import AuthMethodsCollector
 from azure_tenant_audit.collectors.conditional_access import ConditionalAccessCollector
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.identity_controls import (
@@ -785,10 +786,6 @@ def test_authorization_policy_keeps_the_assigned_permission_grant_policies() -> 
 # --- rules ------------------------------------------------------------------------------------
 
 
-def _findings(snapshot: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {row["id"]: row for row in build_findings([], normalized_snapshot=snapshot)}
-
-
 def _by_rule(snapshot: dict[str, Any], rule_id: str) -> list[dict[str, Any]]:
     return [row for row in build_findings([], normalized_snapshot=snapshot) if row.get("rule_id") == rule_id]
 
@@ -894,7 +891,7 @@ def test_enforced_blocked_and_restricted_tenants_raise_none_of_the_rules() -> No
             "consent_policy": {
                 "authorizationPolicy": {
                     "defaultUserRolePermissions": {
-                        "permissionGrantPoliciesAssigned": ["ManagePermissionGrantsForSelf.microsoft-user-default-low"]
+                        "permissionGrantPoliciesAssigned": []
                     }
                 }
             },
@@ -903,10 +900,12 @@ def test_enforced_blocked_and_restricted_tenants_raise_none_of_the_rules() -> No
 
     rule_ids = {row.get("rule_id") for row in build_findings([], normalized_snapshot=snapshot)}
 
+    assert _verdicts(snapshot)["user_consent"]["verdict"] == "restricted"
     assert not rule_ids & {
         "ca.mfa_not_enforced",
         "ca.legacy_auth_not_blocked",
         "consent_policy.user_consent_unrestricted",
+        "consent_policy.user_consent_limited",
         "ca.enforcement_unverified",
         "consent_policy.user_consent_unverified",
     }
@@ -1163,7 +1162,8 @@ def test_security_defaults_are_collected_with_a_single_read_only_get() -> None:
 
     result = ConditionalAccessCollector().run({"client": client, "top": 50, "audit_logger": None})
 
-    assert ("/policies/identitySecurityDefaultsEnforcementPolicy", {}) in client.json_calls
+    endpoint = "/policies/identitySecurityDefaultsEnforcementPolicy"
+    assert [entry for entry in client.json_calls if entry[0] == endpoint] == [(endpoint, {})]
     assert result.payload["identitySecurityDefaultsEnforcementPolicy"]["isEnabled"] is True
     row = next(row for row in result.coverage if row["name"] == "identitySecurityDefaultsEnforcementPolicy")
     assert row["endpoint"] == "/policies/identitySecurityDefaultsEnforcementPolicy"
@@ -1176,12 +1176,11 @@ def test_new_call_is_declared_and_permissions_stay_read_only() -> None:
     conditional_access = definitions["collectors"]["conditional_access"]
 
     assert "identitySecurityDefaultsEnforcementPolicy" in conditional_access["query_plan"]
-    for scopes in (
-        conditional_access["required_permissions"],
-        permissions["collector_permissions"]["conditional_access"]["graph_scopes"],
-        permissions["collector_permissions"]["auth_methods"]["graph_scopes"],
-    ):
-        assert "Policy.Read.All" in scopes or "Reports.Read.All" in scopes
+    for collector in (ConditionalAccessCollector, AuthMethodsCollector):
+        scopes = collector.required_permissions
+        assert "Policy.Read.All" in scopes
+        assert definitions["collectors"][collector.name]["required_permissions"] == scopes
+        assert permissions["collector_permissions"][collector.name]["graph_scopes"] == scopes
         assert not [scope for scope in scopes if "ReadWrite" in scope or scope.endswith(".Write.All")]
     assert "identitySecurityDefaultsEnforcementPolicy" in (REPO_ROOT / "docs" / "reference" / "api-call-catalog.md").read_text(
         encoding="utf-8"
