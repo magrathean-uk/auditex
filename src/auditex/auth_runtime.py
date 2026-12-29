@@ -116,6 +116,14 @@ def exchange_module_status() -> dict[str, Any]:
             timeout=COMMAND_TIMEOUT_SECONDS,
             env=child_environment(),
         )
+    except OSError:
+        return {
+            "status": "blocked",
+            "pwsh_path": pwsh_exe,
+            "error_class": "command_not_started",
+            "error": "PowerShell could not be started",
+            **exchange_metadata(""),
+        }
     except subprocess.TimeoutExpired:
         return {
             "status": "blocked",

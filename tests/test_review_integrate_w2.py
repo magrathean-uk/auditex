@@ -22,6 +22,21 @@ def test_r162_doctor_exchange_check_times_out_to_blocked(monkeypatch) -> None:  
     assert status["status"] == "blocked" and status["error_class"] == "command_timeout"
 
 
+def test_exchange_readiness_reports_a_process_start_failure(monkeypatch) -> None:  # noqa: ANN001
+    from auditex import auth_runtime
+
+    def fail_to_start(*args, **kwargs):
+        raise OSError("could not open a synthetic private path")
+
+    monkeypatch.setattr(auth_runtime.shutil, "which", lambda name: "/usr/bin/pwsh")
+    monkeypatch.setattr(auth_runtime.subprocess, "run", fail_to_start)
+
+    assert auth_runtime.exchange_module_status() == {
+        "status": "blocked", "pwsh_path": "/usr/bin/pwsh", "error_class": "command_not_started",
+        "error": "PowerShell could not be started", **auth_runtime.exchange_metadata(""),
+    }
+
+
 def test_r162_default_json_command_times_out_to_blocked(monkeypatch) -> None:  # noqa: ANN001
     from auditex import auth_runtime
 
