@@ -980,6 +980,19 @@ def _fake_engine(written: list[Path]):
     return engine
 
 
+@pytest.mark.parametrize(("out", "expected"), [
+    (["--out", "runs"], ["runs"]), (["--out", "/data/./runs/"], ["/data/runs"]), ([], ["audit-output"]),
+    # The offline replay takes a tilde as written and the live run expands it, so both folders are scanned.
+    (["--out", "~/runs"], ["~/runs", "/home/constructed/runs"]),
+])
+def test_run_explain_scans_each_output_base_once(out, expected, monkeypatch):
+    from auditex import cli
+
+    monkeypatch.setenv("HOME", "/home/constructed")
+    bases, resume = cli._engine_run_places(["--tenant-name", "ci", *out])
+    assert ([str(base) for base in bases], resume) == (expected, None)
+
+
 def test_run_explain_answers_the_folder_a_resumed_run_completed(tmp_path, monkeypatch, capsys):
     from auditex import cli
 

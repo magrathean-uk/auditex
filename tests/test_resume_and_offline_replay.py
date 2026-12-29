@@ -163,6 +163,41 @@ def test_a_finished_collector_is_carried_forward_as_complete_not_as_not_applicab
     assert ledger["identity"]["coverage_status"] != "not_applicable"
 
 
+@pytest.mark.parametrize(("mode", "seconds"), [("fast", None), ("safe", 0.5), ("ultra-safe", 1.5)])
+def test_a_run_pauses_only_between_two_reads(mode: str, seconds: float | None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    steps: list[Any] = []
+
+    class Logged(_Collector):
+        def run(self, context: dict[str, Any]) -> CollectorResult:
+            steps.append(self.name)
+            return super().run(context)
+
+    monkeypatch.setattr(cli.time, "sleep", steps.append)
+    registry = {name: Logged(name, *statuses) for name, statuses in {
+        "identity": ("partial", "failed"), "licensing": ("ok",), "security": ("failed", "ok"), "teams": ("ok",)}.items()}
+
+    def spaced(*names: str) -> list[Any]:
+        """The reads with the pause between each two of them, and none after the last."""
+        return [step for name in names for step in ((seconds, name) if seconds else (name,))][1 if seconds else 0:]
+
+    def run(collectors: str, *extra: str) -> list[Any]:
+        steps.clear()
+        _live(monkeypatch, tmp_path, registry, collectors, "--throttle-mode", mode, *extra)
+        return steps
+
+    assert run("licensing", "--run-name", "alone") == ["licensing"]
+    first = [step for step in run("identity,licensing,security") if isinstance(step, str)]
+    assert sorted(first) == ["identity", "licensing", "security"] and steps == spaced(*first)
+
+    # The finished collector is carried, so only the others read again: one after the other, with one pause between them.
+    run_dir = tmp_path / "acme-resume"
+    again = [name for name in cli.run_core.collector_execution_order(["identity", "licensing", "security", "teams"]) if name != "licensing"]
+    assert run("identity,licensing,security,teams", "--resume-from", str(run_dir)) == spaced(*again)
+    # A carried collector at the end, or alone, adds no pause.
+    assert run("licensing,identity", "--resume-from", str(run_dir)) == ["identity"]
+    assert run("licensing,teams", "--resume-from", str(run_dir)) == []
+
+
 def test_an_incomplete_collector_outside_the_resumed_session_keeps_the_run_partial(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     registry = {"identity": _Collector("identity", "partial"), "licensing": _Collector("licensing")}
     assert _live(monkeypatch, tmp_path, registry, "identity,licensing") == 1
