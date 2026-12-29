@@ -16,6 +16,8 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import Any
 
+from .federation_evidence import dns_name
+
 SECTION = "sharepoint_tenant_settings"
 KIND = "sharepoint_tenant_settings"
 
@@ -32,6 +34,7 @@ _CAPABILITY_RANK = {
     CAPABILITY_GUESTS: 2,
     CAPABILITY_ANYONE: 3,
 }
+_CAPABILITY_BY_NAME = {name.lower(): name for name in _CAPABILITY_RANK}
 # ``SharingCapability`` as the SharePoint Online Management Shell numbers it.
 _CAPABILITY_BY_NUMBER = {
     0: CAPABILITY_DISABLED,
@@ -118,17 +121,12 @@ def _integer(value: Any) -> int | None:
 
 
 def _enum(value: Any, by_number: Mapping[int, str], by_name: Mapping[str, str]) -> str | None:
-    number = _integer(value)
-    if number is not None and not isinstance(value, str):
-        return by_number.get(number)
     if isinstance(value, str):
-        text = _key(value)
-        if text in by_name:
-            return by_name[text]
-        number = _integer(value)
-        if number is not None:
-            return by_number.get(number)
-    return None
+        name = by_name.get(_key(value))
+        if name is not None:
+            return name
+    number = _integer(value)
+    return by_number.get(number) if number is not None else None
 
 
 def annotate_enum_names(section: str, observed: Any) -> Any:
@@ -163,8 +161,7 @@ def annotate_enum_names(section: str, observed: Any) -> Any:
 def canonical_sharing_capability(value: Any) -> str | None:
     """``disabled``, ``existingExternalUserSharingOnly``, ``externalUserSharingOnly``,
     ``externalUserAndGuestSharing``, or ``None`` for a value this tool does not recognise."""
-    names = {_key(name): name for name in _CAPABILITY_RANK}
-    return _enum(value, _CAPABILITY_BY_NUMBER, names)
+    return _enum(value, _CAPABILITY_BY_NUMBER, _CAPABILITY_BY_NAME)
 
 
 def capability_rank(value: Any) -> int | None:
@@ -312,15 +309,16 @@ def tenant_settings(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
     # The findings name the first collector: the one whose read the sharing rules need, not the opt-in admin read.
     merged["collectors"].sort(key=lambda name: name == ADMIN_COLLECTOR)
     if "sharing_capability" not in merged:
-        copies = [
-            canonical_sharing_capability(site.get("sharing_capability"))
-            for site in _records(snapshot, "onedrive_posture_objects")
-            if site.get("sharing_capability_source") != "site"
-        ]
-        ranks = [(capability_rank(item), item) for item in copies if item]
-        if ranks:
+        highest = None
+        for site in _records(snapshot, "onedrive_posture_objects"):
+            if site.get("sharing_capability_source") == "site":
+                continue
+            capability = canonical_sharing_capability(site.get("sharing_capability"))
+            if capability is not None and (highest is None or _CAPABILITY_RANK[capability] > _CAPABILITY_RANK[highest]):
+                highest = capability
+        if highest is not None:
             merged["read"] = True
-            merged["sharing_capability"] = max(ranks, key=lambda pair: pair[0])[1]
+            merged["sharing_capability"] = highest
             merged["sharing_capability_from_sites"] = True
     return merged
 
@@ -498,12 +496,26 @@ FEDERATION_ALLOW_LIST = "allow_list"
 FEDERATION_UNKNOWN = "unknown"
 
 _ALLOW_LIST_KEYS = ("alloweddomain", "alloweddomains", "domains", "domain", "alloweddomainsasalist")
+_ALL_KNOWN_DOMAINS = "allowallknowndomains"
 
 
 def _entries(value: Any) -> list[Any] | None:
     if isinstance(value, (list, tuple)):
         return [item for item in value if item not in (None, "")]
     return None
+
+
+def _is_domain_entry(entry: Any) -> bool:
+    if isinstance(entry, Mapping):
+        domains = [value for key, value in entry.items() if isinstance(key, str) and key.casefold() == "domain"]
+        entry = domains[0] if len(domains) == 1 else None
+    if not isinstance(entry, str):
+        return False
+    text = entry.strip()
+    if text.casefold().startswith("domain="):
+        text = text[7:].strip()
+    domain = dns_name(text.removeprefix("*."))
+    return domain is not None and domain != _ALL_KNOWN_DOMAINS
 
 
 def federation_allow_list(value: Any) -> tuple[str, int]:
@@ -514,18 +526,16 @@ def federation_allow_list(value: Any) -> tuple[str, int]:
     list object with no domains is still an allow list: it allows federation with none); ``unknown``
     means the field was not collected, is empty, or has a shape this tool does not recognise.
     """
-    if value is None:
-        return FEDERATION_UNKNOWN, 0
     if isinstance(value, str):
         text = value.strip()
-        if "allowallknowndomains" in _key(text):
+        if text.casefold() == _ALL_KNOWN_DOMAINS:
             return FEDERATION_OPEN, 0
-        domains = [item for item in re.split(r"[\s,;]+", text) if item]
-        return (FEDERATION_ALLOW_LIST, len(domains)) if domains else (FEDERATION_UNKNOWN, 0)
-    listed = _entries(value)
+        listed = [item for item in re.split(r"[\s,;]+", text) if item]
+    else:
+        listed = _entries(value)
     if listed is not None:
-        # A bare list is not a shape the module returns for either case; only a non-empty one is read.
-        return (FEDERATION_ALLOW_LIST, len(listed)) if listed else (FEDERATION_UNKNOWN, 0)
+        # Some replay exports use a string or a bare list for the domain names.
+        return (FEDERATION_ALLOW_LIST, len(listed)) if listed and all(map(_is_domain_entry, listed)) else (FEDERATION_UNKNOWN, 0)
     if isinstance(value, Mapping):
         if not value:
             return FEDERATION_OPEN, 0
@@ -534,11 +544,9 @@ def federation_allow_list(value: Any) -> tuple[str, int]:
                 entries = _entries(item)
                 if entries is None and isinstance(item, str) and item.strip():
                     entries = [item]
-                if entries is not None:
+                if entries is not None and all(map(_is_domain_entry, entries)):
                     # An allow list object with no domains allows federation with none: it is not open.
                     return FEDERATION_ALLOW_LIST, len(entries)
-        if any("allowallknowndomains" in _key(f"{name}{item}") for name, item in value.items()):
-            return FEDERATION_OPEN, 0
     return FEDERATION_UNKNOWN, 0
 
 
