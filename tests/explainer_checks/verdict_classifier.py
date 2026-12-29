@@ -323,9 +323,8 @@ def analyse(text, exempt_texts=(), min_run=3):
 def verdict_words(text, exempt_texts=()):
     """-> dict of phrase lists found in text. Keys without suffix drop phrases that occur verbatim in the exempt texts (quoted data); keys ending _all keep every hit
     (used for REQUIRED phrases, where copying the reason text's own phrase still counts as saying it)."""
-    t = norm(text)
+    t = re.sub(r"\bcan't\b", "cannot", norm(text))
     t = re.sub(r"(\w)n't\b", r"\1 not", t)
-    t = t.replace("can't", "cannot")
     ex = " ".join(norm(x) for x in (exempt_texts or ()) if x)
 
     def hits(rx, filt):

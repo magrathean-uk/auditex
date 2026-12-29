@@ -13,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from explainer_checks.baseline_text import fence_after
 
 from azure_tenant_audit.explainer import baselines as bl
 
@@ -70,20 +71,24 @@ def _source_lines(name):
 
 @cache
 def _sections():
+    return _scan_sections(_source_lines(path.name) for path in sorted(RAW.glob("*.md")) if path.name != "removedpolicies.md")
+
+
+def _scan_sections(sources):
     """Separate heading scanner; no runtime parsing or cleaning functions used."""
     found = {}
-    for path in sorted(RAW.glob("*.md")):
-        if path.name == "removedpolicies.md":
-            continue
-        current = None
-        for number, line in enumerate(_source_lines(path.name), 1):
-            if line.startswith("#"):
+    for source in sources:
+        current, fence = None, None
+        for number, line in enumerate(source, 1):
+            if fence is None and line.startswith("#"):
                 heading = line.lstrip("#").strip()
                 match = re.fullmatch(r"(MS\.[A-Z]+\.\d+\.\d+v\d+)( Instructions)?", heading)
                 current = None if match is None else (match[1], bool(match[2]))
                 if current:
                     found.setdefault(current, [])
-            elif current:
+                continue
+            fence = fence_after(line, fence)
+            if current:
                 found[current].append((number, line))
     return found
 
@@ -96,17 +101,23 @@ def _clean(raw):
     raw = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", raw)
     raw = re.sub(r"<https?://[^>]*>", "", raw)
     raw = re.sub(r"</?(?:pre|b|i|u|em|strong|code|br)\s*/?>", "", raw)
-    raw = re.sub(r"(?m)^\s*```[^\n]*$", "", raw)
+    raw = re.sub(r"(?m)^\s*(?:`{3,}|~{3,})[^\n]*$", "", raw)
     return re.sub(r"[^a-z0-9]", "", raw.casefold())
 
 
-def _raw_target(target, labels):
-    rows = _sections()[(target, True)]
+def _numbered_items(rows):
+    fence = None
+    for i, (number, line) in enumerate(rows):
+        if fence is None and (match := re.match(r"^(\d+)\.\s", line)):
+            yield i, number, match[1]
+        fence = fence_after(line, fence)
+
+
+def _raw_target(rows, labels):
     if labels is None:
         return "\n".join(line for _, line in rows)
-    # Range endpoints are raw top-level numbered lines; nested lines stay inside.
-    starts = [(i, re.match(r"^(\d+)\.\s", line)[1])
-              for i, (_, line) in enumerate(rows) if re.match(r"^\d+\.\s", line)]
+    # Range endpoints are raw top-level numbered lines; nested lines and fenced text stay inside.
+    starts = [(i, label) for i, _, label in _numbered_items(rows)]
     selected = []
     for position, (start, label) in enumerate(starts):
         if label in labels:
@@ -190,18 +201,42 @@ def test_all_target_ranges_independently_and_own_first(index, pid, target, label
     resolved = result[len(own):]
     assert resolved
     assert all(u["source"]["policy_id"] == target for u in resolved)
-    assert _clean(" ".join(u["text"] for u in resolved)) == _clean(_raw_target(target, labels))
+    source_rows = _sections()[(target, True)]
+    assert _clean(" ".join(u["text"] for u in resolved)) == _clean(_raw_target(source_rows, labels))
     # Compare exact selected units/provenance to the independently frozen S reader.
     expected = source_reader()["policies"][target]["instructions"]
     if labels is not None:
         # Raw line positions define membership; do not reuse runtime unit selection.
-        numbered = [(n, re.match(r"^(\d+)\.\s", line)[1])
-                    for n, line in _sections()[(target, True)] if re.match(r"^\d+\.\s", line)]
+        numbered = [(number, label) for _, number, label in _numbered_items(source_rows)]
         spans = [(n, numbered[i + 1][0] if i + 1 < len(numbered) else float("inf"))
                  for i, (n, label) in enumerate(numbered) if label in labels]
         expected = [u for u in expected if any(start <= u["source"]["line_start"] < end for start, end in spans)]
     assert [{k: v for k, v in u.items() if k != "command"} for u in resolved] == expected
     assert [u["source"]["line_start"] for u in resolved] == sorted(u["source"]["line_start"] for u in resolved)
+
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~~"])
+def test_independent_scanners_keep_fenced_comments_and_resume_numbered_steps(fence):
+    from explainer_checks import baseline_text
+
+    first, second = "MS.TEST.1.1v1", "MS.TEST.1.2v1"
+    raw = "\n".join([f"## {first}", "One requirement.", f"### {first} Instructions", "1. Review the setting.",
+                     f"{fence}powershell", "# Verify settings", "### MS.TEST.9.9v1 Instructions", "9. Code text",
+                     "Get-Example", fence, "2. Record the result.", f"## {second}", "Another requirement."])
+    independent = baseline_text.load({"synthetic.md": raw})["policies"]
+    assert set(independent) == {first, second}
+    assert independent[first]["line_groups"] == [
+        ("Review the setting.", False), ("# Verify settings", True), ("### MS.TEST.9.9v1 Instructions", True),
+        ("9. Code text", True), ("Get-Example", True), ("Record the result.", False),
+    ]
+    assert baseline_text.instruction_range(raw, first, ["2"]) == ["Record the result."]
+    assert baseline_text.instruction_range(raw, first, ["1"])[-1] == "Get-Example"
+    independently_scanned = _scan_sections([raw.splitlines()])
+    assert independently_scanned.keys() == {(first, False), (first, True), (second, False)}
+    rows = independently_scanned[first, True]
+    assert _raw_target(rows, ["2"]) == "2. Record the result."
+    assert "# Verify settings" in _raw_target(rows, ["1"])
 
 
 def test_nested_children_counting_note_and_uncovered_pp_pointer(index):
