@@ -35,7 +35,7 @@ def test_verdict_block_names_each_field_whose_values_it_cannot_hold() -> None:
     block = first["result_verdicts"]
     assert [pointer for pointer in block if pointer.startswith("/summary/")] == [
         f"/summary/metric_{i:03d}" for i in range(70)]
-    assert block["<omitted>"] == {"/summary": {"pointers": 130, "bytes": 3_350}}
+    assert block["<omitted>"] == {"/summary": {"pointers": 130, "bytes": 3_220}}
     assert "<pointers omitted>" not in block
     assert first["summary"] == result["summary"]  # the field itself is whole on the page
 
@@ -46,7 +46,7 @@ def test_a_protected_field_squeezed_off_the_page_says_how_many_values_the_block_
     first = pages[0]
     assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 7_325, "see": "result_verdicts",
                                 "values_not_in_result_verdicts": 168, "page": 2, "last_page": 6}
-    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 168, "bytes": 4_300}}
+    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 168, "bytes": 4_132}}
     assert all(mcp_text.emitted_size(page) <= 8_000 for page in pages)
     assert _paged(pages, "/summary") == list(result["summary"].items())
 
