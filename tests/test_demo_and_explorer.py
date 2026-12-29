@@ -162,6 +162,33 @@ def test_demo_includes_before_after_step_for_demo_tenant(tmp_path: Path) -> None
     assert "Halcyon Freight Ltd" in output
 
 
+def test_demo_remediation_displays_the_same_new_counts_as_compare(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from auditex import demo
+    from auditex.compare import build_finding_delta
+
+    sample_path = tmp_path / demo.DEMO_SAMPLE.name
+    sample_path.with_name(demo.REMEDIATED_SAMPLE.name).write_text("{}", encoding="utf-8")
+    reports = {"risk": {"grade": "high", "score": 17}}
+    current = [{"id": f"finding:{key}", "rule_id": f"rule.{key}", "severity": "high"} for key in ("known", "new-rule")]
+    before = tmp_path / "runs" / f"{demo.DEMO_TENANT_NAME}-{demo.DEMO_RUN_NAME}"
+    after = tmp_path / "runs" / f"{demo.DEMO_TENANT_NAME}-after-fixes"
+    for run, findings, rules in ((before, [], ["rule.known"]), (after, current, ["rule.known", "rule.new-rule"])):
+        (run / "reports").mkdir(parents=True)
+        (run / "findings").mkdir()
+        (run / "run-manifest.json").write_text(json.dumps({"rule_ids": rules}), encoding="utf-8")
+        (run / "reports" / "report-pack.json").write_text(json.dumps({"summary": reports, "findings": findings}), encoding="utf-8")
+        (run / "findings" / "findings.json").write_text(json.dumps(findings), encoding="utf-8")
+    delta = build_finding_delta({"path": str(before)}, {"path": str(after)})
+    assert [row["id"] for row in delta["new"]] == ["finding:known"]
+    assert [row["id"] for row in delta["newly_assessed"]] == ["finding:new-rule"]
+    monkeypatch.setattr(demo, "run_offline", lambda *args, **kwargs: 0)
+    stream = io.StringIO()
+
+    assert demo._step_remediation(_console(160, stream, pause=False), sample_path, tmp_path, [], {"summary": reports}, None)
+
+    assert f"new {len(delta['new'])} newly assessed {len(delta['newly_assessed'])}" in " ".join(stream.getvalue().split())
+
+
 def test_demo_never_loads_sensitive_users_from_environment(tmp_path: Path, monkeypatch, capsys) -> None:
     from azure_tenant_audit import sensitive_users
 

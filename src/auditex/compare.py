@@ -599,6 +599,38 @@ def unevaluated_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return _findings_unevaluated_rules(rows)
 
 
+def _chromeos_baseline_gap(
+    finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None, baseline_rows: list[dict[str, Any]],
+) -> str | None:
+    rule = "google.chromeos_device_past_aue"
+    if finding.get("rule_id") != rule:
+        return None
+    from .google_workspace.findings import _parse_google_time
+
+    reason = "rule_inputs:evidence_not_returned:chromeos_auto_update_expiration"
+    device = str(finding.get("id") or "").removeprefix(f"{rule}:")
+    section = snapshot.get("google_chromeos_devices") if snapshot is not None else None
+    devices = section.get("records") if isinstance(section, Mapping) else None
+    if device and isinstance(devices, list):
+        for row in devices:
+            if isinstance(row, dict) and device == str(row.get("id") or row.get("key") or ""):
+                inactive = str(row.get("status") or "").strip().lower() in {"deprovisioned", "disabled", "inactive"}
+                return reason if not inactive and _parse_google_time(row.get("auto_update_expiration")) is None else None
+    # A legacy run may only name the devices with missing expiry evidence in its coverage finding.
+    objects = finding.get("affected_objects")
+    if not isinstance(objects, list) or not any(isinstance(item, str) for item in objects):
+        return None
+    wanted = {item for item in objects if isinstance(item, str)}
+    for row in baseline_rows:
+        facts = row.get("returned_value")
+        affected = row.get("affected_objects")
+        if (row.get("rule_id") == "google.evidence_unknown" and isinstance(facts, Mapping)
+                and facts.get("check") == "chromeos_auto_update_expiration" and isinstance(affected, list)
+                and any(isinstance(item, str) and item in wanted for item in affected)):
+            return reason
+    return None
+
+
 def rule_coverage(bundle: RunBundle) -> dict[str, dict[str, Any]]:
     """``RunBundle.collector_coverage`` with the collectors that only a licence kept partial marked ``licence_limited``.
 
@@ -1141,7 +1173,7 @@ def _finding_delta_and_drift(
             gap = reassessment_gap(
                 right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]), raised=True,
             )
-            gap = (gap or baseline_mailboxes.gap(right[key])
+            gap = (gap or baseline_mailboxes.gap(right[key]) or _chromeos_baseline_gap(right[key], left_sections, left_rows)
                    or _unread_audit_gap(right[key], left_manifest, left_sections) or _section_gap(right[key], left_manifest))
             if gap in _GAPS_OF_THE_PASS_ONLY:
                 gap = None
@@ -1303,10 +1335,9 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     before, after = runs[0], runs[-1]
     pairs = [row for row in result.get("adjacent_diffs") or [] if isinstance(row, dict)]
     blocked_pairs = [row for row in pairs if row.get("status") == "blocked"] if len(runs) > 2 else []
-    compared = {
-        str((pair.get(side) or {}).get("path"))
-        for pair in [*pairs, baseline] if pair.get("status") == "ok" for side in ("left_run", "right_run")
-    }
+    compared = {position for index, pair in enumerate(pairs) if pair.get("status") == "ok" for position in (index, index + 1)}
+    if baseline.get("status") == "ok":
+        compared.update((0, len(runs) - 1))
     if baseline.get("status") == "blocked":
         # The recorded reason comes first: a blocked pair is not a comparison that found nothing.
         code = f" [{_md(baseline.get('code'))}]" if baseline.get("code") else ""
@@ -1315,7 +1346,8 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
         f"- Tenant: {_md(context.get('tenant_key') or before.get('tenant_name') or before.get('tenant_id'))}",
         f"- Before: {_md(before.get('run_id') or before.get('path'))} ({_run_date(before)})",
         f"- After: {_md(after.get('run_id') or after.get('path'))} ({_run_date(after)})",
-        f"- Runs compared: {len(compared)} of {len(runs)}" if blocked_pairs else f"- Runs compared: {len(runs)}",
+        f"- Runs supplied: {len(runs)}",
+        f"- Runs compared: {len(compared)}" + (f" of {len(runs)}" if len(compared) < len(runs) else ""),
         *(
             f"- Not compared: {_md((pair.get('left_run') or {}).get('run_id') or (pair.get('left_run') or {}).get('path'))} and "
             f"{_md((pair.get('right_run') or {}).get('run_id') or (pair.get('right_run') or {}).get('path'))} "
@@ -1337,8 +1369,10 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     summary = baseline.get("summary") if isinstance(baseline.get("summary"), dict) else {}
     versions = delta.get("product_versions") or {}
     not_compared = [row for row in baseline.get("not_compared") or [] if isinstance(row, dict)]
-    if not not_compared and not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed")) and not any(
-        summary.get(key) for key in ("added", "removed", "changed")
+    if (
+        grade_before == grade_after and risk_before.get("score") == risk_after.get("score")
+        and not not_compared and not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed"))
+        and not any(summary.get(key) for key in ("added", "removed", "changed"))
     ):
         compared_status = "compared; no differences found"
     lines += [
