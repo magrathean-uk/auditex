@@ -121,6 +121,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- External assessment imports preserve whitespace in join identifiers. Monkey365 uses the latest timestamp by
+  UTC instant across its findings (#469).
 - A malformed Home and Pro end-of-support date leaves Windows support unknown. Device summaries reuse a successful
   lifecycle lookup and evaluate it on the run's date (#418).
 - Finding volume stays within the risk grade set by the most severe open finding or coverage gap. Each unread
