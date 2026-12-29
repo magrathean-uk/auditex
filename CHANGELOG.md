@@ -981,8 +981,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: Exchange evidence. The audit wrappers select `exchange_policy` by default instead of the retired `exchange`
   collector. For that part the lab audit needs PowerShell, the ExchangeOnlineManagement module, and
   `Exchange.ManageAsApp` with the Global Reader role on the reader app (#543).
-- Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests are also found in the `-identity` and
-  `-workload` folders beside the run folder, and those of another run or tenant are left out (#543).
+- Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests in the sibling `-identity` and
+  `-workload` folders are attached when the run manifest confirms their run, tenant and completion after the run started.
+  Evidence from a skipped seeding step is left out (#543).
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
 - Lab kit: verification targets. The verifier counts managed devices over every page and reports a read that failed

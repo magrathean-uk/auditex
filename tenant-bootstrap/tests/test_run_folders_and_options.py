@@ -82,7 +82,7 @@ def kit(tmp_path: Path) -> Kit:
 # ---- one run directory for seeding and verification ---------------------------------------------------------------
 
 
-def test_seeding_and_verification_use_the_same_folders_with_a_config_from_elsewhere(kit):
+def test_seeding_and_verification_use_the_same_folders_with_a_config_from_elsewhere(kit, replay):
     outside = kit.tmp / "configs"
     outside.mkdir()
     config = lab_config(outside, LAB_TENANT)
@@ -103,6 +103,10 @@ def test_seeding_and_verification_use_the_same_folders_with_a_config_from_elsewh
     assert {name: Path(artifacts[name]).parent for name in expected} == {name: runs / folder for name, folder in expected.items()}
     assert json.loads(Path(artifacts["workloadManifest"]).read_text(encoding="utf-8"))["runName"] == "lab-workload"
     assert sorted(path.name for path in (outside / "runs").iterdir()) == ["lab-workload"]  # only the old one
+    seed = replay._bootstrap_seed_provenance(runs / "lab")
+    for stage in ("identity", "workload"):
+        assert seed[stage]["tenantId"] == LAB_TENANT
+        assert Path(seed[stage]["manifest_path"]).parent == runs / f"lab-{stage}"
 
 
 def test_the_largest_lab_names_the_folder_of_each_seeder(kit):
@@ -278,11 +282,15 @@ def _seed_run(runs: Path, *, layout: str = "beside", **changes: dict) -> Path:
     """Write what one bootstrap run leaves behind; ``changes`` alters the manifest of a stage."""
     run = runs / "lab"
     run.mkdir(parents=True)
-    (run / "run-manifest.json").write_text(json.dumps({"runName": "lab", "tenantId": LAB_TENANT}), encoding="utf-8")
+    parent = {"runName": "lab", "tenantId": LAB_TENANT, "startedAt": "2026-12-28T10:00:00.800Z"}
+    (run / "run-manifest.json").write_text(json.dumps(parent), encoding="utf-8")
     for stage in ("identity", "workload"):
         folder = runs / f"lab-{stage}" if layout == "beside" else run
         folder.mkdir(exist_ok=True)
-        manifest = {"runName": f"lab-{stage}", "tenantId": LAB_TENANT, "status": "completed", **changes.get(stage, {})}
+        manifest = {
+            "runName": f"lab-{stage}", "tenantId": LAB_TENANT, "status": "completed",
+            "completedAt": "2026-12-28T10:01:00Z", **changes.get(stage, {}),
+        }
         (folder / f"{stage}-seed-az-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return run
 
@@ -306,13 +314,51 @@ def test_seed_provenance_of_another_run_or_tenant_is_left_out(replay, tmp_path, 
 
 
 def test_the_seed_manifest_of_the_seeder_folder_wins_over_one_in_the_run_folder(replay, tmp_path):
-    run = _seed_run(tmp_path / "runs", layout="inside", workload={"completedAt": "older"})
+    run = _seed_run(tmp_path / "runs", layout="inside", workload={"completedAt": "2026-12-28T10:00:00.123Z"})
     current = tmp_path / "runs" / "lab-workload"
     current.mkdir()
     assert "workload" not in replay._bootstrap_seed_provenance(run)  # the seeder left no manifest in its own folder
-    manifest = {"runName": "lab-workload", "tenantId": LAB_TENANT, "completedAt": "current"}
+    manifest = {"runName": "lab-workload", "tenantId": LAB_TENANT, "completedAt": "2026-12-28T10:02:00Z"}
     (current / "workload-seed-az-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    assert replay._bootstrap_seed_provenance(run)["workload"]["completedAt"] == "current"
+    assert replay._bootstrap_seed_provenance(run)["workload"]["completedAt"] == manifest["completedAt"]
+
+
+@pytest.mark.parametrize("missing", [None, "runName", "tenantId", "startedAt"])
+def test_sibling_seed_provenance_requires_parent_run_identity_and_start(replay, tmp_path, missing):
+    run = _seed_run(tmp_path / "runs", identity={"tenantId": OTHER_TENANT}, workload={"tenantId": OTHER_TENANT})
+    parent_path = run / "run-manifest.json"
+    if missing is None:
+        parent_path.unlink()
+    else:
+        parent = json.loads(parent_path.read_text(encoding="utf-8"))
+        parent["tenantId"] = OTHER_TENANT
+        parent.pop(missing)
+        parent_path.write_text(json.dumps(parent), encoding="utf-8")
+    assert replay._bootstrap_seed_provenance(run) is None
+
+
+@pytest.mark.parametrize("completed_at", ["2026-12-28T10:00:00.123Z", "invalid", None])
+def test_seed_provenance_requires_a_completion_since_the_parent_started(replay, tmp_path, completed_at):
+    run = _seed_run(tmp_path / "runs", workload={"completedAt": completed_at})
+    seed = replay._bootstrap_seed_provenance(run)
+    assert "identity" in seed and "workload" not in seed
+
+
+def test_seed_provenance_leaves_out_a_stage_the_bootstrap_skipped(replay, tmp_path):
+    run = _seed_run(tmp_path / "runs")
+    parent_path = run / "run-manifest.json"
+    parent = json.loads(parent_path.read_text(encoding="utf-8"))
+    parent["components"] = {"identityStatus": "completed", "workloadStatus": "skipped"}
+    parent_path.write_text(json.dumps(parent), encoding="utf-8")
+    seed = replay._bootstrap_seed_provenance(run)
+    assert "identity" in seed and "workload" not in seed
+
+
+def test_direct_seed_provenance_can_be_read_without_a_parent_manifest(replay, tmp_path):
+    run = _seed_run(tmp_path / "runs", layout="inside")
+    (run / "run-manifest.json").unlink()
+    seed = replay._bootstrap_seed_provenance(run)
+    assert "identity" in seed and "workload" in seed
 
 
 def test_seed_manifests_that_contradict_each_other_are_both_left_out(replay, tmp_path):
