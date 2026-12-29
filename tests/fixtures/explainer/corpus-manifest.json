@@ -1,9 +1,9 @@
 {
  "inputs_sha256": {
   "configs/explainer-baselines.json": "4a9000213454d7a5b8234f52ded5d2abf14ae78d45a6742e0096957b541362fc",
-  "configs/explainer-template.json": "c2b3291c6d9387fcbe53165e40125cc85a7c09e27c99d11bd4879e14ac1d5c44",
+  "configs/explainer-template.json": "048bcfc1d19d43f4ec8910243534d525c319de5b4a6022b6ffac2158bc55c6d5",
   "configs/explainer-what-to-collect.json": "e5b1e307d16c125133a54ea5f04aa4471abb9b0b5a9f99f0d91f7caf02542efc",
-  "configs/scuba-value-rules.json": "46fe9fba54106605b3516e9d050fb635753cfe88eda9dec6658da0f4a6f1520b",
+  "configs/scuba-value-rules.json": "febdccfd8f329dd22c203c9046f3a8b7439647278e7c112c229267f56bfce301",
   "tests/fixtures/explainer/checks/english-words.txt": "b619cca2de479ba35eb5a2c4fd7f3012089b503dd2bca29ccdcf6ff647d70ee9",
   "tests/fixtures/explainer/checks/train-identifiers.json": "47380fc645a8be404c5649c06a1788667f9b8d65b628a09f8eaf003fb285ac60"
  },
