@@ -110,6 +110,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Google group posting requires an explicit moderation value before reporting unmoderated posting. Malformed
+  2-step verification flags produce the same evidence diagnostic as missing flags. Gmail and external-sharing
+  checks reuse finding metadata and prepared internal domains (#429).
 - eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
   distinct case once within the fan-out limit (#410).
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).
