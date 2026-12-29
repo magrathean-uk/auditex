@@ -1384,13 +1384,15 @@ def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int
     for owner_module, site, candidates, params_expr in _request_associations(module):
         params, params_complete = _resolved_params(owner_module, params_expr)
         endpoints: list[tuple[_Module, ast.AST]] = []
-        endpoint_complete = False
+        endpoint_complete = True
         for candidate in candidates:
             values, complete = _RESOLVER.values(owner_module, candidate)
             found = [(owner, node) for owner, node in values if _endpoint_text(owner, node) is not None]
             if found:
                 endpoints.extend(found)
-                endpoint_complete = complete if not endpoint_complete else endpoint_complete and complete
+                # An argument that shows an endpoint and may be something else too leaves the request unresolved. One that
+                # shows none (a client, a label) cannot be told from an argument that is no endpoint, and is not counted.
+                endpoint_complete &= complete
         for owner, node in endpoints:
             reads.append((module.label, site.lineno, str(_endpoint_text(owner, node)), params))
         if not (endpoints and endpoint_complete and params_complete):
@@ -1564,6 +1566,26 @@ def test_an_unresolved_request_is_reported_not_passed() -> None:
     # A visible content query on an unresolved endpoint is still refused.
     reads, open_requests = _endpoints_in(_synthetic('def run(client, path):\n    client.get_all(path, params={"$expand": "messages"})\n'))
     assert [_content_reason(_UNRESOLVED_ENDPOINT, params) for *_, params in open_requests] == ["$expand requests content"]
+
+
+@pytest.mark.parametrize(
+    ("arguments", "endpoints", "unresolved"),
+    [
+        # An argument that shows an endpoint may also be a value the scan cannot see: unresolved in either order.
+        ('first="/users" if known else build(), second="/groups"', {"/users", "/groups"}, ["run"]),
+        ('second="/groups", first="/users" if known else build()', {"/users", "/groups"}, ["run"]),
+        # Controls: every endpoint argument literal, and none of them visible.
+        ('first="/users", second="/groups"', {"/users", "/groups"}, []),
+        ("first=build(), second=known", set(), ["run"]),
+    ],
+)
+def test_a_partly_visible_endpoint_argument_is_reported_in_any_order(
+    arguments: str, endpoints: set[str], unresolved: list[str]
+) -> None:
+    source = f"def run(client, known):\n    return client.get_all({arguments}, params={{'$top': '5'}})\n"
+    reads, open_requests = _endpoints_in(_synthetic(source))
+    assert {url for _, _, url, params in reads if params} == endpoints
+    assert [qualname for _, qualname, _, _ in open_requests] == unresolved
 
 
 def test_graph_request_methods_take_params_by_keyword() -> None:
@@ -2011,8 +2033,9 @@ def _untraceable_launches(module: _Module) -> list[tuple[str, str, int, str]]:
                 # (``*args``, ``**options``, a relative import), is reported.
                 given = _module_name_argument(node)
                 values, complete = _STRICT.values(module, given) if given is not None else ([], False)
-                names = {value.value for _, value in values if isinstance(value, ast.Constant)}
-                if not complete or len(names) != len(values) or not all(isinstance(name, str) for name in names):
+                literal = all(isinstance(value, ast.Constant) and isinstance(value.value, str) for _, value in values)
+                names = {value.value for _, value in values} if literal else set()
+                if not (complete and literal):
                     report(node, "import of a computed module name")
                 elif names & _LAUNCHER_MODULES:
                     report(node, f"import of {sorted(names & _LAUNCHER_MODULES)[0]} through a name")
@@ -2146,12 +2169,41 @@ def _audited_violation(name: str) -> bool:
     return not any(api_inventory.words_are_read(adapter, [name]) for adapter in ("powershell_graph", "m365dsc"))
 
 
+_READ_GUARD = "src/azure_tenant_audit/adapters/read_guard.py"
+
+
+def _class_docstring(module: _Module, name: str) -> ast.Constant:
+    """The docstring node of a class, found in the source, so that it is still found after the class moves."""
+    body = next(node.body for node in ast.walk(module.tree) if isinstance(node, ast.ClassDef) and node.name == name)
+    assert isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+    assert isinstance(body[0].value.value, str)
+    return body[0].value
+
+
+def _sites_within(sites: Iterable[CommandSite], label: str, node: ast.expr) -> list[CommandSite]:
+    return [site for site in sites if site[0] == label and node.lineno <= site[2] <= (node.end_lineno or node.lineno)]
+
+
 def test_docstrings_and_comments_are_not_command_sites(source_commands: CommandInventory) -> None:
     sites = source_commands.sites
-    read_guard_lines = {line for file, _, line, _ in sites if file == "src/azure_tenant_audit/adapters/read_guard.py"}
-    # read_guard.py:95 names Import-Module and Invoke-Expression in a docstring; it is not an executable site.
-    assert 95 not in read_guard_lines
-    assert not any("Import-Module" in text for file, _, _, text in sites if file.endswith("read_guard.py"))
+    # The VettedCommand docstring names Import-Module and Invoke-Expression; it is not an executable site.
+    docstring = _class_docstring(_module_for(REPO_ROOT / _READ_GUARD), "VettedCommand")
+    assert {"Import-Module", "Invoke-Expression"} <= set(re.findall(r"\w+-\w+", docstring.value))
+    assert _sites_within(sites, _READ_GUARD, docstring) == []
+    assert not any("Import-Module" in text for file, _, _, text in sites if file == _READ_GUARD)
+
+
+@pytest.mark.parametrize("moved", [0, 7])
+def test_text_extracted_from_a_docstring_is_found_wherever_it_stands(monkeypatch: pytest.MonkeyPatch, moved: int) -> None:
+    module = _Module("\n" * moved + (REPO_ROOT / _READ_GUARD).read_text(encoding="utf-8"), _READ_GUARD)
+    docstring = _class_docstring(module, "VettedCommand")
+    assert _sites_within(_command_sites_in(module)[0], _READ_GUARD, docstring) == []
+    # A scan that took the docstring for a runner's input, and did not exclude it, is caught.
+    call = next(node for node in ast.walk(module.tree) if isinstance(node, ast.Call))
+    monkeypatch.setitem(globals(), "_runner_inputs", lambda _module: iter([(call, module, docstring)]))
+    assert _command_sites_in(module)[0] == []
+    monkeypatch.setattr(module, "docstrings", set())
+    assert [text for *_, text in _sites_within(_command_sites_in(module)[0], _READ_GUARD, docstring)] == [docstring.value]
 
 
 def _command_violations(sites: Iterable[CommandSite]) -> tuple[list[str], dict[tuple[str, str], set[str]]]:
@@ -2388,6 +2440,23 @@ def test_direct_and_aliased_launches_are_not_untraceable() -> None:
         '    return os.environ.get("X"), getattr(os, "O_CLOEXEC", 0), hasattr(os, "geteuid")\n'
     )
     assert _untraceable_launches(_synthetic(source)) == []
+
+
+@pytest.mark.parametrize(
+    ("names", "reasons"),
+    [
+        ('("json", "json")', []),  # a name given twice is still a literal name
+        ('("json", "csv", "json")', []),
+        ('("subprocess", "subprocess")', ["import of subprocess through a name"]),
+        ('("json", "json", build())', ["import of a computed module name"]),
+        ('("json", "json", 1)', ["import of a computed module name"]),
+        ('("json", b"json")', ["import of a computed module name"]),
+        ('("json", ["json"])', ["import of a computed module name"]),
+    ],
+)
+def test_repeated_literal_module_names_are_not_computed_names(names: str, reasons: list[str]) -> None:
+    source = f"import importlib\nNAMES = {names}\ndef f():\n    for name in NAMES:\n        importlib.import_module(name)\n"
+    assert [why for *_, why in _untraceable_launches(_synthetic(source))] == reasons
 
 
 def _planted(source: str, name: str = "planted.py", dotted: str | None = None) -> _Module:
@@ -2653,21 +2722,28 @@ def test_values_the_scan_cannot_prove_literal_leave_the_launch_unresolved(source
     assert {qualname for _, qualname, _ in unresolved} & {"f", "R.go"}, unresolved
 
 
+def _scripts(sites: list[CommandSite]) -> list[str]:
+    """The script texts the scan took from the launches, without the ``pwsh -Command`` in front of them."""
+    return sorted(text for *_, text in sites if text not in {"pwsh", "-Command"})
+
+
 def test_values_proved_literal_stay_resolved() -> None:
-    # Strings passed to a logger, read-only calls and a launch with only known options are proved literal.
+    # Strings passed to a logger, read-only calls and a launch with only known options are proved literal. Each input
+    # has a text of its own, so a launch the scan drops is missed.
     source = (
         'import asyncio, logging, subprocess\nLOG = logging.getLogger(__name__)\n'
-        f'ARGV = {_ARGV}\nOPTS = {{"args": {_ARGV}, "check": False, "env": None}}\n'
+        f'ARGV = {_ARGV}\nOPTS = {{"args": ["pwsh", "-Command", "Get-Host"], "check": False, "env": None}}\n'
         'def helper(argv):\n    return len(argv)\n'
-        'async def f():\n    cmd = "pwsh -Command Get-Date"\n    LOG.info("running %s", cmd)\n'
+        'async def f():\n    cmd = "pwsh -Command Get-Location"\n    LOG.info("running %s", cmd)\n'
         '    LOG.info("argv %s", " ".join(ARGV))\n    helper(ARGV)\n    print(list(ARGV), sorted(OPTS))\n'
         '    await asyncio.create_subprocess_shell(cmd, stdout=None, limit=1024)\n'
-        '    subprocess.run(ARGV, input="Get-Date", text=True, timeout=5)\n    subprocess.run(**OPTS)\n'
-        '    subprocess.run(["pwsh", "-Command", "GET-DATE".lower()])\n'
+        '    subprocess.run(ARGV, input="Get-Module", text=True, timeout=5)\n    subprocess.run(**OPTS)\n'
+        '    subprocess.run(["pwsh", "-Command", "GET-TIMEZONE".lower()])\n'
     )
     module = _planted(source)
     sites, unresolved = _command_sites_in(module)
     assert unresolved == [], unresolved
+    assert _scripts(sites) == ["GET-TIMEZONE", "Get-Date", "Get-Host", "Get-Module", "pwsh -Command Get-Location"]
     assert _command_violations(sites)[0] == []
 
 
@@ -2845,12 +2921,13 @@ def test_a_shortcut_callee_the_module_does_not_shadow_stays_resolved() -> None:
     # Builtins the module never binds, and the source names imported from their own modules, keep the shortcut.
     source = (
         'import subprocess\nfrom azure_tenant_audit.adapters.read_guard import VettedCommand\n'
-        f'from azure_tenant_audit.graph import graph_url\nARGV = {_ARGV}\n'
+        f'from azure_tenant_audit.graph import graph_url\nARGV = {_ARGV}\nOTHER = ["pwsh", "-Command", "Get-Host"]\n'
         'def audit():\n    VettedCommand(ARGV)\n    graph_url(ARGV)\n    len(ARGV)\n'
-        '    subprocess.run(list(ARGV))\n    subprocess.run(sorted(VettedCommand(graph_url(ARGV))))\n'
+        '    subprocess.run(list(ARGV))\n    subprocess.run(sorted(VettedCommand(graph_url(OTHER))))\n'
     )
     sites, unresolved = _command_sites_in(_planted(source))
     assert unresolved == [], unresolved
+    assert _scripts(sites) == ["Get-Date", "Get-Host"]
     assert _command_violations(sites)[0] == []
 
 
@@ -2936,12 +3013,18 @@ def test_a_class_body_name_resolves_in_the_class_namespace(source: str) -> None:
 
 
 def test_a_class_namespace_is_not_read_from_its_methods() -> None:
-    # A method reads the module's name, not the class body's; a class-local literal read in the body stays resolved.
-    source = (f"import subprocess\nargv = {_ARGV}\nclass Job:\n    argv = {_SET_MAILBOX}\n    def go(self):\n"
-              f"        subprocess.run(argv)\nclass Probe:\n    argv = {_ARGV}\n    subprocess.run(argv)\n")
-    sites, unresolved = _command_sites_in(_planted(source))
-    assert unresolved == [], unresolved
-    assert _command_violations(sites)[0] == []
+    # A method reads the module's name, not the class body's; a class-local literal read in the body stays resolved. Each
+    # launch has a source of its own: a name read in a class body also counts the module's binding, which would hide the
+    # loss of the method's launch.
+    method = (f"import subprocess\nargv = {_ARGV}\nclass Job:\n    argv = {_SET_MAILBOX}\n    def go(self):\n"
+              "        subprocess.run(argv)\n")
+    body = (f"import subprocess\nargv = {_ARGV}\nclass Probe:\n"
+            '    argv = ["pwsh", "-Command", "Get-Host"]\n    subprocess.run(argv)\n')
+    for source, scripts in ((method, ["Get-Date"]), (body, ["Get-Date", "Get-Host"])):
+        sites, unresolved = _command_sites_in(_planted(source))
+        assert unresolved == [], unresolved
+        assert _scripts(sites) == scripts
+        assert _command_violations(sites)[0] == []
 
 
 _IMPORTER_FORMS = (
@@ -3622,11 +3705,97 @@ def test_google_provider_has_no_media_export_or_batch_path() -> None:
     assert hits == []
 
 
+# The metadata each Drive read must ask for: the cursor of the next page and what the normaliser and the findings read.
+_DRIVE_REQUIRED_FIELDS = {
+    "files.list": {
+        "nextPageToken", "files/id", "files/name", "files/mimeType", "files/webViewLink", "files/shared", "files/driveId",
+        "files/modifiedTime", "files/owners/emailAddress", "files/owners/displayName",
+        *(f"files/permissions/{name}"
+          for name in ("id", "type", "role", "emailAddress", "domain", "allowFileDiscovery", "deleted")),
+    },
+    "drives.list": {
+        "nextPageToken", "drives/id", "drives/name", "drives/hidden", "drives/createdTime", "drives/restrictions",
+    },
+}
+# Metadata a Drive read may ask for as well. Any other field, or a whole object, has to be reviewed into these tables.
+_DRIVE_PERMITTED_FIELDS = {"files.list": {"files/permissionIds"}, "drives.list": set()}
+
+
+def _mask_fields(mask: str | None) -> set[str]:
+    """The path of every field a mask selects: ``files(id,owners(emailAddress))`` is ``files/id`` and
+    ``files/owners/emailAddress``. A field selected whole keeps its own path, and a wildcard stays a ``*``."""
+    fields: set[str] = set()
+    parents: list[str] = []
+    name = ""
+    for char in f"{mask or ''},":
+        if char == "(":
+            parents.append(name)
+            name = ""
+        elif char in "),":
+            if name:
+                fields.add("/".join([*parents, name]))
+            name = ""
+            if char == ")":
+                parents.pop()
+        else:
+            name += char
+    assert not parents, f"unbalanced field mask: {mask}"
+    return fields
+
+
+def _drive_mask_faults(chain: str, mask: str | None) -> set[str]:
+    """What a Drive read's mask leaves out or asks for beyond the reviewed metadata."""
+    selected, required = _mask_fields(mask), _DRIVE_REQUIRED_FIELDS[chain]
+    return {f"missing {field}" for field in required - selected} | {
+        f"not permitted {field}" for field in selected - required - _DRIVE_PERMITTED_FIELDS[chain]
+    }
+
+
+def _sent_drive_masks() -> dict[str, str | None]:
+    """The mask the client sends with each Drive list request, taken from the request itself."""
+    from types import SimpleNamespace
+
+    from auditex.google_workspace.client import GoogleWorkspaceClient
+    from auditex.google_workspace.drive_scope import SHARED_DRIVES_SCOPE
+
+    sent: dict[str, str | None] = {}
+
+    def resource(name: str) -> Any:
+        def _list(**kwargs: Any) -> Any:
+            sent[f"{name}.list"] = kwargs.get("fields")
+            return SimpleNamespace(execute=lambda: {name: []})
+
+        return lambda: SimpleNamespace(list=_list)
+
+    client = GoogleWorkspaceClient(credentials=None)
+    client._services[("drive", "v3")] = SimpleNamespace(files=resource("files"))
+    client._services[("drive", "v3", SHARED_DRIVES_SCOPE)] = SimpleNamespace(drives=resource("drives"))
+    client.list_drive_files()
+    client.list_shared_drives()
+    return sent
+
+
 def test_drive_reads_ask_only_for_metadata_fields(google_calls: tuple[GoogleCall, ...]) -> None:
-    drive = [keywords for _, _, chain, keywords in google_calls if chain in {"files.list", "drives.list"}]
-    assert len(drive) == 2
-    for keywords in drive:
-        assert "fields" in keywords
+    # The source holds one call of each kind, so the two requests recorded below are all there are.
+    drive = sorted(chain for _, _, chain, _ in google_calls if chain in _DRIVE_REQUIRED_FIELDS)
+    assert drive == ["drives.list", "files.list"]
+    sent = _sent_drive_masks()
+    assert sorted(sent) == drive
+    assert {chain: _drive_mask_faults(chain, mask) for chain, mask in sent.items()} == {chain: set() for chain in drive}
+
+
+@pytest.mark.parametrize("chain", ["files.list", "drives.list"])
+def test_a_drive_mask_that_is_empty_swapped_widened_or_incomplete_is_refused(chain: str) -> None:
+    masks = {name: ",".join(sorted(fields)) for name, fields in _DRIVE_REQUIRED_FIELDS.items()}
+    rows, other = chain.split(".")[0], next(name for name in masks if name != chain)
+    assert _drive_mask_faults(chain, masks[chain]) == set()
+    for mask in (None, "", "*", rows, f"nextPageToken,{rows}", f"nextPageToken,{rows}(*)", masks[other]):
+        assert _drive_mask_faults(chain, mask), mask
+    for extra in ("*", rows, f"{rows}(*)", f"{rows}/description", f"{rows}(contentHints(indexableText))"):
+        assert len(_drive_mask_faults(chain, f"{masks[chain]},{extra}")) == 1, extra
+    for field in _DRIVE_REQUIRED_FIELDS[chain]:
+        incomplete = ",".join(_DRIVE_REQUIRED_FIELDS[chain] - {field})
+        assert _drive_mask_faults(chain, incomplete) == {f"missing {field}"}
 
 
 def _requested_scopes() -> dict[str, set[str]]:
@@ -3800,11 +3969,12 @@ def test_alert_mask_drops_message_text_and_keeps_normalised_fields() -> None:
     alert = {"alertId": "a1", "type": "Suspicious login", "createTime": "2026-01-01T00:00:00Z",
              "metadata": {"severity": "HIGH", "status": "NOT_STARTED"},
              "data": {"messages": [{"messageBodySnippet": marker, "subjectText": marker}]}}
+    deleted = {**alert, "alertId": "a2", "deleted": True}  # dropped by the client, but only if the mask asks for the flag
     seen: dict[str, Any] = {}
 
     class _Req:
         def execute(self) -> dict[str, Any]:
-            return {"alerts": _masked([alert], seen["fields"])}
+            return {"alerts": _masked([alert, deleted], seen["fields"])}
 
     def _list(**kwargs: Any) -> _Req:
         seen.update(kwargs)
@@ -3814,6 +3984,7 @@ def test_alert_mask_drops_message_text_and_keeps_normalised_fields() -> None:
     client._services[("alertcenter", "v1beta1")] = SimpleNamespace(alerts=lambda: SimpleNamespace(list=_list))
     rows = client.list_alerts()
     assert seen["fields"] == ALERT_FIELDS
+    assert [row["alertId"] for row in rows] == ["a1"]
     assert marker not in json.dumps(rows)
     for kept in ("alertId", "type", "createTime", "metadata"):
         assert kept in rows[0]
@@ -3823,6 +3994,7 @@ def test_alert_mask_drops_message_text_and_keeps_normalised_fields() -> None:
     result = GoogleAlertCenterCollector().run({"client": client})
     stored = json.dumps(result.payload, default=str)
     assert marker not in stored
+    assert [row["alertId"] for row in result.payload["alerts"]["value"]] == ["a1"]
     stored_alert = result.payload["alerts"]["value"][0]
     assert stored_alert["metadata"] == {"severity": "HIGH", "status": "NOT_STARTED"}
     assert "data" not in stored_alert
