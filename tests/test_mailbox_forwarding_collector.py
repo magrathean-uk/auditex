@@ -83,6 +83,30 @@ def test_collector_flags_external_forwarding_rule() -> None:
     assert rule["external_recipients"] == ["attacker@evil.example"]
 
 
+def test_mixed_case_domains_and_addresses_match_and_the_domain_list_is_not_walked_per_rule(monkeypatch) -> None:
+    walks = []
+
+    class Domains(frozenset):
+        def __iter__(self):  # noqa: ANN204
+            walks.append(1)
+            return super().__iter__()
+
+    fetch = MailboxForwardingCollector._fetch_accepted_domains
+    monkeypatch.setattr(MailboxForwardingCollector, "_fetch_accepted_domains", lambda *args: Domains(fetch(*args)))
+    recipients = ["Bob@CONTOSO.com", "eve@Contoso.Example", "Mallory@Evil.Example"]
+    users = [{"id": "u1", "userPrincipalName": "Alice@Contoso.com", "mail": "Alice@Contoso.com", "accountEnabled": True}]
+    domains = [{"id": "Contoso.COM", "isVerified": True}, {"id": "EVIL.example", "isVerified": False}]
+    rules = {"u1": [{"id": f"rule-{n}", "displayName": "Forward", "isEnabled": True, "conditions": {},
+                     "actions": {"forwardTo": [{"emailAddress": {"address": address}}]}} for n, address in enumerate(recipients)]}
+
+    result = MailboxForwardingCollector().run({"client": _FakeClient(users, domains, rules), "top": 100})
+
+    assert result.status == "ok"
+    verdicts = [row["forwards_externally"] for row in result.payload["messageRules"]["value"]]
+    assert verdicts == [False, True, True]
+    assert len(walks) == 1  # the collector lists the domains once; the three rules only look theirs up
+
+
 def test_collector_classifies_internal_only_forwarding() -> None:
     users = [
         {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
