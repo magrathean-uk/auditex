@@ -158,8 +158,6 @@ def _broken(change):
 
 
 BROKEN_FRAMES = {
-    "not strict JSON": lambda: '{"version": "answer-frames-v1", "version": "x"}',
-    "constant": lambda: '{"limits": NaN}',
     "unknown version": lambda: _broken(lambda d: d.update(version="answer-frames-v0")),
     "extra key": lambda: _broken(lambda d: d.update(model="free")),
     "zero limit": lambda: _broken(lambda d: d["limits"].update(use=0)),
@@ -204,6 +202,21 @@ def test_a_broken_frames_file_is_refused():
         with pytest.raises(FramesError):
             parse_frames(make())
             pytest.fail(name)
+
+
+@pytest.mark.parametrize("kind", ["duplicate", "non-finite"])
+def test_frame_validation_refuses_non_strict_json_before_examining_the_schema(kind):
+    data = json.loads(resources.files("auditex").joinpath(FRAMES_FILE).read_text(encoding="utf-8"))
+    valid = json.dumps(data)
+    assert parse_frames(valid) == frames()
+    if kind == "duplicate":
+        invalid = '{"version": "duplicate", ' + valid.removeprefix("{")
+        assert json.loads(invalid) == data
+    else:
+        invalid = valid.replace(f'"use": {data["limits"]["use"]}', '"use": NaN', 1)
+        assert invalid != valid
+    with pytest.raises(FramesError, match=r"is not strict JSON$"):
+        parse_frames(invalid)
 
 
 # ---------------------------------------------------------------- the form accepts and renders
@@ -268,11 +281,58 @@ def test_answer_form_exposes_the_schema_with_the_allowed_id_enums():
     assert form["schema"]["properties"]["use"]["items"]["enum"] == list(item_bank(item))
     assert form["schema"]["properties"]["show"]["items"]["enum"] == showable(item) == form["show"]
     assert form["schema"]["additionalProperties"] is False and form["limits"] == {"use": frames()["limits"]["use"]}
+    validator = _schema_validator(form["schema"])
     for bad in (_a([]), _a(["is-not-met"]), _a(["is-met", "is-met"]), _a(["is-met"], _ids(item, "verdict")),
                 dict(_a(["is-met"]), say="This check is met."), {"use": ["is-met"]}, _a(["This check is met."])):
         with pytest.raises(jsonschema.ValidationError):
-            jsonschema.validate(bad, form["schema"])
+            validator.validate(bad)
         assert not check_answer(bad, item, DIGEST)["pass"], bad
+
+
+def _schema_validator(schema):
+    validator = jsonschema.validators.validator_for(schema)
+    validator.check_schema(schema)
+    return validator(schema)
+
+
+def test_reused_schema_validator_still_checks_the_schema_itself():
+    with pytest.raises(jsonschema.SchemaError):
+        _schema_validator({"type": "invalid-type"})
+
+
+def test_reference_checks_index_the_digest_only_for_an_absent_reference():
+    class ObservedDigest(dict):
+        scans = 0
+
+        def __getitem__(self, key):
+            if key == "items":
+                self.scans += 1
+            return super().__getitem__(key)
+
+    digest = ObservedDigest(DIGEST)
+    item = next(item for item in ITEMS if showable(item))
+    own = showable(item)[0]
+    foreign = ref_of(_other(item), "reason")
+    use = _good(item)["use"]
+
+    for refs in ([], [own]):
+        assert check_answer(_a(use, refs), item, digest) == {"pass": True, "failures": []}
+    assert check_answer(_a(use, [own, own]), item, digest)["failures"] == [
+        {"check": "duplicate", "detail": f'show lists "{own}" twice'},
+    ]
+    assert check_answer({"use": use, "show": "malformed"}, item, digest)["failures"] == [
+        {"check": "form", "detail": "show is not a list of reference ids"},
+    ]
+    assert digest.scans == 0
+
+    failures = check_answer(_a(use, [foreign, "v9999", "bad", foreign]), item, digest)["failures"]
+    assert failures == [
+        {"check": "reference", "detail": f'"{foreign}" is another item\'s value, not a value of this item'},
+        {"check": "reference", "detail": '"v9999" is no value of the digest, not a value of this item'},
+        {"check": "reference", "detail": '"bad" is not a reference id such as v4, not a value of this item'},
+        {"check": "duplicate", "detail": f'show lists "{foreign}" twice'},
+    ]
+    assert digest.scans == 1
 
 
 # ---------------------------------------------------------------- correct by construction
@@ -327,12 +387,13 @@ def test_every_answer_the_schema_admits_passes_and_renders_only_bank_text():
     rng = random.Random(119)
     for item in _policy_items():
         form, bank = answer_form(item), item_bank(item)
+        validator = _schema_validator(form["schema"])
         texts = {entry["text"] for entry in bank.values()}
         for _ in range(12):
             use = rng.sample(list(bank), rng.randint(1, form["schema"]["properties"]["use"]["maxItems"]))
             show = rng.sample(form["show"], rng.randint(0, len(form["show"])))
             answer = _a(use, show)
-            jsonschema.validate(answer, form["schema"])
+            validator.validate(answer)
             assert check_answer(answer, item) == {"pass": True, "failures": []}, (item["policy_id"], answer)
             assert render_answer(answer, item) == _expected_render(item, use, show), (item["policy_id"], answer)
             assert set(form["sentences"].values()) == texts
@@ -596,17 +657,41 @@ def test_summary_probes_fail_and_fall_back():
     assert refused["fallback"] is True and refused["text"] == fallback_summary(DIGEST)
 
 
+def test_summary_highlights_are_indexed_once_in_digest_order(monkeypatch: pytest.MonkeyPatch):
+    from auditex import answer_checks
+
+    calls = []
+
+    def counted_set(values):
+        calls.append(values)
+        return set(values)
+
+    monkeypatch.setattr(answer_checks, "set", counted_set, raising=False)
+    highlight = [3, 1]
+
+    text = answer_checks._render_summary(DIGEST, ["run-not-met-first"], highlight)
+
+    assert calls == [highlight]
+    assert text.splitlines() == [
+        "Not met: 3. Met: 2. Not assessed: 1. Not applicable: 1.", "Checks the rules answered in this run: 7.",
+        "Checks Auditex could not assess: 1. They count as neither met nor not met.",
+        "Checks that are not met come first, the most severe first.", "Checks to look at first:",
+        'Check: "MS.AAD.1.1v1". Verdict: not met.', 'Check: "MS.AAD.3.2v2". Verdict: not met.',
+    ]
+
+
 def test_every_summary_the_schema_admits_passes():
     form = summary_form(DIGEST)
     assert form["sentences"] == run_bank(DIGEST) and form["highlight"] == highlightable(DIGEST)
+    validator = _schema_validator(form["schema"])
     rng = random.Random(119)
     for _ in range(200):
         props = form["schema"]["properties"]
         answer = {"summary": rng.sample(list(form["sentences"]), rng.randint(1, props["summary"]["maxItems"])),
                   "highlight": rng.sample(form["highlight"], rng.randint(0, props["highlight"]["maxItems"]))}
-        jsonschema.validate(answer, form["schema"])
+        validator.validate(answer)
         assert check_summary(answer, DIGEST)["pass"], answer
     for name, (_, answer) in SUMMARY_PROBES.items():
         if isinstance(answer, dict) and name != "highlight-float":   # JSON Schema counts 1.0 as an integer
             with pytest.raises(jsonschema.ValidationError):
-                jsonschema.validate(answer, form["schema"])
+                validator.validate(answer)

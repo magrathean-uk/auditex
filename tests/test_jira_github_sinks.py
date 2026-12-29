@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -8,10 +9,12 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-@pytest.fixture
-def run_dir(tmp_path: Path) -> Path:
+@pytest.fixture(scope="module")
+def run_dir(tmp_path_factory: pytest.TempPathFactory):
+    from azure_tenant_audit.bundle_integrity import verify_bundle_hashes
     from azure_tenant_audit.cli import run_offline
 
+    tmp_path = tmp_path_factory.mktemp("ticket-sinks")
     rc = run_offline(
         REPO_ROOT / "examples" / "sample_audit_bundle" / "sample_result.json",
         tmp_path,
@@ -21,7 +24,27 @@ def run_dir(tmp_path: Path) -> Path:
         plane="inventory",
     )
     assert rc == 0
-    return tmp_path / "contoso-ticket-test"
+    run = tmp_path / "contoso-ticket-test"
+
+    def contents() -> dict[str, str]:
+        return {path.relative_to(run).as_posix(): sha256(path.read_bytes()).hexdigest()
+                for path in run.rglob("*") if path.is_file()}
+
+    assert verify_bundle_hashes(run)["status"] == "verified"
+    original = contents()
+    yield run
+    assert contents() == original
+    assert verify_bundle_hashes(run)["status"] == "verified"
+
+
+@pytest.fixture(autouse=True)
+def isolated_ticket_transport(monkeypatch: pytest.MonkeyPatch) -> None:
+    from auditex import notify
+
+    def unexpected_request(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("ticket sink test attempted an unstubbed transport request")
+
+    monkeypatch.setattr(notify.requests.sessions.Session, "request", unexpected_request)
 
 
 def test_send_notification_jira_dry_run_returns_planned(run_dir: Path) -> None:
@@ -83,7 +106,7 @@ def test_send_notification_jira_posts_issue(run_dir: Path, monkeypatch: pytest.M
     import auditex.notify as notify_module
 
     _jira_env(monkeypatch)
-    captured: dict[str, Any] = {}
+    calls: list[tuple[str, str, dict[str, Any]]] = []
 
     class _FakePost:
         status_code = 201
@@ -93,15 +116,12 @@ def test_send_notification_jira_posts_issue(run_dir: Path, monkeypatch: pytest.M
             return {"key": "AUDIT-99"}
 
     def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
-        captured["url"] = url
-        captured["json"] = json
-        captured["headers"] = headers
-        captured["auth"] = auth
+        calls.append(("POST", url, {"json": json, "auth": auth}))
         return _FakePost()
 
     def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, auth: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
         # Search returns no existing issues — exercise the create path.
-        captured.setdefault("get_calls", []).append({"url": url, "params": params, "auth": auth})
+        calls.append(("GET", url, {"params": params, "auth": auth}))
         return _FakeJiraSearchResponse(issues=[])
 
     monkeypatch.setattr(notify_module.requests, "post", _fake_post)
@@ -112,19 +132,16 @@ def test_send_notification_jira_posts_issue(run_dir: Path, monkeypatch: pytest.M
     assert result["status"] == "sent"
     assert result["http_status"] == 201
     assert result["issue_key"] == "AUDIT-99"
-    assert captured["url"].endswith("/rest/api/3/issue")
-    assert captured["json"]["fields"]["project"]["key"] == "AUDIT"
-    assert captured["auth"] == ("bot@example.com", "token-123")
-    # Dedup label must be present on the created issue.
-    labels = captured["json"]["fields"]["labels"]
-    assert any(label.startswith("auditex-fp-") for label in labels)
-    # Search call must have happened first with the expected JQL.
-    assert captured["get_calls"], "search request was not issued before create"
-    search_call = captured["get_calls"][0]
-    assert search_call["url"].endswith("/rest/api/3/search/jql")
-    jql = search_call["params"]["jql"]
-    assert 'project = "AUDIT"' in jql
-    assert "auditex-fp-" in jql
+    assert [(method, url) for method, url, _ in calls] == [
+        ("GET", "https://example.atlassian.net/rest/api/3/search/jql"),
+        ("POST", "https://example.atlassian.net/rest/api/3/issue"),
+    ]
+    search, created = [details for _, _, details in calls]
+    label = f"auditex-fp-{result['fingerprint']}"
+    assert search["params"]["jql"] == f'project = "AUDIT" AND labels = "{label}"'
+    fields = created["json"]["fields"]
+    assert fields["project"] == {"key": "AUDIT"} and fields["labels"] == ["auditex", label]
+    assert search["auth"] == created["auth"] == ("bot@example.com", "token-123")
 
 
 def test_send_notification_jira_skips_create_when_existing_issue_found(
@@ -241,13 +258,14 @@ class _FakeGithubSearchResponse:
 def _github_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUDITEX_GITHUB_TOKEN", "ghp_token")
     monkeypatch.setenv("AUDITEX_GITHUB_REPO", "magrathean-uk/auditex")
+    monkeypatch.delenv("AUDITEX_GITHUB_API_ROOT", raising=False)
 
 
 def test_send_notification_github_posts_issue(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import auditex.notify as notify_module
 
     _github_env(monkeypatch)
-    captured: dict[str, Any] = {}
+    calls: list[tuple[str, str, dict[str, Any]]] = []
 
     class _FakePost:
         status_code = 201
@@ -257,13 +275,11 @@ def test_send_notification_github_posts_issue(run_dir: Path, monkeypatch: pytest
             return {"number": 42, "html_url": "https://github.com/x/y/issues/42"}
 
     def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
-        captured["url"] = url
-        captured["json"] = json
-        captured["headers"] = headers
+        calls.append(("POST", url, {"json": json, "headers": headers}))
         return _FakePost()
 
     def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
-        captured.setdefault("get_calls", []).append({"url": url, "params": params, "headers": headers})
+        calls.append(("GET", url, {"params": params, "headers": headers}))
         return _FakeGithubSearchResponse(items=[])
 
     monkeypatch.setattr(notify_module.requests, "post", _fake_post)
@@ -274,16 +290,15 @@ def test_send_notification_github_posts_issue(run_dir: Path, monkeypatch: pytest
     assert result["status"] == "sent"
     assert result["http_status"] == 201
     assert result["issue_number"] == 42
-    assert captured["url"] == "https://api.github.com/repos/magrathean-uk/auditex/issues"
-    title = captured["json"]["title"]
-    assert "fp:" in title  # E2 dedup token embedded in title
-    assert captured["headers"]["Authorization"] == "Bearer ghp_token"
-    # Search must have run before create with the expected query syntax.
-    assert captured["get_calls"], "search was not issued before create"
-    search_query = captured["get_calls"][0]["params"]["q"]
-    assert "repo:magrathean-uk/auditex" in search_query
-    assert "is:issue" in search_query
-    assert "fp:" in search_query
+    assert [(method, url) for method, url, _ in calls] == [
+        ("GET", "https://api.github.com/search/issues"),
+        ("POST", "https://api.github.com/repos/magrathean-uk/auditex/issues"),
+    ]
+    search, created = [details for _, _, details in calls]
+    token = f"fp:{result['fingerprint']}"
+    assert search["params"]["q"] == f'repo:magrathean-uk/auditex is:issue is:open in:title "{token}"'
+    assert created["json"]["title"].endswith(f" ({token})")
+    assert search["headers"]["Authorization"] == created["headers"]["Authorization"] == "Bearer ghp_token"
 
 
 @pytest.mark.parametrize("api_root,version", [
@@ -334,10 +349,10 @@ def test_send_notification_github_comments_when_existing_issue_found(
     import auditex.notify as notify_module
 
     _github_env(monkeypatch)
-    captured: dict[str, Any] = {}
+    calls: list[tuple[str, str, dict[str, Any]]] = []
 
     def _fake_get(url: str, params: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
-        captured.setdefault("get_calls", []).append({"url": url, "params": params})
+        calls.append(("GET", url, {"params": params}))
         return _FakeGithubSearchResponse(
             items=[{"number": 7, "html_url": "https://github.com/x/y/issues/7"}]
         )
@@ -350,7 +365,7 @@ def test_send_notification_github_comments_when_existing_issue_found(
             return {"id": 999}
 
     def _fake_post(url: str, json: dict[str, Any] | None = None, headers: dict[str, Any] | None = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
-        captured.setdefault("post_calls", []).append({"url": url, "json": json})
+        calls.append(("POST", url, {"json": json}))
         return _FakeCommentPost()
 
     monkeypatch.setattr(notify_module.requests, "get", _fake_get)
@@ -361,12 +376,14 @@ def test_send_notification_github_comments_when_existing_issue_found(
     assert result["status"] == "commented"
     assert result["issue_number"] == 7
     assert result["issue_url"] == "https://github.com/x/y/issues/7"
-    assert result.get("fingerprint")
-    # The single POST call must have hit the comments endpoint, NOT the
-    # issues create endpoint.
-    assert captured["post_calls"], "comment post was not issued"
-    assert all("/comments" in call["url"] for call in captured["post_calls"])
-    assert not any(call["url"].endswith("/issues") for call in captured["post_calls"])
+    assert [(method, url) for method, url, _ in calls] == [
+        ("GET", "https://api.github.com/search/issues"),
+        ("POST", "https://api.github.com/repos/magrathean-uk/auditex/issues/7/comments"),
+    ]
+    search, comment = [details for _, _, details in calls]
+    assert search["params"]["q"] == f'repo:magrathean-uk/auditex is:issue is:open in:title "fp:{result["fingerprint"]}"'
+    assert set(comment["json"]) == {"body"}
+    assert f'"run_fingerprint": "{result["fingerprint"]}"' in comment["json"]["body"]
 
 
 def test_send_notification_github_falls_through_when_search_errors(

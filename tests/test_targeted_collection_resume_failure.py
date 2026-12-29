@@ -24,18 +24,22 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
+from support import (
+    FAKE_CERTIFICATE_ARGS,
+    assert_targeted_collection_canaries,
+    use_fake_certificate,
+)
 
 from azure_tenant_audit import cli
 from azure_tenant_audit.adapters import powershell_graph as pg
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.collectors.base import CollectorResult
 from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
+from azure_tenant_audit.sensitive_users import sensitive_users_digest
 
 SS21 = "MS.SECURITYSUITE.2.1v1"
 ALICE, BOB, CAROL = (f"{n}@configured-canary.invalid" for n in ("ss21-alice", "ss21-bob", "ss21-carol"))
 UNCONFIGURED = ("Zebulon Quarkwright", "zq-canary@unlisted-canary.invalid", "canary-domain-x.invalid")
-FRAGMENTS = ("Zebulon", "Quarkwright", "zq-canary", "unlisted-canary", "canary-domain-x", "Configured Person")
 ROW = {"Identity": "Default", "Name": "Default", "IsDefault": True, "Enabled": True,
        "EnableTargetedUserProtection": True, "TargetedUserProtectionAction": "Quarantine",
        "TargetedUsersToProtect": [f"Configured Person;{ALICE}", BOB.upper(), *UNCONFIGURED]}
@@ -181,18 +185,9 @@ def _verdict(run_dir: Path) -> tuple[Any, Any]:
     return result["verdict"], result["cell"]
 
 
-def _assert_no_canaries(root: Path) -> None:
-    leaks = [(p.relative_to(root).as_posix(), f) for p in root.rglob("*") if p.is_file()
-             for f in FRAGMENTS if f.encode() in p.read_bytes()]
-    assert leaks == []
-    configured = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-                  and b"configured-canary" in p.read_bytes()]
-    assert set(configured) <= {"operator-inputs/sensitive-users.txt"}
-
-
 def _first_run(h) -> tuple[str, Path, bytes]:
     """A completed run whose anti-phish summary is bound to ALICE and BOB, plus a frozen copy of that bundle."""
-    h.live("exchange_policy", f"{ALICE}\n{BOB}\n")
+    assert h.live("exchange_policy", f"{ALICE}\n{BOB}\n") == 0
     run_dir = h.run_dir
     old = _manifest_digest(run_dir)
     assert _checkpoint(run_dir)["exchange_policy"]["status"] == "ok"
@@ -213,8 +208,14 @@ def _assert_retained_without_proof(h, old: str, frozen: Path, key: bytes, *, sta
     raw_bytes = (run_dir / "raw/exchange_policy.json").read_bytes()
     raw = json.loads(raw_bytes)
     normalised_bytes = (run_dir / "normalized/exchange_policy_objects.json").read_bytes()
-    new = _manifest_digest(run_dir)
-    assert new != old
+    operator_input = _json(run_dir / "run-manifest.json")["operator_inputs"]["sensitive_users"]
+    if cleared:
+        assert operator_input == {"supplied": False}
+    else:
+        digest = sensitive_users_digest((ALICE, CAROL), key)
+        assert operator_input == {"supplied": True, "count": 2, "hmac_sha256": digest}
+        assert digest != old
+    new = operator_input.get("hmac_sha256")
     # The earlier anti-phish rows are kept as safe settings evidence with membership unknown: the old proof is not
     # carried, and no new HMAC is written over it.
     anti_phish = [row for row in _rows(raw, "antiPhishPolicies") if isinstance(row, dict)]
@@ -230,7 +231,7 @@ def _assert_retained_without_proof(h, old: str, frozen: Path, key: bytes, *, sta
     assert _checkpoint(run_dir)["exchange_policy"]["status"] == status
     assert "ok" not in _coverage_status(run_dir).get("antiPhishPolicies", [])
     # Retained rows are evidence, never a fresh read: SS 2.1 is not met on the resumed bundle.
-    assert _verdict(run_dir)[0] != "met"
+    assert _verdict(run_dir)[0] == "not_assessed"
     # Another collector selected in this session still published its raw evidence through the runner.
     assert b"identity-resumed-session" in (run_dir / "raw/identity.json").read_bytes()
     # A changed list reuses the retained private key unchanged. A cleared list removes this input and its key (the
@@ -243,7 +244,7 @@ def _assert_retained_without_proof(h, old: str, frozen: Path, key: bytes, *, sta
     else:
         assert (private / "sensitive-users.key").read_bytes() == key
     assert all(path.read_text() == text for path, text in h.sources)
-    _assert_no_canaries(run_dir)
+    assert_targeted_collection_canaries(run_dir, configured_input=not cleared)
     # The frozen original bundle still assesses against its own summary and key.
     assert _verdict(frozen) == ("met", "default_qualifies")
     return raw
@@ -253,7 +254,7 @@ def _assert_retained_without_proof(h, old: str, frozen: Path, key: bytes, *, sta
 def test_a_selected_rerun_that_crashes_keeps_safe_prior_evidence_without_proof(harness, monkeypatch, resume_users):
     old, frozen, key = _first_run(harness)
     monkeypatch.setattr(_Adapter, "responses", {**FIRST, "Get-TransportRule": RuntimeError("simulated exchange crash")})
-    harness.live("exchange_policy,identity", resume_users, "--resume-from", str(harness.run_dir))
+    assert harness.live("exchange_policy,identity", resume_users, "--resume-from", str(harness.run_dir)) == 0
     raw = _assert_retained_without_proof(harness, old, frozen, key, status="failed", cleared=resume_users is None)
     assert _names(raw, "transportConfig") == [OLD_TRANSPORT]
     assert _names(raw, "malwareFilterPolicy") == [OLD_MALWARE]
@@ -261,15 +262,13 @@ def test_a_selected_rerun_that_crashes_keeps_safe_prior_evidence_without_proof(h
     assert OLD_TRANSPORT.encode() in normalised and OLD_MALWARE.encode() in normalised
     # The crash is recorded as such: only the collector-wide failure row, which withholds every Exchange section.
     assert _coverage_status(harness.run_dir) == {"collector": ["failed"]}
-    if resume_users is None:
-        assert _manifest_digest(harness.run_dir) is None
 
 
 def test_a_selected_rerun_whose_reads_all_fail_keeps_safe_prior_evidence_without_proof(harness, monkeypatch):
     old, frozen, key = _first_run(harness)
     monkeypatch.setenv("SS21_FAIL", "1")
     monkeypatch.setattr(_Adapter, "responses", {"Get-": FAILED})
-    harness.live("exchange_policy,identity", f"{ALICE}\n{CAROL}\n", "--resume-from", str(harness.run_dir))
+    assert harness.live("exchange_policy,identity", f"{ALICE}\n{CAROL}\n", "--resume-from", str(harness.run_dir)) == 0
     assert _Adapter.anti_phish_calls == 2, "the changed binding forced a new anti-phish read, which failed"
     raw = _assert_retained_without_proof(harness, old, frozen, key, status="partial")
     assert _names(raw, "transportConfig") == [OLD_TRANSPORT]
@@ -286,7 +285,7 @@ def test_a_partial_rerun_publishes_its_healthy_reads_and_keeps_prior_evidence_fo
         "Get-TransportConfig": {"value": [{"Name": NEW_TRANSPORT, "SmtpClientAuthenticationDisabled": False}]},
         "Get-MalwareFilterPolicy": FAILED,
     })
-    harness.live("exchange_policy,identity", f"{ALICE}\n{CAROL}\n", "--resume-from", str(harness.run_dir))
+    assert harness.live("exchange_policy,identity", f"{ALICE}\n{CAROL}\n", "--resume-from", str(harness.run_dir)) == 0
     assert _Adapter.anti_phish_calls == 2
     raw = _assert_retained_without_proof(harness, old, frozen, key, status="partial")
     # The fresh healthy read replaces its old copy everywhere; the failed one keeps the earlier safe evidence.

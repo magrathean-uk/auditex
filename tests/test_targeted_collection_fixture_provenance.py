@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 
 import pytest
 
@@ -22,6 +23,7 @@ def test_fixture_provenance_cannot_bypass_target_minimisation(tmp_path, capsys, 
     sample_path.write_text(json.dumps(sample))
     before = sample_path.read_bytes()
     override = provenance if origin in {"override", "both"} else None
+    original_override = deepcopy(override)
     cli.run_offline(sample_path, tmp_path / "runs", "acme", "fixture-boundary",
                     fixture_provenance_override=override)
     run = tmp_path / "runs" / "acme-fixture-boundary"
@@ -33,7 +35,7 @@ def test_fixture_provenance_cannot_bypass_target_minimisation(tmp_path, capsys, 
     output = capsys.readouterr()
     assert all(canary not in output.out + output.err + caplog.text for canary in CANARIES)
     assert sample_path.read_bytes() == before
-    assert override is None or override == provenance
+    assert override == original_override
 
 
 def test_safe_fixture_provenance_preserves_existing_merge_semantics(tmp_path):
