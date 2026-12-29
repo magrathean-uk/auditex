@@ -86,6 +86,7 @@ from .effective_admins import (
 from .exposure_lookup import NOT_LOOKED_UP, mta_sts_policy_answered
 from .identity_controls import SECTION as _IDENTITY_CONTROL_SECTION
 from .resources import resolve_resource_path
+from .tenant_identity import canonical_tenant_uuid
 from .waivers import apply_waivers, is_accepted_status, load_waivers
 
 _PERMISSION_CLASSES = {"insufficient_permissions", "unauthenticated"}
@@ -1230,17 +1231,18 @@ def _by_record_key(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
     return sorted(records, key=lambda record: str(record.get("key") or ""))
 
 
-def _one_finding_per_id(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """``findings`` with one per id: the first is kept and cites the evidence of every other that shares its id.
+def _one_finding_per_subject_rule(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep the first finding for each rule on this subject and cite every row that raised it.
 
-    Conflicting rows of one subject (M365-SUBJECT-DEDUPE) each raise the same finding id; the subject is at risk once, so
-    the finding is raised once and its evidence cites every row that raised it. Distinct ids are untouched.
+    A GUID's letter case can differ between source rows. Keep an existing finding ID and the
+    additional evidence references in the stable order chosen by the caller.
     """
     kept: dict[str, dict[str, Any]] = {}
     for finding in findings:
-        held = kept.get(str(finding.get("id")))
+        rule = str(finding["rule_id"])
+        held = kept.get(rule)
         if held is None:
-            kept[str(finding.get("id"))] = finding
+            kept[rule] = finding
             continue
         refs = held["evidence_refs"]
         refs.extend(ref for ref in finding.get("evidence_refs") or [] if ref not in refs)
@@ -2212,14 +2214,16 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         rows = _exclusion_rows({"covered": covered}, "covered")
         # Each qualifying policy's own exclusions other than the operator's emergency-access accounts: split
         # exclusions (policy A leaves out one user, policy B another) share no principal, so no row is "covered".
-        policy_exclusions = [
-            {
+        policy_exclusions = []
+        policy_totals = []
+        for policy in mfa.get("qualifying_policies") or []:
+            unsanctioned = [row for row in policy.get("exclusions") or [] if not row.get("sanctioned")]
+            policy_totals.append(len(unsanctioned))
+            policy_exclusions.append({
                 "policy_id": policy.get("id"),
                 "display_name": policy.get("display_name"),
-                "exclusions": _exclusion_rows({"rows": [row for row in policy.get("exclusions") or [] if not row.get("sanctioned")]}, "rows"),
-            }
-            for policy in mfa.get("qualifying_policies") or []
-        ]
+                "exclusions": _exclusion_rows({"rows": unsanctioned}, "rows"),
+            })
         metadata = _metadata_for("ca.mfa_split_across_policies")
         if covered:
             metadata["description"] = (
@@ -2231,8 +2235,8 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
         else:
             listed = "; ".join(
                 f"{row['display_name'] or row['policy_id']} excludes "
-                f"{_exclusion_text(row['exclusions'], len(row['exclusions'])) if row['exclusions'] else 'nobody else'}"
-                for row in policy_exclusions[:5]
+                f"{_exclusion_text(row['exclusions'], count) if row['exclusions'] else 'nobody else'}"
+                for row, count in zip(policy_exclusions[:5], policy_totals[:5], strict=True)
             )
             metadata["description"] = (
                 "Everyone is required to use MFA, but only by combining policies: each all-users policy excludes someone "
@@ -3353,7 +3357,7 @@ def _build_onedrive_sharing_findings(normalized_snapshot: dict[str, Any]) -> lis
     limit = external_sharing.SITE_EVIDENCE_LIMIT
     rows: list[dict[str, Any]] = []
     exceeding: list[dict[str, Any]] = []
-    cited_sites: list[dict[str, Any]] = []
+    cited_sites: dict[int, list[dict[str, Any]]] = {3: [], 2: [], 1: []}
     anyone = guests = personal_count = 0
     has_site_values = False
     worst = capability
@@ -3362,13 +3366,14 @@ def _build_onedrive_sharing_findings(normalized_snapshot: dict[str, Any]) -> lis
         if str(site.get("site_kind") or "").lower() != "personal":
             continue
         personal_count += 1
-        if len(cited_sites) < _AGGREGATE_REF_LIMIT:
-            cited_sites.append(site)
         site_specific = site.get("sharing_capability_source") == "site"
         has_site_values |= site_specific
         own = external_sharing.canonical_sharing_capability(site.get("sharing_capability")) if site_specific else None
         effective = own or capability
         rank = (external_sharing.capability_rank(own) or 0) if own else tenant_rank
+        citations = cited_sites[max(1, rank)]
+        if len(citations) < _AGGREGATE_REF_LIMIT:
+            citations.append(site)
         above_tenant = rank > tenant_rank
         if rank > worst_rank:
             worst, worst_rank = effective, rank
@@ -3395,7 +3400,7 @@ def _build_onedrive_sharing_findings(normalized_snapshot: dict[str, Any]) -> lis
         return []
     site_refs = [
         ref
-        for site in cited_sites
+        for site in [*cited_sites[3], *cited_sites[2], *cited_sites[1]][:_AGGREGATE_REF_LIMIT]
         for ref in _normalized_evidence_refs("onedrive_posture_objects", site, "onedrive_posture")
     ]
     evidence = {
@@ -4502,16 +4507,24 @@ def _normalized_findings(
         ("service_principal_credential_objects", _build_service_principal_credential_findings),
     ):
         applications_of: dict[str, list[dict[str, Any]]] = {}
-        for position, item in enumerate((normalized_snapshot.get(section) or {}).get("records") or []):
+        for item in (normalized_snapshot.get(section) or {}).get("records") or []:
             if isinstance(item, dict):
-                applications_of.setdefault(str(item.get("id") or "").strip().lower() or f"#{position}", []).append(item)
+                subject = str(item.get("id") or "").strip()
+                if subject:
+                    canonical = subject.lower()
+                    key = canonical if canonical_tenant_uuid(subject) == canonical else subject
+                    applications_of.setdefault(key, []).append(item)
         for application_rows in applications_of.values():
+            if len(application_rows) == 1:
+                findings.extend(build(application_rows[0]))
+                continue
+            ordered = sorted(application_rows, key=lambda item: (str(item.get("key") or ""), str(item["id"])))
             built = [
                 finding
-                for item in (_by_record_key(application_rows) if len(application_rows) > 1 else application_rows)
+                for item in ordered
                 for finding in build(item)
             ]
-            findings.extend(_one_finding_per_id(built) if len(application_rows) > 1 else built)
+            findings.extend(_one_finding_per_subject_rule(built))
 
     inbox_rule_records = (
         (normalized_snapshot.get("inbox_rule_objects") or {}).get("records") or []
