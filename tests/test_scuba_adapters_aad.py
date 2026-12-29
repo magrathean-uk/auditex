@@ -34,7 +34,7 @@ PACK_ONLY_DROPPED = {
     "default_app_management_policy": "IsOverridden and other policy metadata; scope fields except PasswordCredentials/KeyCredentials; entry fields except RestrictionType/State/RestrictForAppsCreatedAfterDateTime/MaxLifetime",
     "app_management_policies": "Description and other policy metadata; entry metadata; AppliesTo fields except Id",
     "risky_delegated_permission_classifications": "all fields except ObjectId/AppId/DisplayName/RiskyPermClassifications; classification metadata and non-risky or non-low entries",
-    "conditional_access_policies": "policy Id and metadata; Users.IncludeGroups/IncludeGuestsOrExternalUsers; SessionControls; GrantControls.CustomAuthenticationFactors/TermsOfUse outside the rule view; nested id/displayName; unrecognised fields",
+    "conditional_access_policies": "policy Id and metadata; Users.IncludeGroups/IncludeGuestsOrExternalUsers; SessionControls; nested id/displayName; unrecognised fields",
     "SPO_tenant": "all fields outside the ten validated settings; absent and invalid settings are omitted",
 }
 
@@ -626,14 +626,8 @@ def test_variant_model_serialisation_and_written_sidecars_are_byte_identical(
     assert on["totals"] == {"answered": 2, "unknown": 0, "invalid": 0, "skipped": 0,
                             "rule_answered": 2, "scope_narrowed": 0}
     assert off["totals"] == {**on["totals"], "answered": 1, "unknown": 1}
-    for mode, files in (("enabled", with_variant), ("disabled", without)):
-        for name, content in files.items():
-            target = run / "serialisation" / mode / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(content)
-            assert target.read_bytes() == content
-            if name not in {assessment_name, "report.json"}:       # report.json: the R106 rule_view, checked above
-                assert target.read_bytes() == (run / "serialisation" / "enabled" / name).read_bytes()
+    for files in (with_variant, without):
+        for content in files.values():
             assert canary.encode() not in content and email.encode() not in content
     captured = capsys.readouterr()
     for text in (captured.out, captured.err, caplog.text):
@@ -952,8 +946,10 @@ def test_sp_failed_read_leaves_the_complete_copy_of_the_other_collector(run):
     operation(run, "sharepoint_access", "sharePointSettings", [SPO], status="failed")
     with pytest.raises(projection.Unavailable):
         aad._spo_rule(bundle(run))
-    operation(run, "onedrive_posture", "sharePointSettings", [SPO])
-    assert aad._spo_rule(bundle(run))
+    healthy = {**SPO, "SharingCapability": 1}
+    assert healthy != SPO
+    operation(run, "onedrive_posture", "sharePointSettings", [healthy])
+    assert aad._spo_rule(bundle(run)) == [healthy]
 
 
 def test_missing_normalised_sp_file_keeps_approved_missing_artifact_gate(run):

@@ -2192,8 +2192,9 @@ def test_run_rule_view_canaries_never_enter_prompts_or_assessment(complete_bundl
     catalogue = policy_catalogue()
     written = canonical([build_case(pid, projection, '2026-11-05', catalogue=catalogue)
                          for pid in catalogue['policies']]) + (complete_bundle / 'model_assessment.json').read_text()
-    assert canary_email not in written + caplog.text + str(capsys.readouterr())
-    assert canary_name not in written + caplog.text
+    captured = capsys.readouterr()
+    for text in (written, caplog.text, captured.out, captured.err):
+        assert canary_email not in text and canary_name not in text
 
 
 def test_run_rule_reads_unredacted_canary_without_persisting_it(complete_bundle, monkeypatch, caplog, capsys):
@@ -2226,8 +2227,9 @@ def test_run_rule_reads_unredacted_canary_without_persisting_it(complete_bundle,
     assert seen == [(canary_name, canary_email)]
     assert result['policies'][0]['rule_precheck']['cell'] == 'enabled_not_boolean'
     written = (complete_bundle / 'model_assessment.json').read_text()
-    assert canary_email not in written + caplog.text + str(capsys.readouterr())
-    assert canary_name not in written + caplog.text
+    captured = capsys.readouterr()
+    for text in (written, caplog.text, captured.out, captured.err):
+        assert canary_email not in text and canary_name not in text
 
 
 def test_unaffected_run_case_hashes_match_pre_rule_view_fixture(complete_bundle):
