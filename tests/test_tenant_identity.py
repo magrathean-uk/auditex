@@ -193,16 +193,25 @@ def test_disagreeing_observations_or_requests_record_invalid_non_comparable_bund
     assert comparison["baseline_diff"]["reason"] == "tenant_identity_conflict"
 
 
-def test_incomplete_domain_sample_does_not_falsely_reject_an_alias(tmp_path):
+@pytest.mark.parametrize("marker", [
+    {"sample_truncated": True}, {"collection_truncated": True}, {"bounded_sample": True},
+    {"@odata.nextLink": "more"}, {},
+])
+@pytest.mark.parametrize("listed", [False, True])
+def test_only_complete_domain_evidence_can_refute_an_alias(tmp_path, marker, listed):
     writer, plan = _prepare(tmp_path, organization=None)
     writer.write_raw("identity", {
         "organization": {"value": [{"id": TENANT}]},
-        "domains": {"value": [{"id": "first.example", "isVerified": True}], "item_count": 21, "sample_truncated": True},
+        "domains": {"value": [{"id": DOMAIN if listed else "first.example", "isVerified": True}], "item_count": 1, **marker},
     })
     write_provider_bundle(writer=writer, plan=plan)
     identity = _read(writer.run_dir / "run-manifest.json")["tenant_identity"]
-    assert identity["status"] == "verified"
-    assert identity["requested_match"] == "unknown"
+    if listed:
+        assert (identity["status"], identity["requested_match"]) == ("verified", "matched")
+    elif marker:
+        assert (identity["status"], identity["requested_match"]) == ("verified", "unknown")
+    else:
+        assert identity["status"] == "conflict"
 
 
 @pytest.mark.parametrize("artifact,section", [
@@ -265,6 +274,28 @@ def _legacy(root: Path, *, tenant_id: str | None = None, label: str = "Customer"
         manifest["tenant_id"] = tenant_id
     _write(root / "run-manifest.json", manifest)
     return root
+
+
+@pytest.mark.parametrize("google_position", [0, 1, 2])
+@pytest.mark.parametrize("allow_cross_tenant", [False, True])
+def test_every_mixed_timeline_pair_checks_its_own_tenant_ids(tmp_path, google_position, allow_cross_tenant):
+    runs = [_legacy(tmp_path / "m365-a", tenant_id=TENANT), _legacy(tmp_path / "m365-b", tenant_id=OTHER)]
+    google = _legacy(tmp_path / "google")
+    runs.insert(google_position, google)
+    for index, run in enumerate(runs, 1):
+        path = run / "run-manifest.json"
+        manifest = _read(path)
+        manifest["created_utc"] = f"2026-01-{index:02}T00:00:00Z"
+        if run == google:
+            manifest["platform"] = "google_workspace"
+        _write(path, manifest)
+
+    result = compare_runs(reversed(runs), allow_cross_tenant=allow_cross_tenant)
+
+    pairs = [*zip(runs, runs[1:], strict=False), (runs[0], runs[-1])]
+    for (left, right), comparison in zip(pairs, [*result["adjacent_diffs"], result["baseline_diff"]], strict=True):
+        assert comparison["status"] == "blocked"
+        assert comparison["reason"] == ("same_platform_required" if google in (left, right) else "tenant_id_mismatch")
 
 
 def test_legacy_unknown_label_and_domain_fallbacks_are_explicit(tmp_path):
