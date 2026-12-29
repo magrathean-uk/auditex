@@ -611,8 +611,6 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Commands and runs
 
-- A Microsoft 365 run waits only between two collectors that read the tenant. It no longer waits after the last one, or
-  around one that a resumed run carries over (0.5 seconds in the safe throttle mode, 1.5 in the ultra-safe mode).
 - Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
   `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
   probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.
@@ -678,6 +676,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Finishing a run builds the evidence index once and holds one normalized section in memory at a time.
 - A sensitive-users file that is too large or not a regular file is named as such, as the partner domain list already
   was.
+- A Microsoft 365 run waits only between two collectors that read the tenant. It no longer waits after the last one, or
+  around one that a resumed run carries over (0.5 seconds in the safe throttle mode, 1.5 in the ultra-safe mode).
 
 #### Devices, detection and scores
 
