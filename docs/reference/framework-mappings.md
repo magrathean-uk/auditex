@@ -264,7 +264,8 @@ the maximum score, and a `microsoft_state` (`implemented`, `partial`, `not_imple
 - `no_microsoft_data`: the snapshot has no score for that control.
 
 The `secure_score.low_overall` rule raises a finding when the latest snapshot's
-`currentScore / maxScore` is below 50%.
+`currentScore / maxScore` is below 50%. The score is compared before it is rounded: 49.96% is below, although the
+report shows 50%. The finding then says `under 50%`.
 
 ## Mapping a new rule
 
