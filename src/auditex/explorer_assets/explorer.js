@@ -1244,6 +1244,9 @@
       return;
     }
     var a = c.a, b = c.b, cls = !!c.classified;
+    var findingsUnavailable = c.findings_unavailable || {};
+    var findingsComparable = a.findings != null && b.findings != null;
+    var findingTotal = function (run) { return run.findings == null ? 'Findings unavailable' : plural(run.findings, 'finding'); };
     var comparable = typeof a.score === 'number' && typeof b.score === 'number';
     var diff = comparable ? b.score - a.score : null;
     var line = !comparable ? 'Score comparison unavailable.' : (diff < 0 ? 'Score down ' + plural(-diff, 'point') + '.' : diff > 0 ? 'Score up ' + plural(diff, 'point') + '.' : 'Score unchanged.');
@@ -1257,7 +1260,7 @@
         h('span', { 'class': 'ax-mono', style: 'font-size:var(--fs-body)', text: runLine(run) }),
         h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:var(--fs-caption)', text: 'folder ' + run.run_name }),
         h('span', { 'class': 'ax-row', style: 'gap:12px' }, sevBadge(run.grade, true), h('span', { 'class': 'ax-num', style: 'font-size:var(--fs-lead)', text: fmtNum(run.score) })),
-        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:var(--fs-caption)', text: plural(run.findings, 'finding') + ' · ' + verifyLine(run, cls) }));
+        h('span', { 'class': 'ax-mono ax-muted', style: 'font-size:var(--fs-caption)', text: findingTotal(run) + ' · ' + verifyLine(run, cls || !!run.integrity) }));
     };
     var plate = bp('div', 'ax-plate', { style: 'grid-template-columns:repeat(auto-fit, minmax(min(100%, 260px), 1fr))' },
       pairCell(c.dated ? 'Earlier run' : 'First listed run', a), pairCell(c.dated ? 'Later run' : 'Last listed run', b),
@@ -1270,7 +1273,12 @@
     if (!c.dated) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:var(--fs-body)' }, pill('not_verified', 'Order not dated'), ' At least one of these runs records no creation time with a time zone, so “before” and “after” follow the order the runs were given, not a recorded chronology.'));
     if (!inPair) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:var(--fs-body)' }, 'The run open in the header (' + (open.run_id || open.run_name) + ') is not part of this comparison. The comparison always covers the two runs named below.'));
     if (c.blocked) notes.push(bp('div', 'dashed', { role: 'status', style: 'padding:10px 14px;font-size:var(--fs-body)' }, pill('fail', 'Pair blocked'), ' ' + c.blocked.text));
-    if (!cls) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:var(--fs-body)' }, pill('not_assessed', 'Not classified'), ' The comparison rules were not available for this pair, so only what differs is shown: a finding missing from the later run is not called resolved, and one missing from the earlier run is not called new.'));
+    if (!findingsComparable) {
+      var missingSources = [];
+      if (findingsUnavailable.a) missingSources.push('the ' + (c.dated ? 'earlier' : 'first listed') + ' run (' + findingsUnavailable.a + ')');
+      if (findingsUnavailable.b) missingSources.push('the ' + (c.dated ? 'later' : 'last listed') + ' run (' + findingsUnavailable.b + ')');
+      notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:var(--fs-body)' }, pill('not_assessed', 'Findings comparison unavailable'), ' The findings source is unavailable for ' + missingSources.join(' and ') + '.'));
+    } else if (!cls) notes.push(bp('div', 'dashed', { style: 'padding:10px 14px;font-size:var(--fs-body)' }, pill('not_assessed', 'Not classified'), ' The comparison rules were not available for this pair, so only what differs is shown: a finding missing from the later run is not called resolved, and one missing from the earlier run is not called new.'));
     add(sec, notes);
     sec.appendChild(plate);
     // An unknown severity has no place on the scale, so a change from or to it is neither higher nor lower.
@@ -1280,7 +1288,7 @@
     };
     var moved = function (way) { return c.changed.filter(function (f) { return direction(f) === way; }).length; };
     var unranked = moved('Not comparable');
-    var tiles = cls ? [
+    var tiles = !findingsComparable ? [] : cls ? [
       statTile('Resolved', String(c.resolved.length), 'gone and reassessed in the later run', c.resolved.length ? 'good' : null),
       statTile('Not reassessed', String(c.not_reassessed.length), 'gone, but the later run could not check them'),
       statTile('New', String(c.added.length), 'raised now, assessable before', c.added.length ? 'bad' : null),
@@ -1289,24 +1297,28 @@
       statTile('Absent from later run', String(c.absent_later.length), 'not a resolution'),
       statTile('Absent from earlier run', String(c.absent_earlier.length), 'not a regression')
     ];
-    tiles = tiles.concat([
+    if (findingsComparable) tiles = tiles.concat([
       statTile('Severity changed', String(c.changed.length), moved('Raised') + ' higher, ' + moved('Lowered') + ' lower' + (unranked ? ', ' + unranked + ' not comparable' : '')),
       statTile('Status changed', String(c.status_changes.length), 'same severity'),
-      statTile('Findings', a.findings + ' → ' + b.findings, 'earlier → later'),
+      statTile('Findings', a.findings + ' → ' + b.findings, c.dated ? 'earlier → later' : 'first listed → last listed')]);
+    tiles = tiles.concat([
       statTile('Evaluated routes', c.paths_before + ' → ' + c.paths_after, 'routes to tier-0'),
       statTile('Detection', fmtNum(c.det_before) + ' → ' + fmtNum(c.det_after), 'share enabled among known signals')]);
     sec.appendChild(h('div', { 'class': 'ax-strip' }, tiles));
-    if (c.det_before_note || c.det_after_note) sec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Detection, earlier: ' + (c.det_before_note || 'not collected') + '. Later: ' + (c.det_after_note || 'not collected') + '.' }));
+    if (c.det_before_note || c.det_after_note) sec.appendChild(h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: (c.dated ? 'Detection, earlier: ' : 'Detection, first listed: ') + (c.det_before_note || 'not collected') + (c.dated ? '. Later: ' : '. Last listed: ') + (c.det_after_note || 'not collected') + '.' }));
+    if (!findingsComparable) return;
     var maxRow = Math.max.apply(null, [1].concat(c.rows.map(function (r) { return Math.max(r.before, r.after); })));
     var cols = cls
       ? [['Before', 'before'], ['Resolved', 'resolved'], ['Not reassessed', 'not_reassessed'], ['New', 'added'], ['Newly assessed', 'newly_assessed'], ['Moved in', 'moved_in'], ['Moved out', 'moved_out'], ['After', 'after']]
       : [['Before', 'before'], ['Absent later', 'absent_later'], ['Absent earlier', 'absent_earlier'], ['Moved in', 'moved_in'], ['Moved out', 'moved_out'], ['After', 'after']];
+    if (cls && c.rows.some(function (r) { return r.other_absent_later; })) cols.splice(3, 0, ['Other absent later', 'other_absent_later']);
+    if (cls && c.rows.some(function (r) { return r.other_absent_earlier; })) cols.splice(-3, 0, ['Other absent earlier', 'other_absent_earlier']);
     var table = h('div', { role: 'table', 'class': 'ax-table ax-cmp-table', 'data-wide-need': String(110 + cols.length * 64 + 80 + (cols.length + 1) * 10 + 30), 'aria-label': 'Findings by severity: before, every way a finding left or entered the band, and after', style: 'border:1px solid var(--color-divider);--cmp-n:' + cols.length },
       h('div', { role: 'row', 'class': 'ax-cmp-row head' }, [h('span', { role: 'columnheader', text: 'Severity' })].concat(cols.map(function (col) { return h('span', { role: 'columnheader', text: col[0] }); })), h('span', { role: 'columnheader', 'class': 'ax-pair-col', text: 'Before / after' })));
     c.rows.forEach(function (r) {
       var cells = cols.map(function (col) {
         var v = r[col[1]] || 0;
-        var sign = col[1] === 'moved_in' || col[1] === 'added' || col[1] === 'newly_assessed' || col[1] === 'absent_earlier' ? '+' : col[1] === 'before' || col[1] === 'after' ? '' : '−';
+        var sign = col[1] === 'moved_in' || col[1] === 'added' || col[1] === 'newly_assessed' || col[1].endsWith('absent_earlier') ? '+' : col[1] === 'before' || col[1] === 'after' ? '' : '−';
         return h('span', { role: 'cell', 'data-label': col[0], style: col[1] === 'after' ? 'font-weight:700' : null, text: v && sign ? sign + v : String(v) });
       });
       table.appendChild(h('div', { role: 'row', 'class': 'ax-cmp-row ax-rule' }, h('span', { role: 'cell' }, sevBadge(r.severity)), cells,

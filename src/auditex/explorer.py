@@ -1557,7 +1557,7 @@ def _classify_pair(before_dir: Path, after_dir: Path) -> dict[str, Any] | None:
     from .compare import _finding_delta_and_drift
 
     try:
-        delta, _ = _finding_delta_and_drift({"path": str(before_dir)}, {"path": str(after_dir)})
+        delta, _ = _finding_delta_and_drift({"path": str(before_dir)}, {"path": str(after_dir)}, include_rename_matches=True)
     except UnsafeRunFileError:
         raise
     except (OSError, ValueError, KeyError, TypeError):
@@ -1594,7 +1594,9 @@ def _paths_note(before: dict[str, Any], after: dict[str, Any]) -> str:
     )
 
 
-def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict[str, Any] | None = None) -> dict[str, Any]:
+def _compare(
+    before: dict[str, Any], after: dict[str, Any], classification: dict[str, Any] | None = None, *, dated: bool | None = None,
+) -> dict[str, Any]:
     """Before/after of two runs.
 
     ``classification`` is ``auditex compare``'s finding delta for the pair (new, newly assessed, resolved, not reassessed,
@@ -1602,12 +1604,22 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
     not called resolved and one absent from the earlier run is not called new.
     """
     identity_context = _identity_guard([before, after])
+    dates_known = all(run.get("created_instant") for run in (before, after)) if dated is None else dated
+    unavailable = {side: run["findings_source"] for side, run in (("a", before), ("b", after))
+                   if run.get("findings_source") in {"missing", "unreadable"}}
+    verification = (classification or {}).get("verification") or {}
+    blocked = _blocked_pair(verification)
+    if unavailable:
+        classification = None
     old = {row["id"]: row for row in before["findings"]}
     new = {row["id"]: row for row in after["findings"]}
-    absent_later = [row for key, row in old.items() if key not in new]
-    absent_earlier = [row for key, row in new.items() if key not in old]
-    moved = [(old[key], new[key]) for key in old if key in new and old[key]["severity"] != new[key]["severity"]]
-    status_moved = [(old[key], new[key]) for key in old if key in new and old[key]["status"] != new[key]["status"]]
+    pairs = {key: key for key in old if key in new}
+    pairs.update({previous: current for current, previous in ((classification or {}).get("rename_matches") or {}).items()
+                  if previous in old and current in new})
+    paired_after = set(pairs.values())
+    absent_later = [row for key, row in old.items() if key not in pairs] if not unavailable else []
+    absent_earlier = [row for key, row in new.items() if key not in paired_after] if not unavailable else []
+    matched = [(old[previous], new[current]) for previous, current in pairs.items()] if not unavailable else []
 
     def brief(row: dict[str, Any], **extra: Any) -> dict[str, Any]:
         return {"id": row.get("id"), "title": row.get("title"), "object": row.get("object", ""), "severity": row["severity"], **extra}
@@ -1621,7 +1633,6 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
     not_reassessed: list[dict[str, Any]] = []
     added: list[dict[str, Any]] = []
     newly_assessed: list[dict[str, Any]] = []
-    blocked = None
     if classification is not None:
         resolved = [brief(lookup(old, item)) for item in classification.get("resolved") or []]
         not_reassessed = [
@@ -1633,7 +1644,6 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             brief(lookup(new, item), reason=item.get("reason"), reason_text=reason_text(item.get("reason"), side="baseline"))
             for item in classification.get("newly_assessed") or []
         ]
-        blocked = _blocked_pair(classification.get("verification") or {})
     changed = [
         {
             **brief(newer),
@@ -1642,19 +1652,20 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             "status": older["status"],
             "to_status": newer["status"],
         }
-        for older, newer in moved
+        for older, newer in matched
+        if older["severity"] != newer["severity"]
     ]
     status_changes = [
         {**brief(newer), "status": older["status"], "to_status": newer["status"]}
-        for older, newer in status_moved
-        if older["severity"] == newer["severity"]
+        for older, newer in matched
+        if older["severity"] == newer["severity"] and older["status"] != newer["status"]
     ]
 
     def band(items: list[dict[str, Any]], severity: str, key: str = "severity") -> int:
         return sum(1 for row in items if row[key] == severity)
 
     rows = []
-    for severity in _FINDING_SEVERITIES:
+    for severity in (() if unavailable else _FINDING_SEVERITIES):
         if severity == "unknown" and not (before["counts"].get(severity) or after["counts"].get(severity)):
             continue
         row = {
@@ -1667,7 +1678,8 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             "moved_out": band(changed, severity),
             "moved_in": band(changed, severity, "to_severity"),
         }
-        row["reconciles"] = row["before"] - row["absent_later"] - row["moved_out"] + row["absent_earlier"] + row["moved_in"] == row["after"]
+        leaving = row["absent_later"]
+        entering = row["absent_earlier"]
         if classification is not None:
             row.update(
                 resolved=band(resolved, severity),
@@ -1675,10 +1687,18 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
                 added=band(added, severity),
                 newly_assessed=band(newly_assessed, severity),
             )
+            # Several legacy findings can share a single current ID. Only the matched representative can move bands.
+            if other_leaving := leaving - row["resolved"] - row["not_reassessed"]:
+                row["other_absent_later"] = other_leaving
+            if other_entering := entering - row["added"] - row["newly_assessed"]:
+                row["other_absent_earlier"] = other_entering
+            leaving = row["resolved"] + row["not_reassessed"] + row.get("other_absent_later", 0)
+            entering = row["added"] + row["newly_assessed"] + row.get("other_absent_earlier", 0)
+        row["reconciles"] = row["before"] - leaving - row["moved_out"] + entering + row["moved_in"] == row["after"]
         rows.append(row)
 
-    def run_ref(run: dict[str, Any], side: str) -> dict[str, Any]:
-        verification = (classification or {}).get("verification", {}).get(side) or {}
+    def run_ref(run: dict[str, Any], side: str, source_key: str) -> dict[str, Any]:
+        check = verification.get(side) or {}
         return {
             "run_id": run.get("run_id"),
             "run_name": run["run_name"],
@@ -1687,24 +1707,24 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             "as_of": run.get("as_of"),
             "grade": run["risk"]["grade"],
             "score": run["risk"]["score"],
-            "findings": len(run["findings"]),
-            "integrity": verification.get("integrity"),
-            "problem": verification.get("problem"),
-            "verified": bool(verification) and verification.get("problem") is None,
+            "findings": None if source_key in unavailable else len(run["findings"]),
+            "integrity": check.get("integrity"),
+            "problem": check.get("problem"),
+            "verified": bool(check) and check.get("problem") is None,
         }
 
     def detection_of(run: dict[str, Any]) -> dict[str, Any] | None:
         return run.get("detection")
 
     before_detection, after_detection = detection_of(before), detection_of(after)
-    dated = bool(before.get("created_instant")) and bool(after.get("created_instant"))
     return {
-        "a": run_ref(before, "baseline"),
-        "b": run_ref(after, "current"),
+        "a": run_ref(before, "baseline", "a"),
+        "b": run_ref(after, "current", "b"),
         "compare_context": identity_context,
         "classified": classification is not None,
-        "dated": dated,
+        "dated": dates_known,
         "blocked": blocked,
+        "findings_unavailable": unavailable,
         "rows": rows,
         "resolved": resolved,
         "not_reassessed": not_reassessed,
@@ -1743,8 +1763,9 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
     if len(runs) > 1:
         _identity_guard(runs)
     primary = runs[0]
-    instants = [run.get("created_instant") for run in runs]
-    if all(instants):
+    instants = [_instant(run.get("created_utc")) for run in runs]
+    dated = all(instant is not None for instant in instants)
+    if dated:
         order = sorted(range(len(runs)), key=lambda index: (instants[index], runs[index]["run_name"], index))
     else:
         order = list(range(len(runs)))
@@ -1758,7 +1779,7 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
         "risk_bands": [{"grade": grade, "from": low, "to": high} for grade, low, high in _RISK_BANDS],
         "runs": ordered,
         "default_run": ordered.index(primary),
-        "compare": _compare(ordered[0], ordered[-1], classification) if len(ordered) > 1 else None,
+        "compare": _compare(ordered[0], ordered[-1], classification, dated=dated) if len(ordered) > 1 else None,
     }
 
 
