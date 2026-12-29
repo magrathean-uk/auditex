@@ -54,6 +54,7 @@ from .effective_admins import (
 from .exposure_lookup import mta_sts_policy_answered
 from .external_sharing import (
     CIS_V8_SHARING_RULES,
+    EXTERNAL_SHARING_RULE,
     FEDERATION_UNKNOWN,
     SETTING_RULES,
     cis_v8_sharing_verdict,
@@ -1894,6 +1895,7 @@ def _rule_evaluation(
     licence_limited_collectors: Collection[str] = (),
     unevaluated: Mapping[str, str] | None = None,
     *,
+    framework: str | None = None,
     registration_gaps: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Status of one rule. ``pass`` needs the rule to have been evaluated, not just no finding.
@@ -1919,8 +1921,8 @@ def _rule_evaluation(
     if "identity_governance" in licence_limited_collectors:
         not_applicable_for_rule.add("identity_governance")
     evaluated_status = "pass"
-    if rule_id in CIS_V8_SHARING_RULES:
-        # An older run may have saved these inputs before the two v8 findings existed.
+    if rule_id in CIS_V8_SHARING_RULES or (framework == "cis_m365_v8" and rule_id == EXTERNAL_SHARING_RULE):
+        # An older run may have saved these inputs before the v8 rules and thresholds existed.
         verdict, reason = cis_v8_sharing_verdict(rule_id, snapshot)
         if verdict is False:
             evaluated_status = "fail"
@@ -2042,6 +2044,12 @@ def build_baseline_alignment(
     mapping_rows = mappings if mappings is not None else _shipped_control_mappings()
     all_open_by_rule, all_accepted_by_rule = _open_findings_by_rule(findings)
     exemptions = _threshold_exemptions(findings)
+    external_sharing_findings = {
+        str(row.get("id") or "") for row in findings if row.get("rule_id") == EXTERNAL_SHARING_RULE
+    }
+    if external_sharing_findings and cis_v8_sharing_verdict(EXTERNAL_SHARING_RULE, normalized_snapshot)[0] is not False:
+        # Older findings have no v8 threshold. Recheck the capability before treating them as v8 failures.
+        exemptions.setdefault("cis_m365_v8", set()).update(external_sharing_findings)
     complete = _complete_collectors(coverage_ledger)
     not_applicable = _not_applicable_collectors(coverage_ledger)
     licence_limited = _licence_limited_collectors(coverage_ledger)
@@ -2120,6 +2128,7 @@ def build_baseline_alignment(
                     not_applicable,
                     licence_limited,
                     unevaluated,
+                    framework=framework,
                     registration_gaps=registration_gaps,
                 )
                 for rule_id in rule_ids

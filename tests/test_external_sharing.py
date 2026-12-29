@@ -638,11 +638,13 @@ def test_graph_settings_alone_raise_anyone_links_high_and_the_domain_rule() -> N
     assert found["sharepoint.sharing_domains_unrestricted"]["severity"] == "medium"
     assert anyone["collector"] == "sharepoint_access"
     assert anyone["framework_mappings"]["cis_m365_v7"] == ["7.2.3"]
+    assert anyone["framework_mappings"]["cis_m365_v8"] == ["7.2.2"]
     assert anyone["framework_mappings"]["cisa_scuba"] == ["MS.SHAREPOINT.1.1v1"]
     assert found["sharepoint.sharing_domains_unrestricted"]["framework_mappings"]["cis_m365_v7"] == ["7.2.6"]
     assert found["sharepoint.sharing_domains_unrestricted"]["framework_mappings"]["cisa_scuba"] == ["MS.SHAREPOINT.1.3v1"]
     assert {row["framework"]: row["breached"] for row in anyone["framework_thresholds"]} == {
         "cis_m365_v7": True,
+        "cis_m365_v8": True,
         "cisa_scuba": True,
         "cyber_essentials": True,
     }
@@ -705,12 +707,60 @@ def test_new_and_existing_guests_are_a_low_finding_that_breaches_scuba_but_not_c
     finding = found["sharepoint.external_sharing_broad"]
     assert finding["severity"] == "low" and finding["title"] == "SharePoint and OneDrive allow sharing with new guests"
     # Authenticated guests are not anonymous access, so Cyber Essentials (users authenticated before access) is not breached.
-    assert {row["framework"]: row["breached"] for row in finding["framework_thresholds"]} == {
+    thresholds = {row["framework"]: row for row in finding["framework_thresholds"]}
+    assert {framework: row["breached"] for framework, row in thresholds.items()} == {
         "cis_m365_v7": False,
+        "cis_m365_v8": False,
         "cisa_scuba": True,
         "cyber_essentials": False,
     }
-    assert finding["framework_thresholds"][1]["control_ids"] == ["MS.SHAREPOINT.1.1v1"]
+    assert thresholds["cisa_scuba"]["control_ids"] == ["MS.SHAREPOINT.1.1v1"]
+    assert thresholds["cis_m365_v8"]["control_ids"] == ["7.2.2"]
+
+
+def _cis_v8_external_sharing_alignment(snapshot: dict, findings: list[dict]) -> dict:
+    controls = build_baseline_alignment(findings, normalized_snapshot=snapshot)["frameworks"]["cis_m365_v8"]["controls"]
+    control, = [row for row in controls if row["control_id"] == "7.2.2"]
+    return control
+
+
+@pytest.mark.parametrize("first", ["disabled", ANYONE])
+def test_cis_v8_external_sharing_withholds_a_conflicting_capability(first: str) -> None:
+    other = ANYONE if first == "disabled" else "disabled"
+    snapshot = _snapshot(sharepoint_access={"sharePointSettings": {"sharingCapability": first, "SharingCapability": other}})
+    findings = build_findings([], normalized_snapshot=snapshot)
+    control = _cis_v8_external_sharing_alignment(snapshot, findings)
+    assert control["status"] == "not_assessed" and control["finding_ids"] == []
+    assert control["rule_statuses"] == [{
+        "rule_id": sharing.EXTERNAL_SHARING_RULE, "status": "not_assessed", "evaluated": False,
+        "reason": "sharing_setting_unusable:sharing_capability",
+    }]
+    if first == ANYONE:
+        finding, = _rules(findings, sharing.EXTERNAL_SHARING_RULE)
+        threshold, = [row for row in finding["framework_thresholds"] if row["framework"] == "cis_m365_v8"]
+        assert threshold["breached"] is None
+
+
+def test_cis_v8_external_sharing_accepts_guests_from_an_older_run() -> None:
+    snapshot = _snapshot(sharepoint_access={"sharePointSettings": {"sharingCapability": "externalUserSharingOnly"}})
+    findings = build_findings([], normalized_snapshot=snapshot)
+    finding, = _rules(findings, sharing.EXTERNAL_SHARING_RULE)
+    del finding["framework_mappings"]["cis_m365_v8"]
+    finding["framework_thresholds"] = [
+        row for row in finding["framework_thresholds"] if row["framework"] != "cis_m365_v8"
+    ]
+
+    control = _cis_v8_external_sharing_alignment(snapshot, findings)
+    assert control["status"] == "pass" and control["finding_ids"] == []
+
+
+def test_cis_v8_external_sharing_fails_saved_anyone_link_evidence_without_a_finding() -> None:
+    snapshot = _snapshot(sharepoint_access={"sharePointSettings": {"sharingCapability": ANYONE}})
+    control = _cis_v8_external_sharing_alignment(snapshot, [])
+
+    assert control["status"] == "fail" and control["rule_statuses"] == [{
+        "rule_id": sharing.EXTERNAL_SHARING_RULE, "status": "fail", "evaluated": True,
+    }]
 
 
 def test_the_default_link_type_rule_grades_anyone_high_and_organisation_or_unset_low() -> None:

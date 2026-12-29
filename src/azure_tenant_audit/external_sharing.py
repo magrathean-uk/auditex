@@ -276,10 +276,11 @@ def tenant_settings_fields(settings: Mapping[str, Any]) -> dict[str, Any]:
 CIS_V8_ALLOWLIST_RULE = "sharepoint.cis_v8_domain_allowlist_required"
 CIS_V8_DEFAULT_LINK_RULE = "sharepoint.cis_v8_default_link_scope_broad"
 CIS_V8_SHARING_RULES = frozenset({CIS_V8_ALLOWLIST_RULE, CIS_V8_DEFAULT_LINK_RULE})
+EXTERNAL_SHARING_RULE = "sharepoint.external_sharing_broad"
 
 SETTING_RULES: dict[str, tuple[tuple[str, ...], ...]] = {
     "onedrive.external_sharing_enabled": (("onedrive_sharing_capability", "sharing_capability"),),
-    "sharepoint.external_sharing_broad": (("sharing_capability",),),
+    EXTERNAL_SHARING_RULE: (("sharing_capability",),),
     "sharepoint.sharing_domains_unrestricted": (("sharing_capability",), ("sharing_domain_restriction_mode",)),
     "sharepoint.default_link_type_broad": (("default_sharing_link_type",),),
     CIS_V8_ALLOWLIST_RULE: (("sharing_capability",),),
@@ -376,7 +377,7 @@ def _consistent_setting(rows: list[dict[str, Any]], name: str) -> tuple[Any, str
 
 
 def cis_v8_sharing_verdict(rule_id: str, snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
-    """The two CIS v8 SharePoint settings checks and the reason an input prevents a decision."""
+    """The CIS v8 SharePoint settings verdict, or the reason the evidence cannot establish one."""
     if snapshot is None:
         return None, "inputs_not_available"
     rows = [row for row in _records(snapshot, SECTION) if row.get("read_state") == "collected"]
@@ -405,6 +406,8 @@ def cis_v8_sharing_verdict(rule_id: str, snapshot: Mapping[str, Any] | None) -> 
     rank = capability_rank(capability)
     if rank is None:
         return None, "sharing_setting_unusable:sharing_capability"
+    if rule_id == EXTERNAL_SHARING_RULE:
+        return rank < _CAPABILITY_RANK[CAPABILITY_ANYONE], None
     if rank == 0:
         return True, None
     mode, gap = _consistent_setting(rows, "sharing_domain_restriction_mode")

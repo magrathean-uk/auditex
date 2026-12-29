@@ -3555,7 +3555,7 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
                 "metric": metric,
                 "observed": observed,
                 "requirement": requirements[framework],
-                "breached": bool(breached),
+                "breached": breached,
             }
             for framework, breached in grade["breaches"].items()
             if mapped.get(framework)
@@ -3563,6 +3563,8 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
 
     grade = external_sharing.grade_external_sharing(settings)
     if grade:
+        v8_verdict, _ = external_sharing.cis_v8_sharing_verdict(external_sharing.EXTERNAL_SHARING_RULE, normalized_snapshot)
+        grade["breaches"]["cis_m365_v8"] = None if v8_verdict is None else not v8_verdict
         anyone = grade["scope"] == "anyone_links"
         _tenant_finding(
             {
