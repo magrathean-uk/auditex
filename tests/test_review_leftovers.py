@@ -470,9 +470,32 @@ def _assert_nothing_shows(parts: tuple[str, ...], tmp_path: Path, console: str, 
     for part in parts:
         assert part not in console, part
         assert part not in logged, part
-        for path in tmp_path.rglob("*"):
-            if path.is_file():
-                assert part.encode() not in path.read_bytes(), (part, path.name)
+    markers = [(part, part.encode()) for part in parts]
+    for path in tmp_path.rglob("*"):
+        if path.is_file():
+            contents = path.read_bytes()
+            for part, marker in markers:
+                assert marker not in contents, (part, path.name)
+
+
+def test_resolver_marker_check_reads_each_file_once_and_checks_binary_output(tmp_path, caplog, monkeypatch) -> None:
+    first = tmp_path / "first.txt"
+    first.write_text("ordinary output", encoding="utf-8")
+    last = tmp_path / "last.bin"
+    last.write_bytes(b"\xffunchanged\x00last-marker")
+    reads = []
+    read_bytes = Path.read_bytes
+
+    def record_read(path):
+        reads.append(path)
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "rglob", lambda *_args: iter((first, last)))
+    monkeypatch.setattr(Path, "read_bytes", record_read)
+
+    with pytest.raises(AssertionError, match="last-marker.*last.bin"):
+        _assert_nothing_shows(("first-marker", "last-marker"), tmp_path, "", caplog)
+    assert reads == [first, last]
 
 
 _SWEEP_ENDPOINTS = [
