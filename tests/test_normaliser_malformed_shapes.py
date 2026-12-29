@@ -282,12 +282,16 @@ def test_licence_with_a_non_list_disabled_plans_value_reads_as_unknown() -> None
 
     sku = {"skuId": "sku-1", "skuPartNumber": "O365_BUSINESS_PREMIUM",
            "servicePlans": [{"servicePlanId": "plan-1", "servicePlanName": "EXCHANGE_S_STANDARD"}]}
-    for disabled in (9223372036854775808, "plan-1", {"plan-1": True}):
+    skus = {"sku-1": [sku]}
+    for disabled in (None, False, 9223372036854775808, "plan-1", {"plan-1": True}):
         licensed = {"u-1": {"assignedLicenses": [{"skuId": "sku-1", "disabledPlans": disabled}]}}
 
-        fields = _licence_fields("u-1", skus={"sku-1": sku}, licensed=licensed, evidence_reasons=[])
+        fields = _licence_fields("u-1", skus=skus, licensed=licensed, evidence_reasons=[])
 
         assert fields == {"licence_state": "unknown", "licence_reason": "disabled_plans_unreadable"}, disabled
 
-    readable = {"u-1": {"assignedLicenses": [{"skuId": "sku-1", "disabledPlans": None}]}}
-    assert _licence_fields("u-1", skus={"sku-1": sku}, licensed=readable, evidence_reasons=[])["licence_state"] == "known"
+    readable = {"u-1": {"assignedLicenses": [{"skuId": "sku-1", "disabledPlans": []}]}}
+    assert _licence_fields("u-1", skus=skus, licensed=readable, evidence_reasons=[]) == {
+        "licence_state": "known", "mailbox_licence": True, "productivity_licence": False,
+        "licence_sku_part_numbers": ["O365_BUSINESS_PREMIUM"],
+    }
