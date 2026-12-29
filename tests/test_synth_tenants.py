@@ -4,7 +4,9 @@ from __future__ import annotations
 import ast
 import importlib
 import json
+import random
 import re
+import string
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -270,6 +272,44 @@ def test_gws_corpus_is_deterministic_and_labels_name_the_planted_objects(tmp_pat
         assert not re.search(r"/Users/|/Volumes/", text)
         assert all(slot["token"] in text for slot in meta["slots"])
     assert seen == set(gws.signal_ids())
+
+
+def _scanned_tags(rng: random.Random, count: int) -> list[str]:
+    """The tags as the generator drew them while it also searched every earlier tag for a substring."""
+    used: list[str] = []
+    while len(used) < count:
+        tag = "".join(rng.choice(string.ascii_lowercase) for _ in range(5))
+        if tag not in used and not any(tag in u or u in tag for u in used):
+            used.append(tag)
+    return used
+
+
+class _ThreeLetters(random.Random):
+    """Draws from three letters only: 243 possible tags, so most draws collide and are retried."""
+
+    draws = 0
+
+    def choice(self, seq):
+        self.draws += 1
+        return super().choice(seq[:3])
+
+
+@pytest.mark.parametrize(("source", "count"), [(random.Random, 600), (_ThreeLetters, 230)])
+def test_gws_tags_keep_their_seeded_sequence_without_scanning_earlier_tags(source: type, count: int) -> None:
+    class Unscanned(set):
+        def __iter__(self):
+            raise AssertionError("a new tag must not walk the tags already used")
+
+    for seed in (7, 11):
+        ours, reference = source(seed), source(seed)
+        tokens = gws.Tokens(ours)
+        tokens.used = Unscanned()
+        tags = [tokens.tag() for _ in range(count)]
+        assert {len(tag) for tag in tags} == {5} and len(set(tags)) == count
+        assert tags == _scanned_tags(reference, count)
+        assert ours.getstate() == reference.getstate()  # the values drawn after the tags stay the same too
+        if source is _ThreeLetters:
+            assert ours.draws > 5 * count  # some tags were retried
 
 
 def test_gws_events_sit_inside_or_outside_the_window_as_planted(tmp_path: Path) -> None:
