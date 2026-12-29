@@ -1443,10 +1443,10 @@ class EndpointInventory(NamedTuple):
     unresolved: tuple[tuple[str, str, int, Mapping[str, str]], ...]
 
 
-def _scan_engine_endpoints() -> EndpointInventory:
+def _scan_endpoints(files: list[Path]) -> EndpointInventory:
     reads: list[tuple[str, int, str, Mapping[str, str]]] = []
     unresolved: list[tuple[str, str, int, Mapping[str, str]]] = []
-    for path in _python_files(ENGINE / "collectors", ENGINE / "adapters"):
+    for path in files:
         found, open_requests = _endpoints_in(_module_for(path))
         reads += [(file, line, url, MappingProxyType(params)) for file, line, url, params in found]
         unresolved += [(file, qualname, line, MappingProxyType(params)) for file, qualname, line, params in open_requests]
@@ -1456,7 +1456,7 @@ def _scan_engine_endpoints() -> EndpointInventory:
 @pytest.fixture(scope="module")
 def engine_endpoints() -> EndpointInventory:
     """Shared by the tests of the repository's own source, so it is read-only; a synthetic module never enters it."""
-    return _scan_engine_endpoints()
+    return _scan_endpoints(_python_files(ENGINE / "collectors", ENGINE / "adapters"))
 
 
 def test_no_collector_or_adapter_endpoint_reads_content(engine_endpoints: EndpointInventory) -> None:
@@ -2101,10 +2101,10 @@ class CommandInventory(NamedTuple):
     unresolved: tuple[tuple[str, str, int], ...]
 
 
-def _scan_command_sites() -> CommandInventory:
+def _scan_commands(files: list[Path]) -> CommandInventory:
     sites: dict[tuple[str, int, str], CommandSite] = {}
     unresolved: list[tuple[str, str, int]] = []
-    for path in _python_files(SRC):
+    for path in files:
         found, open_inputs = _command_sites_in(_module_for(path))
         for site in found:
             sites[(site[0], site[2], site[3])] = site
@@ -2115,7 +2115,7 @@ def _scan_command_sites() -> CommandInventory:
 @pytest.fixture(scope="module")
 def source_commands() -> CommandInventory:
     """Shared by the tests of the repository's own source, so it is read-only; a synthetic module never enters it."""
-    return _scan_command_sites()
+    return _scan_commands(_python_files(SRC))
 
 
 def _config_command_sites() -> tuple[tuple[str, str], ...]:
@@ -2190,12 +2190,6 @@ def test_wrapper_operations_appear_only_at_trusted_sites(source_commands: Comman
 
 
 def test_the_shared_inventories_scan_each_file_once_and_are_read_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    files = {
-        SRC: [ENGINE / "probe.py", ENGINE / "response.py"],
-        ENGINE / "collectors": [ENGINE / "collectors" / "cross_tenant_access.py"],
-        GOOGLE_DIR: [GOOGLE_DIR / "client.py"],
-    }
-    monkeypatch.setitem(globals(), "_python_files", lambda *roots: files[roots[0]])
     scanned: list[str] = []
 
     def counted(name: str, scan: Any) -> Any:
@@ -2203,7 +2197,9 @@ def test_the_shared_inventories_scan_each_file_once_and_are_read_only(monkeypatc
 
     for name in ("_command_sites_in", "_endpoints_in", "_google_calls_in"):
         monkeypatch.setitem(globals(), name, counted(name, globals()[name]))
-    commands, endpoints, calls = _scan_command_sites(), _scan_engine_endpoints(), _scan_google_calls()
+    commands = _scan_commands([ENGINE / "adapters" / "m365dsc.py", ENGINE / "adapters" / "powershell_graph.py"])
+    endpoints = _scan_endpoints([ENGINE / "collectors" / "cross_tenant_access.py"])
+    calls = _scan_google_calls([GOOGLE_DIR / "client.py"])
     assert scanned == ["_command_sites_in", "_command_sites_in", "_endpoints_in", "_google_calls_in"]
     # One scan gives the sites and the unresolved inputs, and only immutable values can be hashed.
     assert commands.sites and commands.unresolved and hash(commands) and hash(calls)
@@ -3172,11 +3168,11 @@ _HTTP_REQUEST_MEMBERS = frozenset(
 GoogleCall = tuple[str, int, str, frozenset[str | None]]
 
 
-def _scan_google_calls() -> tuple[GoogleCall, ...]:
-    """``(file, line, "resource.chain.method", keyword names)`` for every Google API method call in the provider."""
+def _scan_google_calls(files: list[Path]) -> tuple[GoogleCall, ...]:
+    """``(file, line, "resource.chain.method", keyword names)`` for every Google API method call in ``files``."""
     return tuple(
         (file, line, chain, frozenset(keyword.arg for keyword in getattr(call, "keywords", ())))
-        for path in _python_files(GOOGLE_DIR)
+        for path in files
         for file, line, chain, call in _google_calls_in(path.read_text(encoding="utf-8"), _relative(path))
     )
 
@@ -3184,7 +3180,7 @@ def _scan_google_calls() -> tuple[GoogleCall, ...]:
 @pytest.fixture(scope="module")
 def google_calls() -> tuple[GoogleCall, ...]:
     """Shared by the tests of the repository's own source, so it is read-only; a synthetic module never enters it."""
-    return _scan_google_calls()
+    return _scan_google_calls(_python_files(GOOGLE_DIR))
 
 
 _NAME_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef, ast.ListComp, ast.SetComp,
