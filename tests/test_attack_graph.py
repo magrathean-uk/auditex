@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from azure_tenant_audit import attack_graph
 from azure_tenant_audit.attack_graph import analyze_attack_graph, build_attack_graph
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.cli import run_offline
@@ -118,7 +119,7 @@ def _payloads() -> dict[str, Any]:
 
 
 def _snapshot(payloads: dict[str, Any] | None = None) -> dict[str, Any]:
-    return build_normalized_snapshot(tenant_name="contoso", run_id="run-1", collector_payloads=payloads or _payloads())
+    return build_normalized_snapshot(tenant_name="contoso", run_id="run-1", collector_payloads=_payloads() if payloads is None else payloads)
 
 
 def _path_from(analysis: dict[str, Any], source_label: str) -> dict[str, Any] | None:
@@ -261,7 +262,118 @@ def test_count_bound_keeps_highest_risk_paths() -> None:
     assert analysis["summary"]["routes_found"] == 17 and analysis["summary"]["path_count"] == 10
     scores = [path["risk_score"] for path in analysis["paths"]]
     assert scores == sorted(scores, reverse=True)
-    assert len(analyze_attack_graph(_snapshot(payloads), max_paths=3)["paths"]) == 3
+
+
+# Fifteen owners and one more tie on the score, so their ids decide. The eligible user without MFA is ranked last, and is the
+# only route of its rule.
+_OWNERS = [f"user:u-app-owner-{index}" for index in sorted(map(str, range(15)))]
+
+
+@pytest.mark.parametrize(("limit", "expected"), [
+    (0, []),
+    (1, _OWNERS[:1]),
+    (2, [_OWNERS[0], "user:u-eligible"]),
+    (3, [*_OWNERS[:2], "user:u-eligible"]),
+    (10, [*_OWNERS[:9], "user:u-eligible"]),
+    (17, [*_OWNERS, "user:u-owner", "user:u-eligible"]),
+    (99, [*_OWNERS, "user:u-owner", "user:u-eligible"]),
+])
+@pytest.mark.parametrize("backwards", [False, True])
+def test_the_count_limit_lists_the_best_routes_in_order_and_one_of_each_rule(limit: int, expected: list[str], backwards: bool) -> None:
+    payloads = _many_app_owners()
+    if backwards:  # the order in which the tenant lists its objects decides nothing
+        for sections in payloads.values():
+            for section in sections.values():
+                section["value"].reverse()
+
+    analysis = analyze_attack_graph(_snapshot(payloads), max_paths=limit)
+
+    assert [path["source_id"] for path in analysis["paths"]] == expected
+    assert [path["foothold"] for path in analysis["paths"]] == [
+        "no_mfa" if source == "user:u-eligible" else "ordinary_user" for source in expected]
+    assert analysis["summary"]["routes_found"] == 17
+
+
+def test_footholds_that_share_a_route_stand_where_the_best_of_them_stands() -> None:
+    payloads = _many_app_owners()
+    owners = payloads["app_consent"]["servicePrincipalOwners"]["value"]
+    for row in owners:
+        if row["servicePrincipalId"] == "sp-extra-3":
+            row["owners"] = [{"@odata.type": "#microsoft.graph.user", "id": user} for user in ("u-plain", "u-app-owner-3")]
+
+    paths = analyze_attack_graph(_snapshot(payloads), max_paths=99)["paths"]
+
+    ranking = [(-path["risk_score"], path["hop_count"], path["source_id"]) for path in paths]
+    assert ranking == sorted(ranking)
+    (shared,) = [path for path in paths if path["source_id"] == "user:u-app-owner-3"]
+    assert (shared["foothold_count"], shared["also_reachable_from"]) == (2, ["plain@contoso.example"])
+    assert "user:u-plain" not in {path["source_id"] for path in paths}
+
+
+def test_an_empty_input_is_not_replaced_by_the_default_fixture() -> None:
+    assert analyze_attack_graph(_snapshot({}))["paths"] == []
+
+
+@pytest.mark.parametrize(("sections", "kind", "prefix"), [
+    (("service_principals", "service_principal_credential_objects"), "service_principal", "sp"),
+    (("applications", "application_credential_objects"), "application", "app"),
+])
+def test_identity_records_come_before_credential_records(sections: tuple[str, str], kind: str, prefix: str) -> None:
+    first, second = sections
+    snapshot = {
+        first: {"records": [{"id": "one", "key": "i1", "display_name": "First", "app_id": "a1"}, "text", None, {"display_name": "No id"},
+                            {"id": "one", "key": "i2", "display_name": "Repeat", "app_id": "a9"}]},
+        second: {"records": [{"id": "two", "key": "c2", "display_name": "Only here"}, {"id": "one", "key": "c1", "display_name": "Later", "app_id": "a8"}]},
+    }
+
+    nodes = build_attack_graph(snapshot).nodes
+
+    assert list(nodes) == [f"{prefix}:one", f"{prefix}:two"] and {node["type"] for node in nodes.values()} == {kind}
+    assert (nodes[f"{prefix}:one"]["label"], nodes[f"{prefix}:one"]["app_id"]) == ("First", "a1")
+    assert [nodes[f"{prefix}:{name}"]["credential_record"][:2] for name in ("one", "two")] == [
+        (second, snapshot[second]["records"][1]), (second, snapshot[second]["records"][0])]
+    if kind == "application":
+        assert [nodes[f"app:{name}"]["record"][1]["key"] for name in ("one", "two")] == ["i1", "c2"]
+    for broken in ({}, {first: None, second: []}, {first: {"records": {}}, second: {"records": None}}):
+        assert build_attack_graph(broken).nodes == {}
+
+
+_NOW = datetime(2026, 10, 18, tzinfo=UTC)
+_SHORT = {"start_date_time": "2026-10-01T00:00:00Z", "end_date_time": "2027-01-01T00:00:00Z"}
+_LONG = {"start_date_time": "2026-01-01T00:00:00Z", "end_date_time": "2030-01-01T00:00:00Z"}
+_EXPIRED = {"start_date_time": "2010-01-01T00:00:00Z", "end_date_time": "2025-01-01T00:00:00Z"}
+
+
+@pytest.mark.parametrize(("passwords", "keys", "current", "state"), [
+    ([_SHORT, _LONG], None, True, "long_lived"),  # the first current password does not decide alone
+    ([_LONG, _SHORT], None, True, "long_lived"),
+    ([_EXPIRED, _SHORT], None, True, None),
+    ([{**_SHORT, "start_date_time": None}], None, True, None),
+    ([{"start_date_time": "2024-10-18T00:00:00Z", "end_date_time": "2026-10-18T00:00:01Z"}], None, True, None),  # 730 days
+    ([{"start_date_time": "2024-10-17T00:00:00Z", "end_date_time": "2026-10-18T00:00:01Z"}], None, True, "long_lived"),  # 731 days
+    ([{**_LONG, "start_date_time": "2026-10-18T00:00:00Z"}], None, True, "long_lived"),  # valid from now on
+    ([_EXPIRED], [_LONG], True, None),  # a key is a foothold too, but never a long-lived secret
+    ([], [_EXPIRED, _SHORT], True, None),
+    ([_EXPIRED, "text", None], [_EXPIRED], False, None),
+    ("text", {"end_date_time": "2030-01-01T00:00:00Z"}, False, None),
+])
+def test_the_credential_state_reads_every_password_and_then_the_keys(passwords: Any, keys: Any, current: bool, state: str | None) -> None:
+    graph = build_attack_graph({"application_credential_objects": {"records": [
+        {"id": "app-obj", "key": "k", "password_credentials": passwords, "key_credentials": keys}]}}, now=_NOW)
+
+    assert [edge.attrs for edge in graph.edges] == ([{"validity": state} if state else {}] if current else [])
+    assert graph.nodes["app:app-obj"].get("secret_state") == state
+
+
+def test_each_password_date_is_converted_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    read: list[Any] = []
+    convert = attack_graph._parse_datetime
+    monkeypatch.setattr(attack_graph, "_parse_datetime", lambda value: read.append(value) or convert(value))
+
+    build_attack_graph({"application_credential_objects": {"records": [
+        {"id": "app-obj", "key": "k", "password_credentials": [_EXPIRED, _SHORT]}]}}, now=_NOW)
+
+    assert sorted(read) == sorted([*_EXPIRED.values(), *_SHORT.values()])
 
 
 def test_every_hop_evidence_ref_points_at_a_normalized_record() -> None:

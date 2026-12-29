@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import hashlib
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -234,29 +234,25 @@ def _parse_datetime(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _secret_state(credentials: Any, now: datetime) -> str | None:
-    """Identify a long-lived secret only while its known validity permits use."""
+def _current_periods(credentials: Any, now: datetime) -> Iterator[tuple[datetime | None, datetime]]:
+    """The start (when known) and end of each credential whose known validity permits use now."""
     for credential in credentials if isinstance(credentials, list) else []:
         if not isinstance(credential, dict):
             continue
-        start = _parse_datetime(credential.get("start_date_time"))
         end = _parse_datetime(credential.get("end_date_time"))
-        if end is None or end <= now or (start is not None and start > now):
-            continue
-        if start is not None and (end - start).days > _LONG_SECRET_DAYS:
-            return "long_lived"
-    return None
-
-
-def _has_current_credential(credentials: Any, now: datetime) -> bool:
-    for credential in credentials if isinstance(credentials, list) else []:
-        if not isinstance(credential, dict):
-            continue
         start = _parse_datetime(credential.get("start_date_time"))
-        end = _parse_datetime(credential.get("end_date_time"))
         if end is not None and end > now and (start is None or start <= now):
-            return True
-    return False
+            yield start, end
+
+
+def _password_state(credentials: Any, now: datetime) -> tuple[bool, str | None]:
+    """Whether a password is current, and ``long_lived`` when any current one is. The first current one may be short."""
+    current = False
+    for start, end in _current_periods(credentials, now):
+        if start is not None and (end - start).days > _LONG_SECRET_DAYS:
+            return True, "long_lived"
+        current = True
+    return current, None
 
 
 def _scopes(value: Any) -> list[str]:
@@ -315,29 +311,24 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
             )
 
     sp_by_app_id: dict[str, str] = {}
-    sp_records: list[tuple[str, dict[str, Any], str]] = [
-        ("service_principals", item, "identity") for item in _records(snapshot, "service_principals")
-    ] + [
-        ("service_principal_credential_objects", item, "app_credentials")
-        for item in _records(snapshot, "service_principal_credential_objects")
-    ]
-    for section, sp, collector in sp_records:
-        sp_id = str(sp.get("id") or "")
-        if not sp_id:
-            continue
-        node = graph.add_node(
-            f"sp:{sp_id}",
-            "service_principal",
-            sp.get("display_name"),
-            app_id=sp.get("app_id"),
-            owner_tenant=sp.get("app_owner_organization_id"),
-            enabled=sp.get("enabled") if "enabled" in sp else sp.get("account_enabled"),
-        )
-        if section == "service_principal_credential_objects":
-            graph.nodes[node]["credential_record"] = (section, sp, collector)
-        principal_index[sp_id.lower()] = node
-        if sp.get("app_id"):
-            sp_by_app_id[str(sp["app_id"]).lower()] = node
+    for section, collector in (("service_principals", "identity"), ("service_principal_credential_objects", "app_credentials")):
+        for sp in _records(snapshot, section):
+            sp_id = str(sp.get("id") or "")
+            if not sp_id:
+                continue
+            node = graph.add_node(
+                f"sp:{sp_id}",
+                "service_principal",
+                sp.get("display_name"),
+                app_id=sp.get("app_id"),
+                owner_tenant=sp.get("app_owner_organization_id"),
+                enabled=sp.get("enabled") if "enabled" in sp else sp.get("account_enabled"),
+            )
+            if section == "service_principal_credential_objects":
+                graph.nodes[node]["credential_record"] = (section, sp, collector)
+            principal_index[sp_id.lower()] = node
+            if sp.get("app_id"):
+                sp_by_app_id[str(sp["app_id"]).lower()] = node
     for consent in _records(snapshot, "application_consents"):
         sp_id = str(consent.get("service_principal_id") or "")
         if sp_id and sp_id.lower() not in principal_index:
@@ -345,27 +336,22 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
                 f"sp:{sp_id}", "service_principal", consent.get("service_principal_name")
             )
 
-    app_records: list[tuple[str, dict[str, Any], str]] = [
-        ("applications", item, "identity") for item in _records(snapshot, "applications")
-    ] + [
-        ("application_credential_objects", item, "app_credentials")
-        for item in _records(snapshot, "application_credential_objects")
-    ]
-    for section, app, collector in app_records:
-        app_id = str(app.get("id") or "")
-        if not app_id:
-            continue
-        node = graph.add_node(
-            f"app:{app_id}",
-            "application",
-            app.get("display_name"),
-            app_id=app.get("app_id"),
-            audience=app.get("audience") or app.get("sign_in_audience"),
-        )
-        if section == "application_credential_objects":
-            graph.nodes[node]["credential_record"] = (section, app, collector)
-        graph.nodes[node].setdefault("record", (section, app, collector))
-        principal_index[app_id.lower()] = node
+    for section, collector in (("applications", "identity"), ("application_credential_objects", "app_credentials")):
+        for app in _records(snapshot, section):
+            app_id = str(app.get("id") or "")
+            if not app_id:
+                continue
+            node = graph.add_node(
+                f"app:{app_id}",
+                "application",
+                app.get("display_name"),
+                app_id=app.get("app_id"),
+                audience=app.get("audience") or app.get("sign_in_audience"),
+            )
+            if section == "application_credential_objects":
+                graph.nodes[node]["credential_record"] = (section, app, collector)
+            graph.nodes[node].setdefault("record", (section, app, collector))
+            principal_index[app_id.lower()] = node
 
     graph_sp_ids = {
         node_id.split(":", 1)[1]
@@ -622,11 +608,8 @@ def build_attack_graph(snapshot: dict[str, Any], *, now: datetime | None = None)
         credential = node.get("credential_record")
         if node["type"] in {"application", "service_principal"} and credential:
             section, record, collector = credential
-            secret = _secret_state(record.get("password_credentials"), now)
-            has_credential = _has_current_credential(record.get("password_credentials"), now) or _has_current_credential(
-                record.get("key_credentials"), now
-            )
-            if has_credential:
+            has_password, secret = _password_state(record.get("password_credentials"), now)
+            if has_password or next(_current_periods(record.get("key_credentials"), now), None):
                 graph.add_node("entry:app_credential", "entry", "Assumed app credential access")
                 graph.add_edge(
                     "entry:app_credential",
@@ -938,8 +921,8 @@ def analyze_attack_graph(
             grouped[signature] = candidate
         else:
             existing["also"].append(candidate["source"])
-    ranked = sorted(grouped.values(), key=lambda item: (-item["score"], len(item["chain"]), item["source"]))
-    selected = _listed_routes(ranked, max_paths)
+    # Each group stands where its first, best foothold stood, so the groups are already in ranking order.
+    selected = _listed_routes(list(grouped.values()), max_paths)
 
     paths: list[dict[str, Any]] = []
     for candidate in selected:
@@ -1043,7 +1026,7 @@ def analyze_attack_graph(
         "foothold_counts": [{"foothold": name, "count": count} for name, count in sorted(foothold_counts.items())],
         "paths_found": len(candidates),
         # ``paths_found`` counts footholds; ``routes_found`` counts them once per shared route, as ``path_count`` does.
-        "routes_found": len(ranked),
+        "routes_found": len(grouped),
         "routes_without_finding": _routes_without_finding(candidates, selected),
         "path_count": len(paths),
         "max_depth": max_depth,
