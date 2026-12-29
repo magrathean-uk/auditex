@@ -1,30 +1,41 @@
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 import pytest
+from graph_fakes import rule_statuses
 
+from azure_tenant_audit import cli
 from azure_tenant_audit.api_inventory import ApiInventoryRecorder, observe_audit_events
 from azure_tenant_audit.collectors.cross_tenant_access import CrossTenantAccessCollector
 from azure_tenant_audit.graph import AuthConfig, GraphClient, GraphError
+from azure_tenant_audit.normalize import build_normalized_snapshot
+from azure_tenant_audit.offline_replay import (
+    replay_collector_status,
+    replay_coverage_rows,
+)
 
 PARTNER = "11111111-1111-1111-1111-111111111111"
-SYNC_PATH = "/policies/crossTenantAccessPolicy/partners/11111111-1111-1111-1111-111111111111/identitySynchronization"
+ROOT_PATH = "/policies/crossTenantAccessPolicy"
+READS = [(ROOT_PATH, {}), (f"{ROOT_PATH}/default", {}), (f"{ROOT_PATH}/partners", {"$expand": "identitySynchronization"})]
+CONSENT_RULES = {
+    "cross_tenant_access.auto_user_consent_inbound_enabled", "cross_tenant_access.auto_user_consent_outbound_enabled",
+}
 
 
 class _FakeClient:
     def __init__(
         self,
         *,
-        root: dict[str, Any] | Exception,
-        default_policy: dict[str, Any] | Exception,
+        root: Any,
+        default_policy: Any,
         partners: list[dict[str, Any]] | Exception,
-        legacy_error: GraphError | None = None,
     ) -> None:
         self._root = root
         self._default = default_policy
         self._partners = partners
-        self._legacy_error = legacy_error
         self.calls: list[tuple[str, dict[str, Any] | None]] = []
 
     def get_json(self, path: str, params: dict[str, Any] | None = None, full_url: bool = False) -> dict[str, Any]:
@@ -37,8 +48,6 @@ class _FakeClient:
             if isinstance(self._default, Exception):
                 raise self._default
             return self._default
-        if path == SYNC_PATH and self._legacy_error is not None:
-            raise self._legacy_error
         raise AssertionError(f"unexpected path: {path}")
 
     def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -127,7 +136,7 @@ def test_collector_returns_root_default_and_partners() -> None:
     partners = result.payload["partnerConfigurations"]["value"]
     assert partners[0]["tenant_id"] == "11111111-1111-1111-1111-111111111111"
     assert partners[0]["b2b_direct_connect_inbound_access"] == "allowed"
-    assert client.calls[-1] == ("/policies/crossTenantAccessPolicy/partners", {"$expand": "identitySynchronization"})
+    assert client.calls == READS
     assert "Do not retain" not in str(result.payload)
     assert result.payload["partnerIdentitySynchronization"] == {
         "value": [{"tenant_id": PARTNER, "read_status": "read", "is_sync_allowed": True}],
@@ -155,7 +164,6 @@ def test_collector_handles_partial_failure_gracefully() -> None:
 def test_partner_without_sync_policy_is_a_complete_read(expansion: dict[str, Any]) -> None:
     client = _FakeClient(
         root={}, default_policy={}, partners=[{"tenantId": PARTNER, **expansion}],
-        legacy_error=GraphError("Object does not exist", status=404, error_code="Directory_ObjectNotFound"),
     )
 
     result = CrossTenantAccessCollector().run({"client": client})
@@ -166,7 +174,7 @@ def test_partner_without_sync_policy_is_a_complete_read(expansion: dict[str, Any
         "partner_count": 1,
     }
     assert result.coverage[-1]["status"] == "ok"
-    assert client.calls[-1] == ("/policies/crossTenantAccessPolicy/partners", {"$expand": "identitySynchronization"})
+    assert client.calls == READS
 
 
 def test_collector_handles_missing_client() -> None:
@@ -174,7 +182,107 @@ def test_collector_handles_missing_client() -> None:
     result = collector.run({"client": None, "top": 100})
 
     assert result.status == "partial"
-    assert all(row["status"] == "failed" for row in (result.coverage or []))
+    assert [(row["name"], row["status"]) for row in result.coverage or []] == [
+        ("crossTenantAccessPolicy", "failed"), ("default", "failed"), ("partners", "failed"), ("partnerIdentitySynchronization", "failed"),
+    ]
+
+
+def _replayed_statuses(payload: dict[str, Any], tmp_path: Path) -> dict[str, set[tuple[str, str]]]:
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"cross_tenant_access": payload}), encoding="utf-8")
+    cli.run_offline(sample, tmp_path / "out", "acme", "replay")
+    return rule_statuses(tmp_path / "out" / "acme-replay")
+
+
+@pytest.mark.parametrize("reply", [None, [], [{"isServiceDefault": True}], "text", 0, True], ids=repr)
+def test_a_policy_reply_that_is_no_object_is_a_failed_read(reply: Any, tmp_path: Path) -> None:
+    client = _FakeClient(root=reply, default_policy=reply, partners=[{"tenantId": PARTNER}])
+
+    result = CrossTenantAccessCollector().run({"client": client})
+
+    assert result.status == "partial"
+    assert [(row["name"], row["status"], row["error_class"], row["item_count"]) for row in result.coverage or []] == [
+        ("crossTenantAccessPolicy", "failed", "malformed_response", 0),
+        ("default", "failed", "malformed_response", 0),
+        ("partners", "ok", None, 1),
+        ("partnerIdentitySynchronization", "ok", None, 1),
+    ]
+    assert result.payload["defaultPolicy"]["value"] == [] == result.payload["crossTenantAccessPolicy"]["value"]
+    assert [row["tenant_id"] for row in result.payload["partnerConfigurations"]["value"]] == [PARTNER]
+
+    rows = replay_coverage_rows("cross_tenant_access", result.payload)
+    assert replay_collector_status(rows) == "partial"
+    assert [row["error_class"] for row in rows].count("malformed_response") == 2
+    statuses = _replayed_statuses(result.payload, tmp_path)
+    assert {status for rule in CONSENT_RULES for status, _ in statuses[rule]} == {"not_assessed"}
+
+
+_TRUST = {
+    "isMfaAccepted": "inbound_trust_mfa_accepted",
+    "isCompliantDeviceAccepted": "inbound_trust_compliant_device_accepted",
+    "isHybridAzureADJoinedDeviceAccepted": "inbound_trust_hybrid_aad_joined_accepted",
+}
+_CONSENT = {
+    "inboundAllowed": "automatic_user_consent_inbound_allowed", "outboundAllowed": "automatic_user_consent_outbound_allowed",
+}
+_MISSING = object()
+_UNREADABLE = [0, 1, "false", "true", "", [], {}]
+
+
+@pytest.mark.parametrize("value", [_MISSING, None, False, True, *_UNREADABLE], ids=lambda value: "missing" if value is _MISSING else repr(value))
+def test_only_a_boolean_flag_is_a_read_flag(value: Any) -> None:
+    trust = {} if value is _MISSING else dict.fromkeys(_TRUST, value)
+    consent = {} if value is _MISSING else dict.fromkeys(_CONSENT, value)
+    client = _FakeClient(
+        root={}, partners=[{"tenantId": PARTNER, "inboundTrust": trust}],
+        default_policy={"inboundTrust": trust, "automaticUserConsentSettings": consent, "isServiceDefault": trust.get("isMfaAccepted")},
+    )
+
+    payload = CrossTenantAccessCollector().run({"client": client}).payload
+
+    (default,), (partner,) = payload["defaultPolicy"]["value"], payload["partnerConfigurations"]["value"]
+    read = value if isinstance(value, bool) else None
+    for key in ("is_service_default", *_TRUST.values(), *_CONSENT.values()):
+        assert default[key] is read
+    # A partner that leaves a flag out inherits the default. One that sets something unreadable does not.
+    expected = read if value is _MISSING or value is None or read is not None else "unknown"
+    assert [partner[key] for key in _TRUST.values()] == [expected] * 3
+
+
+@pytest.mark.parametrize("section", ["false", 1, True, [{"isMfaAccepted": True}]], ids=repr)
+def test_a_settings_group_that_is_no_object_is_unknown(section: Any, tmp_path: Path) -> None:
+    trusted = {"inboundTrust": {"isMfaAccepted": True}, "b2bDirectConnectInbound": _access("allowed")}
+    client = _FakeClient(
+        root={}, default_policy={**trusted, "automaticUserConsentSettings": section},
+        partners=[{**trusted, "tenantId": PARTNER, "inboundTrust": section}],
+    )
+
+    payload = CrossTenantAccessCollector().run({"client": client}).payload
+
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run", collector_payloads={"cross_tenant_access": payload})
+    (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
+    # The default accepts MFA, but the partner sets its own trust, which nobody could read. An unknown flag has no key.
+    assert "inbound_trust_mfa_accepted" not in partner
+    (default,) = snapshot["cross_tenant_default_objects"]["records"]
+    assert default["inbound_trust_mfa_accepted"] is True and not [key for key in default if key.startswith("automatic_user_consent")]
+    assert "inbound_trust_mfa_accepted" not in (partner.get("inherited_from_default") or [])
+    statuses = _replayed_statuses(payload, tmp_path)
+    assert statuses["cross_tenant_access.partner_inbound_no_mfa"] == {("not_assessed", "partner_mfa_trust_not_read")}
+    assert {row for rule in CONSENT_RULES for row in statuses[rule]} == {("not_assessed", "automatic_user_consent_not_read")}
+
+
+@pytest.mark.parametrize(("inbound", "outbound"), [(False, True), (True, False), (False, None), (None, True)])
+def test_each_automatic_consent_rule_follows_its_own_flag(inbound: Any, outbound: Any, tmp_path: Path) -> None:
+    client = _FakeClient(
+        root={}, partners=[], default_policy={"automaticUserConsentSettings": {"inboundAllowed": inbound, "outboundAllowed": outbound}},
+    )
+
+    statuses = _replayed_statuses(CrossTenantAccessCollector().run({"client": client}).payload, tmp_path)
+
+    expected = {False: "pass", True: "fail", None: "not_assessed"}
+    for direction, value in (("inbound", inbound), ("outbound", outbound)):
+        rows = statuses[f"cross_tenant_access.auto_user_consent_{direction}_enabled"]
+        assert {status for status, _ in rows} == {expected[value]}
 
 
 def test_r034_partner_null_inbound_trust_stays_inherited() -> None:

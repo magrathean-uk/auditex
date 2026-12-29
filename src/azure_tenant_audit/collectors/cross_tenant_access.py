@@ -119,6 +119,8 @@ class CrossTenantAccessCollector(Collector):
         status["duration_ms"] = round((time.perf_counter() - start) * 1000, 2)
         if isinstance(response, dict):
             return response, status
+        # An answer that is no object says nothing about the policy, so it is a failed read and never an empty policy.
+        status.update(status="failed", error_class="malformed_response", error="The policy reply was not a JSON object.")
         return None, status
 
     @staticmethod
@@ -318,26 +320,34 @@ def _access_settings(payload: dict[str, Any]) -> dict[str, Any]:
     return settings
 
 
+def _default_flag(section: Any, key: str) -> bool | None:
+    """A flag of the default policy; None when it is missing or no Boolean, because nothing stands in for the default."""
+    value = section.get(key) if isinstance(section, dict) else None
+    return value if isinstance(value, bool) else None
+
+
 def _normalize_default_policy(payload: dict[str, Any]) -> dict[str, Any]:
-    inbound_trust = payload.get("inboundTrust") or {}
-    auto_consent = payload.get("automaticUserConsentSettings") or {}
+    inbound_trust = payload.get("inboundTrust")
+    auto_consent = payload.get("automaticUserConsentSettings")
     return {
         "id": "default",
-        "is_service_default": bool(payload.get("isServiceDefault")),
+        "is_service_default": _default_flag(payload, "isServiceDefault"),
         **_access_settings(payload),
-        "inbound_trust_mfa_accepted": bool(inbound_trust.get("isMfaAccepted")),
-        "inbound_trust_compliant_device_accepted": bool(inbound_trust.get("isCompliantDeviceAccepted")),
-        "inbound_trust_hybrid_aad_joined_accepted": bool(inbound_trust.get("isHybridAzureADJoinedDeviceAccepted")),
-        "automatic_user_consent_inbound_allowed": bool(auto_consent.get("inboundAllowed")),
-        "automatic_user_consent_outbound_allowed": bool(auto_consent.get("outboundAllowed")),
+        "inbound_trust_mfa_accepted": _default_flag(inbound_trust, "isMfaAccepted"),
+        "inbound_trust_compliant_device_accepted": _default_flag(inbound_trust, "isCompliantDeviceAccepted"),
+        "inbound_trust_hybrid_aad_joined_accepted": _default_flag(inbound_trust, "isHybridAzureADJoinedDeviceAccepted"),
+        "automatic_user_consent_inbound_allowed": _default_flag(auto_consent, "inboundAllowed"),
+        "automatic_user_consent_outbound_allowed": _default_flag(auto_consent, "outboundAllowed"),
     }
 
 
-def _inherited_flag(section: Any, key: str) -> bool | None:
-    """A partner trust flag; None when the partner leaves it (or the whole section) null to inherit the default."""
-    if not isinstance(section, dict) or section.get(key) is None:
-        return None
-    return bool(section.get(key))
+def _inherited_flag(section: Any, key: str) -> bool | str | None:
+    """A partner trust flag; None when the partner leaves it (or the whole section) null to inherit the default.
+
+    ``unknown`` means that the partner sets something that cannot be read, so the default must not stand in for it.
+    """
+    value = section.get(key) if isinstance(section, dict) else section
+    return value if value is None or (isinstance(section, dict) and isinstance(value, bool)) else "unknown"
 
 
 def _normalize_partner_configuration(payload: dict[str, Any]) -> dict[str, Any]:

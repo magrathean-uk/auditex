@@ -463,7 +463,11 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - No field, status or exit code was removed or changed.
 - `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json`, and the raw
   `cross_tenant_access` sections: each `b2b_*_access` value can now also be scoped or unknown; new
-  `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications.
+  `b2b_*_access_scope` with `access_type` and targets for `users_and_groups` and applications. When Graph
+  returned no Boolean for a trust, automatic consent or `is_service_default` flag of the default, the raw flag is null,
+  not false, and the normalised record leaves its key out; the two automatic consent keys were always there before. A raw
+  partner trust flag that cannot be read is the text `unknown`; the normalised record leaves its key out as well, does not
+  take the value of the default and does not name the key in `inherited_from_default`.
 - `normalized/identity_control_verdicts.json`, `administrator_mfa`: new `undecided_reasons` (per narrower verdict
   field) and `undecided_conditions`. `ca.enforcement_unverified` adds the same reason codes to
   `returned_value.reasons` after the existing `<field>_unknown` entries.
@@ -502,7 +506,7 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - New `not_assessed` reasons in `rule_statuses`: `superseded_by:ca.admin_mfa_not_enforced`,
   `application_permission_not_identified`, `consent_client_owners_not_read`, `cross_tenant_access_scoped`,
   `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read`,
-  `partner_mfa_trust_not_read`, `guest_invite_setting_not_read`, `secure_score_not_returned`,
+  `partner_mfa_trust_not_read`, `automatic_user_consent_not_read`, `guest_invite_setting_not_read`, `secure_score_not_returned`,
   `role_schedules_not_read_in_full`, `role_assignment_schedules_not_returned`, `role_assignment_schedule_incomplete`,
   `role_assignment_end_date_not_read`, `role_group_members_not_known`, `remoteDomains_not_read_in_full`,
   `remote_domains_not_returned`, `remote_domain_auto_forward_not_returned`, `transportRules_not_read_in_full`,
@@ -2287,7 +2291,7 @@ A rule reads `not_assessed` with a reason, never `pass`, when an input it judges
 - `tenant_domains_unknown` (`sharepoint.external_principal`): an external principal is one outside the tenant's verified domains, which `domains_hybrid` reads. The rule is gated on `domains_hybrid` and needs a verified domain record in `normalized/domain_hybrid_objects.json`; the run's tenant name is added to the domain list only next to one that was read. `auditex compare` and `gate-drift` do not call a finding resolved when the later run's domain read failed (`rule_collector_<status>:domains_hybrid`, `rule_inputs:tenant_domains_unknown`).
 - `risk_detail_hidden` (`security.risky_signin`): every sampled sign-in has a `hidden` risk level (no Microsoft Entra ID P2), so the rule, which skips a sign-in that reports no risk, judged nothing.
 - `application_permission_not_identified`, `consent_client_owners_not_read` (`app_consent.high_privilege`): an application permission is known by its id only, or the owners of an application that holds a delegated grant were not read.
-- `cross_tenant_access_scoped`, `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read` (`cross_tenant_access.default_b2b_*`), and `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded` and `partner_mfa_trust_not_read` (`cross_tenant_access.partner_inbound_no_mfa`): the setting names some users or applications only, was not returned, or comes from a bundle that did not record what it applies to. In `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json` a `b2b_*_access` value is `allowed` or `blocked` for everyone and every application, `scoped` for some of them, or `unknown`; `b2b_*_access_scope` keeps the access type and the targets of `users_and_groups` and `applications`.
+- `cross_tenant_access_scoped`, `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded`, `cross_tenant_default_policy_not_read` (`cross_tenant_access.default_b2b_*`), and `cross_tenant_access_not_read`, `cross_tenant_access_targets_not_recorded` and `partner_mfa_trust_not_read` (`cross_tenant_access.partner_inbound_no_mfa`), and `automatic_user_consent_not_read` and `cross_tenant_default_policy_not_read` (`cross_tenant_access.auto_user_consent_*`): the setting names some users or applications only, was not returned, or comes from a bundle that did not record what it applies to. In `normalized/cross_tenant_default_objects.json` and `cross_tenant_partner_objects.json` a `b2b_*_access` value is `allowed` or `blocked` for everyone and every application, `scoped` for some of them, or `unknown`; `b2b_*_access_scope` keeps the access type and the targets of `users_and_groups` and `applications`.
 - `guest_invite_setting_not_read` (`external_identity.broad_guest_invite_policy`): `allowInvitesFrom` is missing or not a known value.
 - `admin_consent_setting_not_read` (`consent_policy.admin_consent_workflow_disabled`): `isEnabled` of the admin consent request policy is missing or not a boolean.
 - `app_management_policy_not_read`, `app_password_lifetime_unknown:<reason>` (`consent_policy.app_password_lifetime_not_capped`): the default or a custom app management policy, or the applications a custom one applies to, was not read in full, or it cannot be said whether a cap applies. `<reason>` is `limit_of_181_days`, `password_addition_not_readable` (no lifetime is set, and whether new passwords are blocked could not be read), or the cell of `MS.AAD.5.6v1` that `auditex assess` gives for the same policies, such as `moot_addition_blocked` when no new password can be added at all.

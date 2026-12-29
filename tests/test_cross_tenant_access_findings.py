@@ -39,8 +39,17 @@ def test_normalize_emits_default_and_partner_records() -> None:
         ],
     )
 
-    assert snapshot.get("cross_tenant_default_objects") is not None
-    assert snapshot.get("cross_tenant_partner_objects") is not None
+    (default,) = snapshot["cross_tenant_default_objects"]["records"]
+    (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
+    assert (default["kind"], default["id"]) == ("cross_tenant_default", "default")
+    assert (partner["kind"], partner["tenant_id"]) == ("cross_tenant_partner", "11111111-1111-1111-1111-111111111111")
+    keys = ("b2b_collaboration_outbound_access", "b2b_collaboration_inbound_access",
+            "b2b_direct_connect_outbound_access", "b2b_direct_connect_inbound_access", "inbound_trust_mfa_accepted")
+    assert [default[key] for key in keys] == ["allowed", "blocked", "blocked", "blocked", True]
+    assert [partner[key] for key in keys] == ["allowed", "blocked", "blocked", "allowed", True]
+    assert partner["inherited_from_default"] == [
+        "b2b_collaboration_outbound_access", "b2b_collaboration_inbound_access", "inbound_trust_mfa_accepted",
+    ]
 
 
 def test_findings_flag_default_b2b_direct_connect_open() -> None:
