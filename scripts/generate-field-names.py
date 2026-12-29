@@ -65,7 +65,7 @@ KEPT = frozenset("""
     groupprincipalcount home invalidargument invalidobjectid keycredentialdiffs labguard linkpermissioncount
     localtool malformedactivities mechanismcount missingappcredentials missingargument missingintent
     modulecompatibilityunverified moduleincompatible mtastsdnspresent mtastspolicyfetchstatus
-    mtastspolicyhttpstatus mtastsrecordinvalid newgroupsarehidden node none norulesconfigured omitteddomaincount
+    mtastspolicyhttpstatus mtastsrecordinvalid newgroupsarehidden node norulesconfigured omitteddomaincount
     operatorconfig organizationlinkcount orgpolicy orgunitfornewshareddrives ownershipstate payloadfilename
     payloadname permissioncount principalcount profilenotallowed propertyname ratelimitexceeded resource
     responseadapteroverridedisabled responseargumentmalformed responseargumentunsafe
