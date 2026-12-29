@@ -63,16 +63,16 @@ def test_parse_spf_returns_none_for_non_spf(record: str) -> None:
     assert parse_spf(record) is None
 
 
-def test_parse_spf_preserves_include_and_redirect_mechanisms() -> None:
-    parsed = parse_spf(
-        "v=spf1 include:spf.protection.outlook.com include:_spf.google.com redirect=spf.example.com -all"
-    )
+def test_parse_spf_keeps_every_mechanism_in_order_and_repeated() -> None:
+    """Receivers evaluate the terms from left to right, and a repeated include costs one more lookup."""
+    terms = [
+        "include:spf.protection.outlook.com", "include:_spf.google.com", "include:spf.protection.outlook.com",
+        "redirect=spf.example.com", "~all", "-all",
+    ]
+    parsed = parse_spf(" ".join(["v=spf1", *terms]))
     assert parsed is not None
-    mechanisms = parsed["mechanisms"]
-    assert "include:spf.protection.outlook.com" in mechanisms
-    assert "include:_spf.google.com" in mechanisms
-    assert "redirect=spf.example.com" in mechanisms
-    assert "-all" in mechanisms
+    assert parsed["mechanisms"] == terms
+    assert parsed["all_qualifier"] == "~"  # the first all term decides
 
 
 def test_parse_spf_treats_version_token_case_insensitively() -> None:
@@ -149,15 +149,35 @@ def test_parse_dmarc_ruf_addresses() -> None:
         ("mailto:nope", ["mailto:nope"]),
         # http (not https) URL → invalid for DMARC reporting URIs.
         ("http://reports.example/rua", ["http://reports.example/rua"]),
-        # Empty list → no invalid entries.
-        ("", []),
     ],
 )
 def test_parse_dmarc_flags_invalid_rua(rua: str, expected_invalid: list[str]) -> None:
-    record = f"v=DMARC1; p=reject; rua={rua}" if rua else "v=DMARC1; p=reject"
-    parsed = parse_dmarc(record)
+    parsed = parse_dmarc(f"v=DMARC1; p=reject; rua={rua}")
     assert parsed is not None
-    assert parsed.get("aggregate_addresses_invalid") == expected_invalid
+    assert parsed["aggregate_addresses_invalid"] == expected_invalid
+
+
+@pytest.mark.parametrize(
+    "tags,addresses,duplicates",
+    [
+        ("", [], []),
+        ("; rua=", [], []),
+        ("; rua= , ,", [], []),
+        ("; rua=mailto:d@example.com", ["mailto:d@example.com"], []),
+        # An empty tag is still a tag: beside another one nobody can say which list counts.
+        ("; rua=; rua=mailto:d@example.com", None, ["rua"]),
+        ("; rua=mailto:d@example.com; rua=", None, ["rua"]),
+        ("; rua=; rua=", None, ["rua"]),
+    ],
+    ids=["absent", "empty", "only commas", "one address", "empty first", "empty last", "empty twice"],
+)
+def test_parse_dmarc_tells_an_empty_rua_from_an_absent_one(tags: str, addresses: list[str] | None, duplicates: list[str]) -> None:
+    parsed = parse_dmarc(f"v=DMARC1; p=reject{tags}")
+    assert parsed is not None
+    assert parsed["aggregate_addresses"] == addresses
+    assert parsed["aggregate_addresses_invalid"] == (None if addresses is None else [])
+    assert parsed["duplicate_tags"] == duplicates
+    assert parsed["policy"] == "reject"
 
 
 @pytest.mark.parametrize(
@@ -194,8 +214,8 @@ def test_parse_mta_sts_returns_none_for_non_sts(record: str) -> None:
 
 
 # NOTE: ``mode=testing`` vs ``mode=enforce`` lives in the HTTPS policy file at
-# https://mta-sts.<domain>/.well-known/mta-sts.txt, not in the DNS TXT record.
-# Fetching and parsing the policy file is a separate enhancement (queued, not A1).
+# https://mta-sts.<domain>/.well-known/mta-sts.txt, not in the DNS TXT record. The DNS posture collector reads that file
+# (collectors/dns_posture.py); these tests cover the parsing of the TXT record only and send no request.
 
 
 # ---------- BIMI ----------

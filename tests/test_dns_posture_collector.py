@@ -518,8 +518,9 @@ def test_a_domain_the_resolver_does_not_answer_for_is_not_asked_every_question()
     resolver = _FlakyResolver({}, {"contoso.com", "_dmarc.contoso.com"})
     posture = collect_domain_posture("contoso.com", resolver)
 
-    assert {name for name, _type in resolver.queries} == {"contoso.com", "_dmarc.contoso.com"}
-    assert set(posture["unresolved_records"]) == {"spf", "dmarc", "mta_sts", "tls_rpt", "bimi", "dkim"}
+    # SPF and then DMARC, each asked once more after the first failure, and nothing else.
+    assert resolver.queries == [("contoso.com", "TXT")] * 2 + [("_dmarc.contoso.com", "TXT")] * 2
+    assert sorted(posture["unresolved_records"]) == ["bimi", "dkim", "dmarc", "mta_sts", "spf", "tls_rpt"]
 
 
 def test_a_failed_dkim_selector_is_unknown_only_when_no_other_selector_has_a_key() -> None:
