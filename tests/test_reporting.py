@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+from html import escape
 from pathlib import Path
 
 import pytest
@@ -36,10 +37,6 @@ def _write_run(run_dir: Path) -> None:
                 "api_inventory_path": "api-inventory.json",
             }
         ),
-        encoding="utf-8",
-    )
-    (run_dir / "summary.json").write_text(
-        json.dumps({"collectors": [], "assurance": {"grade": "usable", "score": 75}}),
         encoding="utf-8",
     )
     (run_dir / "reports").mkdir(exist_ok=True)
@@ -156,7 +153,7 @@ def _write_run(run_dir: Path) -> None:
         ),
         encoding="utf-8",
     )
-    summary_payload = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    summary_payload = {"collectors": [], "assurance": {"grade": "usable", "score": 75}}
     summary_payload["surface_coverage"] = [
         {"surface": "identity", "status": "complete"},
         {"surface": "mail", "status": "partial"},
@@ -1292,7 +1289,7 @@ def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as
     grouped = _markdown_value([{"surface": "mail", "n": 1}, {"surface": "id", "n": 2}])
     assert grouped == "n: 1; surface: mail<br>n: 2; surface: id"
     assert _markdown_value({"x": [1, 2], "y": {"k": "v"}}) == "x: 1, 2<br>y: k: v"
-    assert _markdown_value([]) == "\\[\\]" or _markdown_value([]) == "[]" or "[" in _markdown_value([])
+    assert _markdown_value([]) == r"\[\]"
     assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
 
 
@@ -1411,7 +1408,9 @@ def test_priority_actions_keep_the_supplied_order_and_the_disclaimer_and_section
     md = _md(run_dir)
     page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
     from auditex.reporting import REPORT_DISCLAIMER
-    assert REPORT_DISCLAIMER in md and REPORT_DISCLAIMER.replace("'", "&#x27;") in page or REPORT_DISCLAIMER in page
+
+    assert REPORT_DISCLAIMER in md
+    assert escape(REPORT_DISCLAIMER) in page
     for heading in ("Executive Summary", "Technical Appendix", "Reviewer Index"):
         assert f"## {heading}" in md and f"<h2>{heading}</h2>" in page
 
@@ -1608,5 +1607,13 @@ def test_only_the_json_report_loads_the_normalized_records(
     for fmt in ("json", "md", "html", "csv", "sarif", "oscal"):
         content = preview_report(run_dir=str(run_dir), format_name=fmt, profile=profile)["content"]
         assert "signIns" in content.replace("\\", ""), fmt  # the list cut at its row limit is still named
+        if fmt == "json":
+            users = json.loads(content)["sections"]["normalized"]["users"]
+            assert users["kind"] == "users"
+            if profile == "local":
+                assert users["records"] == [{"key": "user:1", "display_name": "Alice"}]
+            else:
+                (user,) = users["records"]
+                assert user["key"] == "user:1" and isinstance(user["display_name"], str) and user["display_name"]
     assert loaded.pop("json") == {"users", "bounded_samples"}
     assert set(map(frozenset, loaded.values())) == {frozenset({"bounded_samples"})}
