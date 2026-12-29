@@ -19,7 +19,7 @@ def test_replay_known_bad_fixtures_generates_validated_bundles(tmp_path: Path) -
 
     payload = json.loads(result.stdout)
     assert payload["kind"] == "known_bad_fixture_replay"
-    assert {row["fixture"] for row in payload["fixtures"]} == {"m365", "google"}
+    assert sorted(row["fixture"] for row in payload["fixtures"]) == ["google", "m365"]
 
     by_fixture = {row["fixture"]: row for row in payload["fixtures"]}
     assert by_fixture["m365"]["contract_status"] == "valid"
@@ -90,6 +90,7 @@ def test_replay_known_bad_fixtures_attaches_bootstrap_seed_provenance(tmp_path: 
 
     payload = json.loads(result.stdout)
     assert payload["bootstrap_run_dir"] == str(bootstrap_run.resolve())
+    assert sorted(row["fixture"] for row in payload["fixtures"]) == ["google", "m365"]
 
     for row in payload["fixtures"]:
         bootstrap_seed = row["fixture_provenance"]["bootstrap_seed"]

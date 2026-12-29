@@ -252,7 +252,8 @@ def test_offline_runs_forward_the_date_and_default_to_the_wall_clock(entry, monk
     assert [call["as_of"] for call in calls] == [engine_cli.parse_as_of(AS_OF), None]
 
 
-def test_the_google_probe_has_no_as_of(monkeypatch, tmp_path) -> None:
+def test_the_google_probe_has_no_as_of(monkeypatch, tmp_path, capsys) -> None:
     monkeypatch.setattr(product_cli, "run_google_probe", _forbid)
     monkeypatch.chdir(tmp_path)
-    assert _exit_code(product_cli.main, ["google", "probe", "--offline", "--as-of", AS_OF]) == 2
+    assert _exit_code(product_cli.main, ["google", "probe", "--as-of", AS_OF]) == 2
+    assert "error: invalid arguments" in capsys.readouterr().err
