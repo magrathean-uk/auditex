@@ -86,7 +86,7 @@ from .effective_admins import (
 from .exposure_lookup import NOT_LOOKED_UP, mta_sts_policy_answered
 from .identity_controls import SECTION as _IDENTITY_CONTROL_SECTION
 from .resources import resolve_resource_path
-from .waivers import apply_waivers, load_waivers
+from .waivers import apply_waivers, is_accepted_status, load_waivers
 
 _PERMISSION_CLASSES = {"insufficient_permissions", "unauthenticated"}
 _SERVICE_CLASSES = {
@@ -316,9 +316,14 @@ def _canonical_severity(value: Any, *, fallback: str = "medium") -> str:
 _RISK_WEIGHTS = {"critical": 6, "high": 4, "medium": 2, "low": 1, "info": 0, "informational": 0}
 
 
-# Each grade owns a score band; the worst open severity sets the floor and volume moves the score
-# within the band without ever saturating, so fixing findings always shows up in the score.
+# The worst open severity sets the score band. Finding volume adjusts the score within that band.
 _RISK_BAND_FLOORS = {"critical": 70, "high": 40, "medium": 15, "low": 1}
+_RISK_BAND_CEILINGS = {
+    "critical": 100,
+    "high": _RISK_BAND_FLOORS["critical"] - 1,
+    "medium": _RISK_BAND_FLOORS["high"] - 1,
+    "low": _RISK_BAND_FLOORS["medium"] - 1,
+}
 _RISK_BAND_WIDTH = 29
 _RISK_VOLUME_SCALE = 80.0
 
@@ -340,7 +345,7 @@ def _risk_score(counts: Counter, open_weight: int) -> int:
     if worst is None:
         return 0
     volume = round(_RISK_BAND_WIDTH * (1 - math.exp(-open_weight / _RISK_VOLUME_SCALE)))
-    return min(100, _RISK_BAND_FLOORS[worst] + volume)
+    return min(_RISK_BAND_CEILINGS[worst], _RISK_BAND_FLOORS[worst] + volume)
 
 
 def build_risk_rollup(findings: list[dict[str, Any]]) -> dict[str, Any]:
@@ -393,17 +398,22 @@ def _coverage_gap_actions(coverage_gaps: list[dict[str, Any]]) -> list[dict[str,
 
 
 def _active_coverage_gaps(coverage_gaps: list[dict[str, Any]], findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    accepted_collectors = {
-        str(item.get("collector"))
-        for item in findings
-        if str(item.get("rule_id") or "").startswith("collector.issue.")
-        and str(item.get("status") or "open") != "open"
-        and item.get("collector")
-    }
+    accepted: set[str] = set()
+    unaccepted: set[str] = set()
+    for item in findings:
+        collector = item.get("collector")
+        if isinstance(collector, str) and collector and str(item.get("rule_id") or "").startswith("collector.issue."):
+            (accepted if is_accepted_status(item.get("status")) else unaccepted).add(collector)
+    fully_accepted = accepted - unaccepted
     active: list[dict[str, Any]] = []
     for gap in coverage_gaps:
-        collectors = [str(item) for item in gap.get("collectors") or [] if str(item)]
-        if collectors and all(collector in accepted_collectors for collector in collectors):
+        unread = gap.get("unread_collectors")
+        collectors = gap.get("collectors") if unread is None else unread
+        if isinstance(unread, list):
+            collectors = [item.get("collector") if isinstance(item, dict) else item for item in unread]
+        if isinstance(collectors, list) and collectors and all(
+            isinstance(collector, str) and collector in fully_accepted for collector in collectors
+        ):
             continue
         active.append(gap)
     return active
