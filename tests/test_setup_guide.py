@@ -64,6 +64,21 @@ def test_setup_guide_markdown_includes_commands_and_sources() -> None:
     assert "Google Workspace domain-wide delegation" in markdown
 
 
+
+@pytest.mark.parametrize(("option", "value"), [("collectors", "google_drive_posture"), ("collector_preset", "everything")])
+def test_google_oauth_markdown_teaches_consent_without_delegation(capsys, option, value):
+    args = ["setup-guide", "google", "--auth", "oauth", f"--{option.replace('_', '-')}", value]
+    assert auditex_cli.main([*args, "--format", "json"]) == 0
+    guide = json.loads(capsys.readouterr().out)
+    assert auditex_cli.main(args) == 0
+    markdown = capsys.readouterr().out
+    assert "OAuth consent screen for the desktop client" in markdown
+    assert "Google Workspace OAuth credentials" in markdown
+    assert "delegation" not in markdown.casefold()
+    assert f"```text\n{guide['scopes_csv']}\n```" in markdown
+    assert all(command in markdown for command in guide["commands"].values())
+
+
 def test_setup_guide_cli_json_and_markdown(capsys) -> None:
     assert auditex_cli.main(["setup-guide", "google", "--collector-preset", "identity", "--format", "json"]) == 0
     google_payload = json.loads(capsys.readouterr().out)
@@ -111,6 +126,20 @@ def test_m365_setup_guide_defender_cloud_apps_uses_consent_request_scope() -> No
 
     assert payload["selected_collectors"] == ["defender_cloud_apps"]
     assert payload["graph_permissions"] == ["ConsentRequest.Read.All"]
+
+
+
+def test_power_platform_registration_warns_of_broad_access_only_when_selected():
+    selected = build_setup_guide(provider="m365", collectors="power_platform")
+    excluded = build_setup_guide(provider="m365", collectors="identity")
+    label = "Management application (Power Platform)"
+    warning = next(row for row in selected["scope_warnings"] if row["permission"] == label)
+    assert warning["risk"] == "write_capable"
+    assert selected["provider_assertions"]["broad_permissions_recorded_as_scope_risk"] is True
+    assert excluded["provider_assertions"]["broad_permissions_recorded_as_scope_risk"] is False
+    scope = render_setup_guide_markdown(selected).split("## Scope Risk Notes", 1)[1].split("## Setup Steps", 1)[0]
+    assert f"- `{label}`: " in scope and "including writes" in scope and "Remove the registration" in scope
+    assert label not in render_setup_guide_markdown(excluded)
 
 
 def test_optional_power_platform_setup_notes_are_selected_only_on_opt_in():
