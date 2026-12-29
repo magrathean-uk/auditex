@@ -374,6 +374,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- An active user without an email address counts as an unread Gmail mailbox, so the Gmail settings read is partial. It was
+  left out without a word before.
+- A Google list whose continuation cursor comes back a second time stops there and is partial. It could repeat rows or never
+  end.
+- A Cloud Identity policy probe names the refusal or failure of a later page when no policy could be read. It said
+  "malformed" before.
+- When two reasons are equally common among the Drive files whose sharing could not be read, the coverage row always
+  names the same one.
 - The 17 policies that ScubaGoggles leaves to a manual check no longer say that no API exposes the setting. Google's Policy API
   returns some of them. A saved assessment with the old text stays valid, and a new report lists these policies with that
   reason instead of an explanation.
