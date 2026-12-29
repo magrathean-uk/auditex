@@ -557,12 +557,25 @@ def test_d5_budget_mapping_key_is_one_probe_and_long_keys_none() -> None:
     assert matcher.whole("ab_cd").startswith("user-") and matcher.whole("AbCd").startswith("User ")
 
 
-def test_d5_matcher_holds_no_regex_built_from_names() -> None:
-    matcher = _d5_matcher(_d5_people(50))
+def test_d5_matcher_holds_no_regex_built_from_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    people = _d5_people(50)
+    sentinel = people[0][0].split()[0].lower()
+    compiled = []
+    compile_pattern = re.compile
+
+    def recording(pattern, flags=0):
+        result = compile_pattern(pattern, flags)
+        compiled.append(result)
+        return result
+
+    with monkeypatch.context() as build:
+        build.setattr(re, "compile", recording)
+        matcher = _d5_matcher(people)
     held = [getattr(matcher, slot) for slot in redaction._NameMatcher.__slots__]
     assert not any(isinstance(value, re.Pattern) for value in held)
     patterns = [value for value in vars(redaction).values() if isinstance(value, re.Pattern)]
-    assert not any("bdg" in pattern.pattern.lower() for pattern in patterns)
+    assert matcher.table[sentinel] == ""  # the sentinel is the first word of a real indexed name
+    assert not any(sentinel in str(pattern.pattern).lower() for pattern in (*patterns, *compiled))
     assert all(isinstance(key, str) and isinstance(value, str) for key, value in matcher.table.items())
 
 
@@ -580,28 +593,62 @@ def test_d5_index_is_built_once_per_context(tmp_path: Path, monkeypatch: pytest.
     _write_run(root)
     (root / "normalized" / "users.json").write_text(json.dumps({"records": [
         {"kind": "user", "display_name": "Bodatix Kemuraz", "principal_name": "bodatix.kemuraz@bench.example"}]}))
-    context = redaction.context_for_run(root)
     builds = []
     original = redaction._build_index
     monkeypatch.setattr(redaction, "_build_index", lambda *a, **k: builds.append(1) or original(*a, **k))
+    context = redaction.context_for_run(root)
+    assert builds == [1]
     for _ in range(3):
         assert redaction.redact_output("Bodatix Kemuraz", context=context).startswith("User ")
-    assert builds == []  # strings carry no person records, so no per-call overlay either
+    assert builds == [1]  # strings carry no person records, so no per-call overlay either
 
 
-def test_d5_oversized_whole_key_allocation_is_bounded() -> None:
+_D5_WHOLE_KEY_ALLOCATION = """
+import sys
+import tracemalloc
+
+sys.path.insert(0, sys.argv[1])
+from azure_tenant_audit import output_redaction as redaction
+
+people = [("Neral Vosk", ("Neral Vosk",), "", "", (), ())]
+matcher = redaction._NameMatcher(redaction._build_index(people, frozenset()).table, bytes(32))
+key = "neral_" * 200_000 + "vosk"
+assert not tracemalloc.is_tracing()
+tracemalloc.start()
+try:
+    if sys.argv[2] == "allocate":
+        tokens = key.split("_")  # a positive control for unbounded token allocation
+    assert matcher.whole(key) is key
+    _current, peak = tracemalloc.get_traced_memory()
+finally:
+    tracemalloc.stop()
+assert peak < 64 * 1024, f"whole-key token allocation: {peak} bytes"
+assert matcher.probes == 0
+"""
+
+
+@pytest.mark.parametrize(("trace_caller", "mode"), [(False, "normal"), (True, "normal"), (False, "allocate")])
+def test_d5_oversized_whole_key_allocation_is_bounded(trace_caller: bool, mode: str) -> None:
     import tracemalloc
 
-    matcher = _d5_matcher([("Neral Vosk", ("Neral Vosk",), "", "", (), ())])
-    key = "neral_" * 200_000 + "vosk"
-    tracemalloc.start()
+    own_trace = trace_caller and not tracemalloc.is_tracing()
+    if own_trace:
+        tracemalloc.start()
+    tracing = tracemalloc.is_tracing()
     try:
-        assert matcher.whole(key) is key
-        _current, peak = tracemalloc.get_traced_memory()
+        source = Path(__file__).resolve().parents[1] / "src"
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", _D5_WHOLE_KEY_ALLOCATION, str(source), mode],
+            capture_output=True, text=True, timeout=15,
+        )
+        assert tracemalloc.is_tracing() == tracing
     finally:
-        tracemalloc.stop()
-    assert peak < 64 * 1024, f"whole-key token allocation: {peak} bytes"
-    assert matcher.probes == 0
+        if own_trace:
+            tracemalloc.stop()
+    if mode == "allocate":
+        assert result.returncode != 0 and "AssertionError: whole-key token allocation:" in result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
 
 
 def test_d5_whole_key_token_scan_stops_at_the_seventh_token(monkeypatch: pytest.MonkeyPatch) -> None:
