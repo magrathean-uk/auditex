@@ -643,7 +643,9 @@ CA_POLICIES = ("MS.AAD.1.1v1", "MS.AAD.3.1v1", "MS.AAD.3.2v2", "MS.AAD.3.7v1", "
 P2_POLICIES = ("MS.AAD.2.1v1", "MS.AAD.2.3v1", "MS.AAD.9.1v1")
 
 
-def _run(tmp_path: Path, plans: dict[str, Any], *policies: dict[str, Any], second_admin: bool = False) -> tuple[Path, int]:
+def _run(
+    tmp_path: Path, plans: dict[str, Any], *policies: dict[str, Any], second_admin: bool = False, p2: bool = True
+) -> tuple[Path, int]:
     payloads = _payloads(plans, *policies)
     if second_admin:
         # One Global Administrator is a high finding of its own, which would fail the gates whatever the policies hold.
@@ -652,9 +654,13 @@ def _run(tmp_path: Path, plans: dict[str, Any], *policies: dict[str, Any], secon
             {"id": "u-admin-2", "displayName": "Admin Two", "userPrincipalName": "admin2@example.com", "userType": "Member"})
         identity["roleAssignments"]["value"].append(
             {"id": "ra-2", "roleDefinitionId": GLOBAL_ADMIN, "principalId": "u-admin-2", "directoryScopeId": "/"})
-    payloads["licensing"] = {"subscribedSkus": {"value": [{"servicePlans": [
-        {"servicePlanId": "eec0eb4f-6444-4f95-aba0-50c24d67f998", "servicePlanName": "AAD_PREMIUM_P2",
-         "provisioningStatus": "Success", "appliesTo": "User"}]}], "status": "ok"}}
+    plan = "AAD_PREMIUM_P2" if p2 else "AAD_PREMIUM"
+    payloads["licensing"] = {"subscribedSkus": {"value": [{
+        "skuPartNumber": plan, "servicePlans": [{
+            "servicePlanId": "eec0eb4f-6444-4f95-aba0-50c24d67f998" if p2 else "00000000-0000-4000-8000-000000000001",
+            "servicePlanName": plan, "provisioningStatus": "Success", "appliesTo": "User",
+        }],
+    }], "status": "ok"}}
     payloads["conditional_access"]["conditionalAccessPolicies"]["status"] = "ok"
     sample = tmp_path / "sample.json"
     sample.write_text(json.dumps(payloads), encoding="utf-8")
@@ -699,23 +705,26 @@ def test_both_answer_paths_withhold_a_negative_answer(tmp_path: Path, plans: dic
 
 
 @pytest.mark.parametrize("plans", [CLEAR, EMPTY, NOT_OFFERED, OLD_RUN], ids=["clear", "empty", "not-offered", "old-run"])
-def test_both_answer_paths_keep_a_negative_answer(tmp_path: Path, plans: dict[str, Any]) -> None:
+def test_both_answer_paths_keep_a_negative_answer(
+    tmp_path: Path, plans: dict[str, Any], old_run_gaps: list[Any]
+) -> None:
     run, code = _run(tmp_path, plans)
 
     assert code == 0
     aligned = _alignment(run)
     answers = _assess(run, *CA_POLICIES, *P2_POLICIES)
-    for policy in CA_POLICIES:
+    assert set(answers) == {*CA_POLICIES, *P2_POLICIES}
+    for policy in (*CA_POLICIES, *P2_POLICIES):
         assert value_rule_verdict(answers[policy]) == "not_met", policy
     for policy in ("MS.AAD.1.1v1", "MS.AAD.3.2v2"):
         assert aligned[policy] == "fail", policy
-    assert _load(run, "run-manifest.json")["coverage_gaps"] == _load_gaps_without_plans(tmp_path)
+    assert _load(run, "run-manifest.json")["coverage_gaps"] == old_run_gaps
 
 
-def _load_gaps_without_plans(tmp_path: Path) -> list[Any]:
-    other = tmp_path / "other"
-    other.mkdir()
-    run, _code = _run(other, OLD_RUN)
+@pytest.fixture(scope="module")
+def old_run_gaps(tmp_path_factory: pytest.TempPathFactory) -> list[Any]:
+    run, code = _run(tmp_path_factory.mktemp("without-plans"), OLD_RUN)
+    assert code == 0
     return _load(run, "run-manifest.json")["coverage_gaps"]
 
 
@@ -739,12 +748,22 @@ def test_an_exclusion_that_a_plan_rule_may_cover_is_withheld_by_both_paths(tmp_p
     assert _alignment(run)["MS.AAD.3.2v2"] == "not_assessed"
 
 
-def test_the_policies_that_need_a_licence_are_withheld_too(tmp_path: Path) -> None:
-    run, _code = _run(tmp_path, ENABLED)
+@pytest.mark.parametrize(("p2", "cell", "reason", "section"), [
+    (False, "licence_not_detected", "data_unavailable_no_licence", "service_plans"),
+    (True, "union_possible", "data_unusable_policy_set", "conditional_access_policies"),
+])
+def test_the_policies_that_need_a_licence_are_withheld_too(
+    tmp_path: Path, p2: bool, cell: str, reason: str, section: str
+) -> None:
+    run, code = _run(tmp_path, ENABLED, _policy(state="disabled"), p2=p2)
     answers = _assess(run, *P2_POLICIES)
 
+    assert code == 0 and set(answers) == set(P2_POLICIES)
     for policy in P2_POLICIES:
-        assert value_rule_verdict(answers[policy]) == "not_assessed", policy
+        answer = answers[policy]
+        precheck = answer["rule_precheck"]
+        assert value_rule_verdict(answer) == "not_assessed", policy
+        assert (precheck["cell"], precheck["reason_code"], precheck["section"]) == (cell, reason, [section]), policy
 
 
 def test_an_unread_plan_list_is_named_as_a_gap_of_its_own_section(tmp_path: Path) -> None:
@@ -1057,13 +1076,20 @@ def test_a_withheld_single_policy_reading_is_reported_by_a_finding() -> None:
     assert "Plan 1" in finding["description"] and finding["returned_value"]["policy_plans"]["state"] == "enabled_rule"
 
 
-@pytest.mark.parametrize("plans", [ENABLED, _failed("graph_http_429")], ids=["enabled-rule", "unread"])
-def test_the_explainer_sends_the_reader_to_the_plan_rules(tmp_path: Path, plans: dict[str, Any]) -> None:
+@pytest.mark.parametrize(("plans", "cell", "reason"), [
+    pytest.param(ENABLED, "union_possible", "data_unusable_policy_set", id="enabled-rule"),
+    pytest.param(_failed("graph_http_429"), "policy_field_unusable", "data_unusable_item_value", id="unread"),
+])
+def test_the_explainer_sends_the_reader_to_the_plan_rules(tmp_path: Path, plans: dict[str, Any], cell: str, reason: str) -> None:
     run = _sealed(tmp_path, "run", plans)
 
-    for policy, answer in _assess(run, *CA_POLICIES, *P2_POLICIES).items():
-        if value_rule_verdict(answer) != "not_assessed" or "policy plan" not in answer["rule_precheck"]["reason_text"].lower():
-            continue
+    answers = _assess(run, *CA_POLICIES, *P2_POLICIES)
+    assert set(answers) == {*CA_POLICIES, *P2_POLICIES}
+    for policy, answer in answers.items():
+        precheck = answer["rule_precheck"]
+        assert value_rule_verdict(answer) == "not_assessed", policy
+        assert (precheck["cell"], precheck["reason_code"]) == (cell, reason), policy
+        assert "policy plan" in precheck["reason_text"].lower(), policy
         steps = " ".join(answer["explainer"]["remediation_steps"])
         assert "rules of the Conditional Access policy plans" in steps, policy
         assert "export it again" not in steps, policy
