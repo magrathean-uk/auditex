@@ -179,6 +179,17 @@ def _demo_sample(options: DemoOptions) -> Path:
     return resolve_resource_path(DEMO_SAMPLE)
 
 
+def _demo_report(console: _Console, run_dir: Path) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
+    from .run_bundle import RunBundle
+
+    _, pack = RunBundle(run_dir).report_pack()
+    findings = pack.get("findings") if isinstance(pack, dict) else None
+    if not isinstance(findings, list) or not all(isinstance(row, dict) for row in findings):
+        console.wrapped("The report pack has no readable findings register.", code="31")
+        return None
+    return pack, findings
+
+
 def _company_name(sample: dict[str, Any]) -> str:
     organizations = ((sample.get("identity") or {}).get("organization") or {}).get("value") or []
     for organization in organizations:
@@ -237,7 +248,7 @@ def _step_plan(console: _Console) -> None:
     others += [(name, "Office 365 SharePoint Online") for name in guide.get("sharepoint_application_permissions") or []]
     assertions = guide.get("provider_assertions") or {}
     console.line(f"  Collectors planned:      {len(guide.get('selected_collectors') or [])}")
-    console.line(f"  Graph permissions:       {len(permissions)} ({len(writable)} with write access)")
+    console.wrapped(f"Graph permissions:       {len(permissions)} ({len(writable)} with write access)")
     for name, api in others:
         capable = " (write-capable, used only for reading)" if name in write_capable else ""
         console.wrapped(f"Other API permission: {name} on {api}{capable}", hang=4)
@@ -311,7 +322,7 @@ def _step_summary(console: _Console, report_pack: dict[str, Any], findings: list
         else:
             console.line(f"  {category:<{label_width}} {bar} {count}")
     if peak > bar_room:
-        console.line(console.style("  Bars are scaled to fit; the numbers are exact counts.", "2"))
+        console.wrapped("Bars are scaled to fit; the numbers are exact counts.", code="2")
     console.line()
     for finding in _sorted_findings(findings)[:6]:
         mappings = finding.get("framework_mappings") or {}
@@ -452,9 +463,13 @@ def _step_detection_and_baselines(console: _Console, report_pack: dict[str, Any]
     console.heading("Would anyone notice? Detection coverage and baselines")
     marks = {"on": console.style("on ", "32"), "off": console.style("OFF", "1;31"), "unknown": console.style("?  ", "2")}
     for signal in detection.get("signals") or []:
-        console.line(f"  {marks.get(signal.get('status'), '   ')} {signal.get('title') or signal.get('name')}")
+        title = str(signal.get("title") or signal.get("name") or "")
+        first, *rest = textwrap.wrap(title, width=console.width - 6, break_long_words=False) or [""]
+        console.line(f"  {marks.get(signal.get('status'), '   ')} {first}")
+        for part in rest:
+            console.line("      " + part)
     if detection.get("signals"):
-        console.line(console.style("  ? = not collected in this run, never counted as off", "2"))
+        console.wrapped("? = not collected in this run, never counted as off", code="2")
     frameworks = alignment.get("frameworks") if isinstance(alignment.get("frameworks"), dict) else {}
     if frameworks:
         console.line()
@@ -462,12 +477,14 @@ def _step_detection_and_baselines(console: _Console, report_pack: dict[str, Any]
             counts = framework.get("status_counts") or {}
             name = _compact(_FRAMEWORK_LABELS.get(key) or f"{framework.get('title') or key} {framework.get('version') or ''}".strip(), 24)
             unassessed = counts.get("not_assessed")
-            tail = f"  {console.style(str(unassessed) + ' not assessed', '33')}" if unassessed else ""
-            line = f"  {name:<24} {console.style(str(counts.get('fail', 0)) + ' fail', '31')}  {console.style(str(counts.get('pass', 0)) + ' pass', '32')}{tail}"
-            console.line(line if console.width >= 70 or not tail else line.replace(f"  {name:<24} ", f"  {name} ", 1))
+            label = name if console.width < 70 and unassessed else f"{name:<24}"
+            states = [(f"{counts.get('fail', 0)} fail", "31"), (f"{counts.get('pass', 0)} pass", "32")]
+            if unassessed:
+                states.append((f"{unassessed} not assessed", "33"))
+            console.flow([(label, label), *((text, console.style(text, colour)) for text, colour in states)], sep="  ")
     overall = (alignment.get("secure_score") or {}).get("overall") or {}
     if overall:
-        console.line(f"  Microsoft Secure Score: {overall.get('current_score')}/{overall.get('max_score')} ({overall.get('percentage')}%)")
+        console.wrapped(f"Microsoft Secure Score: {overall.get('current_score')}/{overall.get('max_score')} ({overall.get('percentage')}%)")
     console.pause()
 
 
@@ -494,7 +511,7 @@ def _step_remediation(
 ) -> bool:
     """Re-audit the fixed tenant and show the change; False when the re-audit failed."""
     remediated_path = sample_path.with_name(REMEDIATED_SAMPLE.name)
-    if sample_path.name != DEMO_SAMPLE.name or not remediated_path.is_file():
+    if not remediated_path.is_file():
         return True
     console.heading("Fix the worst issues, re-audit, and prove the change")
     remediated = _load_json(remediated_path)
@@ -505,8 +522,10 @@ def _step_remediation(
         return False
     before_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-{DEMO_RUN_NAME}"
     after_dir = out_dir / "runs" / f"{DEMO_TENANT_NAME}-after-fixes"
-    after = _load_json(after_dir / "findings" / "findings.json")
-    after_pack = _load_json(after_dir / "reports" / "report-pack.json")
+    report = _demo_report(console, after_dir)
+    if report is None:
+        return False
+    after_pack, after = report
     risk = (report_pack.get("summary") or {}).get("risk") or {}
     after_risk = (after_pack.get("summary") or {}).get("risk") or {}
     # Use the same finding classifications as the Explorer and the comparison command.
@@ -624,6 +643,7 @@ def run_demo(options: DemoOptions) -> int:
 
     console.line(console.style("Auditex demo", "1"))
     supplied = options.sample is not None
+    bundled_pair = not supplied and sample_path == resolve_resource_path(DEMO_SAMPLE)
     fixture = provenance.get("fixture_id", sample_path.name)
     console.wrapped(f"Tenant: {_company_name(display_sample)}  ·  fixture {fixture}", indent=0, hang=2)
     if not supplied:
@@ -639,22 +659,23 @@ def run_demo(options: DemoOptions) -> int:
     console.pause()
 
     as_of = options.as_of
-    if as_of is None and sample_path.name == DEMO_SAMPLE.name:
+    if as_of is None and bundled_pair:
         as_of = DEMO_AS_OF
-        taken = "when the fictional snapshot was taken" if options.sample is None else "the date this demo pins for this sample"
-        console.wrapped(f"Devices are judged as of {as_of:%-d %B %Y}, {taken}, so the demo reads the same on every run.", indent=0, hang=0)
+        console.wrapped(f"Devices are judged as of {as_of:%-d %B %Y}, when the fictional snapshot was taken, "
+                        "so the demo reads the same on every run.", indent=0, hang=0)
     _step_plan(console)
     run_dir = _step_run(console, sample_path, display_sample, out_dir, as_of)
     if run_dir is None:
         return 1
-    report_pack = _load_json(run_dir / "reports" / "report-pack.json")
-    findings = _load_json(run_dir / "findings" / "findings.json")
+    report = _demo_report(console, run_dir)
+    if report is None:
+        return 1
+    report_pack, findings = report
     _step_summary(console, report_pack, findings)
     _step_evidence(console, run_dir, report_pack, findings)
     _step_attack_path(console, report_pack)
     _step_detection_and_baselines(console, report_pack)
-    remediated = _step_remediation(
-        console, sample_path, out_dir, findings, report_pack, as_of)
+    remediated = not bundled_pair or _step_remediation(console, sample_path, out_dir, findings, report_pack, as_of)
     handed_over = _step_handoff(console, run_dir, out_dir)
     if options.html:
         _step_explorer(console, run_dir, out_dir)
