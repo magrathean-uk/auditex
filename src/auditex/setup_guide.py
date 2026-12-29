@@ -638,7 +638,7 @@ def _select_google_collectors(
     unknown = [name for name in dict.fromkeys([*base, *excluded]) if name not in registry]
     if unknown:
         raise ValueError(f"Unknown Google collector(s): {', '.join(unknown)}")
-    selected = [name for name in base if name not in excluded]
+    selected = [name for name in dict.fromkeys(base) if name not in excluded]
     if not selected:
         raise ValueError("No Google collectors selected.")
     return selected

@@ -99,13 +99,14 @@ def _lab_tenant_ids() -> set[str]:
 
 
 def _resolve_requested_surfaces(surface: str, mode: str) -> list[str]:
-    requested = [item.strip() for item in (surface or "all").split(",") if item.strip()]
+    names = (item.strip() for item in (surface or "all").split(","))
+    requested = list(dict.fromkeys(filter(None, names)))
     if not requested or "all" in requested:
         if mode == "response":
             return ["response", "toolchain"]
         # windows365 is probed only by name: it needs CloudPC.Read.All, which no guide asks a customer to grant.
         surfaces = [*DEFAULT_COLLECTOR_SURFACES, *(["exchange_policy", "dns_posture"] if mode == "app" else [])]
-        return [*surfaces, *(name for name in dict.fromkeys(requested) if name != "all" and name not in surfaces)]
+        return [*surfaces, *(name for name in requested if name != "all" and name not in surfaces)]
     return requested
 
 

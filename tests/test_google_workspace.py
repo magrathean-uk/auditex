@@ -185,21 +185,26 @@ def test_google_live_writes_provider_auth_context(tmp_path: Path, monkeypatch) -
     from auditex.google_workspace.run import GoogleRunConfig, run_google_live
     from azure_tenant_audit.collectors.base import CollectorResult
 
+    calls = []
+
     class _FakeCollector:
-        name = "google_directory"
-        required_scopes = ("scope://directory.readonly",)
+        def __init__(self, name: str):
+            self.name = name
+            self.required_scopes = ("scope://directory.readonly",)
 
         def run(self, _context):
+            calls.append(self.name)
+            section = "users" if self.name == "google_directory" else "auditEvents"
             return CollectorResult(
                 name=self.name,
                 status="ok",
                 item_count=1,
                 message="ok",
-                payload={"users": {"value": [{"id": "u1", "primaryEmail": "user@example.com"}]}},
+                payload={section: {"value": [{"id": "u1", "primaryEmail": "user@example.com"}]}},
                 coverage=[
                     {
                         "collector": self.name,
-                        "name": "users",
+                        "name": section,
                         "type": "google_api",
                         "status": "ok",
                         "item_count": 1,
@@ -207,7 +212,8 @@ def test_google_live_writes_provider_auth_context(tmp_path: Path, monkeypatch) -
                 ],
             )
 
-    monkeypatch.setattr(google_run, "REGISTRY", {"google_directory": _FakeCollector()})
+    collectors = ["google_directory", "google_reports"]
+    monkeypatch.setattr(google_run, "REGISTRY", {name: _FakeCollector(name) for name in collectors})
     monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
     monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
     monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: object())
@@ -221,7 +227,7 @@ def test_google_live_writes_provider_auth_context(tmp_path: Path, monkeypatch) -
             customer_id="C123",
             subject="admin@example.com",
             service_account_key=tmp_path / "service-account.json",
-            collectors="google_directory",
+            collectors="google_directory, google_reports, google_directory",
         ),
         command_line=["auditex", "google", "run", "--service-account-key", "/secrets/service-account.json"],
     )
@@ -234,6 +240,8 @@ def test_google_live_writes_provider_auth_context(tmp_path: Path, monkeypatch) -
     api_inventory = json.loads((run_dir / "api-inventory.json").read_text(encoding="utf-8"))
 
     assert rc == 0
+    assert calls == collectors
+    assert manifest["selected_collectors"] == collectors
     assert manifest["auth_context_path"] == "auth-context.json"
     assert manifest["live_readiness_path"] == "live-readiness.json"
     assert auth_context["platform"] == "google_workspace"
@@ -263,10 +271,11 @@ def test_google_probe_writes_summarizable_artifacts(tmp_path: Path, monkeypatch,
     monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
     monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
     monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: object())
-    monkeypatch.setattr(
-        google_run,
-        "build_google_preflight_rows",
-        lambda *_args, **_kwargs: [
+    seen = []
+
+    def preflight(_client, selected, **kwargs):
+        seen.extend(selected)
+        return [
             {
                 "collector": "google_directory",
                 "name": "users",
@@ -276,8 +285,9 @@ def test_google_probe_writes_summarizable_artifacts(tmp_path: Path, monkeypatch,
                 "error_class": None,
                 "error": None,
             }
-        ],
-    )
+        ]
+
+    monkeypatch.setattr(google_run, "build_google_preflight_rows", preflight)
 
     rc = run_google_probe(
         GoogleRunConfig(
@@ -288,7 +298,7 @@ def test_google_probe_writes_summarizable_artifacts(tmp_path: Path, monkeypatch,
             customer_id="C123",
             subject="admin@example.com",
             service_account_key=tmp_path / "service-account.json",
-            collectors="google_directory",
+            collectors="google_directory, google_directory",
         )
     )
 
@@ -304,6 +314,7 @@ def test_google_probe_writes_summarizable_artifacts(tmp_path: Path, monkeypatch,
     api_inventory = json.loads((run_dir / "api-inventory.json").read_text(encoding="utf-8"))
 
     assert rc == 0
+    assert seen == ["google_directory"]
     assert manifest["platform"] == "google_workspace"
     assert manifest["contract_status"] == "valid"
     assert manifest["probe_mode"] == "domain-delegation"
@@ -549,6 +560,21 @@ def test_google_collector_selection_accepts_empty_exclude() -> None:
         "google_directory", "google_reports", "google_alert_center", "google_policies",
         "google_setting_events", "google_sso_assignments",
     ]
+
+
+def test_google_doctor_and_guide_keep_the_first_occurrence_of_selected_collectors(tmp_path: Path) -> None:
+    from auditex.google_workspace.run import GoogleRunConfig, google_doctor
+    from auditex.setup_guide import build_google_setup_guide
+
+    wanted = ["google_reports", "google_directory"]
+    requested = [*wanted, wanted[0]]
+    configuration = GoogleRunConfig(tenant_name="synthetic", out=tmp_path, collectors=", ".join(requested))
+    guide = build_google_setup_guide(collectors=requested)
+    doctor = google_doctor(configuration)
+
+    assert guide["selected_collectors"] == doctor["selected_collectors"] == wanted
+    with pytest.raises(ValueError, match="not_registered"):
+        build_google_setup_guide(collectors=[*requested, "not_registered"])
 
 
 def test_google_command_line_scrubs_local_secret_paths() -> None:

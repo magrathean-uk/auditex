@@ -87,6 +87,23 @@ def test_r061_guided_run_does_not_need_exchange_tools_without_an_exchange_collec
     assert "argv" in seen
 
 
+def test_skip_tool_check_prints_machine_and_runs_without_inspecting_readiness(monkeypatch, tmp_path, capsys) -> None:
+    def unexpected_readiness():
+        pytest.fail("guided run inspected tool readiness after --skip-tool-check")
+
+    monkeypatch.setattr(guided, "build_doctor_report", unexpected_readiness)
+    monkeypatch.setattr(guided.platform, "system", lambda: "SyntheticOS")
+    monkeypatch.setattr(guided.platform, "machine", lambda: "test-arch")
+    seen = _engine_spy(monkeypatch)
+    args = build_guided_parser().parse_args(
+        _guided_args(tmp_path, "--collectors", "identity", "--non-interactive", "--skip-tool-check")
+    )
+
+    assert guided.run_guided(args) == 0
+    assert "--collectors" in seen["argv"]
+    assert "Machine: SyntheticOS test-arch" in capsys.readouterr().out
+
+
 def test_r061_install_tools_flag_runs_setup_without_a_prompt(monkeypatch, tmp_path) -> None:  # noqa: ANN001
     setup_calls = _setup_spy(monkeypatch, _doctor(exchange=False))
     reports = iter([_doctor(exchange=False), _doctor()])
