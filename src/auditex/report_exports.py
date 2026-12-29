@@ -367,7 +367,7 @@ def _run_facts(bundle: Mapping[str, Any], sampled: list[str], scope: RunScope) -
     keys = ("platform", "tenant_name", "run_id", "created_utc", "duration_seconds", "overall_status",
             "surface_coverage", "coverage_gaps")
     return {
-        "manifest": {key: manifest[key] for key in (*keys, "schema_contract_version") if key in manifest},
+        "manifest": {key: manifest[key] for key in (*keys, "resumed_utc", "schema_contract_version") if key in manifest},
         "summary": {**{key: summary[key] for key in (*keys, "schema_version") if key in summary},
                     "collectors": _collector_states(summary), "sampled_lists": sampled, "scope_note": scope.note},
     }

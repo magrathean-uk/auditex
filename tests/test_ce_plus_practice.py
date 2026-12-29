@@ -76,6 +76,28 @@ def _by_id(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {row["requirement_id"]: row for row in payload["requirements"]}
 
 
+@pytest.mark.parametrize("evidence, words", [
+    ({"open_finding_count": 0}, "none"),
+    ({"open_finding_count": 2}, "2 (identifiers unavailable)"),
+    ({}, "not established"),
+    ({"open_finding_count": True}, "not established"),
+    ({"open_finding_count": 5, "finding_ids": ["f1", "f2"]}, "f1, f2 (2 of 5 shown)"),
+])
+def test_ce_plus_renderers_keep_finding_counts_when_identifiers_are_missing_or_capped(evidence: dict, words: str) -> None:
+    from auditex.report_ce_plus import render_ce_plus_html, render_ce_plus_markdown
+
+    payload = {"requirements": [{"requirement_id": "ce.identity", "title": "Identity", "theme": "identity",
+                                 "requirement_status": "partial", "evidence_state": "gap", "evidence_observed": evidence}]}
+    before = copy.deepcopy(payload)
+
+    markdown = render_ce_plus_markdown(payload)
+    html = render_ce_plus_html(payload)
+
+    assert f"- Findings: {words}" in markdown.splitlines()
+    assert f"<strong>Findings:</strong> {words}</p>" in html
+    assert payload == before
+
+
 # -- 1. ranking ----------------------------------------------------------------------------------------------------
 
 

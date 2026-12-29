@@ -419,13 +419,16 @@ def render_markdown_lines(block: Mapping[str, Any], *, inline: Callable[[Any], s
             "",
         ])
     for row in signals:
-        detail = f"{inline(row.get('finding_count') or 0)} finding(s)" if row.get("finding_ids") else ""
+        details = []
+        finding_count = row.get("finding_count")
+        if type(finding_count) is int and finding_count > 0:
+            details.append(f"{inline(finding_count)} finding(s)")
         if row.get("reason"):
-            detail = inline(row["reason"])
-        elif row.get("supporting_finding_ids"):
-            supporting = row["supporting_finding_ids"]
-            detail = f"{inline(len(supporting) if isinstance(supporting, list) else 0)} supporting finding(s)"
-        lines.append(f"- {inline(row.get('id'))}: {inline(row.get('status'))}" + (f" ({detail})" if detail else ""))
+            details.append(inline(row["reason"]))
+        supporting = row.get("supporting_finding_ids")
+        if isinstance(supporting, list) and supporting:
+            details.append(f"{inline(len(supporting))} supporting finding(s) listed")
+        lines.append(f"- {inline(row.get('id'))}: {inline(row.get('status'))}" + (f" ({', '.join(details)})" if details else ""))
         if accepted := row.get("accepted_finding_count"):
             lines[-1] += f"; {inline(accepted)} waived finding(s)"
         limits = row.get("limits")

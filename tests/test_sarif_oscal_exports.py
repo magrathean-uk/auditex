@@ -805,6 +805,29 @@ def test_oscal_end_is_start_plus_run_duration() -> None:
     assert (result["start"], result["end"]) == ("2026-10-22T09:00:00Z", "2026-10-22T09:01:30Z")
 
 
+@pytest.mark.parametrize("profile", ["local", "shareable"])
+@pytest.mark.parametrize("sections", [None, ["findings"]])
+@pytest.mark.parametrize("resume, expected_end", [
+    ({"resumed_utc": "2026-10-24T11:00:00.340Z"}, "2026-10-24T11:01:30Z"),
+    ({}, "2026-10-22T09:01:30Z"),
+    ({"resumed_utc": ""}, "2026-10-22T09:01:30Z"),
+    ({"resumed_utc": "invalid"}, "2026-10-22T09:01:30Z"),
+])
+def test_public_oscal_export_preserves_the_original_start_and_resumed_end(tmp_path: Path, profile, sections, resume, expected_end) -> None:
+    from support import RunBundleBuilder
+
+    run_dir = (RunBundleBuilder(tmp_path)
+               .manifest(platform="m365", created_utc="2026-10-22T09:00:00Z", duration_seconds=90, **resume)
+               .findings([{"id": "f", "rule_id": "identity.global_admin_singleton", "severity": "high", "status": "open"}])
+               .build())
+    preview = preview_report(run_dir=str(run_dir), format_name="oscal", profile=profile, include_sections=sections)
+    (result,) = json.loads(preview["content"])["assessment-results"]["results"]
+
+    assert (result["start"], result["end"]) == ("2026-10-22T09:00:00Z", expected_end)
+    assert {record["collected"] for record in result["observations"]} == {result["start"]}
+    assert len(result["findings"]) == 1
+
+
 def test_sarif_export_of_the_demo_bundle_is_valid_sarif(sarif_validator, demo_bundle: Path) -> None:
     document = _export(demo_bundle, "sarif")
 
