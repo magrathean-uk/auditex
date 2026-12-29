@@ -2811,6 +2811,15 @@ def test_an_older_bundle_with_equal_ranked_merge_policies_keeps_its_other_verdic
     assert verdict(project_gws_run(run), "GWS.GMAIL.11.1v1")[0] == "not_assessed"
 _W19_POLICIES = ("GWS.ASSUREDCONTROLS.1.1v1", "GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1")
 _W19_EXTERNAL_SSO = ('"ssoMode": "SSO_OFF"', '"ssoMode": "SAML_SSO"')  # the root unit's admins sign in through a third party
+_W19_IDENTITY_GAPS = [{
+    "surface": "identity", "status": "partial", "severity": "medium",
+    "collectors": ["google_directory", "google_sso_assignments"],
+    "error_classes": ["malformed_response"],
+    "unread_collectors": [
+        {"collector": "google_directory", "status": "partial", "error_classes": ["malformed_response"]},
+    ],
+    "message": "identity coverage is partial; affected collectors: google_directory",
+}]
 
 
 def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, dict[str, tuple[str, str]], list]:
@@ -2833,8 +2842,7 @@ def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, di
     controls = {policy: (value_rule_verdict(rows[policy]), rows[policy]["rule_precheck"]["reason_code"])
                 for policy in _W19_POLICIES}
     manifest = load(run, "run-manifest.json")
-    gaps = [(gap["surface"], gap["status"], gap["collectors"]) for gap in manifest["coverage_gaps"]]
-    return rc, manifest["overall_status"], controls, gaps
+    return rc, manifest["overall_status"], controls, manifest["coverage_gaps"]
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
@@ -2852,7 +2860,7 @@ def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, di
 def test_w19_an_unusable_join_records_its_gap_for_the_three_controls(tmp_path: Path, changes, expected) -> None:
     rc, status, controls, gaps = _w19_replay(tmp_path / "run", *changes)
     assert (rc, status) == (1, "partial")
-    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert gaps == _W19_IDENTITY_GAPS
     assert controls == expected
 
 
@@ -2867,7 +2875,7 @@ def test_rel213_a_user_outside_the_complete_ou_index_is_a_recorded_gap(tmp_path:
     rc, status, controls, gaps = _w19_replay(
         tmp_path / "run", (_REL213_ADMIN_ROOT, _REL213_ADMIN_ROOT.replace('"/"', '"/Departed"')))
     assert (rc, status) == (1, "partial")
-    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert gaps == _W19_IDENTITY_GAPS
     assert controls == {
         "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
         "GWS.COMMONCONTROLS.6.1v1": ("not_met", "admin_uses_external_sso"),
