@@ -35,9 +35,9 @@ from azure_tenant_audit.diffing import (
     shared_finding_drift,
 )
 from azure_tenant_audit.rule_parameters import (
+    RulePresence,
     recorded_product_version,
     recorded_rule_parameters,
-    rule_only_in,
     rule_parameter_gap,
 )
 from azure_tenant_audit.run_files import read_run_file
@@ -925,8 +925,8 @@ class LaterRun:
     """
 
     def __init__(self, baseline: Mapping[str, Any], bundle: RunBundle | None, rows: list[dict[str, Any]]) -> None:
-        self._baseline = baseline
         self._manifest = bundle.manifest() if bundle else {}
+        self._rule_presence = RulePresence(baseline, self._manifest)
         self._coverage = rule_coverage(bundle) if bundle else {}
         self._sections = NormalizedSections(bundle) if bundle else None
         self._parameters = (recorded_rule_parameters(baseline), recorded_rule_parameters(self._manifest))
@@ -937,7 +937,7 @@ class LaterRun:
 
     def gap(self, finding: dict[str, Any]) -> str | None:
         rule_id = str(finding.get("rule_id") or "")
-        if rule_only_in(rule_id, self._baseline, self._manifest):
+        if self._rule_presence.only_in_baseline(rule_id):
             return "rule_not_in_current"
         if self._overlaps:
             return "run_evidence_overlaps"
@@ -950,6 +950,9 @@ class LaterRun:
         if gap is None and self._sections is not None:
             gap = _breach_window_gap(finding, self._manifest, self._sections)
         return gap or self._mailboxes.gap(finding) or _section_gap(finding, self._manifest)
+
+    def is_new_rule(self, rule_id: str) -> bool:
+        return self._rule_presence.only_in_current(rule_id)
 
 
 # Findings whose id a release changed -> the ids they have now. Each is one finding for the whole tenant.
@@ -1103,7 +1106,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         # run without coverage reassesses nothing on the resolved side.
         # The later run is the reference here: a baseline that judged the rule with a larger window (or a window
         # either run did not record) could not have raised a finding the later, stricter window did.
-        if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
+        if later.is_new_rule(str(right[key].get("rule_id") or "")):
             gap: str | None = "rule_not_in_baseline"
         else:
             gap = reassessment_gap(

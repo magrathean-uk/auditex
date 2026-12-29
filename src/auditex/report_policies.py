@@ -80,6 +80,7 @@ def _load_policy_section(run_path: Path, manifest: Mapping[str, Any]
     from azure_tenant_audit.scuba_assessment import (
         GWS_BASELINE,
         derive_explainer,
+        explainer_operation,
         value_rule_verdict,
     )
 
@@ -97,18 +98,18 @@ def _load_policy_section(run_path: Path, manifest: Mapping[str, Any]
         # Assessment files can be changed after creation, so apply the explainer boundary again even for local reports.
         context = context_for_run(run_path)
         rows = []
-        for row in assessment["policies"]:
-            if "explainer" not in row:
-                continue
-            # The text is a pure function of the template and the public rule answer: re-derive it and keep
-            # a stored explanation only if it matches, so schema-valid tampered text never becomes report content.
-            derived = derive_explainer(row)
-            if derived is None:
-                continue
-            safe_derived = redact_output(derived, profile=PROFILE_EXPLAINER, context=context)
-            if safe_derived == redact_output(row["explainer"], profile=PROFILE_EXPLAINER, context=context):
-                rows.append({"policy_id": row["policy_id"], "verdict": value_rule_verdict(row),
-                             "explainer": safe_derived})
+        with explainer_operation():
+            for row in assessment["policies"]:
+                if "explainer" not in row:
+                    continue
+                # Keep the stored explanation only when it matches the template and public rule answer.
+                derived = derive_explainer(row)
+                if derived is None:
+                    continue
+                safe_derived = redact_output(derived, profile=PROFILE_EXPLAINER, context=context)
+                if safe_derived == redact_output(row["explainer"], profile=PROFILE_EXPLAINER, context=context):
+                    rows.append({"policy_id": row["policy_id"], "verdict": value_rule_verdict(row),
+                                 "explainer": safe_derived})
         # An explainer the report drops (missing, mismatched or unredactable) leaves its policy named with its verdict.
         shown = {row["policy_id"] for row in rows}
         left_out = [_unexplained_policy(row, context) for row in assessment["policies"] if row["policy_id"] not in shown]

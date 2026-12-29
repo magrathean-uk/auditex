@@ -194,6 +194,58 @@ def test_rule_inventory_lists_generated_m365_and_google_rules() -> None:
     assert google["framework_mappings"]["google_workspace_baseline"] == ["identity.2sv"]
 
 
+def test_inventory_decodes_custom_rules_and_pack_membership_from_one_read(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "packs.json"
+    first = {
+        "rules": [{"name": "z.rule", "tags": ["one"], "license_tiers": ["f3"]},
+                  {"name": "a.rule", "tags": ["two"], "license_tiers": ["all"]}],
+        "packs": [{"name": "initial", "rules": ["a.rule", "z.rule"]}],
+    }
+    second = {
+        "rules": [{"name": "a.rule", "tags": ["later"], "license_tiers": ["all"]}],
+        "packs": [{"name": "updated", "rules": ["a.rule"]}],
+    }
+    path.write_text(json.dumps(first), encoding="utf-8")
+    reads = []
+    read = Path.read_text
+
+    def changing_read(file, *args, **kwargs):
+        data = read(file, *args, **kwargs)
+        if file == path:
+            reads.append(file)
+            if len(reads) == 1:
+                path.write_text(json.dumps(second), encoding="utf-8")
+        return data
+
+    monkeypatch.setattr(Path, "read_text", changing_read)
+    initial = list_rule_inventory(path=path, license_tier="f3")
+    assert [(row["name"], row["tags"], row["packs"]) for row in initial] == [
+        ("a.rule", ["two"], ["initial"]), ("z.rule", ["one"], ["initial"]),
+    ]
+    assert reads == [path]
+    (updated,) = list_rule_inventory(path=path)
+    assert (updated["name"], updated["tags"], updated["packs"]) == ("a.rule", ["later"], ["updated"])
+    assert reads == [path, path]
+    assert not list_rule_inventory(path=tmp_path / "missing.json")
+
+
+def test_framework_mappings_normalize_each_entry_once(monkeypatch) -> None:
+    from auditex import rules
+
+    conversions = []
+    normalize = rules._string_list
+
+    def record(items):
+        conversions.append(items)
+        return normalize(items)
+
+    monkeypatch.setattr(rules, "_string_list", record)
+    source = {"null": None, "nonlist": "text", "empty": [], "repeats": ["b", "a", "b"], "mixed": ["", None, 7, "a"]}
+    assert rules._framework_mappings(None) == {}
+    assert rules._framework_mappings(source) == {"repeats": ["a", "b"], "mixed": ["", "7", "a"]}
+    assert conversions == list(source.values())
+
+
 def test_rule_inventory_includes_operator_metadata_for_m365_and_google() -> None:
     rows = list_rule_inventory()
     by_name = {row["name"]: row for row in rows}

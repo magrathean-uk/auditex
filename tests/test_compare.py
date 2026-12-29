@@ -585,8 +585,9 @@ def test_a_missing_p1_licence_does_not_stop_identity_findings_from_being_resolve
     assert refused["resolved"] == [] and refused["new"] == []
 
 
-def test_a_renamed_finding_and_a_new_rule_are_not_changes_of_the_tenant(tmp_path: Path) -> None:
+def test_a_renamed_finding_and_a_new_rule_are_not_changes_of_the_tenant(tmp_path: Path, monkeypatch) -> None:
     from auditex.compare import render_compare_markdown
+    from azure_tenant_audit import rule_parameters
 
     teams = {"rule_id": "teams.external_federation_open", "severity": "medium", "collector": "teams_policy"}
     old_id = "teams_policy:tenantFederationConfiguration:external_federation_open"
@@ -603,7 +604,16 @@ def test_a_renamed_finding_and_a_new_rule_are_not_changes_of_the_tenant(tmp_path
         tmp_path, "after", "2026-10-02T00:00:00Z", [{**teams, "id": new_id}, added],
         product_version="2.0.0", rule_ids=[*rules, added["rule_id"]],
     )
+    conversions = []
+    real_rule_ids = rule_parameters._rule_ids
+
+    def record_rule_ids(manifest):
+        conversions.append(manifest.get("product_version"))
+        return real_rule_ids(manifest)
+
+    monkeypatch.setattr(rule_parameters, "_rule_ids", record_rule_ids)
     result = compare_runs([before, after])
+    assert conversions == ["1.0.0", "2.0.0"]
     delta = result["baseline_diff"]["finding_delta"]
     assert delta["resolved"] == [] and delta["new"] == [] and delta["not_reassessed"] == []
     assert _reasons(delta, "newly_assessed") == {added["id"]: "rule_not_in_baseline"}

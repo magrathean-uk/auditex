@@ -37,6 +37,8 @@ MASKABLE = frozenset({
     "confidential", "general", "mitigated", "always", "progress",
     # Words that the masking looks for in the error text of a failed policy read.
     "certificate", "resolve",
+    # The explainer's operation-local context variable never appears in a record.
+    "explainerpolicycatalogues",
     # Conditional Access evidence used in memory for exclusion and strength comparison only.
     "allowedcombinationsinput", "guestscopes", "tenantmembers", "tenantmembershipunreadable",
 })

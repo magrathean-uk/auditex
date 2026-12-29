@@ -458,7 +458,10 @@ def test_gate_drift_orders_a_resumed_run_by_its_last_session(baseline_and_curren
 
 def test_gate_drift_does_not_fail_on_a_rule_the_baseline_release_did_not_have(
     baseline_and_current: tuple[Path, Path],
+    monkeypatch,
 ) -> None:
+    from azure_tenant_audit import rule_parameters
+
     baseline, current = baseline_and_current
     rule_id = "dns_posture.dmarc_multiple_records"
     write_findings(current, [finding("f1", "high", rule_id=rule_id)])
@@ -471,8 +474,17 @@ def test_gate_drift_does_not_fail_on_a_rule_the_baseline_release_did_not_have(
     (baseline / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     rehash(baseline)
 
+    conversions = []
+    real_rule_ids = rule_parameters._rule_ids
+
+    def record_rule_ids(value):
+        conversions.append(value["run_id"])
+        return real_rule_ids(value)
+
+    monkeypatch.setattr(rule_parameters, "_rule_ids", record_rule_ids)
     rc, payload = _drift(baseline, current)
     assert rc == 0 and payload["new"] == []
+    assert conversions == [manifest["run_id"], read_json(current / "run-manifest.json")["run_id"]]
     assert [(row["id"], row["reason"]) for row in payload["newly_assessed"]] == [("f1", "rule_not_in_baseline")]
     assert any("different Auditex versions" in text for text in payload["warnings"])
     assert any("newly_assessed" in text for text in payload["warnings"])
