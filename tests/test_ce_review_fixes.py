@@ -1,6 +1,7 @@
 """Cyber Essentials rows after the CE+ product review of 2026-10-22: supporting evidence, caveats, Google bundles, licence gates."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -143,6 +144,13 @@ def _markdown(alignment: dict[str, Any]) -> list[str]:
     return lines
 
 
+
+def _markdown_columns(header: str, row: str) -> dict[str, str]:
+    headers = [cell.strip() for cell in re.split(r"(?<!\\)\|", header.strip("|"))]
+    cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", row.strip("|"))]
+    return dict(zip(headers, cells, strict=True))
+
+
 def test_the_markdown_table_carries_title_reason_confidence_limits_and_supporting_rules() -> None:
     findings = [_finding("ca.mfa_not_enforced"), _finding("intune.device_noncompliant")]
     snapshot = {
@@ -158,7 +166,10 @@ def test_the_markdown_table_carries_title_reason_confidence_limits_and_supportin
 
     assert "| Confidence | Evidence limits |" in header
     mfa = next(line for line in lines if line.startswith("| ce.uac.mfa_cloud_services "))
-    assert "| fail |" in mfa and "| partial |" in mfa, "a failure rests on partial confidence here"
+    columns = _markdown_columns(header, mfa)
+    assert columns["Requirement status"] == "partial"
+    assert columns["Status"] == "fail"
+    assert columns["Confidence"] == "partial"
     assert "Per-user (legacy) MFA states are not read" in mfa
     assert "MFA implemented where available" in mfa, "the requirement title is shown"
     assert "CE+ test: Test case 4: Check multi-factor authentication configuration." in mfa
@@ -295,11 +306,15 @@ def test_google_checks_google_reported_no_evidence_for_are_not_passed() -> None:
 
 
 def test_a_microsoft_bundle_never_lists_google_rules() -> None:
-    finding = _finding("google.user_2sv_not_enforced", framework_mappings={CE: ["ce.uac.mfa_cloud_services"]})
-    alignment = build_baseline_alignment([], normalized_snapshot={"snapshot": {"tenant_name": "acme"}}, coverage_ledger=_ledger("identity"))
-
+    google = _finding("google.user_2sv_not_enforced", framework_mappings={CE: ["ce.uac.mfa_cloud_services"]})
+    microsoft = _finding("ca.mfa_not_enforced")
+    alignment = build_baseline_alignment(
+        [google, microsoft], normalized_snapshot={"snapshot": {"tenant_name": "acme", "platform": "m365"}},
+        coverage_ledger=_ledger("identity", "conditional_access"),
+    )
+    row = _row(alignment, "ce.uac.mfa_cloud_services")
+    assert microsoft["rule_id"] in row["rule_ids"] and row["finding_ids"] == [microsoft["id"]]
     assert not [rule for row in alignment["frameworks"][CE]["controls"] for rule in row["rule_ids"] if rule.startswith("google.")]
-    assert finding  # the finding exists only to show what a Microsoft bundle would never receive
 
 
 # ---- licence-gated reads ---------------------------------------------------------------------------------
