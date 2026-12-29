@@ -6,6 +6,7 @@ one side, the value rules on the raw records of the same payload on the other. S
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -55,16 +56,45 @@ def _payload(domains: tuple[str, ...], records: dict[str, list[str]], *, no_mail
     return DnsPostureCollector().run(context).payload
 
 
-def _report(payload: dict[str, Any], framework: str = "cisa_scuba") -> tuple[dict[str, str], list[dict[str, Any]]]:
+def _reports(payload: dict[str, Any]) -> tuple[dict[str, dict[str, str]], list[dict[str, Any]], dict[str, Any]]:
+    """The controls by framework, findings and the normalized evidence they use."""
     snapshot = build_normalized_snapshot(tenant_name="acme", run_id="r", collector_payloads={"dns_posture": payload})
     findings = build_findings([], normalized_snapshot=snapshot)
     ledger = [{"collector": "dns_posture", "coverage_status": "complete"}]
     alignment = build_baseline_alignment(findings, normalized_snapshot=snapshot, coverage_ledger=ledger)
-    return {row["control_id"]: row["status"] for row in alignment["frameworks"][framework]["controls"]}, findings
+    controls = {name: {row["control_id"]: row["status"] for row in framework["controls"]}
+                for name, framework in alignment["frameworks"].items()}
+    return controls, findings, snapshot
+
+
+def _report(payload: dict[str, Any], framework: str = "cisa_scuba") -> tuple[dict[str, str], list[dict[str, Any]]]:
+    controls, findings, _ = _reports(payload)
+    return controls[framework], findings
 
 
 def _assessed(payload: dict[str, Any]) -> dict[str, str]:
     return {policy: assess(policy, {section: payload[section]["value"]})["verdict"] for policy, section in CONTROLS.items()}
+
+
+@pytest.fixture(autouse=True)
+def _each_payload_is_judged_once(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A case builds one report and one assessment of a payload and compares those, however many controls it reads."""
+    judged: dict[str, list[dict[str, Any]]] = {"_reports": [], "_assessed": []}
+
+    def counted(name: str) -> Any:
+        judge = globals()[name]
+
+        def call(payload: dict[str, Any]) -> Any:
+            judged[name].append(payload)
+            return judge(payload)
+
+        return call
+
+    for name in judged:
+        monkeypatch.setitem(globals(), name, counted(name))
+    yield
+    for name, payloads in judged.items():
+        assert len(payloads) == len({id(payload) for payload in payloads}), f"{name} ran again for the same payload"
 
 
 def _zone(domain: str, spf: str | None = SPF, dmarc: str | None = DMARC) -> dict[str, list[str]]:
@@ -139,7 +169,8 @@ def test_a_record_that_receivers_ignore_never_helps_a_control_to_pass(records: l
     publish something else, so the report fails the controls where assess leaves them open."""
     payload = _payload((OWN,), {OWN: [SPF], f"_dmarc.{OWN}": records})
 
-    assert {_report(payload)[0][policy] for policy in CONTROLS if policy != "MS.EXO.2.2v3"} == {"fail"}
+    controls, _ = _report(payload)
+    assert {controls[policy] for policy in CONTROLS if policy != "MS.EXO.2.2v3"} == {"fail"}
     assert "met" not in {verdict for policy, verdict in _assessed(payload).items() if policy != "MS.EXO.2.2v3"}
 
 
@@ -170,16 +201,18 @@ def test_an_initial_domain_without_mail_is_judged_only_where_exchange_accepts_ma
     """``assess`` reads the records of the accepted domains, or else of the domains that Graph lists with the Email service."""
     zone = _zone(OWN)
     payload = _payload((OWN, INITIAL), zone, no_mail=(INITIAL,))
-    assert {policy: VERDICT[status] for policy, status in _report(payload)[0].items() if policy in CONTROLS} == _assessed(payload)
-    assert set(_assessed(payload).values()) == {"met"}
+    controls, assessed = _report(payload)[0], _assessed(payload)
+    assert {policy: VERDICT[controls[policy]] for policy in CONTROLS} == assessed
+    assert set(assessed.values()) == {"met"}
 
     accepted = {"value": [{"DomainName": name, "IsCoexistenceDomain": False} for name in (OWN, INITIAL)], "status": "ok"}
     payload = _payload((OWN, INITIAL), zone, no_mail=(INITIAL,), accepted=accepted)
-    assert {policy: VERDICT[status] for policy, status in _report(payload)[0].items() if policy in CONTROLS} == _assessed(payload)
-    assert set(_assessed(payload).values()) == {"not_met"}
+    controls, assessed = _report(payload)[0], _assessed(payload)
+    assert {policy: VERDICT[controls[policy]] for policy in CONTROLS} == assessed
+    assert set(assessed.values()) == {"not_met"}
 
-    alone = _payload((INITIAL,), {}, no_mail=(INITIAL,))
-    assert {_report(alone)[0][policy] for policy in CONTROLS} == {"not_assessed"}
+    controls, _ = _report(_payload((INITIAL,), {}, no_mail=(INITIAL,)))
+    assert {controls[policy] for policy in CONTROLS} == {"not_assessed"}
 
 
 def test_a_mail_routing_domain_alone_leaves_dmarc_unjudged() -> None:
@@ -235,10 +268,9 @@ PARKED = _zone(OWN, spf="v=spf1 -all", dmarc="v=DMARC1; p=reject;")
 
 def test_cis_2_1_10_asks_a_domain_that_sends_no_mail_for_no_report_address() -> None:
     """CIS v7.0.0 gives a parked domain the record ``v=DMARC1; p=reject;``. SCuBA makes no such exception."""
-    payload = _payload((OWN,), PARKED)
-    controls, findings = _report(payload, "cis_m365_v7")
+    controls, findings, _ = _reports(_payload((OWN,), PARKED))
 
-    assert controls["2.1.10"] == "pass" and _report(payload)[0]["MS.EXO.4.4v1"] == "fail"
+    assert controls["cis_m365_v7"]["2.1.10"] == "pass" and controls["cisa_scuba"]["MS.EXO.4.4v1"] == "fail"
     rows = [row for row in findings if row["rule_id"].startswith("dns_posture.dmarc")]
     assert [row["rule_id"] for row in rows] == ["dns_posture.dmarc_rua_missing", "dns_posture.dmarc_ruf_missing"]
     for row in rows:
@@ -298,9 +330,9 @@ def test_cis_2_1_10_is_not_assessed_when_the_answer_that_excuses_the_domain_was_
 
     records = _zone(OWN, spf="v=spf1 -all", dmarc=dmarc)
     context = {"client": _Graph((OWN,)), "top": 500, "dns_resolver": Flaky(records), "exchange_accepted_domains": None}
-    payload = DnsPostureCollector().run(context).payload
-    assert _report(payload, "cis_m365_v7")[0]["2.1.10"] == status
-    assert _report(payload)[0]["MS.EXO.4.4v1"] == "fail"
+    controls, _, _ = _reports(DnsPostureCollector().run(context).payload)
+    assert controls["cis_m365_v7"]["2.1.10"] == status
+    assert controls["cisa_scuba"]["MS.EXO.4.4v1"] == "fail"
 
 
 def test_a_duplicated_tag_raises_no_finding_about_its_value() -> None:
@@ -317,13 +349,41 @@ def test_an_unusable_report_address_raises_one_finding() -> None:
     assert controls["MS.EXO.4.4v1"] == "fail"
 
 
+@pytest.mark.parametrize(("addresses", "count", "status", "raised"), [
+    # An older run did not keep the list. That is not a domain without an address.
+    (None, None, "not_assessed", False),
+    ([], 0, "fail", True),
+    (["mailto:d@contoso.example"], 1, "pass", False),
+])
+def test_an_unread_failure_address_list_is_neither_an_empty_one_nor_a_full_one(
+        addresses: list[str] | None, count: int | None, status: str, raised: bool) -> None:
+    payload = _payload((OWN,), _zone(OWN))
+    (row,) = payload["domainPosture"]["value"]
+    del row["dmarc"]["forensic_addresses"]
+    if addresses is not None:
+        row["dmarc"]["forensic_addresses"] = addresses
+    controls, findings, snapshot = _reports(payload)
+    (normalized,) = [item for item in snapshot["dns_posture_objects"]["records"] if item["domain"] == OWN]
+
+    if count is None:
+        assert "dmarc_ruf_count" not in normalized
+    else:
+        assert type(normalized["dmarc_ruf_count"]) is int and normalized["dmarc_ruf_count"] == count
+    assert controls["cis_m365_v7"]["2.1.10"] == status
+    assert ("dns_posture.dmarc_ruf_missing" in {row["rule_id"] for row in findings}) is raised
+
+
 @pytest.mark.parametrize("sample", ["demo_tenant.json", "demo_tenant_remediated.json"])
 def test_the_demo_tenant_holds_what_the_collector_would_have_read(sample: str) -> None:
-    rows = json.loads((Path(__file__).resolve().parents[1] / "examples" / "demo_tenant" / sample).read_text(encoding="utf-8"))
-    published = [row["dmarc"] for row in rows["dns_posture"]["domainPosture"]["value"] if row["dmarc"].get("record")]
+    payload = json.loads((Path(__file__).resolve().parents[1] / "examples" / "demo_tenant" / sample).read_text(encoding="utf-8"))["dns_posture"]
+    published = [row for row in payload["domainPosture"]["value"] if row["dmarc"].get("record")]
+    fields = ("policy", "pct", "aggregate_addresses", "aggregate_addresses_invalid", "forensic_addresses", "forensic_addresses_invalid")
 
     assert published
-    for section in published:
-        parsed = parse_dmarc(section["record"])
-        assert {key: section[key] for key in ("policy", "pct", "aggregate_addresses", "aggregate_addresses_invalid")} == {
-            key: parsed[key] for key in ("policy", "pct", "aggregate_addresses", "aggregate_addresses_invalid")}
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="r", collector_payloads={"dns_posture": payload})
+    counts = {row["domain"]: row.get("dmarc_ruf_count") for row in snapshot["dns_posture_objects"]["records"]}
+    for row in published:
+        section, parsed = row["dmarc"], parse_dmarc(row["dmarc"]["record"])
+        assert {key: section[key] for key in fields} == {key: parsed[key] for key in fields}
+        # The record has no ruf tag: that was read, and it is zero addresses.
+        assert "ruf=" not in section["record"] and type(counts[row["domain"]]) is int and counts[row["domain"]] == 0
