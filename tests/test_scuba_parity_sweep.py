@@ -7,7 +7,6 @@ import importlib.util
 import json
 import os
 import sys
-from functools import partial
 from pathlib import Path
 
 import pytest
@@ -205,6 +204,13 @@ def _flipped(model, views) -> dict:
     return out
 
 
+def _minimise_with(monkeypatch, registry: pmodel.Registry) -> None:
+    """Let the report command regenerate the toy tenants."""
+    minimise_cluster = sweep.minimise_cluster
+    monkeypatch.setattr(sweep, "minimise_cluster",
+                        lambda *args, **options: minimise_cluster(*args, registry=registry, **options))
+
+
 def _report(out: Path, *options: str) -> dict:
     assert cli.main(["report", "--out", str(out), *options]) == 0
     return json.loads((out / "summary.json").read_text(encoding="utf-8"))
@@ -215,7 +221,7 @@ def test_a_report_names_the_pins_the_run_recorded(tmp_path, monkeypatch, capsys)
     registry, backends = _registry(), _backends(ours=_flipped)
     sweep.run_shard(SPEC, 0, 1, backends, tmp_path / "gws" / "shard-0-of-1", entries=[], pools=POOLS, registry=registry)
     monkeypatch.setattr(cli, "make_backends", lambda *args: backends)
-    monkeypatch.setattr(cli.sweep, "minimise_cluster", partial(sweep.minimise_cluster, registry=registry))
+    _minimise_with(monkeypatch, registry)
     monkeypatch.setattr(cli, "rego_lines", lambda *args: {"covered": 1, "total": 1, "percent": 100.0, "files": {}})
     _header(tmp_path)
     assert _report(tmp_path, "--minimise", "1", "--rego-coverage")["pins"] == cli.pins()
@@ -272,7 +278,7 @@ def test_a_mixed_cluster_gets_a_reproducer_from_an_open_tenant(tmp_path, monkeyp
     _header(tmp_path)
     monkeypatch.setattr(cli, "load_divergences", lambda: entries)
     monkeypatch.setattr(cli, "make_backends", lambda *args: backends)
-    monkeypatch.setattr(cli.sweep, "minimise_cluster", partial(sweep.minimise_cluster, registry=registry))
+    _minimise_with(monkeypatch, registry)
     _report(tmp_path, "--minimise", "5")
     found = {c["signature"]["cisa"]: c for c in json.loads((tmp_path / "clusters.json").read_text(encoding="utf-8"))}
     mixed, documented = found["pass"], found["fail"]

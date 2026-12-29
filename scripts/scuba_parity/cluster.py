@@ -55,19 +55,19 @@ def wholly_documented(item: dict[str, Any]) -> bool:
 
 
 def cluster(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples, and
-    ``open_examples`` when only some of its rows are documented."""
+    """Clusters, largest first (ties by id). Each: id, signature, count, categories, tenants, examples."""
     found: dict[str, dict[str, Any]] = {}
+    opened: dict[str, set[tuple[int, int]]] = {}  # cluster id: the tenants of its rows that no divergence documents
     for row in rows:
         sig = signature(row)
         key = cluster_id(sig)
         item = found.setdefault(key, {"id": key, "signature": sig, "count": 0, "categories": {}, "kinds": {},
-                                      "tenants": set(), "examples": {}, "open": set()})
+                                      "tenants": set(), "examples": {}})
         item["count"] += 1
         label = row.get("category", row["kind"])
         item["categories"][label] = item["categories"].get(label, 0) + 1
         if label != DOCUMENTED:
-            item["open"].add((row["seed"], row["index"]))
+            opened.setdefault(key, set()).add((row["seed"], row["index"]))
         for did in row.get("divergences", []):
             item["kinds"][did] = row.get("divergence_kinds", {}).get(did, "intended")
         item["tenants"].add((row["seed"], row["index"]))
@@ -79,6 +79,6 @@ def cluster(rows: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                     "categories": dict(sorted(item["categories"].items())),
                     "documented": dict(sorted(item["kinds"].items())), "tenants": len(item["tenants"]),
                     "examples": examples})
-        if item["open"] and DOCUMENTED in item["categories"]:
-            out[-1]["open_examples"] = [{"seed": s, "index": i} for s, i in sorted(item["open"])[:EXAMPLES]]
+        if item["id"] in opened and DOCUMENTED in item["categories"]:
+            out[-1]["open_examples"] = [{"seed": s, "index": i} for s, i in sorted(opened[item["id"]])[:EXAMPLES]]
     return sorted(out, key=lambda c: (-c["count"], c["id"]))
