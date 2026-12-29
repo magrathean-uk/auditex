@@ -115,7 +115,8 @@ def test_a_person_has_one_pseudonym_in_every_section_and_other_names_stay(micros
         row["display_name"] for row in rows["users"]}
     # The names of a group, a team site and an application are not people's names.
     assert {"Tier 0 / HR", "Finance / HR"} <= set(catalogue)
-    assert "Finance / HR" in {row["site_name"] for row in rows["onedrive_posture_objects"]} | set(catalogue)
+    assert [row["site_name"] for row in rows["onedrive_posture_objects"]
+            if row.get("web_url") == "https://contoso.sharepoint.com/sites/finance"] == ["Finance / HR"]
     assert [row["display_name"] for row in rows["groups"]] == ["Tier 0 / HR"]
 
 
@@ -355,10 +356,13 @@ def test_a_person_keeps_one_pseudonym_across_onedrive(tmp_path: Path, monkeypatc
     people = {row["display_name"] for row in sections["users"]["records"]}
 
     assert len(people) == 4
-    for section, field in (("onedrive_posture_objects", "site_name"), ("sites", "display_name"), ("sites", "name")):
+    for section, field in (("onedrive_posture_objects", "site_name"), ("sites", "display_name")):
         rows = sections[section]["records"]
-        assert {row[field] for row in rows if field in row} <= people, (section, field)
-        assert {"User " + row["web_url"].rpartition("/user-")[2] for row in rows if row.get("web_url")} <= people, section
+        assert len(rows) == len(people), section
+        assert {row[field] for row in rows} == people, section
+        for row in rows:
+            owner = row[field].removeprefix("User ")
+            assert row["web_url"] == f"https://contoso-my.sharepoint.com/personal/user-{owner}", section
     assert "1 directory people have names" in shared["pack/report.md"]
 
 

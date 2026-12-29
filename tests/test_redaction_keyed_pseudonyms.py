@@ -293,7 +293,7 @@ def test_05_concurrent_creation_converges(tmp_path: Path) -> None:
     run = _keyless(tmp_path / "run")
     results: list[bytes] = []
     errors: list[BaseException] = []
-    gate = threading.Barrier(8)
+    gate = threading.Barrier(8, timeout=10)
 
     def worker() -> None:
         try:
@@ -304,13 +304,22 @@ def test_05_concurrent_creation_converges(tmp_path: Path) -> None:
 
     children = [subprocess.Popen([sys.executable, "-B", "-c", _ENSURE_CHILD, str(run)], env=_env(),
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(2)]
-    threads = [threading.Thread(target=worker) for _ in range(8)]
+    threads = [threading.Thread(target=worker, daemon=True) for _ in range(8)]
     for thread in threads:
         thread.start()
-    for thread in threads:
-        thread.join(30)
-    outputs = [child.communicate(timeout=60) for child in children]
+    deadline = time.monotonic() + 30
+    try:
+        for thread in threads:
+            thread.join(max(0, deadline - time.monotonic()))
+        assert not any(thread.is_alive() for thread in threads)
+        outputs = [child.communicate(timeout=30) for child in children]
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
     assert not errors, errors
+    assert len(results) == 8
     assert all(child.returncode == 0 for child in children), outputs
     keys = {*results, *(bytes.fromhex(out.decode().strip()) for out, _ in outputs)}
     assert keys == {_key(run)}
@@ -900,10 +909,12 @@ def test_12_several_runs_use_the_first_listed_runs_key(tmp_path: Path) -> None:
     a = _keyed(tmp_path / "a")
     b = _keyless(tmp_path / "b", "Kemi Rotax", "kemi.rotax@contoso.example")
     text = f"{NAME} and Kemi Rotax"
-    assert redact_output(text, context=context_for_runs([a, b])) == f"{_prose(_key(a))} and {_prose(_key(a), 'Kemi Rotax')}"
+    first_key = _key(a)
+    expected = f"{_prose(first_key)} and {_prose(first_key, 'Kemi Rotax')}"
+    assert redact_output(text, context=context_for_runs([a, b])) == expected
     assert not (b / "operator-inputs").exists()
     _seed(b, b"\x07" * 3)  # a damaged key in the second run is never read
-    assert redact_output(text, context=context_for_runs([a, b])).startswith(_prose(_key(a)))
+    assert redact_output(text, context=context_for_runs([a, b])) == expected
     _seed(b, SEED)
     assert redact_output(text, context=context_for_runs([b, a])) == f"{_prose(SEED)} and {_prose(SEED, 'Kemi Rotax')}"
 
