@@ -2069,6 +2069,12 @@ and are in `findings/findings.json`.
 
 A collector is trusted in `live-readiness.json` and `audit-plan.json` only with at least one successful non-derived live read; successful empty reads count, while skipped, failed, derived and offline rows do not. Offline audit plans therefore have zero trusted gates. The permissions ledger also exposes gates that are not live-verified.
 
+When Google Workspace probe dependencies are missing, the probe exits 2 and the coverage ledger reports `not_run`
+with reason `missing_google_dependencies`. Readiness attributes the block to `local_tool`. A Gmail probe that finds no
+eligible mailbox or samples one with Gmail disabled exits 0 and records `live_read: false`. Readiness leaves that
+collector unverified and the coverage ledger reports `not_run` with reason `no_live_read` or
+`mail_service_not_enabled`, respectively.
+
 Quality still follows capabilities, coverage gaps and blockers, so when a sole collector's reads are all skipped without a section-scoped gap or blocker it can be `complete` with `human_reviewer_required: false` and `trusted_gate_count: 0`, while readiness is `setup_only`. After a preflight skip, the manifest and audit plan list the remaining collectors in `selected_collectors`, while readiness includes the original selection.
 
 `live-readiness.json` and `audit-plan.json` classify each blocker as `auth_scope`, `admin_role`, `license`, `service_absent`, `local_tool`, `tenant_policy`, `runtime`, or `unverified`. They now share the same per-collector evidence-gate rows so reviewer wording, blocker kind, and next-step guidance stay aligned across both artifacts. This distinction is required for enterprise handoff because a missing local module, an unlicensed tenant workload, and a missing OAuth scope need different customer actions.
