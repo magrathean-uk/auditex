@@ -865,7 +865,7 @@ def _proof_row_ref(row: Mapping[str, Any]) -> dict[str, Any]:
     return {
         field: row.get(field)
         for field in ("artifact_path", "record_key", "json_pointer", "jsonl_line")
-        if row.get(field) not in (None, "")
+        if row.get(field) is not None and (field == "json_pointer" or row[field] != "")
     }
 
 

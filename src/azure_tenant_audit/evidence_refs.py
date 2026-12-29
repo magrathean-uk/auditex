@@ -76,17 +76,23 @@ def resolve_json_pointer(document: Any, pointer: str) -> tuple[bool, Any]:
                 return False, None
             current = current[part]
         elif isinstance(current, list):
-            if not part.isdigit() or (len(part) > 1 and part.startswith("0")) or int(part) >= len(current):
+            if not part.isascii() or not part.isdecimal() or (len(part) > 1 and part.startswith("0")):
                 return False, None
-            current = current[int(part)]
+            # Avoid converting an arbitrarily long index that is necessarily out of range.
+            if len(part) > len(str(len(current))):
+                return False, None
+            index = int(part)
+            if index >= len(current):
+                return False, None
+            current = current[index]
         else:
             return False, None
     return True, current
 
 
-def record_identifiers(record: Mapping[str, Any], section: str, index: int) -> set[str]:
+def _record_identifiers(record: Mapping[str, Any], section: str) -> set[str]:
     """Every string that names ``record``: its own ``key``/``id`` and the evidence index keys."""
-    names: set[str] = {f"{section}:{index}"}
+    names: set[str] = set()
     for field in _KEY_FIELDS:
         value = record.get(field)
         if value is None or not str(value).strip():
@@ -100,22 +106,28 @@ def record_identifiers(record: Mapping[str, Any], section: str, index: int) -> s
 
 
 def _find_records(rows: Iterable[Any], section: str, wanted: set[str]) -> dict[str, Any]:
-    """The first record that carries each wanted name; stops reading once every name is found.
+    """Resolve canonical names before using positions for anonymous records.
 
     Only the wanted names are kept, so a section of a hundred thousand rows costs one pass and
     memory in proportion to the references, not to the rows.
     """
     found: dict[str, Any] = {}
+    positional: dict[str, Any] = {}
     if not wanted:
         return found
     for index, row in enumerate(rows):
         if not isinstance(row, Mapping):
             continue
-        for name in record_identifiers(row, section, index) & wanted:
+        names = _record_identifiers(row, section)
+        for name in names & wanted:
             found.setdefault(name, row)
+        if not names:
+            position = f"{section}:{index}"
+            if position in wanted:
+                positional[position] = row
         if len(found) == len(wanted):
             break
-    return found
+    return positional | found
 
 
 def _rows(document: Any) -> tuple[str | None, list[Any]]:
@@ -138,12 +150,16 @@ class RefResolution:
     collected_at: str | None = None
 
 
-def _signature(ref: Mapping[str, Any]) -> tuple[str, str, str, int | None]:
+_ReferenceSignature = tuple[str, str, str | None, int | None]
+
+
+def _signature(ref: Mapping[str, Any]) -> _ReferenceSignature:
     line = ref.get("jsonl_line")
+    pointer = ref.get("json_pointer")
     return (
         str(ref.get("artifact_path") or ""),
         str(ref.get("record_key") or ""),
-        str(ref.get("json_pointer") or ""),
+        None if pointer is None else str(pointer),
         line if isinstance(line, int) and not isinstance(line, bool) else None,
     )
 
@@ -168,10 +184,10 @@ class EvidenceIndex:
     def __init__(self, run_dir: str | Path, *, strict: bool = False) -> None:
         self.run_dir = Path(run_dir)
         self.strict = strict
-        self._results: dict[tuple[str, str, str, int | None], RefResolution] = {}
+        self._results: dict[_ReferenceSignature, RefResolution] = {}
 
     def prime(self, refs: Iterable[Any]) -> None:
-        groups: dict[str, dict[tuple[str, str, str, int | None], Mapping[str, Any]]] = {}
+        groups: dict[str, dict[_ReferenceSignature, Mapping[str, Any]]] = {}
         for ref in refs:
             if not isinstance(ref, Mapping):
                 continue
@@ -189,7 +205,7 @@ class EvidenceIndex:
         return self._results[signature]
 
     def _resolve_artifact(
-        self, artifact: str, items: dict[tuple[str, str, str, int | None], Mapping[str, Any]]
+        self, artifact: str, items: dict[_ReferenceSignature, Mapping[str, Any]]
     ) -> None:
         text = artifact if isinstance(artifact, str) else ""
         relative = PurePosixPath(text)
@@ -245,12 +261,12 @@ class EvidenceIndex:
         path: Path,
         document: Any,
         digest: str,
-        items: dict[tuple[str, str, str, int | None], Mapping[str, Any]],
+        items: dict[_ReferenceSignature, Mapping[str, Any]],
     ) -> None:
         by_name: dict[str, Any] | None = None
         for signature in items:
             _, record_key, pointer, _line = signature
-            if pointer:
+            if pointer is not None:
                 found, value = resolve_json_pointer(document, pointer)
                 if found:
                     self._results[signature] = RefResolution(True, None, digest, _record_time(value))
@@ -262,7 +278,7 @@ class EvidenceIndex:
                 by_name = _find_records(
                     rows,
                     section or path.stem,
-                    {key for _artifact, key, pointer_, _line_ in items if key and not pointer_},
+                    {key for _artifact, key, pointer_, _line_ in items if key and pointer_ is None},
                 )
             if record_key and record_key in by_name:
                 self._results[signature] = RefResolution(True, None, digest, _record_time(by_name[record_key]))
@@ -273,7 +289,7 @@ class EvidenceIndex:
         self,
         path: Path,
         digest: str,
-        items: dict[tuple[str, str, str, int | None], Mapping[str, Any]],
+        items: dict[_ReferenceSignature, Mapping[str, Any]],
         data: bytes,
     ) -> None:
         rows: list[Any] = []
