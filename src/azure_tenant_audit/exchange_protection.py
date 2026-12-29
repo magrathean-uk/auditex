@@ -12,9 +12,11 @@ gap is one finding; the Exchange rule then reads ``not_assessed`` for that run, 
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from .distinct_records import canonical_text
 from .dns_lookup import unresolved_sections
 
 SOURCE_MALWARE = "malwareFilterPolicy"
@@ -63,7 +65,10 @@ def _count(value: Any) -> int | None:
     if isinstance(value, int):
         return value if value >= 0 else None
     if isinstance(value, str) and value.strip().isdigit():
-        return int(value.strip())
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
     return None
 
 
@@ -93,7 +98,8 @@ def domain_type_text(value: Any) -> str | None:
     if isinstance(value, str):
         text = value.strip()
         if text.isdigit():
-            return _DOMAIN_TYPE_BY_NUMBER.get(int(text))
+            number = _count(text)
+            return _DOMAIN_TYPE_BY_NUMBER.get(number) if number is not None else None
         return text or None
     return None
 
@@ -239,7 +245,7 @@ def _domain_type_unknown(snapshot: Mapping[str, Any] | None) -> bool:
     return any(
         (domain_type_text(row.get("domain_type")) or "").lower() not in known
         for row in source_records(snapshot, SOURCE_DOMAINS)
-        if (name := (domain_text(row.get("domain_name")) or "").lower()) and not name.endswith(_MAILBOX_ONLY_SUFFIXES)
+        if not (domain_text(row.get("domain_name")) or "").lower().endswith(_MAILBOX_ONLY_SUFFIXES)
     )
 
 
@@ -260,7 +266,18 @@ def dns_dkim_domains(snapshot: Mapping[str, Any] | None) -> set[str]:
 
 
 def dkim_by_domain(snapshot: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
-    return {(domain_text(row.get("domain_name")) or "").lower(): row for row in source_records(snapshot, SOURCE_DKIM) if domain_text(row.get("domain_name"))}
+    """Choose disabled evidence first, then unreadable evidence, for each case-insensitive domain."""
+    def precedence(row: dict[str, Any]) -> tuple[int, str]:
+        state = row.get("dkim_enabled")
+        rank = 0 if state is False else 2 if state is True else 1
+        return rank, canonical_text(row)
+
+    by_name: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in source_records(snapshot, SOURCE_DKIM):
+        name = domain_text(row.get("domain_name"))
+        if name:
+            by_name[name.lower()].append(row)
+    return {name: rows[0] if len(rows) == 1 else min(rows, key=precedence) for name, rows in by_name.items()}
 
 
 def dkim_disabled_domains(snapshot: Mapping[str, Any] | None) -> list[str]:
@@ -303,6 +320,11 @@ def inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return "acceptedDomains_not_read_in_full"
     if _domain_type_unknown(snapshot):
         return "accepted_domain_type_not_returned"
+    if any(
+        not domain_text(row.get("domain_name")) and (domain_type_text(row.get("domain_type")) or "").lower() == "authoritative"
+        for row in source_records(snapshot, SOURCE_DOMAINS)
+    ):
+        return "accepted_domain_names_not_returned"
     domains = custom_domains(snapshot)
     if not domains:
         return "no_custom_domains"

@@ -246,6 +246,34 @@ def test_dkim_signing_disabled_for_a_verified_custom_domain_is_a_finding() -> No
     assert rule_inputs_gap("exchange.dkim_signing_disabled", snapshot) is None
 
 
+@pytest.mark.parametrize(("disabled_name", "enabled_name"), [
+    ("Contoso.Example", "contoso.example"), ("contoso.example", "CONTOSO.EXAMPLE"),
+])
+def test_conflicting_dkim_rows_keep_disabled_evidence_regardless_of_order(disabled_name: str, enabled_name: str) -> None:
+    disabled = {"Domain": disabled_name, "Enabled": False, "Status": "Disabled"}
+    enabled = {"Domain": enabled_name, "Enabled": True, "Status": "Valid"}
+    rows = [disabled, dict(disabled), enabled]
+    findings = []
+    for ordered in (rows, rows[::-1]):
+        snapshot = _snapshot(_exchange(acceptedDomains=_domains(("contoso.example", "Authoritative")),
+                                       dkimSigningConfig={"value": ordered}))
+        (finding,) = _rules(snapshot)[xp.RULE_DKIM]
+        assert finding["id"] == "exchange_policy:contoso.example:dkim_signing_disabled"
+        assert finding["returned_value"] == {"enabled": False, "status": "Disabled"}
+        assert finding["evidence"]["domain_name"] == disabled_name
+        findings.append(finding)
+    assert findings[0] == findings[1]
+
+
+def test_unread_dkim_state_is_not_overwritten_by_an_enabled_sibling() -> None:
+    rows = [{"Domain": "contoso.example", "Status": "Valid"}, {"Domain": "CONTOSO.EXAMPLE", "Enabled": True}]
+    for ordered in (rows, rows[::-1]):
+        snapshot = _snapshot(_exchange(acceptedDomains=_domains(("contoso.example", "Authoritative")),
+                                       dkimSigningConfig={"value": ordered}))
+        assert xp.RULE_DKIM not in _rules(snapshot)
+        assert rule_inputs_gap(xp.RULE_DKIM, snapshot) == "dkim_state_not_returned_for_domain"
+
+
 def test_a_domain_the_dns_rule_already_reports_is_left_to_it_and_the_exchange_rule_is_not_assessed() -> None:
     collectors = {
         **_exchange(acceptedDomains=_domains(("contoso.example", "Authoritative")), dkimSigningConfig=_dkim(**{"contoso.example": False})),
@@ -437,6 +465,25 @@ def test_the_helpers_read_both_the_integer_and_the_named_form() -> None:
     assert [xp.domain_text(value) for value in ("a.example", " b.example ", {"Domain": "c.example"}, {"SmtpDomain": {"Address": "d.example"}}, {}, None, 5)] == [
         "a.example", "b.example", "c.example", "d.example", None, None, None]
     assert xp.protection_fields("dkimSigningConfig", {"Enabled": True, "Status": {"Value": "Valid"}})["dkim_status"] == "Valid"
+
+
+@pytest.mark.parametrize("not_an_integer", ["²", True, -1])
+def test_nonconvertible_counts_and_enum_values_are_unknown(not_an_integer: Any) -> None:
+    assert xp.protection_fields(xp.SOURCE_CAS_SMTP, {"Count": not_an_integer}) == {"smtp_auth_enabled_mailbox_count": None}
+    assert xp.domain_type_text(not_an_integer) is None
+
+
+@pytest.mark.parametrize(("domain_type", "reason"), [
+    (None, "accepted_domain_type_not_returned"), ("Authoritative", "accepted_domain_names_not_returned"),
+])
+@pytest.mark.parametrize("enabled", [True, False])
+def test_unnamed_accepted_domain_withholds_a_pass_but_keeps_known_findings(domain_type: str | None, reason: str, enabled: bool) -> None:
+    domains = _domains(("contoso.example", "Authoritative"))
+    domains["value"].append({"Name": "unnamed", "DomainName": {}, "DomainType": domain_type})
+    snapshot = _snapshot(_exchange(acceptedDomains=domains, dkimSigningConfig=_dkim(**{"contoso.example": enabled})))
+
+    assert rule_inputs_gap(xp.RULE_DKIM, snapshot) == reason
+    assert [row["returned_value"]["enabled"] for row in _rules(snapshot).get(xp.RULE_DKIM, [])] == ([] if enabled else [False])
 
 
 def test_the_json_conversion_asks_for_enumerations_as_strings_where_powershell_can(monkeypatch) -> None:  # noqa: ANN001

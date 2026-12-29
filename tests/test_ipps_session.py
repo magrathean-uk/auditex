@@ -334,19 +334,33 @@ def test_a_secret_run_never_invokes_a_compliance_read(monkeypatch) -> None:
 def test_the_real_adapter_runs_the_collector_reads_without_a_second_sign_in(monkeypatch) -> None:
     """Driven through the real adapter: every compliance process connects with the access token, never a prompt."""
     scripts: list[str] = []
+    bounded_scripts: list[str] = []
 
     def run(argv, **kwargs):  # noqa: ANN001
         scripts.append(argv[-1])
         return _Process(0, json.dumps({"Count": 1}) if "Get-Command" in argv[-1] else "[]", "")
 
+    def run_bounded(argv: list[str], **_kwargs) -> SimpleNamespace:
+        bounded_scripts.append(argv[-1])
+        return SimpleNamespace(returncode=0, stdout=bytearray(b"[]"), stderr="", stdout_total=2, stderr_total=0,
+                               duration_ms=1, timed_out=False, overflow=False)
+
+    def forbid_process(*_args, **_kwargs) -> None:
+        pytest.fail("PowerShell must use one of the two stubbed transports")
+
     monkeypatch.setattr(pg.shutil, "which", lambda name: "/constructed/pwsh")
     monkeypatch.setattr(pg.subprocess, "run", run)
+    monkeypatch.setattr(pg, "_run_bounded", run_bounded)
+    monkeypatch.setattr(pg.subprocess, "Popen", forbid_process)
     result = ExchangePolicyCollector().run({"client": _Client(), "audit_logger": None})
     compliance = [script for script in scripts if "Connect-IPPSSession" in script]
     assert len(compliance) == len(IPPS_OPERATIONS)
     assert all("Connect-IPPSSession -AccessToken $env:AUDITEX_IPPS_ACCESS_TOKEN" in script for script in compliance)
     assert all("Connect-ExchangeOnline" not in script for script in compliance)
     assert all(_rows(result)[name]["status"] == "ok" for name in IPPS_OPERATIONS)
+    (anti_phish,) = bounded_scripts
+    assert "Get-AntiPhishPolicy" in anti_phish
+    assert _rows(result)["antiPhishPolicies"]["status"] == "ok"
 
 
 def _replayed(payload: dict) -> tuple[dict, str]:
