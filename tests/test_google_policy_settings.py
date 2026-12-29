@@ -291,7 +291,15 @@ def test_the_normalised_settings_hold_sections_units_and_values_and_no_address()
 def test_raw_addresses_in_a_replayed_sample_never_reach_the_normalised_or_written_output() -> None:
     raw = _rows()
     # Normalised straight from an unminimised sample.
-    normalized = _normalise({"policySettings": {"value": raw}}, "ok", [])
+    normalized = _normalise({"policySettings": {"value": raw}}, "ok", [], _SALES_DIRECTORY)
+    records = normalized["google_policy_settings"]["records"]
+    assert {row["section"] for row in records[:-1]} == {
+        "security_two_step_verification_enforcement", "gmail_email_address_lists", "gmail_spam_override_lists",
+        "rule_system_defined_alerts", "drive_and_docs_external_sharing"}
+    assert len(records) == 6 and records[-1]["record_count"] == 5 and records[-1]["complete"] is True
+    lists = next(row["value"] for row in records if row.get("section") == "gmail_email_address_lists")
+    assert lists == {"emailAddressList": [{"id": "list-1", "entry_count": 2, "domain_entry_count": 1},
+                                           {"id": "list-2", "entry_count": 1, "domain_entry_count": 1}]}
     text = json.dumps(normalized["google_policy_settings"])
     assert not any(address in text for address in ADDRESSES)
     # The bundle writer's pass (minimise_user_text) leaves no address in a raw policy object either.

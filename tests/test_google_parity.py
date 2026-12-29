@@ -803,7 +803,8 @@ _ENFORCING = "2020-01-01T00:00:00Z"
         ([_policy("two_step_verification_enrollment", allowEnrollment=True)], _WITH_SALES, "unknown"),
         ([], _WITH_SALES, "unknown"),
         # With sub-units the root is the parent of the top-level unit, and only its policy is organisation-wide.
-        ([_policy("two_step_verification_enforcement", enforced_from=_ENFORCING, org_unit="orgUnits/root")], _WITH_SALES, "enforcing"),
+        ([_policy("two_step_verification_enforcement", enforced_from=_ENFORCING)],
+         [{"orgUnitId": "id:root", "orgUnitPath": "/"}], "enforcing"),
         (
             [
                 _policy("two_step_verification_enforcement", org_unit="orgUnits/root"),
@@ -854,9 +855,11 @@ def test_a_partial_policy_finding_names_the_units_that_are_enforced() -> None:
 
 
 def test_a_policy_status_with_a_failed_org_unit_read_cannot_place_an_enforcing_policy() -> None:
+    policies = [_policy("two_step_verification_enforcement", enforced_from=_ENFORCING)]
+    assert _snapshot(policies=policies, org_units=_WITH_SALES)["snapshot"]["two_step_policy_status"] == "enforcing"
     snapshot = _snapshot(
-        policies=[_policy("two_step_verification_enforcement", enforced_from=_ENFORCING)],
-        org_units=[],
+        policies=policies,
+        org_units=_WITH_SALES,
         coverage_rows=[{"collector": "google_directory", "name": "orgUnits", "status": "failed", "error_class": "client_error"}],
     )
 
@@ -864,20 +867,25 @@ def test_a_policy_status_with_a_failed_org_unit_read_cannot_place_an_enforcing_p
     assert snapshot["google_two_step_policies"]["records"][0]["policy_scope"] == "unclassified"
 
 
-def test_an_unreadable_or_absent_policy_read_is_unknown_not_not_enforced() -> None:
-    failed = _snapshot(
-        policies=[],
-        coverage_rows=[{"collector": "google_policies", "name": "twoStepVerificationPolicies", "status": "failed", "error_class": "insufficient_permissions"}],
-    )
-    cut = _snapshot(
-        policies=[_policy("two_step_verification_enrollment", allowEnrollment=True)],
-        coverage_rows=[{"collector": "google_policies", "name": "twoStepVerificationPolicies", "status": "partial", "collection_truncated": True}],
-    )
-    never_ran = _snapshot(users=[_user("a@example.com")])
+@pytest.mark.parametrize("coverage", [
+    {"status": "failed", "error_class": "insufficient_permissions"},
+    {"status": "partial", "collection_truncated": True},
+])
+def test_an_unreadable_policy_read_overrides_otherwise_decisive_root_evidence(coverage) -> None:
+    policies = [_policy("two_step_verification_enforcement")]
+    clean = _snapshot(policies=policies, org_units=_WITH_SALES)
+    assert clean["snapshot"]["two_step_policy_status"] == "not_enforced"
+    assert _by_rule(build_google_findings(clean), "google.org_2sv_policy_not_enforced")
+    held = _snapshot(policies=policies, org_units=_WITH_SALES, coverage_rows=[
+        {"collector": "google_policies", "name": "twoStepVerificationPolicies", **coverage}])
+    assert held["snapshot"]["two_step_policy_status"] == "unknown"
+    assert not _by_rule(build_google_findings(held), "google.org_2sv_policy_not_enforced")
 
-    for snapshot in (failed, cut, never_ran):
-        assert snapshot["snapshot"]["two_step_policy_status"] == "unknown"
-        assert "google.org_2sv_policy_not_enforced" not in _rules(build_google_findings(snapshot))
+
+def test_an_absent_policy_read_is_unknown_not_not_enforced() -> None:
+    snapshot = _snapshot(users=[_user("a@example.com")])
+    assert snapshot["snapshot"]["two_step_policy_status"] == "unknown"
+    assert not _by_rule(build_google_findings(snapshot), "google.org_2sv_policy_not_enforced")
 
 
 def test_the_policy_finding_cites_a_record_that_exists() -> None:
@@ -1231,7 +1239,11 @@ def test_device_requests_name_the_posture_fields_and_nothing_else() -> None:
 
         def list(self, **kwargs: Any) -> _Request:
             calls.append({"resource": self.key, **kwargs})
-            return _Request({self.key: []})
+            identity = "resourceId" if self.key == "mobiledevices" else "deviceId"
+            if kwargs.get("pageToken") is None:
+                return _Request({self.key: [{identity: "first"}], "nextPageToken": "page-2"})
+            assert kwargs["pageToken"] == "page-2"
+            return _Request({self.key: [{identity: "second"}]})
 
     client = GoogleWorkspaceClient(credentials=None, customer_id="C1")
     assert client._services is not None
@@ -1239,17 +1251,25 @@ def test_device_requests_name_the_posture_fields_and_nothing_else() -> None:
         mobiledevices=lambda: _Devices("mobiledevices"), chromeosdevices=lambda: _Devices("chromeosdevices")
     )
 
-    client.list_devices("mobile")
-    client.list_devices("chromeos")
-
-    mobile, chromeos = calls
-    assert mobile["projection"] == chromeos["projection"] == "FULL"
-    for field in ("encryptionStatus", "devicePasswordStatus", "securityPatchLevel", "deviceCompromisedStatus"):
-        assert field in mobile["fields"]
-    for field in ("autoUpdateThrough", "autoUpdateExpiration", "osVersion"):
-        assert field in chromeos["fields"]
-    # Installed apps and recent users come with the FULL projection; the field mask keeps them out.
-    assert "applications" not in mobile["fields"] and "recentUsers" not in chromeos["fields"]
+    assert client.list_devices("mobile") == [{"resourceId": "first"}, {"resourceId": "second"}]
+    assert client.list_devices("chromeos") == [{"deviceId": "first"}, {"deviceId": "second"}]
+    assert [(call["resource"], call["pageToken"]) for call in calls] == [
+        ("mobiledevices", None), ("mobiledevices", "page-2"), ("chromeosdevices", None), ("chromeosdevices", "page-2")]
+    wanted = {
+        "mobiledevices": {"resourceId", "deviceId", "email", "model", "os", "type", "status", "lastSync",
+                          "deviceCompromisedStatus", "encryptionStatus", "devicePasswordStatus", "securityPatchLevel",
+                          "releaseVersion"},
+        "chromeosdevices": {"deviceId", "serialNumber", "status", "lastSync", "annotatedUser", "model", "osVersion",
+                            "platformVersion", "bootMode", "orgUnitPath", "autoUpdateThrough", "autoUpdateExpiration",
+                            "supportEndDate", "lastEnrollmentTime"},
+    }
+    for call in calls:
+        assert call["projection"] == "FULL"
+        prefix = f"nextPageToken,{call['resource']}("
+        fields = call["fields"]
+        assert fields.startswith(prefix) and fields.endswith(")")
+        selected = fields[len(prefix):-1].split(",")
+        assert set(selected) == wanted[call["resource"]] and len(selected) == len(wanted[call["resource"]])
 
 
 # ---- one collector issue per surface ---------------------------------------------------------------------
