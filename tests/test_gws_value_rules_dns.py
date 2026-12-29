@@ -164,3 +164,28 @@ def test_oversized_numbers_and_long_macros_are_malformed_not_errors():
         _dom("a.example.com", [key[1]], [key[2]] if key[2] else [])]}})["cell"] for key in cases}
     assert answers == cases
     assert time.monotonic() - started < 3
+
+
+_AGENCY = "mailto:owner@example.org"
+_CISA = "mailto:reports@dmarc.cyber.dhs.gov"
+
+
+@pytest.mark.parametrize(("uri", "valid"), [
+    ("https:reports", False), ("http:reports", False), ("https:/reports", False), ("https:", False), ("HTTPS:?a=b", False),
+    ("https:reports!10m", False), ("https://", False), ("https:///reports", False), ("http://:443/a", False),
+    ("https://example.com", True), ("http://example.com/a!10m", True), ("https://[2001:db8::1]:443/a", True), ("https://[2001:db8::1", False),
+    ("ftp:reports", True), ("tag:example.com", True),  # a scheme of its own needs no host
+])
+def test_an_http_report_uri_needs_a_host(uri: str, valid: bool) -> None:
+    def verdict(policy: str, record: str) -> str:
+        section = {"complete": True, "domains": [_dom("a.example.com", ["v=spf1 -all"], [record])]}
+        return gws.assess(policy, {"gws_dns": section})["verdict"]
+
+    answer = "met" if valid else "not_met"
+    # An unusable policy reads as p=none only beside one valid report address (RFC 7489 section 6.6.3).
+    assert verdict("GWS.GMAIL.4.1v1", f"v=DMARC1; p=bad; rua={uri}") == answer
+    assert verdict("GWS.GMAIL.4.1v1", f"v=DMARC1; p=bad; rua={uri},{_AGENCY}") == "met"
+    # A contact list with a malformed address in it is no usable list.
+    for listed in (f"{uri},{_CISA},{_AGENCY}", f"{_CISA},{_AGENCY},{uri}"):
+        record = f"v=DMARC1; p=reject; rua={listed}; ruf={_AGENCY}"
+        assert (verdict("GWS.GMAIL.4.3v1", record), verdict("GWS.GMAIL.4.4v1", record)) == (answer, answer)

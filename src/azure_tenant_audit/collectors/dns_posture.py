@@ -9,7 +9,7 @@ and never run in offline mode because offline runs do not execute collectors.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 from ..collection_gaps import REASON_FANOUT_LIMIT, TRUNCATION_ERROR_CLASS
@@ -95,10 +95,9 @@ class DnsPostureCollector(Collector):
             endpoint = getattr(injected, "endpoint", endpoint)
         resolver_origin = doh_resolver_display(endpoint)
         resolver = CachingResolver(injected if injected is not None else DohClient(endpoint=endpoint))
-        dkim_selectors: Iterable[str] = context.get("dkim_selectors", DEFAULT_DKIM_SELECTORS)
-        dkim_fallback_selectors: Iterable[str] = context.get(
-            "dkim_fallback_selectors", FALLBACK_DKIM_SELECTORS
-        )
+        # Every domain is asked for the same selectors, also when a caller gives them as a generator.
+        dkim_selectors: tuple[str, ...] = tuple(context.get("dkim_selectors", DEFAULT_DKIM_SELECTORS))
+        dkim_fallback_selectors: tuple[str, ...] = tuple(context.get("dkim_fallback_selectors", FALLBACK_DKIM_SELECTORS))
 
         # Public HTTPS lookups use an injected fetcher when provided. When a caller injects
         # its own DNS resolver but no fetcher (unit tests, embedded use), HTTPS lookups are

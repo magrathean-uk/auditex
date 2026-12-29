@@ -419,7 +419,8 @@ def _authority(authority: str, scheme: str) -> bool:
 def _uri(token: str) -> list[tuple[str, str]] | None:
     """One RFC 7489 6.4 dmarc-uri: the mailbox addresses a ``mailto:`` URI names in its ``to`` part and ``to`` header
     fields (RFC 6068 2), an empty list for any other valid URI, None when malformed. A ``mailto:`` URI that names no
-    recipient is a valid URI but no reporting address, so it counts as malformed here."""
+    recipient is a valid URI but no reporting address, so it counts as malformed here. So does an ``http`` or ``https``
+    URI without ``//`` and a host (RFC 9110 4.2)."""
     uri, bang, size = token.partition("!")
     if bang:
         number = size.rstrip("kmgtKMGT").lstrip("0") or "0"
@@ -434,6 +435,8 @@ def _uri(token: str) -> list[tuple[str, str]] | None:
         if not _authority(rest[2:end], scheme[0]):
             return None
         rest = rest[end:]
+    elif scheme[0].lower() in ("http:", "https:"):
+        return None
     if _URI_REST.fullmatch(rest) is None:
         return None
     if scheme[0].lower() != "mailto:":
