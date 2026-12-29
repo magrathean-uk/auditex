@@ -110,6 +110,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- The API inventory preserves repeated request selectors, recorded batch methods, and any non-read-only
+  execution of a repeated command. An explicit empty declaration now reports observed Graph and command calls
+  as outside the declaration (#395).
 - eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
   distinct case once within the fan-out limit (#410).
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).

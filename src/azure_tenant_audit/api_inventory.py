@@ -342,10 +342,12 @@ def _request_params(url: str, params: Any) -> dict[str, Any]:
     """
     merged: dict[str, Any] = dict(params) if isinstance(params, Mapping) else {}
     for key, value in parse_qsl(urlparse(url).query, keep_blank_values=True):
-        if key in {"$select", "$expand"} and merged.get(key):
-            merged[key] = f"{merged[key]},{value}"
-        else:
-            merged.setdefault(key, value)
+        if key in {"$select", "$expand"}:
+            if value.strip():
+                previous = merged.get(key)
+                merged[key] = f"{previous},{value}" if previous and str(previous).strip() else value
+            continue
+        merged.setdefault(key, value)
     return merged
 
 
@@ -520,7 +522,7 @@ def observe_audit_events(
     events: Iterable[Mapping[str, Any]],
     *,
     platform: str = "m365",
-    declared_calls: Iterable[Mapping[str, Any]] = (),
+    declared_calls: Iterable[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Summarise Graph, Teams REST, SharePoint admin REST and command audit events into the observed ledger.
 
@@ -528,7 +530,7 @@ def observe_audit_events(
     events (completion, validation) are appended to the same log.
     """
     events_source = events
-    declared = [dict(call) for call in declared_calls if isinstance(call, Mapping)]
+    declared = [dict(call) for call in declared_calls or () if isinstance(call, Mapping)]
     graph: dict[tuple[str, str, str | None], dict[str, Any]] = {}
     graph_pending: dict[tuple[str, str, Any], list[dict[str, Any]]] = {}
     methods_seen: set[str] = set()
@@ -623,10 +625,13 @@ def observe_audit_events(
                         inner_template, _ = endpoint_template(_text(inner_url), default_version=version)
                         record_graph("UNVERIFIED", inner_template, version, _request_params(_text(inner_url), None))
                     continue
+                # The summary records a set of methods. It gives an endpoint's method only when every inner method agrees.
+                endpoint_method = next(iter(inner_methods)) if len(inner_methods) == 1 else "UNVERIFIED"
+                data_methods.update(inner_methods)
                 for inner_url in inner_urls:
                     batch_inner += 1
                     inner_template, _ = endpoint_template(_text(inner_url), default_version=version)
-                    record_graph("GET", inner_template, version, _request_params(_text(inner_url), None))
+                    record_graph(endpoint_method, inner_template, version, _request_params(_text(inner_url), None))
                 for inner_method in sorted(inner_methods - {"GET"}):
                     graph_writes.append({"method": inner_method, "endpoint": "/$batch", "via": "$batch"})
                 continue
@@ -718,6 +723,7 @@ def observe_audit_events(
                 },
             )
             entry["count"] += 1
+            entry["read_only"] = entry["read_only"] and read_only
             command_pending.setdefault(command_text, []).append(entry)
             if not read_only:
                 command_writes.setdefault((adapter, display), {"adapter": adapter, "command": display})
@@ -745,7 +751,7 @@ def observe_audit_events(
     outside_graph: list[dict[str, Any]] = []
     outside_commands: list[dict[str, Any]] = []
     declared_templates = _declared_graph_templates(declared)
-    if declared_templates:
+    if declared_calls is not None:
         outside_graph = [
             {"method": row["method"], "endpoint": row["endpoint"], "api_version": row["api_version"]}
             for row in _sorted_entries(graph)
@@ -770,7 +776,7 @@ def observe_audit_events(
         if (row["method"], row["endpoint"]) not in declared_sharepoint
     ]
     declared_families = _declared_command_families(declared)
-    if declared_families:
+    if declared_calls is not None:
         outside_commands = [
             {"adapter": row["adapter"], "command": row["command"]}
             for row in _sorted_entries(commands)
@@ -904,10 +910,11 @@ def with_observed_ledger(
 ) -> dict[str, Any]:
     """Copy of ``inventory`` with the observed ledger built from ``events`` and the safety flags re-derived."""
     base = copy.deepcopy(dict(inventory))
+    declared = base.get("observed_calls")
     ledger = observe_audit_events(
         events,
         platform=_text(base.get("platform"), "m365"),
-        declared_calls=_rows(base.get("observed_calls")),
+        declared_calls=_rows(declared) if isinstance(declared, list) else None,
     )
     return _apply_ledger(base, ledger)
 
