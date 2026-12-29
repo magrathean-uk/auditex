@@ -5,7 +5,6 @@ umask 077  # the logs and evidence name the tenant's users
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONFIG="${ROOT_DIR}/config.enterprise-lab-max.json"
 RUN_NAME="enterprise-lab-max-$(date +%Y%m%d_%H%M%S)"
-RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 STEPS="licenses,windows365,teams,intune,security,devices,exchange,sample"
 LIVE=0
 DISABLE_SECURITY_DEFAULTS=0
@@ -96,6 +95,16 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$SKIP_VERIFY" -eq 0 ]]; then
+  # Keep the precision of workload manifest times when a run name is reused.
+  RUN_STARTED_AT="$(python3 -I - <<'PY'
+from datetime import UTC, datetime
+
+print(datetime.now(UTC).isoformat(timespec="microseconds"))
+PY
+)"
+fi
 
 if [[ -f "${ROOT_DIR}/scripts/token-env.sh" ]]; then
   # shellcheck source=/dev/null

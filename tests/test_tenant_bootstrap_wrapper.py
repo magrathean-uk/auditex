@@ -6,7 +6,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -404,11 +404,13 @@ def test_enterprise_lab_max_tells_the_verifier_when_the_run_began(kit):
     recorder = kit.tmp / "verifier-argv.txt"
     (kit.root / "scripts" / "verify-population-az.py").write_text(
         f"import pathlib, sys\npathlib.Path({str(recorder)!r}).write_text(chr(10).join(sys.argv[1:]))\n", encoding="utf-8")
+    invoked = datetime.now(UTC)
     proc = kit.run("run-enterprise-lab-max.sh", "--live", "--run-name", "labmax", "--skip-identity", "--skip-workload")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     argv = recorder.read_text(encoding="utf-8").splitlines()
-    started = datetime.fromisoformat(argv[argv.index("--run-started-at") + 1])
-    assert timedelta(0) <= datetime.now(UTC) - started < timedelta(minutes=5)
+    raw_start = argv[argv.index("--run-started-at") + 1]
+    assert "." in raw_start
+    assert invoked <= datetime.fromisoformat(raw_start) <= datetime.now(UTC)
 
 
 def test_token_env_loader_never_puts_the_token_in_a_process_argv(kit):

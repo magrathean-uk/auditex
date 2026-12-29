@@ -791,6 +791,12 @@ def test_verifier_takes_the_start_of_the_run_from_its_caller(verify_lab):
     assert verify_lab.check("devices.managed", run_started_at=started)["status"] == "warn"
 
 
+def test_verifier_ignores_cloud_pc_from_an_earlier_run_in_the_same_second(verify_lab):
+    verify_lab.cloud_pc(completedAt="2026-12-28T10:05:00.123Z")
+    started = verify_lab.module._parse_time("2026-12-28T10:05:00.800Z")
+    assert verify_lab.check("devices.managed", run_started_at=started)["status"] == "warn"
+
+
 def test_verifier_looks_for_teams_on_the_expected_groups(verify_lab):
     names = [verify_lab.cfg["groupNames"][key] for key in ("itM365", "salesM365", "financeM365")]
     groups = verify_lab.pages["/groups"]
