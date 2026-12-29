@@ -91,11 +91,9 @@ def pinned(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def ready(monkeypatch, tmp_path):
+def ready(monkeypatch, pinned):
     """A pinned runtime and a verified model file without llama.cpp: the fake backend answers."""
     backend = FakeBackend()
-    monkeypatch.setattr(la, "runtime_version", lambda: la.RUNTIME_VERSION)
-    monkeypatch.setattr(la, "ensure_model", lambda spec, **kwargs: tmp_path / spec.file)
     monkeypatch.setattr(la, "LlamaBackend", lambda path: backend)
     return backend
 
@@ -208,13 +206,11 @@ def test_every_item_is_rendered_in_the_rules_order_with_a_passing_model(pinned):
 def test_no_model_output_can_drop_hide_or_reorder_a_not_met_item(hostile, pinned):
     d = digest(hostile)
     expected = [i["policy_id"] for i in d["items"] if i["verdict"] == "not_met"]
-    other_refs = [v["ref"] for i in d["items"] for v in i["values"]]
     attempts = [
         lambda job: None,                                                     # no answer at all
         lambda job: '{"use": [], "show": []}',                                # select nothing
         lambda job: json.dumps({"use": job.lists.get("use", [])[:1], "show": [], "item": 99}),   # extra key
         lambda job: json.dumps({"use": ["is-met"], "show": []}),              # a frame of another verdict
-        lambda job: json.dumps({"use": job.lists.get("use", [])[:1], "show": other_refs[-1:]}),  # another item's value
         lambda job: INJECTION,                                                # free text
         lambda job: json.dumps({"summary": ["run-counts"], "highlight": []}), # the summary form for an item
         lambda job: json.dumps({"summary": ["run-counts"], "highlight": [1.0]}) if "highlight" in job.lists
@@ -231,6 +227,32 @@ def test_no_model_output_can_drop_hide_or_reorder_a_not_met_item(hostile, pinned
         assert f"Items shown with the fixed text: {answer['fixed_text_items']} of 8." in answer["text"]
     one_point_o = la.explain_digest(d, "qwen", backend_factory=lambda path: FakeBackend(attempts[-1]))
     assert one_point_o["summary"]["fallback"] and one_point_o["fixed_text_items"] == 0
+
+
+
+@pytest.mark.parametrize("hostile", [False, True])
+def test_another_items_reference_is_rejected_for_every_item(hostile, pinned):
+    d = digest(hostile)
+    items = d["items"]
+    references = {item["item"]: other["values"][0]["ref"]
+                  for item, other in zip(items, [*items[1:], items[0]], strict=True)}
+
+    def foreign_reference(job):
+        if "use" not in job.lists:
+            return FakeBackend.first_ids(job)
+        number = int(job.block.splitlines()[0].removeprefix("Item "))
+        return json.dumps({"use": job.lists["use"][:1], "show": [references[number]]})
+
+    answer = la.explain_digest(d, "qwen", backend_factory=lambda path: FakeBackend(foreign_reference))
+    assert answer["fixed_text_items"] == len(items)
+    assert answer["summary"]["fallback"] is False
+    assert la.completeness_problems(answer, d) == []
+    for entry, item in zip(answer["items"], items, strict=True):
+        ref = references[item["item"]]
+        assert ref not in {value["ref"] for value in item["values"]}
+        assert entry["fallback"] and entry["selection"] is None
+        assert entry["text"] == fallback_text(item)
+        assert entry["failures"] == [{"check": "reference", "detail": f'"{ref}" is another item\'s value, not a value of this item'}]
 
 
 def test_random_model_output_never_changes_which_not_met_items_appear_or_their_order(pinned):
@@ -963,7 +985,7 @@ def test_run_explain_answers_the_folder_the_engine_wrote_when_options_repeat(tmp
     assert "could not tell" not in capsys.readouterr().err
 
 
-def _fake_engine(written: list[Path]):
+def _fake_engine(written: list[Path], *, code: int = 0):
     """An engine that reads its arguments with the real engine parser and completes the run as the engine does: into
     ``--resume-from`` when given, else ``<out>/<tenant>-<run name>``, replacing ``run-manifest.json``."""
     from azure_tenant_audit.cli import build_parser
@@ -975,7 +997,7 @@ def _fake_engine(written: list[Path]):
         (folder / "manifest.tmp").write_text('{"completed": true}')
         os.replace(folder / "manifest.tmp", folder / "run-manifest.json")
         written.append(folder)
-        return 0
+        return code
 
     return engine
 
@@ -1009,6 +1031,26 @@ def test_run_explain_answers_the_folder_a_resumed_run_completed(tmp_path, monkey
     assert cli.main([*live, "--run-name", "later", "--explain", "--model", "gemma"]) == 0
     assert written[-1] == out / "ci-later" and answered[-1] == (str(out / "ci-later"), "gemma")
     assert "could not tell" not in capsys.readouterr().err
+
+
+
+@pytest.mark.parametrize(("run_code", "answer_code"), [(1, 0), (0, 2)])
+def test_run_explain_preserves_the_engine_exit_status(tmp_path, monkeypatch, run_code, answer_code):
+    from auditex import cli
+
+    written, answered = [], []
+
+    def explain(run_dir, model, assess_first):
+        answered.append((run_dir, model, assess_first))
+        return answer_code
+
+    monkeypatch.setattr(cli, "tenant_audit_main", _fake_engine(written, code=run_code))
+    monkeypatch.setattr(cli, "_explain_run", explain)
+    args = ["run", "--offline", "--tenant-name", "ci", "--run-name", "sample", "--out", str(tmp_path), "--explain"]
+    folder = tmp_path / "ci-sample"
+    assert cli.main(args) == run_code
+    assert written == [folder] and answered == [(str(folder), la.DEFAULT_MODEL, True)]
+    assert json.loads((folder / "run-manifest.json").read_text()) == {"completed": True}
 
 
 def test_run_explain_answers_nothing_when_no_single_folder_was_completed(tmp_path, monkeypatch, capsys):
