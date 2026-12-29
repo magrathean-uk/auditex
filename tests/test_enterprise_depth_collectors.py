@@ -467,7 +467,6 @@ def test_intune_depth_collector_collects_configurations_scripts_and_assignments(
             "/deviceManagement/deviceConfigurations/config-1/assignments",
             "/deviceManagement/deviceConfigurations/ring-1/assignments",
         ],
-        ["/deviceManagement/deviceConfigurations/ring-1/assignments"],
     ]
     by_name = {row["name"]: row for row in result.coverage or []}
     assert by_name["deviceManagementScripts"]["api_version"] == "beta"
@@ -555,8 +554,7 @@ def test_intune_depth_update_ring_assignments_stop_at_the_fanout_limit() -> None
         collector="intune_depth",
         client=_IntuneDepthClient(),
         name="windowsUpdateRingAssignments",
-        source={"value": [{"id": "ring-1", "displayName": "Ring"}, {"id": "ring-2", "displayName": "Ring 2"}]},
-        run_dir=None,
+        inputs=([{"id": "ring-1", "displayName": "Ring"}, {"id": "ring-2", "displayName": "Ring 2"}], [], False, False),
         endpoint_for=lambda policy_id: f"/deviceManagement/deviceConfigurations/{policy_id}/assignments",
         endpoint_template="/deviceManagement/deviceConfigurations/{id}/assignments",
         scope="windows_update_rings",

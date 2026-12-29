@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from graph_fakes import agreed_rules
 
-from azure_tenant_audit import exchange_protection
+from azure_tenant_audit import chunk_reader, exchange_protection
 from azure_tenant_audit.adapters.read_guard import check_command
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.collection_gaps import (
@@ -766,22 +766,68 @@ def test_section_total_prefers_the_item_count_over_the_inline_sample() -> None:
     assert section_total({"item_count": 2}, [{}] * 5) == 5
 
 
-def test_the_device_configuration_fanout_gap_states_the_real_total(tmp_path: Path) -> None:
+@pytest.mark.parametrize("missing_chunk", [False, True])
+def test_intune_configuration_fanouts_read_each_chunk_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_chunk: bool
+) -> None:
     configurations = [{"id": f"cfg-{index}", "displayName": f"Config {index}"} for index in range(300)]
+    for index in (0, 7, 299):
+        configurations[index]["@odata.type"] = "#microsoft.graph.windowsUpdateForBusinessConfiguration"
+    del configurations[7]["id"]
+    configurations[298] = dict(configurations[0])
+    opened: list[str] = []
+    open_chunk = chunk_reader._open_chunk
+
+    def count_open(run_dir: Path, relative: str):
+        opened.append(relative)
+        return open_chunk(run_dir, relative)
+
+    monkeypatch.setattr(chunk_reader, "_open_chunk", count_open)
+    write_chunk = _chunk_writer(tmp_path)
+
+    def writer(collector: str, name: str, page: int, rows: list[dict[str, Any]], meta: Any = None) -> str:
+        relative = write_chunk(collector, name, page, rows, meta)
+        if missing_chunk and name == "deviceConfigurations" and page == 2:
+            (tmp_path / relative).unlink()
+        return relative
 
     class _Client:
+        requests: list[str]
+
+        def __init__(self) -> None:
+            self.requests = []
+
         def iter_pages(self, path: str, params: Any = None):  # noqa: ANN001
             rows = configurations if path == "/deviceManagement/deviceConfigurations" else []
             for start in range(0, len(rows), 100):
                 yield {"value": rows[start : start + 100]}
 
         def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            self.requests.extend(item["path"] for item in requests)
             return [{"request": item, "status": 200, "body": {"value": []}} for item in requests]
 
-    result = IntuneDepthCollector().run({"client": _Client(), "top": None, "audit_logger": None, "chunk_writer": _chunk_writer(tmp_path), "run_dir": tmp_path})
+    client = _Client()
+    result = IntuneDepthCollector().run({"client": client, "top": None, "audit_logger": None, "chunk_writer": writer, "run_dir": tmp_path})
 
     gap = next(row for row in result.coverage if row["name"] == "deviceConfigurationAssignmentsFanout")
     assert gap["fanout_total"] == 300 and "only the first 10 of 300" in gap["error"]
+    assert opened == result.payload["deviceConfigurations"]["chunk_files"]
+    early = [f"/deviceManagement/deviceConfigurations/cfg-{index}/assignments" for index in range(10) if index != 7]
+    assert client.requests == early + ([] if missing_chunk else ["/deviceManagement/deviceConfigurations/cfg-299/assignments"])
+    assert [row["policyId"] for row in result.payload["deviceConfigurationAssignments"]["value"]] == [
+        f"cfg-{index}" for index in range(10) if index != 7
+    ]
+    rings = result.payload["windowsUpdateRings"]
+    assignments = result.payload["windowsUpdateRingAssignments"]
+    if missing_chunk:
+        assert rings["error_class"] == assignments["error_class"] == "incomplete_evidence"
+        assert "value" not in rings and "value" not in assignments
+    else:
+        assert [row.get("id") for row in rings["value"]] == ["cfg-0", None, "cfg-0", "cfg-299"]
+        assert [row["policyId"] for row in assignments["value"]] == ["cfg-0", "cfg-299"]
+        assert assignments["fanout"]["fanout_complete"] is True
+        assert assignments["fanout"]["input_record_count"] == 3
+        assert assignments["fanout"]["fanout_target_count"] == 2
 
 
 def test_onedrive_site_counts_cover_every_site_read(tmp_path: Path) -> None:
@@ -820,19 +866,39 @@ def test_onedrive_site_counts_cover_every_site_read(tmp_path: Path) -> None:
     assert onedrive["evidence"]["personal_site_count"] == 60
 
 
-def test_onedrive_sites_kept_whole_are_unchanged(tmp_path: Path) -> None:
+@pytest.mark.parametrize("chunked", [False, True])
+def test_onedrive_site_enrichment_preserves_borrowed_rows(tmp_path: Path, chunked: bool) -> None:
+    personal = {"id": "od-1", "webUrl": "https://contoso-my.sharepoint.com/personal/a"}
+    team = {"id": "t-1", "webUrl": "https://contoso.sharepoint.com/sites/t", "sharingCapability": "existingExternalUserSharingOnly"}
+    sites = [personal, team, personal]
+    original = [dict(site) for site in sites]
+
     class _Client:
         def get_json(self, path: str, params: Any = None, full_url: bool = False) -> dict[str, Any]:
             return {"sharingCapability": "disabled"}
 
         def get_all(self, path: str, params: Any = None) -> list[dict[str, Any]]:
-            return [{"id": "od-1", "webUrl": "https://contoso-my.sharepoint.com/personal/a"}, {"id": "t-1", "webUrl": "https://contoso.sharepoint.com/sites/t"}]
+            return sites
 
-    result = OneDrivePostureCollector().run({"client": _Client(), "top": None, "audit_logger": None})
+        def iter_pages(self, path: str, params: Any = None):  # noqa: ANN001
+            yield {"value": sites}
 
-    assert [row["id"] for row in result.payload["oneDriveSites"]["value"]] == ["od-1"]
-    assert [row["id"] for row in result.payload["teamSites"]["value"]] == ["t-1"]
-    assert "chunk_files" not in result.payload["oneDriveSites"]
+    result = OneDrivePostureCollector().run({
+        "client": _Client(), "top": None, "audit_logger": None, "run_dir": tmp_path,
+        "chunk_writer": _chunk_writer(tmp_path) if chunked else None,
+    })
+    expected_personal = {**personal, "siteKind": "personal", "sharingCapability": "disabled", "sharingCapabilitySource": "tenant"}
+    expected_team = {**team, "siteKind": "team", "sharingCapabilitySource": "site"}
+    assert sites == original
+    assert result.status == "ok"
+    assert result.payload["sites"]["value"] == [expected_personal, expected_team, expected_personal]
+    for section, expected in (("oneDriveSites", [expected_personal, expected_personal]), ("teamSites", [expected_team])):
+        assert result.payload[section]["value"] == expected
+        assert list(chunk_reader.iter_endpoint_records(result.payload[section], tmp_path)) == expected
+        assert bool(result.payload[section].get("chunk_files")) is chunked
+    assert list(chunk_reader.iter_endpoint_records(result.payload["sites"], tmp_path)) == (
+        original if chunked else [expected_personal, expected_team, expected_personal]
+    )
 
 
 # ---- #48 the words an owner chose for an inbox rule or Gmail filter are not kept ------------------------------------
