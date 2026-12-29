@@ -40,6 +40,7 @@ from .dns_lookup import (
     sends_no_mail,
     unresolved_sections,
 )
+from .effective_admins import CIS_V8_GLOBAL_ADMIN_COUNT_RULE, cis_v8_global_admin_users
 from .effective_admins import (
     SECTION as _ADMIN_SET_SECTION,
 )
@@ -161,6 +162,7 @@ _RULE_COLLECTORS = {
 # A collector that was blocked, partial, failed or never ran is still a gap.
 _RULE_COLLECTORS_NOT_APPLICABLE_OK = {
     # PIM-eligible administrators come from identity governance.
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE: ("identity_governance",),
     "identity.privileged_mfa_not_registered": ("identity_governance",),
     # The attack-path graph reads PIM-eligible assignments from identity governance too.
     "attack_path.app_owner_to_tier0": ("identity_governance",),
@@ -232,6 +234,7 @@ _RULE_VERDICT_FIELDS = {
 # findings.py that call ``_effective_admins`` (a test keeps them in step).
 _ADMIN_SET_RULES = frozenset(
     {
+        CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
         "identity.global_admin_singleton",
         "identity.global_admin_sprawl",
         "identity.global_admin_disabled",
@@ -927,6 +930,8 @@ def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> s
     """The effective administrator set must be ``complete`` (and, for the licence rule, its licences read)."""
     if snapshot is None:
         return "inputs_not_available"
+    if rule_id == CIS_V8_GLOBAL_ADMIN_COUNT_RULE:
+        return cis_v8_global_admin_users(snapshot)[1]
     summary = next((row for row in _records(snapshot, _ADMIN_SET_SECTION) if row.get("kind") == _ADMIN_SUMMARY_KIND), None)
     if summary is None:
         return "admin_set_not_collected"

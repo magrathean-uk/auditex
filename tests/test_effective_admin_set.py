@@ -19,6 +19,7 @@ from azure_tenant_audit.baselines import build_baseline_alignment
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.contracts import build_validation_report
 from azure_tenant_audit.effective_admins import (
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
     MAILBOX_SERVICE_PLANS,
     PRODUCTIVITY_SERVICE_PLANS,
     AdminSetEvidence,
@@ -955,6 +956,86 @@ def test_one_global_administrator_fails_both_minimums() -> None:
     assert _control(alignment, "cisa_scuba", "MS.AAD.7.1v1")["status"] == "fail"
 
 
+@pytest.mark.parametrize(("count", "status"), [(0, "fail"), (1, "fail"), (2, "pass"), (4, "pass"), (5, "fail")])
+def test_cis_v8_global_admin_count_checks_both_bounds(count: int, status: str) -> None:
+    snapshot = _global_admins(count)
+    findings = _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    open_findings = {CIS_V8_GLOBAL_ADMIN_COUNT_RULE: [row["id"] for row in findings]}
+
+    assert baselines._rule_evaluation(CIS_V8_GLOBAL_ADMIN_COUNT_RULE, open_findings, {}, set(ALL_COLLECTORS), snapshot)["status"] == status
+    assert bool(findings) is (status == "fail")
+    if findings:
+        (finding,) = findings
+        assert finding["returned_value"]["global_admin_count"] == count
+        assert "lower_bound" not in finding["returned_value"]
+        _assert_refs_resolve(snapshot, finding)
+
+
+def test_cis_v8_counts_disabled_eligible_users_but_v7_requires_enabled_users() -> None:
+    snapshot = _snapshot(
+        _identity(user_rows=[_user("u1"), _user("u2", accountEnabled=False)], assignments=[_assignment("u1")]),
+        _governance(eligible=[_schedule("U2"), _schedule("U1")]),
+    )
+
+    assert not _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    assert baselines.rule_inputs_gap(CIS_V8_GLOBAL_ADMIN_COUNT_RULE, snapshot) is None
+    assert _control(_alignment(snapshot), "cis_m365_v7", "1.1.3")["status"] == "fail"
+
+
+def test_cis_v8_counts_users_once_across_group_and_eligible_routes_and_fails_a_proven_lower_bound() -> None:
+    names = [f"ga-{index}" for index in range(5)]
+    snapshot = _snapshot(
+        _identity(
+            names,
+            [_assignment(name) for name in names[:4]] + [_assignment("g1"), _assignment("s1")],
+            groups=[{"id": "g1"}],
+            service_principals=[{"id": "s1"}],
+            members=[{"groupId": "g1", "members": [
+                {"id": "GA-0", "@odata.type": "#microsoft.graph.user"},
+                {"id": "ga-4", "@odata.type": "#microsoft.graph.user"},
+                {"id": "unknown"},
+            ]}],
+        ),
+        _governance(eligible=[_schedule("Ga-0"), _schedule("GA-4")]),
+    )
+
+    [finding] = _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    assert finding["returned_value"] == {
+        "global_admin_count": 5,
+        "principal_ids": names,
+        "admin_set_state": "complete",
+        "lower_bound": True,
+    }
+    _assert_refs_resolve(snapshot, finding)
+    assert any(ref["artifact_path"].endswith("group_membership_edges.json") for ref in finding["evidence_refs"])
+
+
+def test_cis_v8_does_not_pass_when_pim_for_groups_eligibility_is_unread() -> None:
+    snapshot = _snapshot(_identity(
+        ["u1", "u2"],
+        [_assignment("u1"), _assignment("g1")],
+        groups=[{"id": "g1"}],
+        members=[{"groupId": "g1", "members": [{"id": "u2", "@odata.type": "#microsoft.graph.user"}]}],
+    ))
+
+    assert not _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    assert baselines.rule_inputs_gap(CIS_V8_GLOBAL_ADMIN_COUNT_RULE, snapshot) == "admin_set_unknown:group_eligible_members_not_collected"
+
+
+def test_cis_v8_does_not_count_an_unresolved_assignment_or_treat_it_as_absent() -> None:
+    snapshot = _snapshot(_identity(["u1"], [_assignment("u1"), _assignment("unknown")], members=[]))
+
+    assert not _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    assert baselines.rule_inputs_gap(CIS_V8_GLOBAL_ADMIN_COUNT_RULE, snapshot) == "admin_set_unknown:global_admin_principal_unresolved"
+
+
+def test_cis_v8_does_not_infer_zero_assignments_from_a_missing_global_admin_definition() -> None:
+    snapshot = _snapshot(_identity(extra={"roleDefinitions": {"value": []}}))
+
+    assert not _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    assert baselines.rule_inputs_gap(CIS_V8_GLOBAL_ADMIN_COUNT_RULE, snapshot) == "admin_set_unknown:global_admin_role_not_read"
+
+
 def test_a_waived_sprawl_finding_is_accepted_risk_for_the_framework_it_breached() -> None:
     snapshot = _global_admins(5)
     findings = [{**row, "status": "accepted_risk"} for row in build_findings([], normalized_snapshot=snapshot)]
@@ -1003,6 +1084,11 @@ def test_a_finding_on_an_unknown_set_still_fails_its_rule() -> None:
     assert _rule_status(alignment, "cis_m365_v7", "1.1.3", "identity.global_admin_sprawl")["status"] == "fail"
     assert _rule_status(alignment, "cis_m365_v7", "1.1.3", "identity.global_admin_singleton")["status"] == "not_assessed"
     assert _rule_status(alignment, "mcsb", "IM-6", "attack_path.no_mfa_to_tier0")["reason"].startswith("admin_set_unknown:")
+    [finding] = _by_rule(snapshot, CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    assert finding["returned_value"]["global_admin_count"] == 5
+    assert finding["returned_value"]["lower_bound"] is True
+    open_findings = {CIS_V8_GLOBAL_ADMIN_COUNT_RULE: [finding["id"]]}
+    assert baselines._rule_evaluation(CIS_V8_GLOBAL_ADMIN_COUNT_RULE, open_findings, {}, set(), snapshot)["status"] == "fail"
 
 
 def test_a_snapshot_without_the_section_is_not_assessed_not_passed() -> None:
