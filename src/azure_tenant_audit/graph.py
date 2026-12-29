@@ -323,6 +323,22 @@ def _off_graph_reason(response: Any) -> str:
     return f"HTTP {response.status_code} from download host {host}"
 
 
+def _decode_error_response(response: requests.Response) -> tuple[str, str | None]:
+    """Return the HTTP error message and its optional Graph error code."""
+    reason = response.text
+    try:
+        payload = response.json()
+    except ValueError:
+        return reason, None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            return str(error.get("message") or reason), error.get("code")
+        if isinstance(error, str):
+            return error, None
+    return reason, None
+
+
 class GraphError(RuntimeError):
     def __init__(
         self,
@@ -950,20 +966,7 @@ class GraphClient:
             self._require_graph_url(url)
         response = self._request("GET", url, params=params)
         if response.status_code >= 400:
-            payload: dict[str, Any]
-            error_code: str | None = None
-            reason = response.text
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = {}
-            if isinstance(payload, dict):
-                error = payload.get("error")
-                if isinstance(error, dict):
-                    error_code = error.get("code")
-                    reason = str(error.get("message") or reason)
-                elif isinstance(error, str):
-                    reason = error
+            reason, error_code = _decode_error_response(response)
             error_url = response.url if graph_host_url(response.url) else redacted_url(response.url)
             if not graph_host_url(response.url):
                 reason, error_code = _off_graph_reason(response), None
@@ -1248,20 +1251,7 @@ class GraphClient:
     ) -> dict[str, dict[str, Any]]:
         response = self._request("POST", f"{GRAPH_ROOT}/$batch", wait_budget=wait_budget, json={"requests": batch_requests})
         if response.status_code >= 400:
-            payload: Any
-            error_code: str | None = None
-            reason = response.text
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = {}
-            if isinstance(payload, dict):
-                error = payload.get("error")
-                if isinstance(error, dict):
-                    error_code = error.get("code")
-                    reason = str(error.get("message") or reason)
-                elif isinstance(error, str):
-                    reason = error
+            reason, error_code = _decode_error_response(response)
             raise GraphError(reason, status=response.status_code, request=response.url, error_code=error_code)
 
         payload = response.json()

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import pytest
 from support import fake_graph_client, graph_response
 
 from azure_tenant_audit.collectors.base import _classify_graph_error
@@ -32,6 +33,33 @@ def test_graph_error_includes_http_status_and_code(monkeypatch) -> None:
     assert exc.status == 403
     assert exc.error_code == "Authorization_RequestDenied"
     assert "Access denied" in str(exc)
+
+
+@pytest.mark.parametrize(("payload", "reason", "code"), [
+    ("Gateway error", None, None),
+    ({}, None, None),
+    ({"error": {}}, None, None),
+    ({"error": ""}, "", None),
+    ({"error": "Request refused"}, "Request refused", None),
+    ({"error": {"code": "Denied", "message": "Request refused"}}, "Request refused", "Denied"),
+    ({"error": {"code": "Denied", "message": ""}}, None, "Denied"),
+])
+def test_graph_get_and_batch_decode_the_same_http_errors(monkeypatch, payload, reason, code) -> None:
+    client = fake_graph_client()
+    response = graph_response(403, payload)
+    if isinstance(payload, str):
+        def decode_failure():
+            raise ValueError("invalid JSON")
+
+        monkeypatch.setattr(response, "json", decode_failure)
+    monkeypatch.setattr(client, "_request", lambda *a, **kw: response)
+    expected_reason = response.text if reason is None else reason
+    for read in (lambda: client.get_json("/users"), lambda: client._post_batch([])):
+        with pytest.raises(GraphError) as result:
+            read()
+        assert str(result.value) == expected_reason
+        assert result.value.error_code == code and result.value.status == 403
+        assert result.value.request == response.url
 
 
 def test_classify_graph_error_known_statuses() -> None:
