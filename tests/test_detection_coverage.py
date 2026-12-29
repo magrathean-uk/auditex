@@ -248,7 +248,8 @@ def test_off_signals_emit_detection_findings_with_mitre_mapping() -> None:
             mailboxAuditBypass={"value": [{"Count": 2}]},
             protectionAlerts={"value": []},
         ),
-        **_ca([{"displayName": "MFA", "state": "enabled", "conditions": {}}]),
+        **_ca([{"id": "mfa-only", "displayName": "MFA", "state": "enabled",
+                "conditions": {"signInRiskLevels": [], "userRiskLevels": []}}]),
     }
     diagnostics = [{"collector": "security", "item": "signIns", "error_class": "license_required", "status": "failed"}]
     findings = _findings_for(payloads, diagnostics)
