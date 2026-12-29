@@ -905,6 +905,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 - The Windows 365 lab script no longer stops with a Python error when it finds a Cloud PC. The discovery event
   records the device status separately from the result of the lookup.
+- Lab kit: Windows 365 Business licences. The kit assigns one only when `windows365.allowBusinessEnrollment` is `true`,
+  which both supplied configurations leave off. Before, the pilot could still get one when the Enterprise licence was
+  not in the tenant, and the PowerShell licence step assigned one without looking at the setting (#547).
 - Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
   Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
   create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.
