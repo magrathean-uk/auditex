@@ -52,7 +52,6 @@ CASES = [
     ("t01974", "exchange_policy", "dlpCompliancePolicies", "Name", INTENT_STRING, "MS.EXO.7.1v1"),
     ("t01974", "teams_policy", "tenantAppSettings", "SettingName", INTENT_STRING, "MS.TEAMS.5.1v2"),
 ]
-_LONE_ESCAPE = re.compile(r"\\u[dD][89abAB][0-9a-fA-F]{2}(?!\\u[dD][c-fC-F])|(?<!\\u[dD][89abAB][0-9a-fA-F]{2})\\u[dD][c-fC-F][0-9a-fA-F]{2}")
 
 
 def _verdict(row: dict) -> str:
@@ -97,17 +96,35 @@ def _without_surrogates(text: str) -> str:
     return re.sub("[\ud800-\udfff]", "", text)
 
 
+def _contains_lone_surrogate(value) -> bool:
+    if isinstance(value, str):
+        return any("\ud800" <= character <= "\udfff" for character in value)
+    if isinstance(value, dict):
+        return any(_contains_lone_surrogate(entry) for pair in value.items() for entry in pair)
+    if isinstance(value, list):
+        return any(_contains_lone_surrogate(entry) for entry in value)
+    return False
+
+
+def _assert_file_unicode(path: Path) -> None:
+    contents = path.read_text(encoding="utf-8")
+    if path.suffix == ".json":
+        assert not _contains_lone_surrogate(json.loads(contents)), path
+    elif path.suffix == ".jsonl":
+        assert not any(_contains_lone_surrogate(json.loads(line)) for line in contents.split("\n") if line.strip()), path
+
+
 @pytest.mark.parametrize(("tenant", "collector", "operation", "field", "text", "rule"), CASES,
                          ids=[f"{c[0]}-{c[2]}" for c in CASES])
 def test_lone_surrogate_run_finalises_with_the_clean_verdicts(tmp_path, tenant, collector, operation, field, text,
                                                               rule) -> None:
     sample = json.loads((FIXTURES / f"seed1111-{tenant}.json").read_text())
     # The control: the same planted value without its lone surrogates.
-    _, control_dir, clean = _run(_plant(sample, collector, operation, field, _without_surrogates(text)), tmp_path,
-                                 "control")
+    control_code, control_dir, clean = _run(_plant(sample, collector, operation, field, _without_surrogates(text)), tmp_path,
+                                            "control")
     assert "data_quality_notes" not in json.loads((control_dir / "summary.json").read_text())
     code, run_dir, verdicts = _run(_plant(sample, collector, operation, field, text), tmp_path, "planted")
-    assert code != 2
+    assert code == control_code and code in {0, 1}
     # Every verdict is the control's verdict; the rule that read the value gives the generator's intent, so a
     # not-met item stays not met.
     assert verdicts == clean
@@ -121,10 +138,36 @@ def test_lone_surrogate_run_finalises_with_the_clean_verdicts(tmp_path, tenant, 
     # No file in the bundle holds a lone surrogate; the planted value holds U+FFFD instead.
     for path in run_dir.rglob("*"):
         if path.is_file() and path.suffix in {".json", ".jsonl", ".md"}:
-            assert not _LONE_ESCAPE.search(path.read_text(encoding="utf-8")), path
+            _assert_file_unicode(path)
     raw = json.loads((run_dir / "raw" / "sample_input.json").read_text())
     expected = valid_text(text)[0]
     assert any(expected in str(v.get(field)) for v in raw[collector][operation]["value"])
+
+
+def test_transport_rule_label_sanitising_preserves_a_rule_that_can_change_the_verdict(tmp_path: Path) -> None:
+    policy = "MS.EXO.7.1v1"
+    sample = json.loads((FIXTURES / "seed1111-t01974.json").read_text())
+    clean_rules = sample["exchange_policy"]["transportRules"]
+    external_rule = next(row for row in clean_rules["value"] if row["FromScope"] == "NotInOrganization")
+    external_rule.update(Mode="Enforce", ConditionCount=1, ExceptionCount=0)
+    clean_code, _, clean = _run(sample, tmp_path, "enforcing")
+    external_rule["Name"] += " \udc00"
+    repaired_code, run, repaired = _run(sample, tmp_path, "repaired")
+    sample["exchange_policy"]["transportRules"] = {"status": "failed", "error": "Synthetic read unavailable"}
+    unread_code, _, unread = _run(sample, tmp_path, "unread")
+
+    assert (clean_code, repaired_code, unread_code) == (0, 0, 0)
+    assert clean[policy] == repaired[policy] == "met" and unread[policy] == "not_assessed"
+    raw = json.loads((run / "raw" / "sample_input.json").read_text())
+    assert any(REPLACEMENT in row["Name"] for row in raw["exchange_policy"]["transportRules"]["value"])
+
+
+def test_decoded_json_checks_keys_and_values_without_confusing_literal_escape_text() -> None:
+    encoded_pair = json.loads(r'{"paired": "\ud83d\udd12", "literal \\ud800": ["\\udc00"]}')
+    assert encoded_pair["paired"] == "🔒"
+    assert not _contains_lone_surrogate(encoded_pair)
+    assert _contains_lone_surrogate(json.loads(r'{"bad\ud800": "valid"}'))
+    assert _contains_lone_surrogate(json.loads(r'{"valid": ["bad\udc00"]}'))
 
 
 def test_paired_surrogates_stay_one_character() -> None:
@@ -222,10 +265,7 @@ def _finalised(tmp_path: Path, before_finalise) -> Path:
     assert (writer.run_dir / "index" / "evidence.sqlite").is_file()
     for path in writer.run_dir.rglob("*"):
         if path.is_file() and path.suffix in {".json", ".jsonl", ".md", ".log"}:
-            text = path.read_text(encoding="utf-8")
-            # The debug log prints an object detail with repr(), which writes a surrogate as an ASCII escape.
-            assert path.suffix == ".log" or not _LONE_ESCAPE.search(text), path
-            assert not re.search("[\ud800-\udfff]", text), path
+            _assert_file_unicode(path)
     return writer.run_dir
 
 
