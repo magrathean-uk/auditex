@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import platform
 import random
@@ -22,11 +23,13 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from decimal import Decimal
+from fractions import Fraction
 from pathlib import Path
 
 SEED = 213
 MAX_RECORDS = 400_000
-DEFAULT_MAX_RATIO = 1.15
+DEFAULT_MAX_RATIO = Fraction("1.15")
 NAMED_OBJECTS = 100
 FIELDS = (
     "records",
@@ -302,14 +305,15 @@ def _load_baseline(path: str) -> dict:
     return data
 
 
-def _positive_float(text: str) -> float:
+def _positive_ratio(text: str) -> Fraction:
+    """Return the decimal exactly as written; a float would move the limit by a fraction of a byte."""
     try:
         value = float(text)
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"not a number: {text}") from exc
     if not value > 0 or value == float("inf"):
         raise argparse.ArgumentTypeError("must be a positive number")
-    return value
+    return Fraction(Decimal(text))
 
 
 class _Parser(argparse.ArgumentParser):
@@ -324,7 +328,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--records", type=int, required=True)
     parser.add_argument("--profile", choices=("shareable", "local"), required=True)
     parser.add_argument("--baseline")
-    parser.add_argument("--max-ratio", type=_positive_float, default=None)
+    parser.add_argument("--max-ratio", type=_positive_ratio, default=None)
     parser.add_argument("--require-masked", action="store_true")
     return parser
 
@@ -334,10 +338,13 @@ def run(argv: list[str]) -> int:
     try:
         if args.records <= 0 or args.records % 4 or args.records > MAX_RECORDS:
             raise UsageError(f"--records must be a positive multiple of 4, at most {MAX_RECORDS}")
-        if args.max_ratio is not None and not args.baseline:
+        if args.max_ratio is not None and args.baseline is None:
             raise UsageError("--max-ratio requires --baseline")
         max_ratio = args.max_ratio if args.max_ratio is not None else DEFAULT_MAX_RATIO
-        baseline = _load_baseline(args.baseline) if args.baseline else None
+        # An empty value is a request for a comparison that cannot be made, not a request for none.
+        if args.baseline == "":
+            raise UsageError("--baseline needs a file name")
+        baseline = _load_baseline(args.baseline) if args.baseline is not None else None
     except UsageError as exc:
         print(f"html_peak: {exc}", file=sys.stderr)
         return 2
@@ -396,8 +403,9 @@ def run(argv: list[str]) -> int:
         print(f"html_peak: {hits} workload name tokens left in the report", file=sys.stderr)
         return 3
     if baseline is not None:
-        limit = baseline["peak_rss_bytes"] * max_ratio
-        print(f"html_peak: peak {peak} limit {limit:.0f} (ratio {max_ratio})", file=sys.stderr)
+        # The peak is a whole number of bytes, so it is over the exact limit only when it is over its floor.
+        limit = math.floor(baseline["peak_rss_bytes"] * max_ratio)
+        print(f"html_peak: peak {peak} limit {limit} (ratio {float(max_ratio)})", file=sys.stderr)
         if peak > limit:
             return 1
     return 0

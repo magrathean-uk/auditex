@@ -893,6 +893,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   release-check` includes the acceptance replays.
 - `make contract-smoke` compares its outputs with recorded digests and names each file that differs.
 - `scripts/oss-taint-scan.sh` exits 2 when it could not list or read the files, instead of printing `clean`.
+- `benchmarks/html_peak.py` refuses an empty `--baseline` with exit 2 instead of skipping the comparison, and a peak
+  equal to the baseline times the ratio passes; rounding used to put the limit just below it.
 
 #### Lab kit
 
