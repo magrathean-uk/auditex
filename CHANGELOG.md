@@ -116,6 +116,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Repeated grants in one directory audit event are assessed together for each service principal so all
+  observed permissions contribute to the consent finding's severity (#405).
 - Detection coverage withholds scores and findings for individual signals supported only by unreadable risk
   conditions, contradictory mailbox audit bypass counts, or failed sign-in log reads (#409).
 - Teams federation distinguishes the full allow-all marker from domain text in an allow list.
