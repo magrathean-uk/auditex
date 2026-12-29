@@ -118,6 +118,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Notifications label Microsoft 365 and Google Workspace probes as access checks and explain their scope (#444).
+- Stored local answers reject contradictory item and summary details. A reopened answer preserves the check codes
+  from rejected model responses and validates its schema once. Model jobs share the prompt prefix (#440).
 - The API inventory preserves repeated request selectors, recorded batch methods, and any non-read-only
   execution of a repeated command. An explicit empty declaration now reports observed Graph and command calls
   as outside the declaration (#395).

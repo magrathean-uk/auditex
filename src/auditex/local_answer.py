@@ -460,9 +460,9 @@ class LlamaBackend:
     def answer(self, system: str, intro: str, jobs: Sequence[Job]) -> list[str | None]:
         native = self._native
         head, tail = self._prefix(system, intro)
-        prompts = [head + job_tokens(self.model.tokenize, job.block, tail) for job in jobs]
+        suffixes = [job_tokens(self.model.tokenize, job.block, tail) for job in jobs]
         limit = min(CONTEXT_CAP, self.model.n_ctx_train() or CONTEXT_CAP)
-        own = [len(tokens) - len(head) + job.max_tokens for tokens, job in zip(prompts, jobs, strict=True)]
+        own = [len(tokens) + job.max_tokens for tokens, job in zip(suffixes, jobs, strict=True)]
         cap = (limit - len(head) - 64) // self.parallel
         fits = [size <= cap for size in own]
         results: list[str | None] = [None] * len(jobs)
@@ -495,7 +495,7 @@ class LlamaBackend:
                     seq, job = free.pop(0), pending.pop(0)
                     native.llama_memory_seq_rm(memory, seq, -1, -1)
                     native.llama_memory_seq_cp(memory, template, seq, -1, -1)
-                    slots[seq] = {"job": job, "pos": len(head), "todo": prompts[job][len(head):], "out": [],
+                    slots[seq] = {"job": job, "pos": len(head), "todo": suffixes[job], "out": [],
                                   "pick": _GrammarPick(self, jobs[job]), "last": None}
                 batch.reset()
                 room, logits_at = n_batch, {}
@@ -1098,11 +1098,28 @@ def _validate_stored_answer(payload: Mapping[str, Any]) -> bool:
     return False
 
 
+def _restore_failure_checks(stored: Mapping[str, Any], rebuilt: dict[str, Any], *, has_model: bool) -> bool:
+    """Restore schema-validated check codes with Auditex-authored details, after the entry matches its rebuild."""
+    checks = [failure["check"] for failure in stored["failures"]]
+    if not rebuilt["fallback"]:
+        return not checks
+    if checks == [NO_ANSWER]:
+        return True
+    if not has_model or not checks or NO_ANSWER in checks:
+        return False
+    rebuilt["failures"] = [{"check": check, "detail": "the model response failed this check"}
+                           for check in checks]
+    return True
+
+
 def verify_answer(payload: Mapping[str, Any], digest: Mapping[str, Any]) -> dict[str, Any]:
     """The stored answer re-checked against the run's digest: every stored selection checked and rendered again,
     every fixed text recomputed, the counts and the printed text rebuilt, and DEC-120 completeness. Returns the
     recomputed answer; LocalAnswerError when anything differs."""
-    unlicensed = _validate_stored_answer(payload)
+    return _verify_validated_answer(payload, digest, unlicensed=_validate_stored_answer(payload))
+
+
+def _verify_validated_answer(payload: Mapping[str, Any], digest: Mapping[str, Any], *, unlicensed: bool) -> dict[str, Any]:
     if payload["run_id"] != digest.get("run_id"):
         raise LocalAnswerError("the local answer belongs to another run")
     if unlicensed:
@@ -1118,18 +1135,20 @@ def verify_answer(payload: Mapping[str, Any], digest: Mapping[str, Any]) -> dict
     if model is None and (payload["summary"]["selection"] is not None
                           or any(entry["selection"] is not None for entry in payload["items"])):
         raise LocalAnswerError("a fixed text answer cannot hold model selections")
-    stored = {entry["item"]: entry for entry in payload["items"]}
-    answers = {number: entry["selection"] for number, entry in stored.items() if entry["selection"] is not None}
-    summary = payload["summary"]["selection"]
-    rebuilt = assemble_answer(digest, answers, summary, model=model, runtime=runtime, reason=payload["reason"],
-                              generated_at=payload["generated_at"])
-    for entry in rebuilt["items"]:
-        old = stored.get(entry["item"])
-        if old is None or old["text"] != entry["text"] or old["fallback"] != entry["fallback"]:
+    answers = {entry["item"]: entry["selection"] for entry in payload["items"] if entry["selection"] is not None}
+    summary = payload["summary"]
+    rebuilt = assemble_answer(digest, answers, summary["selection"], model=model, runtime=runtime,
+                              reason=payload["reason"], generated_at=payload["generated_at"])
+    if len(payload["items"]) != len(rebuilt["items"]):
+        raise LocalAnswerError("the local answer does not match the run")
+    item_fields = ("item", "policy_id", "verdict", "selection", "fallback", "text")
+    for old, entry in zip(payload["items"], rebuilt["items"], strict=True):
+        if (any(old[key] != entry[key] for key in item_fields)
+                or not _restore_failure_checks(old, entry, has_model=model is not None)):
             raise LocalAnswerError(f"item {entry['item']} of the local answer does not match the run")
-    if (payload["text"] != rebuilt["text"] or payload["summary"]["text"] != rebuilt["summary"]["text"]
-            or payload["fixed_text_items"] != rebuilt["fixed_text_items"] or payload["counts"] != rebuilt["counts"]
-            or payload["status"] != rebuilt["status"]):
+    if (any(payload[key] != rebuilt[key] for key in ("text", "fixed_text_items", "counts", "status"))
+            or any(summary[key] != rebuilt["summary"][key] for key in ("selection", "fallback", "text"))
+            or not _restore_failure_checks(summary, rebuilt["summary"], has_model=model is not None)):
         raise LocalAnswerError("the local answer does not match the run")
     return rebuilt
 
@@ -1154,14 +1173,14 @@ def load_answer(run_dir: str | Path) -> dict[str, Any]:
     except (ValueError, RecursionError, UnicodeError):
         raise LocalAnswerError("the local answer is damaged") from None
     try:
-        _validate_stored_answer(payload)
+        unlicensed = _validate_stored_answer(payload)
     except (ValueError, KeyError, TypeError):
         raise LocalAnswerError("the local answer is damaged or of an unknown version") from None
     try:
         digest = build_digest(run_dir)
     except DigestError as exc:
         raise LocalAnswerError(f"the local answer cannot be checked: {exc}") from None
-    return verify_answer(payload, digest)
+    return _verify_validated_answer(payload, digest, unlicensed=unlicensed)
 
 
 def explain_run(run_dir: str | Path, model: str = DEFAULT_MODEL, *, notice: Notice | None = None,

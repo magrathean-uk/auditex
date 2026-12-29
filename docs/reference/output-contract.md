@@ -2175,8 +2175,9 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
   number that could not be assessed. `selection` holds only what the model chose.
 - An answer made with an earlier frame version stays valid for bundle validation, but readers refuse it as made by
   another Auditex version; `auditex explain` makes it again.
-- A selection that fails the answer checks, or an item the model did not answer, shows the item's fixed text and is
-  counted in `fixed_text_items`; the printed answer states that count.
+- A rejected selection or an item the model did not answer shows the item's fixed text. The printed answer gives
+  the count in `fixed_text_items`. Readers preserve the validated `failures[].check` codes for items and the summary
+  and supply their own details. The `no_answer` code identifies an absent model response.
 - Every item of the digest appears once, in the rules' order, whatever the model selected; no model output
   and no tenant text can drop, hide or reorder a not met item.
 - Readers never trust the stored text. The report section and `auditex_local_answer` rebuild the run's digest from
