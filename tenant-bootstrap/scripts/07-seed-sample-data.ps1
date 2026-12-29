@@ -46,6 +46,7 @@ $teams = @(Invoke-BootstrapCommand -Name "load-teams" -Module "graph" -Step "dat
   }
 })
 
+$mailsSent = 0
 for ($offset = 0; $offset -lt $days; $offset++) {
   $day = (Get-Date).Date.AddDays(-$offset)
   $seedUsers = $allUsers | Select-Object -First 12
@@ -69,6 +70,7 @@ for ($offset = 0; $offset -lt $days; $offset++) {
     Invoke-BootstrapCommand -Name "seed-mail-$senderId-$offset" -Module "graph" -Step "data" -Action {
       Invoke-MgGraphRequest -Method POST -Uri "https://graph.microsoft.com/v1.0/users/$senderId/sendMail" -Body $body
     } | Out-Null
+    $mailsSent += 1
   }
 
   $eventOwner = Get-Random -InputObject $allUsers
@@ -125,5 +127,5 @@ if ($teams.Count -gt 0) {
   }
 }
 
-Write-BootstrapEvent -Message "sampledata.seed.done" -Status "success" -Step "data" -Details @{days=$days; mails=($allUsers.Count * $days)}
+Write-BootstrapEvent -Message "sampledata.seed.done" -Status "success" -Step "data" -Details @{days=$days; mails=$mailsSent}
 End-BootstrapSession

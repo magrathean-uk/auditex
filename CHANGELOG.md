@@ -966,6 +966,15 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
   Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
   create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.
+- Lab kit: an enforced Conditional Access policy that cannot be created because one already exists counts only when it
+  is read back as enforced. Otherwise the run ends as failed, and the security defaults it switched off are switched on again
+  if no enforced policy is in place (#546).
+- Lab kit: sample data. `--days 0` creates no history; it used to create the whole configured history. A negative number
+  is refused before anything is seeded. Once a team lists all three target channels, the sample seeder keeps their IDs.
+  A renamed channel retains its ID. If a post returns 404, the seeder counts it as skipped and refreshes the list on the
+  next day (#546).
+- Lab kit: PowerShell counts. The mailbox licence step counts only licences it assigned, and the sample-data step
+  reports the mails it sent, not every member times every day (#546).
 - Lab kit: PowerShell route. `run-bootstrap.ps1` sets up the security baseline straight after the identities, no
   longer stops at the sample-data step, keeps one manifest for all steps, and collects evidence with the reader app's
   certificate (`-AuditClientId`, `-AuditCertificatePath`, `-AuditCertificateThumbprint`). A failed collector is
@@ -979,6 +988,18 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   counts as skipped (#544).
 - Lab kit: sign-ins. The m365 commands run only when the m365 sign-in belongs to the configured lab tenant.
   `--interactive` uses the delegated sign-in even when a stored token exists.
+- Lab kit: run folders. The seeders write into the folders that the verifier reads, also when the config lies outside
+  the kit. The audit wrappers inspect and name the folder of their own run, not its parent or the newest one. A second
+  PowerShell bootstrap run in the same folder starts a new manifest (#543).
+- Lab kit: options. Bad workload steps, day counts and a missing client ID are refused before the identities are
+  seeded. `run-bootstrap.ps1` and `scripts/tenant-audit-full` refuse two sources for the certificate password (#543).
+- Lab kit: Exchange evidence. The audit wrappers select `exchange_policy` by default instead of the retired `exchange`
+  collector. For that part the lab audit needs PowerShell, the ExchangeOnlineManagement module, and
+  `Exchange.ManageAsApp` with the Global Reader role on the reader app (#543).
+- Lab kit: fixture replay. A fixture named twice is replayed once. Seed manifests in the sibling `-identity` and
+  `-workload` folders are attached when the run manifest confirms their run, tenant and completion after the run started.
+  Both Bash bootstrap wrappers give the parent and seeder manifests a matching `bootstrapRunId` so verification and
+  replay can exclude artifacts from an earlier invocation that used the same run name (#543).
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
   memberships count only when they were made, and the members of the break-glass and admin groups are checked.
 - Lab kit: verification targets. The verifier counts managed devices over every page and reports a read that failed

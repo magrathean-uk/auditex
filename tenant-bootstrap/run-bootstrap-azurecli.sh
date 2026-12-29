@@ -16,17 +16,17 @@ Usage: run-bootstrap-azurecli.sh [options]
   --tenant-id ID       Lab tenant ID; must equal the config tenantId (checked before any write)
   --run-name NAME      Base run name prefix (defaults to az-bootstrap-<timestamp>)
   --steps STEP_LIST    workload steps: licenses,windows365,teams,intune,security,devices,exchange,sample (default: licenses,windows365,teams,intune,security,devices,exchange,sample)
-  --days DAYS          sample data days window (default: full config count)
+  --days DAYS          sample data days window; 0 creates none (default: full config count)
   --interactive-workload  Use delegated interactive Graph auth for workload seeding
   --client-id ID          Public client app ID for delegated interactive Graph auth
-  --audit-collectors LIST     audit collectors (default: identity,security,intune,teams,exchange)
+  --audit-collectors LIST     audit collectors (default: identity,security,intune,teams,exchange_policy)
   --audit-client-id ID        Reader app client ID for the audit step (default: $AZURE_CLIENT_ID)
   --audit-certificate-path FILE  Reader app certificate private key for the audit step
   --audit-certificate-thumbprint SHA1  Thumbprint of the reader app certificate
   --audit-certificate-password-env NAME  Environment variable holding the key password (optional)
   --audit-certificate-password-file FILE File holding the key password (optional)
   --audit-top TOP             audit collector top item count (default: 500)
-  --include-audit-exchange    enable command-based exchange collector
+  --include-audit-exchange    Accepted for older callers and ignored; use --audit-collectors exchange_policy
   --skip-identity      Skip identity/group seeding
   --skip-workload      Skip Graph workload seeding
   --skip-verify        Skip post-seed population verification
@@ -62,7 +62,7 @@ SKIP_WORKLOAD=0
 SKIP_VERIFY=0
 SKIP_AUDIT=0
 DRY_RUN=0
-AUDIT_COLLECTORS="identity,security,intune,teams,exchange"
+AUDIT_COLLECTORS="identity,security,intune,teams,exchange_policy"
 AUDIT_TOP=500
 AUDIT_INCLUDE_EXCHANGE=0
 BROWSER_CMD="firefox"
@@ -71,7 +71,6 @@ WORKLOAD_CLIENT_ID=""
 SKIP_LOGIN=0
 TOKEN_ENV_PATH="${ROOT_DIR}/.secrets/lab-populator-token.env"
 AUTH_SOURCE="unset"
-RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 IDENTITY_STATUS="skipped"
 WORKLOAD_STATUS="skipped"
 VERIFY_STATUS="skipped"
@@ -191,6 +190,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$SKIP_WORKLOAD" -eq 0 && -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
+  echo "--days must be zero or more" >&2
+  exit 2
+fi
 
 if [[ ! -f "$CONFIG" ]]; then
   echo "Config file not found: $CONFIG"
@@ -327,17 +331,28 @@ BOOTSTRAP_LOG_DIR="${ROOT_DIR}/runs/${RUN_NAME}"
 BOOTSTRAP_SHELL_LOG="${BOOTSTRAP_LOG_DIR}/bootstrap-shell.log"
 BOOTSTRAP_DEBUG_LOG="${BOOTSTRAP_LOG_DIR}/bootstrap-debug.log"
 BOOTSTRAP_MANIFEST="${BOOTSTRAP_LOG_DIR}/run-manifest.json"
+RUN_METADATA="$(python3 -I - <<'PY'
+from datetime import UTC, datetime
+from uuid import uuid4
+
+print(datetime.now(UTC).isoformat(timespec="microseconds"), uuid4().hex)
+PY
+)"
+read -r RUN_STARTED_AT AUDITEX_BOOTSTRAP_RUN_ID <<< "$RUN_METADATA"
+export AUDITEX_BOOTSTRAP_RUN_ID
 mkdir -p "${BOOTSTRAP_LOG_DIR}"
 touch "$BOOTSTRAP_SHELL_LOG" "$BOOTSTRAP_DEBUG_LOG"
 
 python3 - "$BOOTSTRAP_MANIFEST" "$RUN_NAME" "$TENANT_NAME" "$TENANT_ID" "$TENANT_DOMAIN" \
   "$RUN_STARTED_AT" "$DRY_RUN" "$STEPS" "$SKIP_IDENTITY" "$SKIP_WORKLOAD" "$SKIP_VERIFY" "$SKIP_AUDIT" "$AUTH_SOURCE" "$TOKEN_ENV_PATH" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
 path, run_name, tenant_name, tenant_id, tenant_domain, started_at, dry_run, steps, skip_identity, skip_workload, skip_verify, skip_audit, auth_source, token_env = sys.argv[1:15]
 payload = {
+    "bootstrapRunId": os.environ["AUDITEX_BOOTSTRAP_RUN_ID"],
     "runName": run_name,
     "tenantName": tenant_name,
     "tenantId": tenant_id,
@@ -424,11 +439,14 @@ emit_manifest() {
   python3 - "$BOOTSTRAP_MANIFEST" "$RUN_NAME" "$TENANT_NAME" "$TENANT_ID" "$TENANT_DOMAIN" \
     "$RUN_STARTED_AT" "$completed_at" "$status" "$IDENTITY_STATUS" "$WORKLOAD_STATUS" "$VERIFY_STATUS" "$AUDIT_STATUS" "$AUTH_SOURCE" "$TOKEN_ENV_PATH" <<'PY'
 import json
+import os
 import sys
 from pathlib import Path
 
 path, run_name, tenant_name, tenant_id, tenant_domain, started_at, completed_at, status, identity_status, workload_status, verification_status, audit_status, auth_source, token_env = sys.argv[1:15]
 payload = json.loads(Path(path).read_text(encoding="utf-8"))
+if payload.get("bootstrapRunId") != os.environ["AUDITEX_BOOTSTRAP_RUN_ID"]:
+    raise SystemExit("The run folder now belongs to another bootstrap invocation.")
 payload.update(
     {
         "runName": run_name,
@@ -478,6 +496,27 @@ if [[ "$SKIP_AUDIT" -eq 0 && "$AUDIT_READY" -eq 0 && "$DRY_RUN" -eq 0 ]]; then
   exit 2
 fi
 
+# The workload options are checked before the sign-in and before the identity seeder writes anything.
+if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
+  WORKLOAD_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-workload" --run-dir "${BOOTSTRAP_LOG_DIR}-workload" --steps "$STEPS")
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    WORKLOAD_ARGS+=(--dry-run)
+  fi
+  if [[ -n "$DAYS" ]]; then
+    WORKLOAD_ARGS+=(--days "$DAYS")
+  fi
+  if [[ "$INTERACTIVE_WORKLOAD" -eq 1 ]]; then
+    WORKLOAD_ARGS+=(--interactive --browser-command "$BROWSER_CMD")
+  fi
+  if [[ -n "$WORKLOAD_CLIENT_ID" ]]; then
+    WORKLOAD_ARGS+=(--client-id "$WORKLOAD_CLIENT_ID")
+  fi
+  if ! python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}" --validate-only; then
+    echo "The workload options were refused. Nothing was seeded." >&2
+    exit 2
+  fi
+fi
+
 if [[ "$DRY_RUN" -eq 0 ]]; then
   require_named_tenant_id
   if ! resolve_azure_access_token; then
@@ -503,7 +542,7 @@ echo "Bootstrap start: name=$RUN_NAME tenant=$TENANT_NAME"
 echo "Config: $CONFIG"
 
 if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
-  IDENTITY_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-identity")
+  IDENTITY_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-identity" --run-dir "${BOOTSTRAP_LOG_DIR}-identity")
   if [[ "$DRY_RUN" -eq 1 ]]; then
     IDENTITY_ARGS+=(--dry-run)
   fi
@@ -517,19 +556,6 @@ if [[ "$SKIP_IDENTITY" -eq 0 ]]; then
 fi
 
 if [[ "$SKIP_WORKLOAD" -eq 0 ]]; then
-  WORKLOAD_ARGS=(--config "$CONFIG" --run-name "${RUN_NAME}-workload" --steps "$STEPS")
-  if [[ "$DRY_RUN" -eq 1 ]]; then
-    WORKLOAD_ARGS+=(--dry-run)
-  fi
-  if [[ -n "$DAYS" ]]; then
-    WORKLOAD_ARGS+=(--days "$DAYS")
-  fi
-  if [[ "$INTERACTIVE_WORKLOAD" -eq 1 ]]; then
-    WORKLOAD_ARGS+=(--interactive --browser-command "$BROWSER_CMD")
-  fi
-  if [[ -n "$WORKLOAD_CLIENT_ID" ]]; then
-    WORKLOAD_ARGS+=(--client-id "$WORKLOAD_CLIENT_ID")
-  fi
   WORKLOAD_STATUS="running"
   if run_shell_cmd python3 "${ROOT_DIR}/scripts/seed-workload-az.py" "${WORKLOAD_ARGS[@]}"; then
     WORKLOAD_STATUS="completed"
@@ -581,7 +607,7 @@ elif [[ "$SKIP_AUDIT" -eq 0 ]]; then
   if [[ -n "$AUDIT_CERTIFICATE_PASSWORD_FILE" ]]; then
     AUDIT_ARGS+=(--certificate-password-file "$AUDIT_CERTIFICATE_PASSWORD_FILE")
   fi
-  if [[ "$AUDIT_INCLUDE_EXCHANGE" -eq 1 || "$AUDIT_COLLECTORS" == *"exchange"* ]]; then
+  if [[ "$AUDIT_INCLUDE_EXCHANGE" -eq 1 ]]; then  # the collector script says that it adds nothing
     AUDIT_ARGS+=(--include-exchange)
   fi
   if [[ "$DRY_RUN" -eq 1 ]]; then

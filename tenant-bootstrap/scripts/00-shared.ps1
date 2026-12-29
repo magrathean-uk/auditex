@@ -37,8 +37,11 @@ function Initialize-BootstrapSession {
     chmod 700 $RunDirectory
   }
 
+  # run-bootstrap.ps1 gives its steps one ID. Steps that are started by hand have none and belong together by run name.
+  $invocationId = [string](Get-Variable -Name BootstrapInvocationId -Scope Global -ValueOnly -ErrorAction SilentlyContinue)
   $bootstrapManifest = @{
     runName = $RunName
+    invocationId = $invocationId
     tenantName = $tenantName
     tenantId = $config.tenant.tenantId
     tenantDomain = $config.tenant.tenantDomain
@@ -48,10 +51,13 @@ function Initialize-BootstrapSession {
     errors = 0
   }
   $manifestPath = Join-Path $RunDirectory "run-manifest.json"
-  # The steps of run-bootstrap.ps1 share this folder: each one goes on with the log and error count of the steps before.
+  # The steps of one run share this folder: each one goes on with the log and error count of the steps before. The
+  # records of another run that used the folder are not carried over.
   if (Test-Path $manifestPath) {
     $earlier = Get-Content -Path $manifestPath -Raw | ConvertFrom-Json
-    if ($earlier.PSObject.Properties["stepLog"]) {
+    $sameRun = $earlier.PSObject.Properties["stepLog"] -and $earlier.PSObject.Properties["invocationId"] -and
+      $earlier.invocationId -ceq $invocationId -and $earlier.runName -ceq $RunName -and $earlier.tenantId -eq $config.tenant.tenantId
+    if ($sameRun) {
       $bootstrapManifest.startedAt = $earlier.startedAt
       $bootstrapManifest.stepLog = @($earlier.stepLog)
       $bootstrapManifest.errors = [int]$earlier.errors
