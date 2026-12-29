@@ -22,6 +22,7 @@ class SharePointCollector(Collector):
             "sharePointSettings": {
                 "endpoint": "/admin/sharepoint/settings",
                 "page": False,
+                "validate_object": True,
                 "params": {},
             },
             "sites": {

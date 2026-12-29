@@ -764,6 +764,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- Graph collection records a gap when its safety ceiling discards rows from the same page that exhausts the operator's
+  window. A non-object list member or empty SharePoint settings reply leaves the corresponding read incomplete.
 - A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
   calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not

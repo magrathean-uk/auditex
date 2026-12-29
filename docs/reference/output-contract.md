@@ -2397,6 +2397,9 @@ blockers; the run finalizes as partial. Symlink escapes and paths outside the ru
 are rejected. Successfully saved pages survive a later-page collection failure,
 except an `incomplete_evidence` safety stop: the standard chunk writer removes
 that endpoint's chunks and metadata sidecars from disk and the artifact manifest.
+An endpoint list with a non-object member produces `incomplete_evidence` even when another page was readable.
+Reaching a collector ceiling with unread rows on the same page records `pagination_not_followed` even when the
+operator's row window also ends there. SharePoint settings require a non-empty object for a successful probe or read.
 Custom chunk callbacks must provide `discard(chunk_files)` to support this removal;
 without it, the section is withheld but its previously written files remain.
 
