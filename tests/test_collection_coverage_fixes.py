@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import ast
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
+from graph_fakes import agreed_rules
 
 from azure_tenant_audit import exchange_protection
 from azure_tenant_audit.adapters.read_guard import check_command
@@ -73,13 +75,7 @@ def _pipeline(
         capability_rows=[{"collector": collector, "status": "supported_exact_scope"}], result_rows=[result_row], diagnostics=[]
     )
     alignment = build_baseline_alignment(findings, normalized_snapshot=snapshot, coverage_ledger=ledger)
-    rules = {
-        status["rule_id"]: status
-        for framework in alignment["frameworks"].values()
-        for control in framework["controls"]
-        for status in control["rule_statuses"]
-    }
-    return snapshot, findings, rules
+    return snapshot, findings, agreed_rules(alignment)
 
 
 class _Resolver:
@@ -163,12 +159,7 @@ def test_servfail_makes_the_domain_unknown_and_raises_no_missing_record_finding(
             normalized_snapshot=snapshot,
             coverage_ledger=[{"collector": "dns_posture", "coverage_status": "complete_exact_scope"}],
         )
-        statuses = {
-            status["rule_id"]: status
-            for framework in complete["frameworks"].values()
-            for control in framework["controls"]
-            for status in control["rule_statuses"]
-        }
+        statuses = agreed_rules(complete)
         assert statuses[rule]["status"] == "not_assessed" and statuses[rule]["reason"] == "resolver_error"
 
 
@@ -213,6 +204,26 @@ def test_google_dns_posture_skips_a_domain_the_resolver_did_not_answer_for() -> 
 # ---- #22 event-log samples: a cut sample is not a pass ----------------------------------------------------------
 
 
+def _signin_time(index: int) -> str:
+    """The time of the sign-in at ``index`` of the log, one second older per row."""
+    return (datetime(2026, 10, 21, 12, tzinfo=UTC) - timedelta(seconds=index)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _audit_time(index: int) -> str:
+    return (datetime(2026, 10, 20, 12, tzinfo=UTC) - timedelta(seconds=index)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sample_records(snapshot: dict[str, Any]) -> dict[tuple[str, str], tuple[int, int, str, str]]:
+    records = snapshot[BOUNDED_SAMPLE_SECTION]["records"]
+    found = {(row["collector"], row["list"]): (row["rows_collected"], row["sample_limit"], row["oldest"], row["newest"]) for row in records}
+    assert len(found) == len(records)
+    return found
+
+
+SIGNIN_SAMPLE = (LOG_SAMPLE_LIMIT, LOG_SAMPLE_LIMIT, _signin_time(LOG_SAMPLE_LIMIT - 1), _signin_time(0))
+AUDIT_SAMPLE = (LOG_SAMPLE_LIMIT, LOG_SAMPLE_LIMIT, _audit_time(LOG_SAMPLE_LIMIT - 1), _audit_time(0))
+
+
 class _LogClient:
     """Graph double that serves sign-in and directory audit logs, newest first, from synthetic rows."""
 
@@ -226,7 +237,7 @@ class _LogClient:
             return [
                 {
                     "id": f"s-{index}",
-                    "createdDateTime": f"2026-10-21T{index // 3600 % 24:02d}:{index // 60 % 60:02d}:{index % 60:02d}Z",
+                    "createdDateTime": _signin_time(index),
                     "userPrincipalName": f"user{index}@example.com",
                     "riskLevelAggregated": "high" if index == self.risky_at else "none",
                     "riskState": "atRisk" if index == self.risky_at else "none",
@@ -234,7 +245,7 @@ class _LogClient:
                 for index in range(self.signins)
             ]
         return [
-            {"id": f"a-{index}", "activityDateTime": f"2026-10-20T00:{index // 60 % 60:02d}:{index % 60:02d}Z", "activityDisplayName": "Update user", "category": "UserManagement", "result": "success"}
+            {"id": f"a-{index}", "activityDateTime": _audit_time(index), "activityDisplayName": "Update user", "category": "UserManagement", "result": "success"}
             for index in range(self.audits)
         ]
 
@@ -262,9 +273,8 @@ def test_a_cut_sign_in_sample_is_recorded_and_the_rules_that_read_it_are_not_ass
     assert "bounded_sample" not in audits and "bounded_sample" not in result.payload["directoryAudits"]
 
     snapshot, findings, rules = _pipeline("security", result)
-    record = snapshot[BOUNDED_SAMPLE_SECTION]["records"][0]
-    assert (record["collector"], record["list"], record["rows_collected"], record["sample_limit"]) == ("security", "signIns", 500, 500)
-    assert record["oldest"] <= record["newest"]
+    assert _sample_records(snapshot) == {("security", "signIns"): SIGNIN_SAMPLE}
+    assert [item["id"] for item in result.payload["signIns"]["value"]] == [f"s-{index}" for index in range(LOG_SAMPLE_LIMIT)]
     # The risky sign-in at row 900 was beyond the sample; nothing was found, and "nothing" is not a pass.
     assert not [item for item in findings if item["rule_id"] == "security.risky_signin"]
     assert rules["security.risky_signin"]["status"] == "not_assessed"
@@ -365,8 +375,14 @@ def test_a_streamed_sign_in_sample_is_bounded_and_normalised_from_its_chunks(tmp
     assert row["bounded_sample"] is True and row["item_count"] == LOG_SAMPLE_LIMIT
     assert output.result.payload["signIns"]["bounded_sample"] is True and output.result.payload["signIns"]["chunk_files"]
     snapshot, _findings, rules = _pipeline("security", output.result, run_dir=writer.run_dir)
-    record = snapshot[BOUNDED_SAMPLE_SECTION]["records"][0]
-    assert record["rows_collected"] == LOG_SAMPLE_LIMIT and record["oldest"] < record["newest"]
+    assert _sample_records(snapshot) == {("security", "signIns"): SIGNIN_SAMPLE, ("security", "directoryAudits"): AUDIT_SAMPLE}
+    for name, prefix in (("signIns", "s"), ("directoryAudits", "a")):
+        written = [
+            json.loads(line)["id"]
+            for chunk in output.result.payload[name]["chunk_files"]
+            for line in (writer.run_dir / chunk).read_text(encoding="utf-8").splitlines()
+        ]
+        assert written == [f"{prefix}-{index}" for index in range(LOG_SAMPLE_LIMIT)]
     assert rules["security.risky_signin"]["reason"] == "bounded_sample:security.signIns"
 
 

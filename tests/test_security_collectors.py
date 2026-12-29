@@ -26,6 +26,8 @@ class _SecurityClient:
             return [{"id": "as-1"}]
         if path == "/identity/conditionalAccess/authenticationContextClassReferences":
             return [{"id": "ac-1"}]
+        if path == "https://graph.microsoft.com/beta/identity/conditionalAccess/plans":
+            return []
         if path == "/security/alerts_v2":
             return [{"id": "alert-1"}]
         if path == "/security/incidents":
@@ -152,3 +154,6 @@ def test_conditional_access_collector_collects_policy_dependency_surfaces() -> N
     assert result.payload["namedLocations"]["value"][0]["id"] == "nl-1"
     assert result.payload["authenticationStrengthPolicies"]["value"][0]["id"] == "as-1"
     assert result.payload["authenticationContextClassReferences"]["value"][0]["id"] == "ac-1"
+    assert result.payload["conditionalAccessPlans"]["value"] == []
+    # The plan read has a gap of its own that the collector's status does not show, so every row is checked.
+    assert {row["name"]: row["status"] for row in result.coverage or []} == dict.fromkeys(result.payload, "ok")
