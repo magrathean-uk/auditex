@@ -1232,7 +1232,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   (before: `supported`).
 - `auditex setup-guide m365 --format json`: new field `exchange_permission_grants` (list of `api`, `permission`,
   `note`); `exchange_application_permissions` is unchanged; `minimum_role_hints` is always `["Global Reader"]`. In
-  Markdown the heading `Role Hints` is now `Directory Role`.
+  Markdown the heading `Role Hints` is now `Directory Role`. When the Power Platform collector is selected,
+  `scope_warnings` lists `Management application (Power Platform)` as `write_capable` and
+  `provider_assertions.broad_permissions_recorded_as_scope_risk` is `true`. Markdown displays that warning.
+  Google Markdown gives OAuth desktop consent or domain-wide delegation instructions according to `auth`.
 - `auditex doctor --json`: in a source checkout `venv` has a new field `error` (for example `venv_incomplete`,
   `venv_python_missing`, `python_too_old`; null when ready), and its `status` can be `untested`. A local command that
   cannot be started gives the error `command_not_started`.
