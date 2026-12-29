@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import shutil
-import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -46,11 +45,10 @@ def setup() -> None:
     global _template, _files, _listed, _original
     if _template is not None:
         return
-    holder = Path(tempfile.mkdtemp(prefix="auditex-fuzz-template-", dir=None)).resolve()
+    holder = common.template_dir("bundle")
     sample = seeds.m365_documents()[7]  # known_bad_result.json: forwarding, exchange policy, DNS, app credentials
     sample_path = holder / "sample.json"
     sample_path.write_text(json.dumps(sample), encoding="utf-8")
-    holder.chmod(0o700)
     sample_path.chmod(0o600)
     code = offline_replay.replay(sample, sample_path, holder / "runs")
     run = holder / "runs" / f"{offline_replay.TENANT}-{offline_replay.RUN_NAME}"

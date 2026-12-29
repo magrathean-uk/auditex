@@ -7,13 +7,14 @@ Engine: Atheris (libFuzzer with Python coverage) when it imports; otherwise a pl
 harnesses, same crash recording and, on Python 3.12+, line coverage from sys.monitoring. Crashes are recorded and the
 run continues (a unique traceback site is written once); `--stop-on-crash` restores libFuzzer's stop-at-first-crash.
 Exit code: 0 clean, 77 a new crash was recorded (one not in fuzz/known-crashes.txt; `--strict` counts those too), 2 bad
-usage or setup failure. A one-line JSON summary (`FUZZ-SUMMARY`) ends the
-output and is also written to `<crashes>/summary.json`.
+usage, setup failure or a worker that exited 0 without readable statistics; any other exit code of the worker is passed
+on. A one-line JSON summary (`FUZZ-SUMMARY`) ends the output and is also written to `<crashes>/summary.json`.
 """
 from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import hashlib
 import importlib
 import json
@@ -23,8 +24,12 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 import traceback
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -102,6 +107,7 @@ class Runner:
         self.coverage: Any = None
         self.phase = "starting"
         self.startup_seconds: float | None = None
+        self.limit: Callable[[], AbstractContextManager[None]] = contextlib.nullcontext  # around the input alone
 
     def _signature(self, exc: BaseException) -> str:
         """`ExceptionType|path-under-src:line` of the last product frame (an oracle failure names its own signature)."""
@@ -135,7 +141,8 @@ class Runner:
     def call(self, data: bytes) -> None:
         self.execs += 1
         try:
-            self.module.TestOneInput(data)
+            with self.limit():
+                self.module.TestOneInput(data)
         except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException as exc:  # noqa: BLE001 - every failure, including sandbox violations and hangs, is a finding
@@ -168,7 +175,9 @@ class Runner:
         if force or now - self._flushed >= 1.0:
             self._flushed = now
             self.stats_path.parent.mkdir(parents=True, exist_ok=True)
-            self.stats_path.write_text(json.dumps(self.summary()), encoding="utf-8")
+            partial = self.stats_path.with_name(f"{self.stats_path.name}.tmp")  # a killed worker leaves the last whole file
+            partial.write_text(json.dumps(self.summary()), encoding="utf-8")
+            os.replace(partial, self.stats_path)
 
 
 class LineCoverage:
@@ -220,30 +229,52 @@ def mutate(data: bytes, rng: random.Random, pool: list[bytes]) -> bytes:
     return bytes(out)
 
 
+@contextlib.contextmanager
+def input_alarms(runner: Runner, timeout: int) -> Iterator[None]:
+    """Give each input of `runner` a SIGALRM limit, cancelled before a crash, the statistics or the corpus is written."""
+    if not hasattr(signal, "setitimer"):
+        yield
+        return
+
+    def on_alarm(_signum: int, _frame: Any) -> None:
+        from fuzz.common import FuzzTimeout
+
+        raise FuzzTimeout(f"input ran longer than {timeout}s")
+
+    @contextlib.contextmanager
+    def limit() -> Iterator[None]:
+        signal.setitimer(signal.ITIMER_REAL, timeout)
+        try:
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+
+    previous_handler, previous_limit = signal.signal(signal.SIGALRM, on_alarm), runner.limit
+    runner.limit = limit
+    try:
+        yield
+    finally:
+        runner.limit = previous_limit
+        signal.signal(signal.SIGALRM, signal.SIG_DFL if previous_handler is None else previous_handler)
+
+
 def run_fallback(runner: Runner, corpus: Path, seconds: int, timeout: int, seed: int) -> None:
+    with input_alarms(runner, timeout):
+        _fallback_loop(runner, corpus, seconds, seed)
+
+
+def _fallback_loop(runner: Runner, corpus: Path, seconds: int, seed: int) -> None:
     rng = random.Random(seed)
     pool = [path.read_bytes() for path in sorted(corpus.iterdir()) if path.is_file()] or [b"\x00"]
     deadline = time.monotonic() + seconds
     last_report = time.monotonic()
-    timed = hasattr(signal, "setitimer")
-    if timed:
-        def on_alarm(_signum: int, _frame: Any) -> None:
-            from fuzz.common import FuzzTimeout
-
-            raise FuzzTimeout(f"input ran longer than {timeout}s")
-
-        signal.signal(signal.SIGALRM, on_alarm)
     for data in pool:  # seeds first
         if time.monotonic() >= deadline:
             break
-        if timed:
-            signal.setitimer(signal.ITIMER_REAL, timeout)
         runner.call(data)
     while time.monotonic() < deadline:
         data = mutate(rng.choice(pool), rng, pool)
         before = len(runner.coverage.lines) if runner.coverage else 0
-        if timed:
-            signal.setitimer(signal.ITIMER_REAL, timeout)
         runner.call(data)
         if runner.coverage and len(runner.coverage.lines) > before and len(pool) < 2000:
             pool.append(data)
@@ -254,8 +285,6 @@ def run_fallback(runner: Runner, corpus: Path, seconds: int, timeout: int, seed:
             rate = runner.execs / max(time.monotonic() - runner.started, 1e-9)
             print(f"#{runner.execs} cov: {cov} exec/s: {rate:.1f} corp: {len(pool)} crashes: {len(runner.signatures)}",
                   file=sys.stderr, flush=True)
-    if timed:
-        signal.setitimer(signal.ITIMER_REAL, 0)
 
 
 # ------------------------------------------------------------------------------------------------------------ child
@@ -325,17 +354,67 @@ def run_child(args: argparse.Namespace, extra: list[str]) -> int:
 # ----------------------------------------------------------------------------------------------------------- parent
 
 
-def parse_libfuzzer(text: str) -> dict[str, Any]:
-    found: dict[str, Any] = {}
-    cov = re.findall(r"cov: (\d+) ft: (\d+)", text)
-    if cov:
-        found["edge_coverage"], found["features"] = int(cov[-1][0]), int(cov[-1][1])
-    stats = dict(re.findall(r"stat::(\w+):\s+(\d+)", text))
-    if "number_of_executed_units" in stats:
-        found["libfuzzer_execs"] = int(stats["number_of_executed_units"])
-    if "average_exec_per_sec" in stats:
-        found["libfuzzer_execs_per_sec"] = int(stats["average_exec_per_sec"])
-    return found
+_LIBFUZZER_STATS = {"number_of_executed_units": "libfuzzer_execs", "average_exec_per_sec": "libfuzzer_execs_per_sec"}
+
+
+def read_libfuzzer_line(line: str, found: dict[str, Any]) -> None:
+    """Keep the latest libFuzzer counters of a log in `found`, one line at a time."""
+    for edges, features in re.findall(r"cov: (\d+) ft: (\d+)", line):
+        found["edge_coverage"], found["features"] = int(edges), int(features)
+    for name, value in re.findall(r"stat::(\w+):\s+(\d+)", line):
+        if name in _LIBFUZZER_STATS:
+            found[_LIBFUZZER_STATS[name]] = int(value)
+
+
+def read_stats(path: Path) -> dict[str, Any] | None:
+    """The worker's statistics, or None when it left no whole file (killed during start-up, say)."""
+    try:
+        stats = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return stats if isinstance(stats, dict) and stats else None
+
+
+@contextlib.contextmanager
+def worker_root() -> Iterator[Path]:
+    """The temporary directory a worker keeps everything in. The parent removes it, however the worker or the run ends:
+    SIGTERM (a job scheduler, `timeout`) unwinds the parent as Ctrl-C does."""
+    def on_terminate(signum: int, _frame: Any) -> None:
+        signal.signal(signum, signal.SIG_IGN)  # a second one must not cut the clean-up short
+        raise SystemExit(128 + signum)
+
+    owns_signals = threading.current_thread() is threading.main_thread()
+    previous = signal.signal(signal.SIGTERM, on_terminate) if owns_signals else None
+    try:
+        with tempfile.TemporaryDirectory(prefix="auditex-fuzz-run-", dir=os.environ.get("AUDITEX_FUZZ_TMP") or None,
+                                         ignore_cleanup_errors=True) as root:
+            yield Path(root)
+    finally:
+        if owns_signals:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+
+
+def run_worker(command: list[str], environment: dict[str, str], log_path: Path) -> tuple[int, dict[str, Any]]:
+    """Run the worker, copying its output to stderr and `log_path` as it comes; its exit code and libFuzzer counters."""
+    counters: dict[str, Any] = {}
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                               env=environment)
+    try:
+        assert process.stdout is not None
+        with process.stdout, log_path.open("w", encoding="utf-8", buffering=1) as log:
+            for line in process.stdout:
+                log.write(line)
+                sys.stderr.write(line)
+                read_libfuzzer_line(line, counters)
+        return process.wait(), counters
+    finally:
+        if process.poll() is None:  # the parent was interrupted: the worker must be gone before its directory is
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -351,7 +430,8 @@ def main(argv: list[str] | None = None) -> int:
     crashes = args.crashes or HERE / "out" / "crashes" / args.target
     crashes.mkdir(parents=True, exist_ok=True)
     stats = crashes / "stats.json"
-    stats.unlink(missing_ok=True)
+    for stale in (stats, crashes / "summary.json"):
+        stale.unlink(missing_ok=True)
     command = [sys.executable, str(HERE / "run.py"), args.target, "--_child", "--seconds", str(args.seconds),
                "--engine", args.engine, "--seed", str(args.seed), "--crashes", str(crashes)]
     if args.corpus:
@@ -364,26 +444,21 @@ def main(argv: list[str] | None = None) -> int:
         command.append("--strict")
     if extra:
         command += ["--", *extra]
-    environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
-    log: list[str] = []
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
-                               env=environment)
-    assert process.stdout is not None
-    for line in process.stdout:
-        sys.stderr.write(line)
-        log.append(line)
-    code = process.wait()
-    (crashes / "run.log").write_text("".join(log), encoding="utf-8")
-    summary: dict[str, Any] = {"target": args.target, "exit_code": code}
-    if stats.is_file():
-        summary.update(json.loads(stats.read_text(encoding="utf-8")))
-    summary.update(parse_libfuzzer("".join(log)))
+    with worker_root() as root:
+        environment = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1", AUDITEX_FUZZ_TMP=str(root))
+        code, counters = run_worker(command, environment, crashes / "run.log")
+    recorded = read_stats(stats)
+    if recorded is None:
+        print(f"the worker left no readable {stats.name}: its executions and crashes are not known", file=sys.stderr)
+    summary: dict[str, Any] = {"target": args.target, "exit_code": code, **(recorded or {}), **counters}
     summary["exit_code"] = code
     (crashes / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     print("FUZZ-SUMMARY " + json.dumps(summary))
     failing = summary.get("unique_crashes", 0) if args.strict else summary.get("new_crashes", 0)
     if failing or code in (66, 70, 71, 77):
         return 77
+    if code == 0 and recorded is None:
+        return 2   # not a clean run: nothing says what it did
     return code
 
 

@@ -42,7 +42,9 @@ the exception to the target's `EXPECTED` with a comment. Entries in `known-crash
 
 Add `fuzz/targets/<name>.py` with `NAME`, `EXPECTED`, `setup()` and `TestOneInput(data: bytes)`; list it in `fuzz/targets/__init__.py`,
 give `fuzz/seeds.py` its seed set, add it to `FUZZ_SMOKE_TARGETS` in the Makefile and to `SMOKE` in `tests/test_fuzz_smoke.py`. Run product code inside
-`common.guarded()` (no writes) or `common.sandbox()` (writes only to a private temp directory).
+`common.guarded()` (no writes) or `common.sandbox()` (writes only to a private temp directory). Keep a template in
+`common.template_dir()`, which the run removes, undo a patch of a module when the input ends, and judge dates at `common.AS_OF_INSTANT`,
+the instant an offline replay uses. Catch `EXPECTED` only around the call that may refuse the input, not around the oracles.
 
 ## Campaign results (December 2026)
 

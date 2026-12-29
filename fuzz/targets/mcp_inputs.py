@@ -26,7 +26,6 @@ import json
 import os
 import shutil
 import sys
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -117,12 +116,15 @@ def _watching_open(path: Any, flags: int, mode: int = 0o777, *, dir_fd: int | No
 
 @contextlib.contextmanager
 def _as_harness() -> Iterator[None]:
-    """Commands go to the recorder and response features stay off; both are restored afterwards."""
+    """Commands go to the recorder, `os.open` is watched and response features stay off; all are restored afterwards."""
     runner, response = mcp_server.run_cli_command, os.environ.pop("AUDITEX_ENABLE_RESPONSE", None)
+    opener = os.open
     mcp_server.run_cli_command = _recorder  # type: ignore[assignment]
+    os.open = _watching_open  # type: ignore[assignment]
     try:
         yield
     finally:
+        os.open = opener  # type: ignore[assignment]
         mcp_server.run_cli_command = runner  # type: ignore[assignment]
         if response is not None:
             os.environ["AUDITEX_ENABLE_RESPONSE"] = response
@@ -134,11 +136,9 @@ def setup() -> None:
     if _templates:
         return
     if not _hook_installed:
-        sys.addaudithook(_read_hook)
-        os.open = _watching_open  # type: ignore[assignment]  # inert until a call arms `_decoy_ids`
+        sys.addaudithook(_read_hook)  # inert until a call arms `_decoy_ids`; a hook cannot be taken out again
         _hook_installed = True
-    holder = Path(tempfile.mkdtemp(prefix="auditex-fuzz-mcp-", dir=None)).resolve()
-    holder.chmod(0o700)
+    holder = common.template_dir("mcp")
     sample = seeds.m365_documents()[7]
     path = holder / "sample.json"
     path.write_text(json.dumps(sample), encoding="utf-8")
@@ -148,8 +148,8 @@ def setup() -> None:
     if code not in (0, 1) or not run.is_dir():
         raise RuntimeError(f"template replay failed with exit code {code}")
     _templates.append(run)
-    # The recorder and the response-feature switch apply only while an input runs (`_as_harness`), so a test process
-    # that also runs other MCP tests gets the real command runner back (M18-T03d).
+    # The recorder, the watched `os.open` and the response-feature switch apply only while an input runs (`_as_harness`),
+    # so a test process that also runs other MCP tests gets the real ones back (M18-T03d).
     with _as_harness():
         _ctx["handlers"] = served_handlers(mcp_server.tool_handlers(), include_active=True)
     _ctx["signatures"] = {name: inspect.signature(handler) for name, handler in _ctx["handlers"].items()}

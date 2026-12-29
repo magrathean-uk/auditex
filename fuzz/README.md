@@ -15,9 +15,12 @@ make fuzz-smoke                                          # every target for 30 s
 
 CLI (the one the Isambard kit calls): `python fuzz/run.py <target> [--seconds N] [--corpus DIR] [--crashes DIR] [-- atheris args]`.
 Other flags: `--engine auto|atheris|fallback`, `--timeout S` (per input; a hang is a crash), `--seed N`, `--stop-on-crash`, `--strict`.
-Arguments after `--` go to libFuzzer. Exit code 0 clean, 77 a new crash was recorded, 2 usage or setup failure. The last
+Arguments after `--` go to libFuzzer. Exit code 0 clean, 77 a new crash was recorded, 2 usage or setup failure, or a worker that
+exited 0 without readable statistics; any other exit code of the worker is passed on. The last
 output line is `FUZZ-SUMMARY {json}` (engine, execs, execs per second, coverage, crashes); the same JSON is in
-`<crashes>/summary.json`. Run on Linux for anything long; set `AUDITEX_FUZZ_TMP` (for example `/dev/shm`) to move the per-input sandbox.
+`<crashes>/summary.json`. Run on Linux for anything long; set `AUDITEX_FUZZ_TMP` (for example `/dev/shm`) to move
+the temporary directory. The parent process owns it: per-input sandboxes, template bundles and the throwaway environment sit in it, and it is
+removed when the run ends, fails or is stopped with Ctrl-C or SIGTERM. The corpus and crash directories stay.
 
 ## Targets
 
@@ -66,4 +69,5 @@ use Atheris wherever it installs.
   `crash-<site>-<input>` is the input, `crash-....txt` its traceback, plus `run.log`, `stats.json`, `summary.json`. One file per distinct
   `ExceptionType|path:line`. Keep crash inputs out of the repo. `stats.json` appears once import, instrumentation and `setup()`
   are done (`phase` `fuzzing`, `startup_seconds`), before the first input, is written again at every
-  new crash, and with the fallback engine ends with `phase` `done`.
+  new crash, and with the fallback engine ends with `phase` `done`. It is replaced whole, so a killed worker leaves the last complete one.
+  Without it `summary.json` still holds the worker's exit code. `run.log` is written line by line, so a stopped run keeps its log so far.
