@@ -71,6 +71,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **Attack routes.** A role limited to one unit or one application is no longer tenant-wide control.
 - **Collection.** A reply without its list, a refused or cut read, and a read that was never made are recorded as gaps,
   in a live run, a probe and a replay.
+- **Resumed runs.** The contract result is recorded after the new validation finishes. The manifest, summary and
+  checkpoint use the same run ID even when the previous manifest left it blank.
 
 ### Things that now stop or fail
 

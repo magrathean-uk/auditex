@@ -270,7 +270,7 @@ class AuditLogger:
 
 
 # Manifest keys that describe one session (a replay source, the waiver file, sampling limits, a probe, the operator's
-# preset, preflight and throttle choices): a resumed run does not inherit them from the earlier session's manifest (R051).
+# preset, preflight and throttle choices, and the result of validation): a resumed run does not inherit them (R051).
 SESSION_SCOPED_MANIFEST_KEYS = frozenset(
     {
         "collector_preset",
@@ -285,6 +285,8 @@ SESSION_SCOPED_MANIFEST_KEYS = frozenset(
         "truncated_sections",
         "probe_mode",
         "probe_surface",
+        "contract_status",
+        "contract_issue_count",
     }
 )
 
@@ -484,7 +486,7 @@ class AuditWriter:
             self._manifest["resumed_utc"] = _now_iso()
         if isinstance(existing_manifest, dict):
             for key, value in existing_manifest.items():
-                if key in {"created_utc", "resumed_utc", "run_dir", "audit_log_path", "audit_command_log_path", "debug_log_path", "collectors"}:
+                if key in {"created_utc", "resumed_utc", "run_dir", "run_id", "audit_log_path", "audit_command_log_path", "debug_log_path", "collectors"}:
                     continue
                 if key in SESSION_SCOPED_MANIFEST_KEYS:
                     # R051: these describe the session that wrote them; this session records its own or none.
