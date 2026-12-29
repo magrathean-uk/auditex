@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import shlex
 import stat
 import sys
@@ -438,9 +439,10 @@ def run_guided(args: argparse.Namespace) -> int:
     certificate_thumbprint = args.certificate_thumbprint
 
     # The tools come before the prompts, so that a missing one never costs the operator the answers they typed.
-    doctor = build_doctor_report()
-    print(f"Machine: {doctor['system']['os']} {doctor['system']['machine']}")
-    if not args.skip_tool_check:
+    doctor = None if args.skip_tool_check else build_doctor_report()
+    system = doctor["system"] if doctor is not None else {"os": platform.system(), "machine": platform.machine()}
+    print(f"Machine: {system['os']} {system['machine']}")
+    if doctor is not None:
         tool_rc = _ensure_local_tools(args, doctor.get("readiness") or {})
         if tool_rc != 0:
             return tool_rc

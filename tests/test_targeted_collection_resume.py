@@ -9,12 +9,19 @@ from __future__ import annotations
 import json
 import stat
 import sys
+from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import pytest
-from support import FAKE_CERTIFICATE_ARGS, use_fake_certificate
+from support import (
+    FAKE_CERTIFICATE_ARGS,
+    TARGETED_CANARY_FRAGMENTS,
+    assert_targeted_collection_canaries,
+    targeted_collection_canaries,
+    use_fake_certificate,
+)
 
 from azure_tenant_audit import cli
 from azure_tenant_audit.adapters import powershell_graph as pg
@@ -26,7 +33,6 @@ from azure_tenant_audit.guarded_io import UnsafeRunFileError
 SS21 = "MS.SECURITYSUITE.2.1v1"
 ALICE, BOB, CAROL = (f"{n}@configured-canary.invalid" for n in ("ss21-alice", "ss21-bob", "ss21-carol"))
 UNCONFIGURED = ("Zebulon Quarkwright", "zq-canary@unlisted-canary.invalid", "canary-domain-x.invalid")
-FRAGMENTS = ("Zebulon", "Quarkwright", "zq-canary", "unlisted-canary", "canary-domain-x", "Configured Person")
 ROW = {"Identity": "Default", "Name": "Default", "IsDefault": True, "Enabled": True,
        "EnableTargetedUserProtection": True, "TargetedUserProtectionAction": "Quarantine",
        "TargetedUsersToProtect": [f"Configured Person;{ALICE}", BOB.upper(), *UNCONFIGURED]}
@@ -113,13 +119,31 @@ def _normalised_summary(run_dir: Path):
     return [r["TargetedUsersCoverage"] for r in records if r.get("source_name") == "antiPhishPolicies"]
 
 
-def _assert_no_canaries(root: Path):
-    leaks = [(p.relative_to(root).as_posix(), f) for p in root.rglob("*") if p.is_file()
-             for f in FRAGMENTS if f.encode() in p.read_bytes()]
-    assert leaks == []
-    configured = [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()
-                  and b"configured-canary" in p.read_bytes()]
-    assert set(configured) <= {"operator-inputs/sensitive-users.txt"}
+def test_canary_scanner_checks_each_artifact_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    inputs = tmp_path / "operator-inputs"
+    inputs.mkdir()
+    samples = {
+        tmp_path / "clean.json": b"safe synthetic evidence",
+        tmp_path / "raw.json": b"Zebulon Quarkwright zq-canary unlisted-canary canary-domain-x Configured Person",
+        inputs / "sensitive-users.txt": b"ss21-alice@configured-canary.invalid",
+    }
+    for path, data in samples.items():
+        path.write_bytes(data)
+    reads = Counter()
+    read_bytes = Path.read_bytes
+
+    def count_read(path: Path) -> bytes:
+        reads[path] += 1
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", count_read)
+    unconfigured, configured = targeted_collection_canaries(tmp_path)
+
+    assert unconfigured == [("raw.json", fragment) for fragment in (
+        "Zebulon", "Quarkwright", "zq-canary", "unlisted-canary", "canary-domain-x", "Configured Person",
+    )]
+    assert configured == {"operator-inputs/sensitive-users.txt"}
+    assert reads == Counter(dict.fromkeys(samples, 1))
 
 
 def _known(digest, missing):
@@ -134,7 +158,7 @@ def test_first_run_binds_the_summary_and_the_frozen_bundle_assesses_met(harness)
     live("exchange_policy", f"{ALICE}\n{BOB}\n")
     digest = _manifest_digest(run_dir)
     assert _raw_summary(run_dir) == _known(digest, 0)
-    _assert_no_canaries(run_dir)
+    assert_targeted_collection_canaries(run_dir, configured_input=True)
     projection = project_run(run_dir)
     sections = deepcopy(projection.rule_sections)
     sections["scuba_config"] = rule_policy_section(projection, SS21, "scuba_config")
@@ -149,7 +173,7 @@ def test_an_equivalent_list_reuses_the_bound_summary(harness):
     live("exchange_policy", equivalent, "--resume-from", str(run_dir))
     assert _Adapter.anti_phish_calls == 1, "same canonical tuple and key: carried, not read again"
     assert _manifest_digest(run_dir) == digest and _raw_summary(run_dir) == _known(digest, 0)
-    _assert_no_canaries(run_dir)
+    assert_targeted_collection_canaries(run_dir, configured_input=True)
 
 
 def test_a_changed_list_of_the_same_size_is_read_again_under_the_new_binding(harness):
@@ -161,7 +185,7 @@ def test_a_changed_list_of_the_same_size_is_read_again_under_the_new_binding(har
     assert _Adapter.anti_phish_calls == 2 and new != old
     assert _raw_summary(run_dir) == _known(new, 1)
     assert old.encode() not in (run_dir / "raw/exchange_policy.json").read_bytes()
-    _assert_no_canaries(run_dir)
+    assert_targeted_collection_canaries(run_dir, configured_input=True)
 
 
 def test_a_cleared_list_is_read_again_and_proves_nothing(harness):
@@ -171,7 +195,7 @@ def test_a_cleared_list_is_read_again_and_proves_nothing(harness):
     assert _Adapter.anti_phish_calls == 2
     assert _raw_summary(run_dir) == {"version": 1, "state": "not_collected"}
     assert _manifest_digest(run_dir) is None
-    _assert_no_canaries(run_dir)
+    assert_targeted_collection_canaries(run_dir, configured_input=False)
 
 
 def test_a_list_supplied_only_on_resume_is_read_again(harness):
@@ -208,7 +232,7 @@ def test_a_changed_list_that_cannot_be_read_again_keeps_other_evidence_without_p
     assert (run_dir / "raw/exchange_policy.json").read_bytes() == stored, "the old summary is never rebound"
     assert old.encode() in stored and _manifest_digest(run_dir) != old
     assert _normalised_summary(run_dir) == [{"version": 1, "state": "not_collected"}]
-    _assert_no_canaries(run_dir)
+    assert_targeted_collection_canaries(run_dir, configured_input=True)
 
 
 def test_a_carried_bundle_with_stale_literals_is_minimised_before_reuse(harness):
@@ -237,7 +261,7 @@ def test_a_carried_bundle_with_stale_literals_is_minimised_before_reuse(harness)
     ):
         payload, reusable = resume_payload(stale, users, binding)
         assert not reusable and payload.get("transportConfig") == healthy["transportConfig"]
-        assert not [f for f in FRAGMENTS if f in json.dumps(payload)]
+        assert not [fragment for fragment in TARGETED_CANARY_FRAGMENTS if fragment in json.dumps(payload)]
         for row in payload.get("antiPhishPolicies", {}).get("value", []):
             assert row["TargetedUsersCoverage"] == {"version": 1, "state": "not_collected"}
     assert resume_payload(healthy, SensitiveUsers(), None)[1] is False

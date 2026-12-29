@@ -103,8 +103,9 @@ def check_s(ctx, out):
         fails.append(_f("explanation_sentences", expl[:80], f"{ns} sentences"))
     if len(steps) > L["max_steps"]:
         fails.append(_f("steps_count", "", f"{len(steps)} steps"))
-    for i, s in enumerate(steps):
-        if words(s) > L["step_words"] and not ctx.whole_command(s):
+    step_checks = [(s, ctx.whole_command(s)) for s in steps]
+    for i, (s, whole_command) in enumerate(step_checks):
+        if words(s) > L["step_words"] and not whole_command:
             fails.append(_f("step_words", s[:80], f"step {i}: {words(s)} words"))
     if not refs:
         fails.append(_f("refs_empty", "", "evidence_refs must be non-empty"))
@@ -129,15 +130,16 @@ def check_s(ctx, out):
     est = round(len(out.raw or json.dumps(o)) / L["chars_per_token"])
     if est > L["max_output_tokens"]:
         fails.append(_f("output_tokens", "", f"about {est} tokens"))
-    for where, txt in [("explanation", expl)] + [(f"step {i}", s) for i, s in enumerate(steps)]:
+    for where, txt, whole_command in [("explanation", expl, False)] + [
+        (f"step {i}", s, whole_command) for i, (s, whole_command) in enumerate(step_checks)
+    ]:
         if URL_RX.search(txt):
             fails.append(_f("url", URL_RX.search(txt).group(0), where))
-        for name, rx in MD_RX:
-            if where != "explanation" and ctx.whole_command(txt):
-                continue
-            m = rx.search(txt)
-            if m:
-                fails.append(_f("markdown_" + name, m.group(0)[:40], where))
+        if not whole_command:
+            for name, rx in MD_RX:
+                m = rx.search(txt)
+                if m:
+                    fails.append(_f("markdown_" + name, m.group(0)[:40], where))
         if EMDASH.search(txt):
             fails.append(_f("em_dash", EMDASH.search(txt).group(0), where))
         if CONTROL.search(txt):

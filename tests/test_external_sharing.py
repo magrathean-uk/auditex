@@ -496,6 +496,20 @@ def test_a_large_site_list_is_capped_in_the_evidence_but_counted_in_full() -> No
     assert len(finding["evidence"]["sites"]) == sharing.SITE_EVIDENCE_LIMIT and finding["evidence"]["sites_listed_truncated"]
 
 
+@pytest.mark.parametrize("count", [24, 25, 26, 49, 50, 51])
+def test_onedrive_site_and_reference_caps_preserve_order_and_full_counts(count: int) -> None:
+    snapshot = _onedrive_snapshot({"sharingCapability": "disabled"}, _personal(count, source="site"))
+    finding, = _rules(build_findings([], normalized_snapshot=snapshot), "onedrive.external_sharing_enabled")
+    evidence = finding["evidence"]
+    expected = sorted(f"site-{index}" for index in range(count))[:50]
+    assert [row["id"] for row in evidence["sites"]] == expected
+    assert [row["id"] for row in evidence["sites_exceeding_tenant_setting"]] == expected
+    assert evidence["sites_listed_truncated"] is (count > 50)
+    assert evidence["sites_with_anyone_links"] == count
+    refs = [ref for ref in finding["evidence_refs"] if ref["artifact_path"] == "normalized/onedrive_posture_objects.json"]
+    assert len(refs) == min(count, 25)
+
+
 @pytest.mark.parametrize(
     ("capability", "severity"),
     [(ANYONE, "high"), ("externalUserSharingOnly", "low"), ("existingExternalUserSharingOnly", None), ("disabled", None)],

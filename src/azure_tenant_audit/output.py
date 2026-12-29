@@ -270,7 +270,7 @@ class AuditLogger:
 
 
 # Manifest keys that describe one session (a replay source, the waiver file, sampling limits, a probe, the operator's
-# preset, preflight and throttle choices): a resumed run does not inherit them from the earlier session's manifest (R051).
+# preset, preflight and throttle choices, and the result of validation): a resumed run does not inherit them (R051).
 SESSION_SCOPED_MANIFEST_KEYS = frozenset(
     {
         "collector_preset",
@@ -285,6 +285,8 @@ SESSION_SCOPED_MANIFEST_KEYS = frozenset(
         "truncated_sections",
         "probe_mode",
         "probe_surface",
+        "contract_status",
+        "contract_issue_count",
     }
 )
 
@@ -427,8 +429,16 @@ class AuditWriter:
                 # R051: only a live session resumes a folder, and an offline replay's folder would label the live
                 # evidence as replayed with no tenant contact (its audit log keeps the replay's run.started).
                 raise ResumeRefusedError()
+        # A manifest routes both checkpoint readers through the same bounded run-file guard. An interrupted run
+        # without one retains the separate raw read used for tenant attribution and legacy checkpoint metadata.
+        has_manifest = os.path.lexists(existing_manifest_path)
+        checkpoint = None
         if tenant_id is not None:
-            self._refuse_other_tenant(existing_manifest, resuming=run_dir is not None)
+            if has_manifest:
+                checkpoint = self._read_checkpoint_payload()
+            elif os.path.lexists(self.checkpoint_state_path):
+                checkpoint = self._safe_load_json(self.checkpoint_state_path)
+            self._refuse_other_tenant(existing_manifest, checkpoint, resuming=run_dir is not None)
         if run_dir is not None and isinstance(existing_manifest, dict):
             # R114: a resumed run keeps the identity its manifest recorded, whatever the folder is called now or the
             # tenant name this session was given, so the manifest, summary and checkpoints name one run.
@@ -439,7 +449,8 @@ class AuditWriter:
             if isinstance(recorded_tenant, str) and recorded_tenant.strip():
                 tenant_name = recorded_tenant
             self._remove_post_finalization_outputs()
-        self._checkpoint_state: dict[str, dict[str, Any]] = self._load_checkpoint_state()
+        admitted_checkpoint = checkpoint if has_manifest and tenant_id is not None else self._read_checkpoint_payload()
+        self._checkpoint_state: dict[str, dict[str, Any]] = self._normalize_checkpoint_payload(admitted_checkpoint)
         self._progress_kept: set[str] = set()
         self._progress_started = [
             min(row["ts_utc"] for row in rows.values()) for path in self._progress_paths()
@@ -456,7 +467,14 @@ class AuditWriter:
         self.lone_surrogates_replaced = 0
         # How many of them were written as a visible escape (``<U+D800>``) rather than U+FFFD.
         self.lone_surrogates_escaped = 0
-        self._seed_existing_run_artifacts(resuming=run_dir is not None)
+        if has_manifest:
+            checkpoint = admitted_checkpoint
+        else:
+            if tenant_id is None and os.path.lexists(self.checkpoint_state_path):
+                checkpoint = self._safe_load_json(self.checkpoint_state_path)
+            if isinstance(checkpoint, dict):
+                self._checkpoint_state = self._normalize_checkpoint_payload(checkpoint)
+        self._seed_existing_run_artifacts(resuming=run_dir is not None, checkpoint=checkpoint)
         self.audit = AuditLogger(self.run_dir, listener=event_listener, on_replaced=self._count_replaced)
         self._manifest = {
             "schema_version": RUN_MANIFEST_SCHEMA_VERSION,
@@ -484,7 +502,7 @@ class AuditWriter:
             self._manifest["resumed_utc"] = _now_iso()
         if isinstance(existing_manifest, dict):
             for key, value in existing_manifest.items():
-                if key in {"created_utc", "resumed_utc", "run_dir", "audit_log_path", "audit_command_log_path", "debug_log_path", "collectors"}:
+                if key in {"created_utc", "resumed_utc", "run_dir", "run_id", "audit_log_path", "audit_command_log_path", "debug_log_path", "collectors"}:
                     continue
                 if key in SESSION_SCOPED_MANIFEST_KEYS:
                     # R051: these describe the session that wrote them; this session records its own or none.
@@ -500,9 +518,8 @@ class AuditWriter:
             # Before the first read, so that an interrupted run names its tenant even when it has no manifest.
             self._write_checkpoint_state(self._checkpoint_payload())
 
-    def _refuse_other_tenant(self, manifest: Any, *, resuming: bool) -> None:
+    def _refuse_other_tenant(self, manifest: Any, checkpoint: Any, *, resuming: bool) -> None:
         """Refuse a run folder that already holds the evidence of another tenant than the one this session names."""
-        checkpoint = self._safe_load_json(self.checkpoint_state_path)
         checkpoint = checkpoint if isinstance(checkpoint, dict) else {}
         requested = _tenant_label(self.tenant_id)
         sessions = [
@@ -651,7 +668,7 @@ class AuditWriter:
     def _write_json_atomic(self, path: Path, payload: Any) -> None:
         self._write_text_atomic(path, json.dumps(self.valid_text(payload), indent=2))
 
-    def _seed_existing_run_artifacts(self, *, resuming: bool) -> None:
+    def _seed_existing_run_artifacts(self, *, resuming: bool, checkpoint: Any) -> None:
         existing_summary = self._safe_load_json(self.run_dir / "summary.json")
         if isinstance(existing_summary, dict):
             for key in ("schema_version", "tenant_name", "run_id", "overall_status", "duration_seconds"):
@@ -672,18 +689,16 @@ class AuditWriter:
         # Rows an earlier version wrote can still hold a lone surrogate; this version's rows are already clean.
         self.coverage = self.valid_text(latest_coverage(rows))
 
-        existing_state = self._safe_load_json(self.checkpoint_state_path)
-        if isinstance(existing_state, dict):
-            self._checkpoint_state = self._normalize_checkpoint_payload(existing_state)
+        if isinstance(checkpoint, dict):
             # Both counts are running totals for the whole run, so the larger is the latest; adding them would
             # count the same text twice.
-            replaced = existing_state.get("lone_surrogates_replaced")
+            replaced = checkpoint.get("lone_surrogates_replaced")
             if type(replaced) is int and replaced > self.lone_surrogates_replaced:
                 self.lone_surrogates_replaced = replaced
-            recorded_dir = existing_state.get("run_dir")
+            recorded_dir = checkpoint.get("run_dir")
             if resuming and isinstance(recorded_dir, str) and recorded_dir != self.run_dir.name:
                 # Every collector may be carried forward, leaving no later checkpoint write before sealing.
-                self._write_json_atomic(self.checkpoint_state_path, {**existing_state, "run_dir": self.run_dir.name})
+                self._write_json_atomic(self.checkpoint_state_path, {**checkpoint, "run_dir": self.run_dir.name})
 
     def _indexed_coverage(self) -> list[dict[str, Any]]:
         """Coverage rows from ``index/coverage.jsonl`` (one JSON object per line); an unreadable line is skipped."""
@@ -928,15 +943,14 @@ class AuditWriter:
     def artifact_paths(self) -> list[str]:
         return list(self._manifest.get("artifacts", []))
 
-    def _load_checkpoint_state(self) -> dict[str, dict[str, Any]]:
+    def _read_checkpoint_payload(self) -> Any:
         from .run_files import UnsafeRunFileError, read_run_file
         try:
-            payload = json.loads(read_run_file(self.run_dir, self.checkpoint_state_path.relative_to(self.run_dir)).decode("utf-8"))
-            return self._normalize_checkpoint_payload(payload)
+            return json.loads(read_run_file(self.run_dir, self.checkpoint_state_path.relative_to(self.run_dir)).decode("utf-8"))
         except UnsafeRunFileError:
             raise
         except (OSError, ValueError, RecursionError):
-            return {"collectors": {}, "operations": {}}
+            return None
 
     def load_checkpoint_state(self) -> dict[str, dict[str, Any]]:
         return self._checkpoint_state
@@ -1108,17 +1122,23 @@ class AuditWriter:
 
     def discard_chunk_records(self, chunk_files: list[str]) -> None:
         """Remove this endpoint's chunks and sidecars when its evidence is withheld."""
-        for relative in chunk_files:
-            path = Path(relative)
-            if (len(path.parts) != 3 or path.parts[0] != "chunks" or ".." in path.parts
-                    or path.suffix != ".jsonl"):
-                raise ValueError("Expected a chunk path beneath chunks/<collector>")
-            target = self.run_dir / path
-            from .guarded_io import remove_guarded_output
-            for artifact in (target, target.with_suffix(".meta.json")):
-                remove_guarded_output(artifact)
-                name = str(artifact.relative_to(self.run_dir))
-                self._manifest["artifacts"] = [item for item in self._manifest["artifacts"] if item != name]
+        from .guarded_io import remove_guarded_output
+
+        discarded = set()
+        try:
+            for relative in chunk_files:
+                path = Path(relative)
+                if (len(path.parts) != 3 or path.parts[0] != "chunks" or ".." in path.parts
+                        or path.suffix != ".jsonl"):
+                    raise ValueError("Expected a chunk path beneath chunks/<collector>")
+                target = self.run_dir / path
+                for artifact in (target, target.with_suffix(".meta.json")):
+                    remove_guarded_output(artifact)
+                    discarded.add(str(artifact.relative_to(self.run_dir)))
+        finally:
+            if discarded:
+                self._manifest["artifacts"] = [item for item in self._manifest["artifacts"]
+                                               if not isinstance(item, str) or item not in discarded]
 
     def discard_unreferenced_chunks(self, collector: str) -> None:
         """Remove the collector's stored pages that its raw payload does not name: an earlier session read them."""

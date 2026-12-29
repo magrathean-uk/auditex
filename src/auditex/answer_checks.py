@@ -136,12 +136,14 @@ def _check_show(show: Any, item: Mapping[str, Any], digest: Mapping[str, Any] | 
         fail("form", "show is not a list of reference ids")
         return
     own = {value["ref"]: value["name"] for value in item["values"]}
-    others = {value["ref"] for entry in (digest["items"] if digest is not None else []) for value in entry["values"]}
+    others: set[str] | None = None
     seen: set[str] = set()
     for ref in show:
         if ref in seen:
             fail("duplicate", f"show lists {json.dumps(ref)[:40]} twice")
         elif ref not in own:
+            if others is None:
+                others = {value["ref"] for entry in (digest["items"] if digest is not None else []) for value in entry["values"]}
             where = ("another item's value" if ref in others else
                      "no value of the digest" if REF_ID.fullmatch(ref) else "not a reference id such as v4")
             fail("reference", f"{json.dumps(ref)[:40]} is {where}, not a value of this item")
@@ -255,7 +257,8 @@ def _render_summary(digest: Mapping[str, Any], summary: list[str], highlight: li
     bank = run_bank(digest)
     always = [fid for fid in bank if frames()["run"][fid]["always"]]
     lines = [bank[fid] for fid in (*always, *(fid for fid in summary if fid not in always))]
-    chosen = [item for item in digest["items"] if item["item"] in set(highlight)]
+    highlighted = set(highlight)
+    chosen = [item for item in digest["items"] if item["item"] in highlighted]
     if chosen:
         lines.append(frames()["highlight"]["heading"])
         lines.extend(f"Check: {quoted(_check_name(item))}. Verdict: {VERDICT_TEXT[item['verdict']]}."

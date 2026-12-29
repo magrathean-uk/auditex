@@ -15,6 +15,13 @@ from azure_tenant_audit.value_rules.defender_targeted_users import COVERAGE_KEY
 FIXTURES = json.loads(Path("tests/fixtures/targeted-users-coverage-v1.json").read_text())
 KNOWN = FIXTURES["cases"][0]["policy_row"][COVERAGE_KEY]
 DIGEST = FIXTURES["fixture_hmac_sha256"]
+SUMMARIES = [
+    ("Absent", {"version": 1, "state": "not_collected"}),
+    ("Bad", {"version": 1, "state": "unusable"}),
+    ("Default", KNOWN),
+    ("Minimal", {"version": 1, "state": "over_limit"}),
+    ("Nested", {"version": 1, "state": "unusable"}),
+]
 CANARIES = ["target-canary@example.invalid", "Target Canary Name", "canary-domain.invalid", "mal;formed;canary"]
 ALLOWED = {"kind", "source", "id", "key", "source_name", "display_name", COVERAGE_KEY}
 
@@ -41,13 +48,7 @@ def snapshot():
 def test_normaliser_keeps_identity_and_the_validated_summary_only():
     result = snapshot()
     records = [r for r in result["exchange_policy_objects"]["records"] if r["source_name"] == "antiPhishPolicies"]
-    by_id = {record["id"]: record for record in records}
-    assert set(by_id) == {"Default", "Bad", "Absent", "Minimal", "Nested"}
-    assert by_id["Default"][COVERAGE_KEY] == KNOWN
-    assert by_id["Bad"][COVERAGE_KEY] == {"version": 1, "state": "unusable"}
-    assert by_id["Absent"][COVERAGE_KEY] == {"version": 1, "state": "not_collected"}
-    assert by_id["Minimal"][COVERAGE_KEY] == {"version": 1, "state": "over_limit"}
-    assert by_id["Nested"][COVERAGE_KEY] == {"version": 1, "state": "unusable"}
+    assert [(record["id"], record[COVERAGE_KEY]) for record in records] == SUMMARIES
     assert all(set(record) <= ALLOWED for record in records)
     assert all(record["source"] == "exchange_policy.antiPhishPolicies" for record in records)
     text = json.dumps(result, default=str)
@@ -72,13 +73,22 @@ def test_local_index_keeps_the_summary_and_never_the_list(tmp_path):
     writer.write_bundle({"collectors": [], "overall_status": "ok"})
     root = writer.run_dir
     (root / "normalized").mkdir(exist_ok=True)
-    (root / "normalized/exchange_policy_objects.json").write_text(json.dumps(snapshot()["exchange_policy_objects"]))
+    expected = snapshot()["exchange_policy_objects"]
+    (root / "normalized/exchange_policy_objects.json").write_text(json.dumps(expected))
     database = build_run_evidence_index(root)
     connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True)
     try:
+        indexed = connection.execute(
+            "SELECT section_name, record_index, record_json FROM normalized_records ORDER BY section_name, record_index"
+        ).fetchall()
         stored = json.dumps(connection.execute("SELECT * FROM normalized_records").fetchall(), default=str)
     finally:
         connection.close()
+    decoded = [(section, index, json.loads(record)) for section, index, record in indexed]
+    assert decoded == [
+        ("exchange_policy_objects", index, record) for index, record in enumerate(expected["records"])
+    ]
+    assert [(record["id"], record[COVERAGE_KEY]) for _section, _index, record in decoded] == SUMMARIES
     assert COVERAGE_KEY in stored and DIGEST in stored          # intentional local evidence copy
     for canary in (*CANARIES, "scalar-row-canary", "list-row-canary", "TargetedUsersToProtect"):
         assert canary not in stored

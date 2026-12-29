@@ -88,7 +88,10 @@ def _observations(run_dir: Path, auth_path: Any = None) -> tuple[list[dict[str, 
         domain_rows = _rows(domain_section)
         if domain_rows:
             domains.update(domain for item in domain_rows if item.get("isVerified") is True and (domain := _domain(item.get("id"))))
-            if not domain_section.get("sample_truncated") and not domain_section.get("@odata.nextLink"):
+            cut = any(domain_section.get(marker) for marker in (
+                "sample_truncated", "collection_truncated", "bounded_sample", "@odata.nextLink",
+            ))
+            if not cut:
                 count = domain_section.get("item_count", len(domain_rows))
                 if isinstance(count, int) and count == len(domain_rows):
                     complete_domains = True

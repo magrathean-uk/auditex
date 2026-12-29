@@ -1,8 +1,8 @@
 """C2: evidence DB schema migration / forward-compat.
 
-``build_run_evidence_index`` rebuilds ``index/evidence.sqlite`` on every
-finalize via ``DROP TABLE IF EXISTS`` + ``CREATE TABLE`` for the three
-canonical tables (run_meta, section_stats, normalized_records). The
+``build_run_evidence_index`` replaces ``index/evidence.sqlite`` with a
+fresh index of the three canonical tables (run_meta, section_stats,
+normalized_records). The
 canonical contract is therefore:
 
 1. A bundle from a prior auditex release (with a different / older
@@ -18,15 +18,13 @@ rebuild emits the canonical schema with the expected data populated.
 """
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
-# Re-use the bundle prep from C1 — same shape, same offline sample, no
-# duplicated boilerplate.
-from test_finalize_idempotent import _prepare_bundle_for_finalize
+import pytest
 
 from azure_tenant_audit.evidence_db import build_run_evidence_index
-from azure_tenant_audit.finalize import finalize_bundle_contract
 
 # Tables the rebuild must produce, paired with the columns those tables
 # must have (column NAME only — types/constraints are exercised by the
@@ -48,6 +46,48 @@ _EXPECTED_TABLES: dict[str, set[str]] = {
         "source_path",
     },
 }
+
+_SECTION_DOCUMENTS = (
+    ("empty", '{"kind":"empty","records":[]}'),
+    ("groups", '{"kind":"groups","records":[{"id":"g1","display_name":"First group"}]}'),
+    ("users", '{"kind":"users","records":[{"key":"user:u2","id":"u2","active":true},'
+              '{"key":"user:u1","id":"u1","active":false,"labels":["synthetic"]}]}'),
+)
+_RUN_DOC = '{"run_id":"migration","tenant_name":"example","created_utc":"2026-11-12T09:00:00Z"}'
+_SUMMARY_DOC = '{"run_id":"migration","tenant_name":"example","overall_status":"ok"}'
+
+
+@pytest.fixture
+def small_bundle(tmp_path: Path) -> Path:
+    run_dir = tmp_path / "example-migration"
+    normalized = run_dir / "normalized"
+    run_dir.mkdir(mode=0o700)
+    normalized.mkdir(mode=0o700)
+    (run_dir / "run-manifest.json").write_text(_RUN_DOC, encoding="utf-8")
+    (run_dir / "summary.json").write_text(_SUMMARY_DOC, encoding="utf-8")
+    for section, document in _SECTION_DOCUMENTS:
+        (normalized / f"{section}.json").write_text(document, encoding="utf-8")
+    return run_dir
+
+
+def _assert_normalized_records(conn: sqlite3.Connection) -> None:
+    assert conn.execute("SELECT section_name, item_count, source_path FROM section_stats ORDER BY section_name").fetchall() == [
+        ("empty", 0, "normalized/empty.json"),
+        ("groups", 1, "normalized/groups.json"),
+        ("users", 2, "normalized/users.json"),
+    ]
+    stored = conn.execute(
+        "SELECT section_name, record_index, record_key, record_json FROM normalized_records ORDER BY section_name, record_index"
+    ).fetchall()
+    assert [(section, index, key, json.loads(row)) for section, index, key, row in stored] == [
+        ("groups", 0, "groups:g1", {"id": "g1", "display_name": "First group"}),
+        ("users", 0, "user:u2", {"key": "user:u2", "id": "u2", "active": True}),
+        ("users", 1, "user:u1", {"key": "user:u1", "id": "u1", "active": False, "labels": ["synthetic"]}),
+    ]
+    assert conn.execute("SELECT DISTINCT run_id, tenant_name FROM normalized_records").fetchall() == [("migration", "example")]
+    meta = dict(conn.execute("SELECT key, value FROM run_meta"))
+    assert json.loads(meta.pop("summary")) == json.loads(_SUMMARY_DOC)
+    assert meta == {**json.loads(_RUN_DOC), "run_dir": "example-migration"}
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -88,17 +128,14 @@ def _plant_legacy_db(target: Path) -> None:
         conn.commit()
 
 
-def test_legacy_evidence_db_is_replaced_with_canonical_schema(tmp_path: Path) -> None:
+def test_legacy_evidence_db_is_replaced_with_canonical_schema(small_bundle: Path) -> None:
     """Plant a foreign-schema DB; rebuild; assert exactly the canonical
     tables emerge with the right columns and the legacy artefacts are
     gone."""
-    writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
-    finalize_bundle_contract(**kwargs)
-
-    legacy_db = writer.run_dir / "index" / "evidence.sqlite"
+    legacy_db = small_bundle / "index" / "evidence.sqlite"
     _plant_legacy_db(legacy_db)
 
-    rebuilt_path = build_run_evidence_index(writer.run_dir)
+    rebuilt_path = build_run_evidence_index(small_bundle)
     assert rebuilt_path == legacy_db
 
     with sqlite3.connect(rebuilt_path) as conn:
@@ -119,66 +156,42 @@ def test_legacy_evidence_db_is_replaced_with_canonical_schema(tmp_path: Path) ->
 
 
 def test_rebuild_populates_normalized_records_after_legacy_overwrite(
-    tmp_path: Path,
+    small_bundle: Path,
 ) -> None:
     """The rebuild must source data from the bundle's normalized/*.json
     files, not from the previous DB. Plant a legacy DB, rebuild, and
     confirm the normalized records appear."""
-    writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
-    finalize_bundle_contract(**kwargs)
-
-    legacy_db = writer.run_dir / "index" / "evidence.sqlite"
+    legacy_db = small_bundle / "index" / "evidence.sqlite"
     _plant_legacy_db(legacy_db)
 
-    build_run_evidence_index(writer.run_dir)
+    build_run_evidence_index(small_bundle)
 
     with sqlite3.connect(legacy_db) as conn:
-        record_count = conn.execute(
-            "SELECT COUNT(*) FROM normalized_records"
-        ).fetchone()[0]
-        section_count = conn.execute(
-            "SELECT COUNT(*) FROM section_stats"
-        ).fetchone()[0]
-        meta_count = conn.execute("SELECT COUNT(*) FROM run_meta").fetchone()[0]
-
-    assert record_count > 0, (
-        "rebuild did not re-populate normalized_records from normalized/*.json"
-    )
-    assert section_count > 0, "rebuild did not re-populate section_stats"
-    assert meta_count > 0, "rebuild did not re-populate run_meta"
+        _assert_normalized_records(conn)
 
 
-def test_rebuild_is_safe_when_target_db_does_not_exist(tmp_path: Path) -> None:
+def test_rebuild_is_safe_when_target_db_does_not_exist(small_bundle: Path) -> None:
     """Cold path: no legacy DB, no prior finalize — rebuild must still
     produce a valid canonical DB so an external script can run
     build_run_evidence_index against an existing bundle without
     re-finalising."""
-    writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
-    finalize_bundle_contract(**kwargs)
-
-    db_path = writer.run_dir / "index" / "evidence.sqlite"
-    db_path.unlink()  # remove the DB the finalize call just produced
-
-    build_run_evidence_index(writer.run_dir)
+    db_path = small_bundle / "index" / "evidence.sqlite"
+    assert not db_path.exists()
+    assert build_run_evidence_index(small_bundle) == db_path
 
     with sqlite3.connect(db_path) as conn:
         assert _all_tables(conn) == set(_EXPECTED_TABLES)
-        assert (
-            conn.execute("SELECT COUNT(*) FROM normalized_records").fetchone()[0] > 0
-        )
+        _assert_normalized_records(conn)
 
 
-def test_rebuild_drops_foreign_indexes(tmp_path: Path) -> None:
+def test_rebuild_drops_foreign_indexes(small_bundle: Path) -> None:
     """Foreign indexes from the legacy DB must not survive the rebuild
     — an external SQLite tool inspecting the rebuilt file should see
     only the indexes defined in ``_INDEXES``."""
-    writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
-    finalize_bundle_contract(**kwargs)
-
-    legacy_db = writer.run_dir / "index" / "evidence.sqlite"
+    legacy_db = small_bundle / "index" / "evidence.sqlite"
     _plant_legacy_db(legacy_db)
 
-    build_run_evidence_index(writer.run_dir)
+    build_run_evidence_index(small_bundle)
 
     with sqlite3.connect(legacy_db) as conn:
         index_names = {

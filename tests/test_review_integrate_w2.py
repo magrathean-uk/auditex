@@ -162,16 +162,22 @@ def test_r083_google_run_prints_its_dns_notice_before_collection(tmp_path, monke
     from azure_tenant_audit.dns_lookup import DEFAULT_DOH_ENDPOINT, DOH_ENDPOINT_ENV
 
     monkeypatch.delenv(DOH_ENDPOINT_ENV, raising=False)
-    contexts = _fake_dns_run(monkeypatch)
+    notices = []
 
-    run_google_live(GoogleRunConfig(tenant_name="Example", out=tmp_path, run_name="dns", collectors="google_dns_posture"))
+    def assert_notice_before_collection() -> None:
+        capture = capsys.readouterr()
+        notices.extend(line for line in capture.err.splitlines() if line.startswith("Collection notice: "))
+        assert len(notices) == 1
+        assert DEFAULT_DOH_ENDPOINT in notices[0] and "--exclude google_dns_posture" in notices[0]
+        assert "Collection notice" not in capture.out
 
-    captured = capsys.readouterr()
+    contexts = _fake_dns_run(monkeypatch, on_collect=assert_notice_before_collection)
+    assert run_google_live(GoogleRunConfig(
+        tenant_name="Example", out=tmp_path, run_name="dns", collectors="google_dns_posture",
+    )) == 0
     assert contexts, "the DNS collector ran"
-    notices = [line for line in captured.err.splitlines() if line.startswith("Collection notice: ")]
-    assert len(notices) == 1
-    assert DEFAULT_DOH_ENDPOINT in notices[0] and "--exclude google_dns_posture" in notices[0]
-    assert "Collection notice" not in captured.out
+    captured = capsys.readouterr()
+    assert "Collection notice" not in captured.err + captured.out
 
 
 def test_r083_google_run_without_dns_prints_no_dns_notice(tmp_path, monkeypatch, capsys) -> None:  # noqa: ANN001

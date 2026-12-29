@@ -397,7 +397,8 @@ above are additive under this version.
 Added in `2026-12-25` (older bundles still load and validate). `gate-drift` gains `worsened_count_at_or_above_threshold` and `worsened_at_or_above_threshold` (see "Drift
 gate: findings that got worse"). A handoff gains the limitation `run_status` when the run status is not `ok`, a CSV
 export can end with more than one `row_source` row, and an entry of `omitted_sections` can carry `artifact` in place of
-`read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. In the MFA
+`read_with`. The `overall_status` of a notification is `invalid` when the run failed contract validation. Notifications
+from a probe carry `probe_mode` and a `scope_notice`, and label the result an access check. In the MFA
 verdicts of `identity_control_verdicts.json`, `excluded_locations` stays but is always empty (see "MFA verdicts:
 conditions that leave a sign-in out"). `probe`'s `evidence_gates` and `can_trust` judge a collector by all its reads; a read skipped as
 `m365_cli_not_used` makes it partial, any other skipped section does not.
@@ -2079,6 +2080,12 @@ and are in `findings/findings.json`.
 
 A collector is trusted in `live-readiness.json` and `audit-plan.json` only with at least one successful non-derived live read; successful empty reads count, while skipped, failed, derived and offline rows do not. Offline audit plans therefore have zero trusted gates. The permissions ledger also exposes gates that are not live-verified.
 
+When Google Workspace probe dependencies are missing, the probe exits 2 and the coverage ledger reports `not_run`
+with reason `missing_google_dependencies`. Readiness attributes the block to `local_tool`. A Gmail probe that finds no
+eligible mailbox or samples one with Gmail disabled exits 0 and records `live_read: false`. Readiness leaves that
+collector unverified and the coverage ledger reports `not_run` with reason `no_live_read` or
+`mail_service_not_enabled`, respectively.
+
 Quality still follows capabilities, coverage gaps and blockers, so when a sole collector's reads are all skipped without a section-scoped gap or blocker it can be `complete` with `human_reviewer_required: false` and `trusted_gate_count: 0`, while readiness is `setup_only`. After a preflight skip, the manifest and audit plan list the remaining collectors in `selected_collectors`, while readiness includes the original selection.
 
 `live-readiness.json` and `audit-plan.json` classify each blocker as `auth_scope`, `admin_role`, `license`, `service_absent`, `local_tool`, `tenant_policy`, `runtime`, or `unverified`. They now share the same per-collector evidence-gate rows so reviewer wording, blocker kind, and next-step guidance stay aligned across both artifacts. This distinction is required for enterprise handoff because a missing local module, an unlicensed tenant workload, and a missing OAuth scope need different customer actions.
@@ -2086,6 +2093,12 @@ Quality still follows capabilities, coverage gaps and blockers, so when a sole c
 `api-inventory.json` also carries, additively and without a schema version change, `observed_ledger.sharepoint_admin_rest` (`request_attempts`, `methods_seen`, `endpoints`, `write_calls`, `refused`, `refused_count`), `observed_ledger.outside_declared.sharepoint_admin_rest`, and `counts.observed_sharepoint_admin_rest_requests` and `counts.observed_sharepoint_admin_rest_endpoints`, built from the `sharepoint_admin_rest.request` and `sharepoint_admin_rest.refused` audit events of the opt-in SharePoint admin read. Its non-GET calls join `safety.observed_write_calls`, its methods `safety.observed_methods`, and its refused requests `safety.refused_calls`. A ledger without the section reads as no such request.
 
 `api-inventory.json` records the enterprise API call ledger: declared collectors, the collectors' declared call rows (`observed_calls`, the expected set), required and missing permissions, status, item counts, read/write classification, data class, and no-content-read safety. Its `schema_version` is `2026-10-22`. That version adds, additively: `observed_ledger` (the methods, endpoints and commands read back from `audit-log.jsonl`, the calls refused, and observed calls outside the declared set); `observed_ledger.teams_admin_rest`, `observed_ledger.instrumentation.teams_admin_rest` (`google_api`, `power_platform` and `power_bi` are always false there: no event records their requests) and `observed_ledger.outside_declared.teams_admin_rest`; `counts.observed_graph_requests`, `observed_graph_endpoints`, `observed_teams_admin_rest_requests`, `observed_teams_admin_rest_endpoints`, `observed_commands`, `refused_calls` and `observed_outside_declared`; `safety.observation_basis` (`transport_audit_log` or `coverage_ledger_only`), `observed_methods`, `observed_write_calls`, `observed_content_read_calls`, `observed_log_complete`, `malformed_log_lines`, `refused_calls` and `observed_outside_declared`; `observed_ledger.log` (`readable`, `malformed_lines`, `empty: true` for a log with no event at all next to calls the run declared, and `interrupted_lines` for lines an interrupted session left unfinished; `safety.interrupted_log_lines` repeats the count); and `command` and `command_variants` on declared command rows. `safety.read_only` and `safety.no_content_reads` are re-derived from the observed ledger and can only become stricter than the declaration; any refused call, unverified `$batch` request, malformed log line or empty log (a log with no event at all next to calls the run declared: it was emptied or never written, so it observed nothing) makes `read_only` false (and the audit-plane validator then rejects the bundle). An unfinished line counts as malformed only when what is left of it does not show a `GET` or an event that is no call. A run that declared no call, and an offline replay (`observation_basis` `offline_replay`), are not affected. The PowerShell adapter logs `command.completed` with the command words, the return code and the outcome (`status` `ok` or `failed`, `error_class`), and `command.failed` (timeout, exception, no `pwsh`) with the command words too; the ledger reads that status instead of `rc=<code>` and ends a command that never completed as `failed`. `validation.json` reports `observed_call_outside_declared` as a warning when the ledger saw a call the collectors never declared (`observed_ledger.outside_declared`), and `auditex gate` and `gate-drift` add a warning naming up to three of them. Consumers that ignore unknown keys are unaffected. Audit-plane bundles fail validation when this artifact reports tenant writes or body/file content reads. See `docs/reference/api-call-catalog.md` for the customer-facing review path.
+
+An explicit empty `observed_calls` list declares no Graph or PowerShell calls. If that list is absent, the ledger has
+no declared set for those comparisons. The ledger combines nonempty Graph `$select` and `$expand` values across
+repeated query parameters. For a recorded Graph batch with one known method, that method applies to each inner URL.
+When a batch records mixed methods, the method for each endpoint is `UNVERIFIED` and the summary retains the recorded
+methods. A repeated PowerShell command is read-only only if every observation for that adapter was read-only.
 
 Endpoint templates replace identifiers with `{id}`: a GUID, a segment with `@`, an all-digit segment, an opaque identifier of 24 or more characters that contains a digit or one of `_`, `=` and `-`, and the domain name in `/domains/{id}/federationConfiguration`. The declared federation read carries its `optional_permissions` in the call row. A long letters-only segment such as `deviceCompliancePolicies` or `roleEligibilitySchedules` is a resource name and is kept, so sibling endpoints stay distinct and an undeclared one is listed under `outside_declared`. Content-read detection (`safety.no_content_reads`) covers message and attachment endpoints, `$value`, driveItem and OneNote content, calendar `events` and `calendarView` (the default calendar, a calendar by id and a calendar inside a group), group `threads`, `conversations` and `posts`, `getAllMessages`, SharePoint list `items`, To Do `tasks` and the search query endpoint, and a `$select` of `body`, `bodyPreview`, `uniqueBody` or `content` or an `$expand` of a content collection, whether the query is passed as a parameter, left inside a next-page URL or carried in a `$batch` inner URL. It is a denylist: an endpoint it does not name is not classified as content. `observed_ledger.graph` also lists `redirects` (`from`, `host`, `path`, `count`: the hops `GraphClient` followed, never their query) and `redirects_refused` (a redirect that was not followed). Resource-token requests are counted under `auth.token_requests` like the Graph token request.
 
@@ -2162,8 +2175,9 @@ counts by verdict, `fixed_text_items`, the run `summary`, one entry per item of 
   number that could not be assessed. `selection` holds only what the model chose.
 - An answer made with an earlier frame version stays valid for bundle validation, but readers refuse it as made by
   another Auditex version; `auditex explain` makes it again.
-- A selection that fails the answer checks, or an item the model did not answer, shows the item's fixed text and is
-  counted in `fixed_text_items`; the printed answer states that count.
+- A rejected selection or an item the model did not answer shows the item's fixed text. The printed answer gives
+  the count in `fixed_text_items`. Readers preserve the validated `failures[].check` codes for items and the summary
+  and supply their own details. The `no_answer` code identifies an absent model response.
 - Every item of the digest appears once, in the rules' order, whatever the model selected; no model output
   and no tenant text can drop, hide or reorder a not met item.
 - Readers never trust the stored text. The report section and `auditex_local_answer` rebuild the run's digest from
@@ -2510,7 +2524,8 @@ An unreadable grant or credential diff has state `unparsable`. Raw targets carry
 `consent_grant`, `federated_credential_diff` or `key_credential_diff` object. The raw and normalised evidence retain no actor
 details or original modified property values for these activities.
 
-`breach.consent_granted_recent` raises high when the event's permissions include a High or Critical
+`breach.consent_granted_recent` combines all readable grants for the same service principal within an
+audit event. It raises high when those permissions include a High or Critical
 delegated permission from `configs/risky-delegated-permissions.json`, `Mail.Send`, `full_access_as_user`
 or `EWS.AccessAsUser.All`. Other successful in-window consents raise medium. `breach.federated_credential_added`
 compares old and new credential IDs on a successful in-window change. Each new ID raises high when the

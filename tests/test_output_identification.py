@@ -67,8 +67,10 @@ def _action_plan_run(tmp_path: Path) -> Path:
     pack = run / "reports" / "report-pack.json"
     payload = json.loads(pack.read_text())
     payload["action_plan"] = [
+        {"id": "a-0", "title": "Low", "severity": "low", "status": "open", "rule_id": "r0"},
+        {"id": "a-2", "title": "Second", "severity": "high", "status": "open", "rule_id": "r1"},
+        {"id": "a-00", "title": "Other rule", "severity": "high", "status": "open", "rule_id": "r2"},
         {"id": "a-1", "title": "=SUM(1)", "severity": "high", "status": "open", "rule_id": "r1"},
-        {"id": "a-2", "title": "Second", "severity": "low", "status": "open", "rule_id": "r2"},
     ]
     pack.write_text(json.dumps(payload))
     from gate_support import rehash
@@ -88,7 +90,8 @@ def test_csv_contract_is_unchanged_and_the_cli_names_an_action_plan_csv(
     rows = list(csv.reader(io.StringIO(content)))
     assert rows[0][:2] == ["id", "title"] and rows[0][10] == "framework_mappings"  # the first eleven columns keep their place
     assert rows[-1][0] == "row_source" and rows[-1][1] == CSV_ACTION_PLAN_NOTICE  # closing marker stays
-    assert [row[0] for row in rows[1:-1]] == ["a-1", "a-2"] and rows[1][1] == "'=SUM(1)"  # ordering, formula guard
+    assert [row[0] for row in rows[1:-1]] == ["a-1", "a-2", "a-00", "a-0"]
+    assert rows[1][1] == "'=SUM(1)"
     capsys.readouterr()
     assert main(["export", "run", "csv", str(run), "--exclude-section", "findings"]) == 0
     seen = capsys.readouterr()
@@ -149,7 +152,14 @@ def test_every_file_named_by_an_instruction_is_in_the_pack_and_validation_resolv
     assert verify_enterprise_handoff_pack(pack)["valid"]
 
 
-def test_omitted_validation_is_explicitly_unavailable_and_listed_apart(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("platform", "provider"), [
+    ("m365", "Microsoft 365"),
+    ("google_workspace", "Google Workspace"),
+    (None, "not recorded in this bundle"),
+])
+def test_omitted_validation_is_explicitly_unavailable_and_listed_apart(
+    tmp_path: Path, platform: str | None, provider: str,
+) -> None:
     from auditex.report_pack import _render_pack_readme
     from auditex.reporting import enterprise_handoff
 
@@ -160,7 +170,7 @@ def test_omitted_validation_is_explicitly_unavailable_and_listed_apart(tmp_path:
     assert "`source-artifacts/validation.json`" not in handoff
     assert "| validation.json | not included (original run only) |" in handoff
     manifest = {
-        "handoff_status": "ready", "source": {"tenant": {"platform": "m365"}},
+        "handoff_status": "ready", "source": {"tenant": {"platform": platform} if platform else {}},
         "generated_files": [{"path": "handoff.md", "sha256": "0" * 64}],
         "source_artifacts": [
             {"source_path": "run-manifest.json", "present": True, "path": "source-artifacts/run-manifest.json", "sha256": "1" * 64},
@@ -170,7 +180,7 @@ def test_omitted_validation_is_explicitly_unavailable_and_listed_apart(tmp_path:
     readme = _render_pack_readme(manifest)
     assert "Validation result file: not included in this pack" in readme and "`source-artifacts/validation.json`" not in readme
     assert "## Not In This Pack" in readme and "not_in_bundle_hashes" in readme
-    assert "Provider: Microsoft 365" in readme or "Provider:" in readme
+    assert [line for line in readme.splitlines() if line.startswith("- Provider: ")] == [f"- Provider: {provider}"]
 
 
 def test_handoff_leads_with_verification_and_limitations_before_inventory(pack: Path) -> None:

@@ -412,7 +412,7 @@ def _thousand_findings() -> tuple[dict, list[dict]]:
     return pack, findings
 
 
-@pytest.mark.parametrize("width", [60, 80, 120])
+@pytest.mark.parametrize("width", [40, 60, 80, 120])
 def test_demo_summary_fits_the_terminal_with_a_thousand_findings_and_keeps_exact_counts(width: int) -> None:
     from auditex.demo import _step_summary
 
@@ -424,12 +424,12 @@ def test_demo_summary_fits_the_terminal_with_a_thousand_findings_and_keeps_exact
     assert _fits(text, width) == []
     assert "CRITICAL 250" in text and "LOW 250" in text
     assert re.search(r"identity\s+█+ 900", text) and "1000 findings in total" in text
-    assert "Bars are scaled to fit; the numbers are exact counts." in text
+    assert "Bars are scaled to fit; the numbers are exact counts." in " ".join(text.split())
     assert "x" * 40 in text  # the long category name is printed whole
     assert max(line.count("█") for line in text.splitlines()) <= width - 14
 
 
-@pytest.mark.parametrize("width", [60, 80, 120])
+@pytest.mark.parametrize("width", [40, 60, 80, 120])
 def test_demo_walkthrough_fits_the_terminal_with_a_long_sample_path(tmp_path: Path, width: int) -> None:
     stream = io.StringIO()
     long_dir = tmp_path / ("a-very-long-folder-name-" * 3)
@@ -445,14 +445,112 @@ def test_demo_walkthrough_fits_the_terminal_with_a_long_sample_path(tmp_path: Pa
     assert str(long_dir / "demo" / "explorer.html") in text.replace("file://", "")
 
 
-def test_demo_collector_lines_show_the_recorded_status_word_and_no_tick_for_a_partial(tmp_path: Path) -> None:
-    stream = io.StringIO()
-    assert run_demo(DemoOptions(out_dir=tmp_path / "demo", sample=REPO_ROOT / FALLBACK_SAMPLE, pause=False, html=False,
-                                stream=stream)) == 0
-    text = stream.getvalue()
+def _seed_demo_result(out: Path, tenant: str, name: str, pack: object) -> Path:
+    run = out / f"{tenant}-{name}"
+    (run / "checkpoints").mkdir(parents=True)
+    (run / "reports").mkdir()
+    (run / "run-manifest.json").write_text(json.dumps({"run_id": name, "tenant_name": tenant}), encoding="utf-8")
+    (run / "validation.json").write_text('{"valid": true}', encoding="utf-8")
+    (run / "checkpoints/checkpoint-state.json").write_text(json.dumps({"collectors": {
+        "identity": {"status": "partial", "item_count": 7}, "security": {"status": "ok", "item_count": 11},
+    }}), encoding="utf-8")
+    if pack is not None:
+        (run / "reports/report-pack.json").write_text(json.dumps(pack), encoding="utf-8")
+    return run
 
-    assert re.search(r"✔ \w+: \d+ records, ok", text)
-    assert "Bundle contract: valid" in text
+
+def test_demo_collector_lines_show_the_recorded_status_word_and_no_tick_for_a_partial(tmp_path: Path, monkeypatch) -> None:
+    from auditex import demo
+
+    sample = tmp_path / "optionally-partial.json"
+    sample.write_text('{"identity": {}, "security": {}, "intune": {}}', encoding="utf-8")
+
+    def fake_run(_sample, out, tenant, name, **kwargs):
+        _seed_demo_result(out, tenant, name, {"findings": []})
+        return 0
+
+    monkeypatch.setattr(demo, "run_offline", fake_run)
+    monkeypatch.setattr(demo, "_step_handoff", lambda *_: True)
+    stream = io.StringIO()
+    assert run_demo(DemoOptions(out_dir=tmp_path / "demo", sample=sample, pause=False, html=False, stream=stream)) == 0
+    lines = stream.getvalue().splitlines()
+
+    assert [line for line in lines if line.lstrip().startswith(("✔ identity", "! identity"))] == ["  ! identity: 7 records, partial"]
+    assert "  ✔ security: 11 records, ok" in lines
+    assert "  ! intune: records not recorded, status not recorded" in lines
+    assert "  Bundle contract: valid" in lines
+
+
+@pytest.mark.parametrize("pack", [None, {"findings": None}, {"findings": [7]}, "invalid report"])
+def test_demo_refuses_unreadable_findings_instead_of_claiming_an_empty_register(tmp_path: Path, monkeypatch, pack) -> None:
+    from auditex import demo
+
+    sample = tmp_path / "supplied.json"
+    sample.write_text("{}", encoding="utf-8")
+
+    def fake_run(_sample, out, tenant, name, **kwargs):
+        _seed_demo_result(out, tenant, name, pack)
+        return 0
+
+    monkeypatch.setattr(demo, "run_offline", fake_run)
+    monkeypatch.setattr(demo, "_step_handoff", lambda *_: pytest.fail("unreadable report reached handoff"))
+    stream = io.StringIO()
+
+    assert run_demo(DemoOptions(out_dir=tmp_path / "demo", sample=sample, pause=False, html=False, stream=stream)) == 1
+    assert "The report pack has no readable findings register." in stream.getvalue()
+    assert "No findings in this run." not in stream.getvalue()
+
+
+def test_clean_before_and_after_demo_reads_the_empty_packed_registers(tmp_path: Path, monkeypatch) -> None:
+    from auditex import demo
+
+    sample = tmp_path / demo.DEMO_SAMPLE.name
+    sample.write_text("{}", encoding="utf-8")
+    sample.with_name(demo.REMEDIATED_SAMPLE.name).write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(demo, "resolve_resource_path", lambda *_: sample)
+    monkeypatch.setattr(demo, "_step_handoff", lambda *_: True)
+    dates = []
+
+    def fake_run(_sample, out, tenant, name, *, as_of, **kwargs):
+        dates.append((name, as_of))
+        run = _seed_demo_result(out, tenant, name, {"findings": []})
+        assert not (run / "findings/findings.json").exists()
+        return 0
+
+    monkeypatch.setattr(demo, "run_offline", fake_run)
+    stream = io.StringIO()
+
+    assert run_demo(DemoOptions(out_dir=tmp_path / "demo", pause=False, html=False, stream=stream)) == 0
+    assert dates == [(demo.DEMO_RUN_NAME, demo.DEMO_AS_OF), ("after-fixes", demo.DEMO_AS_OF)]
+    assert "No findings in this run." in stream.getvalue()
+    assert "Findings: 0 → 0   resolved 0" in stream.getvalue()
+
+
+def test_supplied_demo_filenames_do_not_select_the_bundled_date_or_remediation(tmp_path: Path, monkeypatch) -> None:
+    from datetime import UTC, datetime
+
+    from auditex import demo
+
+    paths = [tmp_path / demo.DEMO_SAMPLE.name, tmp_path / "renamed.json"]
+    for path in [*paths, tmp_path / demo.REMEDIATED_SAMPLE.name]:
+        path.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(demo, "_step_handoff", lambda *_: True)
+    calls = []
+
+    def fake_run(path, out, tenant, name, *, as_of, **kwargs):
+        calls.append((path.name, as_of))
+        _seed_demo_result(out, tenant, name, {"findings": []})
+        return 0
+
+    monkeypatch.setattr(demo, "run_offline", fake_run)
+    date = datetime(2026, 11, 3, tzinfo=UTC)
+    for index, (path, as_of) in enumerate([(paths[0], None), (paths[1], None), (paths[0], date)]):
+        stream = io.StringIO()
+        assert run_demo(DemoOptions(out_dir=tmp_path / f"demo-{index}", sample=path, as_of=as_of, pause=False,
+                                    html=False, stream=stream)) == 0
+        assert "re-audit" not in stream.getvalue()
+
+    assert calls == [(paths[0].name, None), (paths[1].name, None), (paths[0].name, date)]
 
 
 def test_demo_marks_a_collector_without_a_recorded_status_and_a_missing_verdict() -> None:

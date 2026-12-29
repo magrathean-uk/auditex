@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,6 @@ def _args(**overrides: Any) -> SimpleNamespace:
         "tenant_name": "acme",
         "collectors": None,
         "exclude": None,
-        "include_exchange": False,
         "offline": False,
         "sample": "sample.json",
         "run_name": None,
@@ -122,20 +122,21 @@ def test_the_command_line_default_reads_users_in_pages_of_500(tmp_path: Path) ->
     from azure_tenant_audit.collectors.identity import IdentityCollector
     from azure_tenant_audit.collectors.licensing import LicensingCollector
 
-    def requested(*flags: str) -> dict[tuple[str, str], str | None]:
+    def requested(*flags: str) -> Counter[tuple[str, str, str | None]]:
         args = build_parser().parse_args(["--tenant-name", "acme", "--collectors", "identity,licensing", *flags])
         plan = build_live_run_plan(
             args, output_dir=tmp_path, collector_config=CollectorConfig.from_path("configs/collector-definitions.json"),
             permission_hints={}, profile=get_profile("global-reader"),
         )
-        sizes: dict[tuple[str, str], str | None] = {}
+        sizes: Counter[tuple[str, str, str | None]] = Counter()
 
         class _Client:
             def get_json(self, path: str, params: Any = None, full_url: bool = False) -> dict[str, Any]:  # noqa: ARG002
                 return {"value": []}
 
             def get_all(self, path: str, params: Any = None) -> list[dict[str, Any]]:
-                sizes[(path, params.get("$select", ""))] = params.get("$top")
+                if path in {"/users", "/groups"}:
+                    sizes[path, params.get("$select", ""), params.get("$top")] += 1
                 return []
 
             def iter_pages(self, path: str, params: Any = None) -> Any:
@@ -145,10 +146,16 @@ def test_the_command_line_default_reads_users_in_pages_of_500(tmp_path: Path) ->
             collector.run({"client": _Client(), "top": plan.run_config.top_items, "page_size": plan.run_config.page_size})
         return sizes
 
-    default = requested()
-    assert [size for (path, _), size in default.items() if path == "/users"] == ["500", "500", "500"]
-    assert {size for (path, _), size in default.items() if path == "/groups"} == {"100"}
-    explicit = requested("--page-size", "50")
+    inventory = ("/users", "id,displayName,userPrincipalName,mail,jobTitle,department,userType,accountEnabled,"
+                 "lastPasswordChangeDateTime,createdDateTime,onPremisesImmutableId")
+    sign_in = ("/users", "id,signInActivity")
+    user_licensing = ("/users", "id,displayName,userPrincipalName,assignedLicenses,licenseAssignmentStates")
+    groups = ("/groups", "id,displayName,mail,groupTypes,createdDateTime,isAssignableToRole")
+    group_licensing = ("/groups", "id,displayName,assignedLicenses")
+    assert requested() == Counter([
+        (*inventory, "500"), (*sign_in, "500"), (*user_licensing, "500"), (*groups, "100"), (*group_licensing, "100"),
+    ])
     # The user inventory never asks for fewer than 100 rows without an operator limit.
-    assert sorted(size for (path, _), size in explicit.items() if path == "/users") == ["100", "50", "50"]
-    assert {size for (path, _), size in explicit.items() if path == "/groups"} == {"50"}
+    assert requested("--page-size", "50") == Counter([
+        (*inventory, "100"), (*sign_in, "50"), (*user_licensing, "50"), (*groups, "50"), (*group_licensing, "50"),
+    ])

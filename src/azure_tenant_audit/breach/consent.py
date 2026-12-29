@@ -11,6 +11,7 @@ Recent consents use the bounded directory audit read and its minimised grant sco
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from datetime import datetime
 from functools import lru_cache
 from typing import Any
@@ -246,20 +247,48 @@ def recent_consent_coverage(
     return ({RECENT_RULE_ID: gap} if gap else {}), {}
 
 
+@dataclass
+class _ConsentObservations:
+    events: dict[str, dict[str, Any]] = field(default_factory=dict)
+    permissions: set[str] = field(default_factory=set)
+    app_ids: set[str] = field(default_factory=set)
+
+
 @register
 def consent_granted_recent(snapshot: dict[str, Any], *, now: datetime, window_days: int) -> list[dict[str, Any]]:
+    from .. import findings as core
+
     changes, _ = _recent_consents(snapshot, now, window_days)
     if not changes:
         return []
     risky = _folded_high_scopes()
-    findings = {}
+    observations: dict[tuple[str, str], _ConsentObservations] = {}
     for event, grant in changes:
-        principal_id = grant["service_principal_id"]
-        scope_names = grant["permission_names"]
+        key = (event["id"], grant["service_principal_id"])
+        if key not in observations:
+            observations[key] = _ConsentObservations()
+        held = observations[key]
+        evidence_key = str(event.get("key") or event["id"])
+        held.events.setdefault(evidence_key, event)
+        held.permissions.update(grant["permission_names"])
+        if grant.get("app_id"):
+            held.app_ids.add(grant["app_id"])
+
+    findings = []
+    for (event_id, principal_id), held in observations.items():
+        scope_names = sorted(held.permissions)
         high_risk = [name for name in scope_names if name.casefold() in risky]
-        finding_id = f"breach:consent_granted_recent:{event['id']}:{principal_id}"
-        findings[finding_id] = finding(
-            finding_id=finding_id,
+        event, *other_events = (held.events[key] for key in sorted(held.events))
+        returned = {
+            "state": "read",
+            "service_principal_id": principal_id,
+            "permission_names": scope_names,
+            "high_risk_scopes": high_risk,
+        }
+        if len(held.app_ids) == 1:
+            returned["app_id"], = held.app_ids
+        result = finding(
+            finding_id=f"breach:consent_granted_recent:{event_id}:{principal_id}",
             rule_id=RECENT_RULE_ID,
             severity="high" if high_risk else "medium",
             title="Application consent granted inside the breach window",
@@ -267,6 +296,9 @@ def consent_granted_recent(snapshot: dict[str, Any], *, now: datetime, window_da
             section=SECTION,
             record={key: event[key] for key in ("id", "key", "activity_time") if key in event},
             affected=[principal_id],
-            returned_value={**grant, "high_risk_scopes": high_risk},
+            returned_value=returned,
         )
-    return list(findings.values())
+        for other in other_events:
+            result["evidence_refs"].extend(core._normalized_evidence_refs(SECTION, other, "security"))
+        findings.append(result)
+    return findings

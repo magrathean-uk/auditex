@@ -122,21 +122,31 @@ def test_numeric_suffix_and_trailing_dot_ip_are_rejected(tmp_path, last_label):
         assert load_partner_domains(path).domains == (domain,)
 
 
-def test_regular_file_only_and_read_once(tmp_path, monkeypatch):
-    path = tmp_path / "input.txt"
-    path.write_text(CANARIES[0])
-    opened = []
+def _observe_partner_file_opens(path: Path, monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
+    opened: list[tuple[int, bool]] = []
     original = os.open
+    parent = path.parent.stat()
 
     def open_spy(name, flags, *args, **kwargs):
-        if str(name) == path.name and kwargs.get("dir_fd") is not None:
-            opened.append(flags)
+        candidate = Path(os.fsdecode(name))
+        dir_fd = kwargs.get("dir_fd")
+        if candidate == path or (
+            candidate == Path(path.name) and dir_fd is not None and os.path.samestat(os.fstat(dir_fd), parent)
+        ):
+            opened.append((flags, dir_fd is not None))
         return original(name, flags, *args, **kwargs)
 
     monkeypatch.setattr(os, "open", open_spy)
+    return opened
+
+
+def test_regular_file_only_and_read_once(tmp_path, monkeypatch):
+    path = tmp_path / "input.txt"
+    path.write_text(CANARIES[0])
+    opened = _observe_partner_file_opens(path, monkeypatch)
     assert load_partner_domains(path).domains == CANARIES[:1]
-    assert len(opened) == 1
-    assert opened[0] & os.O_ACCMODE == os.O_RDONLY
+    [(flags, descriptor_relative)] = opened
+    assert descriptor_relative and flags & os.O_ACCMODE == os.O_RDONLY
     for non_file in (tmp_path, tmp_path / "missing"):
         with pytest.raises(PartnerDomainsError):
             load_partner_domains(non_file)
@@ -218,27 +228,28 @@ def test_partner_domain_prefix_redaction(equals):
 @pytest.mark.parametrize("guided", [False, True])
 @pytest.mark.parametrize("equals", [False, True])
 def test_partner_domain_prefix_rejected_before_file_open(tmp_path, monkeypatch, capsys, caplog, guided, equals):
+    from auditex.cli import main as product_main
     from auditex.guided import build_guided_parser
 
     path = tmp_path / (CANARIES[0] + ".txt")
     path.write_text(CANARIES[0])
     out = tmp_path / "runs"
-    opened = []
-    original = os.open
-
-    def open_spy(name, flags, *args, **kwargs):
-        if Path(name) == path:
-            opened.append(flags)
-        return original(name, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", open_spy)
+    opened = _observe_partner_file_opens(path, monkeypatch)
     parser = build_guided_parser() if guided else cli.build_parser()
+    command = product_main if guided else cli.main
+    command_prefix = ["guided-run"] if guided else []
     full = "--partner-domains"
+    full_args = [full + "=" + str(path)] if equals else [full, str(path)]
+    parsed = parser.parse_args(["--out", str(out), *full_args])
+    assert load_partner_domains(parsed.partner_domains).domains == CANARIES[:1]
+    [(flags, descriptor_relative)] = opened
+    assert descriptor_relative and flags & os.O_ACCMODE == os.O_RDONLY
+    opened.clear()
     for end in range(3, len(full)):
         prefix = full[:end]
         argv = [prefix + "=" + str(path)] if equals else [prefix, str(path)]
         with pytest.raises(SystemExit) as caught:
-            parser.parse_args(["--out", str(out), *argv])
+            command([*command_prefix, "--out", str(out), *argv])
         assert caught.value.code == 2
         diagnostic = capsys.readouterr().err + caplog.text
         assert "error: invalid arguments" in diagnostic

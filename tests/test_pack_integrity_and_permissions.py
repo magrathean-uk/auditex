@@ -465,13 +465,12 @@ def test_a_pack_carries_no_absolute_path_of_the_operators_machine(bundle: Path, 
     pack = _write_pack(bundle, tmp_path)
     needles = {str(bundle), str(bundle.resolve()), str(tmp_path), str(tmp_path.resolve()), str(pack), str(pack.resolve())}
 
-    offenders = {
-        str(path.relative_to(pack)): needle
-        for path in pack.rglob("*")
-        if path.is_file()
-        for needle in needles
-        if needle in path.read_text(encoding="utf-8", errors="ignore")
-    }
+    offenders = {}
+    for path in pack.rglob("*"):
+        if path.is_file():
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            if matching := sorted(needle for needle in needles if needle in text):
+                offenders[str(path.relative_to(pack))] = matching
 
     assert offenders == {}
     manifest = _json(pack / "pack-manifest.json")
@@ -776,8 +775,10 @@ def test_api_calls_markdown_renders_the_transport_ledger_beside_the_declared_row
     assert "| GET | /devices | v1.0 | 1 |" in text and "| GET | /users | v1.0 | 1 | 200: 1 |" in text
     assert "| m365_cli | purview hold list | 1 | ok: 1 | True |" in text
     assert "| graph | DELETE /users/x | not a read |" in text
-    assert "### Calls outside the declared set" in text and "| graph | GET /devices |" in text
-    assert "- Observed calls outside the declared set: 1" in text
+    outside = text.split("### Calls outside the declared set", 1)[1]
+    asserted_rows = [line for line in outside.splitlines() if line.startswith(("| graph |", "| command |"))]
+    assert asserted_rows == ["| graph | GET /devices |", "| command | m365_cli purview hold list |"]
+    assert "- Observed calls outside the declared set: 2" in text
     # The log shows a refused call, so the run is not read-only, and the page says it was observed.
     assert "- Read-only: False (observed in the transport audit log)" in text
 
@@ -810,25 +811,26 @@ def test_the_handoff_and_pack_of_a_replay_say_it_was_replayed_and_never_claim_tr
     counts = handoff["counts"]
     assert counts["declared_calls"] == counts["api_calls"]
     assert {"observed_graph_requests", "observed_commands", "observed_outside_declared"} <= set(counts)
-    for name in ("README.md", "handoff.md", "api-calls.md", "report.md"):
-        text = (pack / name).read_text(encoding="utf-8")
+    documents = {name: (pack / name).read_text(encoding="utf-8")
+                 for name in ("README.md", "handoff.md", "api-calls.md", "report.md")}
+    for name, text in documents.items():
         assert "Read-only: True (replayed from demo_tenant.json, no tenant contact)" in text, name
         assert "No content reads: True (replayed from demo_tenant.json, no tenant contact)" in text, name
         assert "observed in the transport audit log" not in text, name
         assert not re.search(r"(Read-only|No content reads): True(?! \()", text), name
     for name in ("README.md", "handoff.md", "api-calls.md"):
-        text = (pack / name).read_text(encoding="utf-8")
+        text = documents[name]
         assert "Declared calls:" in text and "- API calls:" not in text, name
         assert "Observed Graph requests" not in text, name
         assert "Observed calls: none (replayed from demo_tenant.json, no tenant contact" in text, name
-    assert "- Observation basis: offline_replay" in (pack / "handoff.md").read_text(encoding="utf-8")
-    api = (pack / "api-calls.md").read_text(encoding="utf-8")
+    assert "- Observation basis: offline_replay" in documents["handoff.md"]
+    api = documents["api-calls.md"]
     assert "## Observed calls (transport ledger)" in api and "No transport ledger applies" in api
     assert "Graph requests attempted" not in api
-    report = (pack / "report.md").read_text(encoding="utf-8")  # report.md nests the ledger under its API Calls section
+    report = documents["report.md"]  # report.md nests the ledger under its API Calls section
     assert not re.search(r"^## Observed calls", report, re.MULTILINE)
     assert re.search(r"^### Observed calls \(transport ledger\)", report, re.MULTILINE)
-    assert "every observed API call" not in (pack / "README.md").read_text(encoding="utf-8")
+    assert "every observed API call" not in documents["README.md"]
     assert "transport audit log recorded no" not in " ".join(row["message"] for row in handoff["limitations"])
 
 
@@ -838,13 +840,14 @@ def test_a_google_replay_pack_says_it_was_replayed_not_observed_or_merely_declar
     assert inventory["safety"]["observation_basis"] == "offline_replay"
     assert inventory["safety"]["replay_source"] == "google_workspace_sample.json"
 
-    for name in ("README.md", "handoff.md", "api-calls.md", "report.md"):
-        text = (pack / name).read_text(encoding="utf-8")
+    documents = {name: (pack / name).read_text(encoding="utf-8")
+                 for name in ("README.md", "handoff.md", "api-calls.md", "report.md")}
+    for name, text in documents.items():
         assert "Read-only: True (replayed from google_workspace_sample.json, no tenant contact)" in text, name
         assert "No content reads: True (replayed from google_workspace_sample.json, no tenant contact)" in text, name
         assert not re.search(r"(Read-only|No content reads): True(?! \()", text), name
         assert "observed in the transport audit log" not in text, name
-    handoff = (pack / "handoff.md").read_text(encoding="utf-8")
+    handoff = documents["handoff.md"]
     assert "Auditex still stayed read-only" not in handoff
     assert "nothing was observed about calls to a tenant" in handoff
     assert _json(pack / "handoff.json")["safety"]["observation_basis"] == "offline_replay"
@@ -937,6 +940,7 @@ def test_the_rendered_report_and_the_explorer_are_private_inside_the_run(bundle:
 
     rendered = render_report(run_dir=str(bundle), format_name="html", profile="local")
     page = write_explorer([bundle], bundle / "reports" / "explorer.html")
+    assert stat.S_IMODE(page.lstat().st_mode) == 0o600, page
     via_cli = auditex_cli.main(["report", "explorer", str(bundle)])
 
     assert via_cli == 0

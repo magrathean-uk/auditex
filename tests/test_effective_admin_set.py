@@ -7,6 +7,7 @@ source was blocked, truncated or not run. Every ``identity.global_admin_*`` rule
 from __future__ import annotations
 
 import json
+from copy import deepcopy
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -400,33 +401,37 @@ _ERROR = {"error": "Forbidden", "error_class": "insufficient_permissions"}
 
 
 @pytest.mark.parametrize(
-    ("label", "identity_extra", "governance", "reason"),
+    ("label", "identity_extra", "governance", "reason", "principals"),
     [
-        ("assignments_blocked", {"roleAssignments": dict(_ERROR)}, None, "role_assignments_blocked"),
-        ("assignments_truncated", {"roleAssignments": {"value": [], "collection_truncated": True}}, None, "role_assignments_truncated"),
-        ("definitions_blocked", {"roleDefinitions": dict(_ERROR)}, None, "role_definitions_blocked"),
-        ("eligibility_blocked", {}, {"roleAssignmentSchedules": {"value": []}, "roleEligibilitySchedules": dict(_ERROR)}, "role_eligibility_schedules_blocked"),
-        ("active_schedules_truncated", {}, {"roleAssignmentSchedules": {"value": [], "collection_truncated": True}, "roleEligibilitySchedules": {"value": []}}, "role_assignment_schedules_truncated"),
-        ("fanout_incomplete", {"roleAssignableGroupMembers": {"value": [], "fanout": {"fanout_complete": False}}}, None, "group_membership_fanout_truncated"),
-        ("fanout_blocked", {"roleAssignableGroupMembers": dict(_ERROR)}, None, "group_membership_fanout_blocked"),
+        ("assignments_blocked", {"roleAssignments": dict(_ERROR)}, None, "role_assignments_blocked", set()),
+        ("assignments_truncated", {"roleAssignments": {"value": [], "collection_truncated": True}}, None, "role_assignments_truncated", set()),
+        ("definitions_blocked", {"roleDefinitions": dict(_ERROR)}, None, "role_definitions_blocked", set()),
+        ("eligibility_blocked", {}, {"roleAssignmentSchedules": {"value": []}, "roleEligibilitySchedules": dict(_ERROR)}, "role_eligibility_schedules_blocked", {"u1"}),
+        ("active_schedules_truncated", {}, {"roleAssignmentSchedules": {"value": [], "collection_truncated": True}, "roleEligibilitySchedules": {"value": []}}, "role_assignment_schedules_truncated", {"u1"}),
+        ("fanout_incomplete", {"roleAssignableGroupMembers": {"value": [], "fanout": {"fanout_complete": False}}}, None, "group_membership_fanout_truncated", {"u1"}),
+        ("fanout_blocked", {"roleAssignableGroupMembers": dict(_ERROR)}, None, "group_membership_fanout_blocked", {"u1"}),
         (
             "fanout_cut",
             {"roleAssignableGroupMembers": {"value": [], "collection_truncated": True, "fanout": {"fanout_complete": True}}},
             None,
             "group_membership_fanout_truncated",
+            {"u1"},
         ),
     ],
 )
 def test_a_blocked_or_truncated_source_makes_the_set_unknown_with_the_reason(
-    label: str, identity_extra: dict[str, Any], governance: dict[str, Any] | None, reason: str
+    label: str, identity_extra: dict[str, Any], governance: dict[str, Any] | None, reason: str, principals: set[str]
 ) -> None:
     identity = _identity(["u1"], [_assignment("u1")], extra=identity_extra)
 
-    summary = _summary(_snapshot(identity, governance))
+    snapshot = _snapshot(identity, governance)
+    summary = _summary(snapshot)
 
     assert summary["state"] == "unknown", label
     assert summary["reasons"] == [reason]
-    assert all(row["state"] == "unknown" for row in _rows(_snapshot(identity, governance)).values())
+    rows = _rows(snapshot)
+    assert set(rows) == principals
+    assert all(row["state"] == "unknown" for row in rows.values())
 
 
 def test_pim_schedules_that_were_never_collected_are_unknown_not_empty() -> None:
@@ -675,8 +680,12 @@ def test_the_builder_is_pure_and_deterministic() -> None:
         "evidence": evidence,
     }
 
-    assert build_effective_admin_set(**inputs) == build_effective_admin_set(**inputs)
-    assert [row["kind"] for row in build_effective_admin_set(**inputs)] == ["effective_admin_set_summary", "effective_admin"]
+    first_input, second_input = deepcopy(inputs), deepcopy(inputs)
+    first_output = build_effective_admin_set(**first_input)
+    second_output = build_effective_admin_set(**second_input)
+    assert first_input == inputs and second_input == inputs
+    assert first_output == second_output
+    assert [row["kind"] for row in first_output] == ["effective_admin_set_summary", "effective_admin"]
 
 
 # --- the Global Administrator rules read the set ----------------------------------------------------
@@ -846,13 +855,13 @@ def test_mfa_is_checked_for_eligible_and_group_administrators_and_not_duplicated
         auth_methods={"userRegistrationDetails": {"value": registrations}},
     )
 
-    critical = {row["affected_objects"][0] for row in _by_rule(snapshot, "identity.global_admin_mfa_not_registered")}
-    privileged = _by_rule(snapshot, "identity.privileged_mfa_not_registered")
-
-    assert critical == {"u-elig@contoso.test", "u-group@contoso.test"}
+    findings = build_findings([], normalized_snapshot=snapshot)
+    critical = [row for row in findings if row["rule_id"] == "identity.global_admin_mfa_not_registered"]
+    privileged = [row for row in findings if row["rule_id"] == "identity.privileged_mfa_not_registered"]
+    assert sorted(row["affected_objects"] for row in critical) == [["u-elig@contoso.test"], ["u-group@contoso.test"]]
     assert [row["affected_objects"] for row in privileged] == [["u-exo@contoso.test"]]
-    assert not _by_rule(snapshot, "identity.user_mfa_not_registered")
-    for finding in _by_rule(snapshot, "identity.global_admin_mfa_not_registered"):
+    assert not any(row["rule_id"] == "identity.user_mfa_not_registered" for row in findings)
+    for finding in (*critical, *privileged):
         _assert_refs_resolve(snapshot, finding)
 
 
@@ -1366,12 +1375,13 @@ def test_the_administrator_scope_lists_enabled_counted_administrators_and_their_
     identity = _identity(user_rows=users, assignments=[_assignment("ga-1"), _assignment("ga-2"), _assignment("u-exo", EXCHANGE_ADMIN)])
     snapshot = _snapshot(identity)
 
-    scope = admin_scope(_records(snapshot), identity["roleDefinitions"]["value"])
+    scope = admin_scope(_records(snapshot), snapshot["role_definitions"]["records"])
 
     assert scope is not None and scope.complete is True
     assert scope.admin_principal_ids == frozenset({"ga-1", "u-exo"}), "a disabled administrator cannot sign in"
-    assert scope.held_role_ids == frozenset({GLOBAL_ADMIN.lower(), EXCHANGE_ADMIN.lower()})
-    assert GLOBAL_ADMIN.lower() in scope.privileged_role_ids and "reader-role" not in scope.privileged_role_ids
+    assert scope.held_role_ids == frozenset({GLOBAL_ADMIN, EXCHANGE_ADMIN})
+    assert scope.privileged_role_ids == frozenset({GLOBAL_ADMIN, EXCHANGE_ADMIN, USER_ADMIN})
+    assert scope.principal_roles == {"ga-1": frozenset({GLOBAL_ADMIN}), "u-exo": frozenset({EXCHANGE_ADMIN})}
     assert scope.guest_admin_count == 0
 
 

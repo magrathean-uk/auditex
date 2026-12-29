@@ -11,6 +11,7 @@ from hashlib import sha256
 from pathlib import Path
 
 import pytest
+from test_value_rules_replay import SP13_KIT_GATE, review_relabel
 from test_value_rules_vectors import STAGE6_POLICIES, _grouped, _rows, _strip_names
 
 from azure_tenant_audit.scuba_precheck import (
@@ -31,7 +32,7 @@ def rows_s6():
     return _grouped(FIXTURE)
 
 
-def _check_rows(policy, rows):
+def _check_rows(policy, rows, *, full_coverage=True):
     rule = catalogue()["policies"][policy]
     reached = set()
     for row in rows:
@@ -59,7 +60,8 @@ def _check_rows(policy, rows):
         assert assess(policy, _strip_names(sections)) == record, row["vector_id"]
         assert sections == before, row["vector_id"]
         reached.add(record["cell"])
-    assert reached == set(cells_for(policy))
+    if full_coverage:
+        assert reached == set(cells_for(policy))
 
 
 @pytest.mark.parametrize("policy", sorted(STAGE6_POLICIES))
@@ -84,6 +86,11 @@ def test_manifest_hash_counts_and_complete_cell_coverage(rows_s6):
                for row in rows if row["source_kind"] != "constructed") == 613
 
 
+def _stage6_source_row(row, criticality):
+    # Some archived constructed rows omit criticality, and predate the narrower SharePoint closed gate.
+    return review_relabel({"criticality": criticality, **row})[0]
+
+
 def test_optional_full_stage6_source():
     source = os.getenv("AUDITEX_TEST_VALUE_RULE_VECTORS_V391")
     if not source:
@@ -92,9 +99,31 @@ def test_optional_full_stage6_source():
     from azure_tenant_audit.resources import open_text_resource
     items = json.loads(open_text_resource("configs/scuba-policy-sections.json"))["policies"]
     for policy in STAGE6_POLICIES:
-        # Full sources omit criticality on some constructed rows.
-        rows = [{"criticality": items[policy]["policy_item"]["criticality"], **row} for row in grouped[policy]]
+        rows = [_stage6_source_row(row, items[policy]["policy_item"]["criticality"]) for row in grouped[policy]]
         _check_rows(policy, rows)
+
+
+@pytest.mark.parametrize(("setting", "gold", "expected"), [
+    (0, "not_met", "not_met"), (1, "met", "met"), (2, "not_met", "not_met"), (None, "not_met", "not_assessed"),
+])
+def test_stage6_replay_applies_the_sharepoint_gate_correction_without_editing_archived_rows(setting, gold, expected):
+    policy = "MS.SHAREPOINT.1.3v1"
+    settings = {"SharingCapability": 3}
+    if setting is not None:
+        settings["SharingDomainRestrictionMode"] = setting
+    archived = {
+        "vector_id": f"constructed:{policy}:archived_{setting}", "policy": policy,
+        "sections": {"SPO_tenant": [settings]}, "rule_cell": "closed_gate", "rule_verdict": "not_applicable",
+        "rule_reason_code": "policy_not_applicable", "rule_reason_text": "Sharing capability " + SP13_KIT_GATE,
+        "rule_cited_sections": ["SPO_tenant"], "gold_verdict": gold, "divergence_id": "D52", "disagreement": "expected: D52",
+    }
+    original = deepcopy(archived)
+    corrected = _stage6_source_row(archived, "SHALL")
+    assert archived == original
+    assert corrected["rule_verdict"] == expected
+    _check_rows(policy, [corrected, _stage6_source_row(corrected, "SHALL")], full_coverage=False)
+    with pytest.raises(AssertionError):
+        _check_rows(policy, [_stage6_source_row({**corrected, "rule_verdict": "not_applicable"}, "SHALL")], full_coverage=False)
 
 
 @pytest.mark.parametrize("policy", sorted(p for p in STAGE6_POLICIES if p.startswith("MS.SHAREPOINT.")))

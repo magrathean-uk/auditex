@@ -224,16 +224,13 @@ def _finding_time(item: Mapping[str, Any]) -> str:
     return ""
 
 
-def _reference_rows(item: Mapping[str, Any], columns: int) -> list[str]:
+def _reference_rows(
+    refs: list[tuple[str, str, Mapping[str, Any]]], fallback: str, columns: int,
+) -> list[str]:
     """One subordinate row per evidence reference. Each observation shows its time once: the reference's own
     collection time, else the finding's, else the row says it is not recorded."""
-    fallback = _finding_time(item)
     rows = []
-    for ref in _dict_rows(item.get("evidence_refs")):
-        artifact = _text(ref.get("artifact_path")).strip()
-        record = _text(ref.get("record_key"))
-        if not (artifact or record.strip()):
-            continue
+    for artifact, record, ref in refs:
         source = _id_html(artifact) if artifact else _unavailable("Artifact not recorded")
         key = f' <span class="ref-key">record {_id_html(record)}</span>' if record.strip() else ""
         stamp = _text(ref.get("collected_at")).strip() or fallback
@@ -259,12 +256,18 @@ def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor
     # Anchors and dispositions go by the position in the run, so each row keeps its own.
     for position, item in sorted(enumerate(rows), key=lambda row: (
             _SEVERITY_RANK.get(_text(row[1].get("severity")).strip().lower(), 99), _text(row[1].get("title")).casefold())):
-        refs = [ref for ref in _dict_rows(item.get("evidence_refs"))
-                if _text(ref.get("artifact_path")).strip() or _text(ref.get("record_key")).strip()]
+        evidence = item.get("evidence_refs")
+        refs = []
+        for ref in evidence if isinstance(evidence, list) else []:
+            if isinstance(ref, Mapping):
+                artifact = _text(ref.get("artifact_path")).strip()
+                record = _text(ref.get("record_key"))
+                if artifact or record.strip():
+                    refs.append((artifact, record, ref))
         if position in proof_rows:
             # The Proof Table of this report has this finding's group: count its rows and link to them.
             proof = f'<a href="#{_proof_anchor(position)}">{_html(_plural_word(proof_rows[position], "proof row"))}</a>'
-        elif item.get("evidence_refs") is None:
+        elif evidence is None:
             proof = _unavailable("Not recorded")
         else:
             proof = _html(_plural_word(len(refs), "reference"))
@@ -287,7 +290,7 @@ def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor
         ]
         if text:
             block.append(f'<tr class="finding-text"><td colspan="4">{"".join(text)}</td></tr>')
-        block.extend(_reference_rows(item, 4))
+        block.extend(_reference_rows(refs, _finding_time(item), 4))
         body.append(f'<tbody class="finding">{"".join(block)}</tbody>')
     opening = f'<section id="{anchor}">' if anchor else "<section>"
     if not body:

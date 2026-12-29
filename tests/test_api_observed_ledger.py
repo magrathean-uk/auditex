@@ -535,15 +535,21 @@ def test_writer_marks_a_run_whose_log_shows_a_write_as_not_read_only(tmp_path: P
 
 def test_finalize_writes_an_observed_ledger_for_an_offline_run(tmp_path: Path) -> None:
     writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
+    writer.log_event("run.started", "Offline run started", {"mode": "offline", "sample": "/synthetic/operator/fake-sample.json"})
     finalize_bundle_contract(**kwargs)
 
     manifest = json.loads((writer.run_dir / "run-manifest.json").read_text(encoding="utf-8"))
     inventory = json.loads((writer.run_dir / manifest["api_inventory_path"]).read_text(encoding="utf-8"))
 
-    assert inventory["observed_ledger"]["source"] == "audit-log.jsonl"
-    assert inventory["observed_ledger"]["graph"]["request_attempts"] == 0
-    assert inventory["observed_ledger"]["graph"]["data_methods_seen"] == []
-    assert inventory["safety"]["observation_basis"] == "transport_audit_log"
+    ledger = inventory["observed_ledger"]
+    assert ledger["source"] == "audit-log.jsonl" and ledger["basis"] == "offline_replay"
+    assert ledger["replay"] == {"source_file": "fake-sample.json", "tenant_contact": False}
+    assert ledger["graph"]["request_attempts"] == ledger["graph"]["batch_requests"] == ledger["graph"]["batch_inner_requests"] == 0
+    assert ledger["graph"]["data_methods_seen"] == []
+    assert ledger["teams_admin_rest"]["request_attempts"] == ledger["sharepoint_admin_rest"]["request_attempts"] == 0
+    assert ledger["commands"]["executed"] == []
+    assert inventory["safety"]["observation_basis"] == "offline_replay"
+    assert inventory["safety"]["replay_source"] == "fake-sample.json"
     assert inventory["safety"]["read_only"] is True
     validation = json.loads((writer.run_dir / "validation.json").read_text(encoding="utf-8"))
     assert validation["valid"] is True, validation["issues"]
@@ -566,6 +572,85 @@ def test_writer_replaces_a_ledger_the_caller_supplied(tmp_path: Path) -> None:
 
 def _batch_started(**batch: Any) -> dict[str, Any]:
     return _event("graph.request.started", method="POST", url=f"{GRAPH_ROOT}/$batch", attempt=1, params={}, batch=batch)
+
+
+@pytest.mark.parametrize(("query", "expected"), [
+    ("", False), ("?$select=&$expand=", False), ("?$select=&$select=body", True), ("?$select=body&$select=", True),
+    ("?$expand=&$expand=attachments", True), ("?$expand=attachments&$expand=", True),
+    ("?$select=id&$select=&$select=body", True), ("?$expand=&$expand=manager&$expand=attachments", True),
+])
+@pytest.mark.parametrize("batch", [False, True])
+def test_repeated_selectors_keep_content_evidence_in_graph_and_batch(query, expected, batch) -> None:
+    endpoint = f"/users{query}"
+    events = [_batch_started(size=1, methods=["GET"], urls=[endpoint])] if batch else _get(f"{GRAPH_ROOT}{endpoint}")
+    inventory = with_observed_ledger(_inventory(), events)
+    graph = inventory["observed_ledger"]["graph"]
+    assert (graph["request_attempts"], graph["batch_inner_requests"]) == (1, int(batch))
+    assert graph["data_methods_seen"] == ["GET"] and inventory["safety"]["read_only"] is True
+    assert inventory["safety"]["content_reads"] is expected
+    assert len(graph["content_read_calls"]) == int(expected)
+    assert graph["write_calls"] == []
+
+
+@pytest.mark.parametrize(("methods", "endpoint_method"), [
+    (["HEAD"], "HEAD"), (["HEAD", "GET"], "UNVERIFIED"), (["GET", "HEAD"], "UNVERIFIED"),
+])
+def test_batch_observation_does_not_invent_per_endpoint_methods(methods, endpoint_method) -> None:
+    urls = ["/users", "/groups"]
+    summary = _batch_started(size=len(urls), methods=methods, urls=urls)
+    inventory = with_observed_ledger(_inventory(), [summary])
+    graph = inventory["observed_ledger"]["graph"]
+    assert {(row["endpoint"], row["method"], row["count"]) for row in graph["endpoints"]} == {
+        (endpoint, endpoint_method, 1) for endpoint in urls
+    }
+    assert (graph["request_attempts"], graph["batch_requests"], graph["batch_inner_requests"]) == (1, 1, 2)
+    assert graph["methods_seen"] == ["POST"] and graph["data_methods_seen"] == sorted(methods)
+    assert graph["write_calls"] == [{"method": "HEAD", "endpoint": "/$batch", "via": "$batch"}]
+    assert inventory["safety"]["observed_methods"] == sorted(methods)
+    assert inventory["safety"]["read_only"] is False and inventory["safety"]["write_actions"] is True
+
+
+@pytest.mark.parametrize(("declared", "outside_graph", "outside_commands"), [
+    (None, 0, 0),
+    ([], 101, 1),
+    ([{"method": "COMMAND", "command": "Get-Mailbox"}], 101, 0),
+    ([{"method": "GET", "endpoint": "/syntheticResource0"}], 100, 1),
+    ([{"method": "GET", "endpoint": "/syntheticResource0"}, {"method": "COMMAND", "command": "Get-Mailbox"}], 100, 0),
+])
+def test_outside_declared_distinguishes_an_explicit_empty_set_and_keeps_the_listing_cap(declared, outside_graph, outside_commands) -> None:
+    events = [entry for i in range(101) for entry in _get(f"{GRAPH_ROOT}/syntheticResource{i}")]
+    events.append(_event("command.started", adapter="powershell_graph", command="Get-Mailbox", command_words=["Get-Mailbox"]))
+    inventory = _inventory()
+    if declared is None:
+        inventory.pop("observed_calls")
+    else:
+        inventory["observed_calls"] = declared
+    observed = with_observed_ledger(inventory, events)
+    outside = observed["observed_ledger"]["outside_declared"]
+    assert outside["count"] == outside_graph + outside_commands
+    assert len(outside["graph"]) == min(outside_graph, 100) and len(outside["commands"]) == outside_commands
+    assert observed["safety"]["read_only"] is True and observed["safety"]["write_actions"] is False
+    assert observed["safety"]["observed_outside_declared"] == outside["count"]
+
+
+def test_repeated_command_read_only_flags_combine_and_stay_adapter_scoped() -> None:
+    def _command(adapter, text, status):
+        return [
+            _event("command.started", adapter=adapter, command=text, command_words=["Get-Mailbox"]),
+            _event("command.completed", adapter=adapter, command=text, status=status),
+        ]
+
+    read = _command("powershell_graph", "Get-Mailbox", "ok")
+    unrecognised = _command("powershell_graph", "Unrecognised-Command", "failed")
+    other = _command("m365dsc", "Get-Mailbox", "ok")
+    results = [with_observed_ledger(_inventory(), [*commands, *other]) for commands in ([*read, *unrecognised], [*unrecognised, *read])]
+    assert results[0] == results[1]
+    observed = results[0]["observed_ledger"]["commands"]
+    assert observed["write_calls"] == [{"adapter": "powershell_graph", "command": "Get-Mailbox"}]
+    assert [(row["adapter"], row["read_only"], row["count"], row["statuses"]) for row in observed["executed"]] == [
+        ("m365dsc", True, 1, {"ok": 1}), ("powershell_graph", False, 2, {"failed": 1, "ok": 1}),
+    ]
+    assert results[0]["safety"]["read_only"] is False
 
 
 def test_a_batch_summary_without_methods_is_not_treated_as_get_only() -> None:

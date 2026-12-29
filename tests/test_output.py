@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
+from typing import Any
 
 import jsonschema
 import pytest
 
+from azure_tenant_audit import guarded_io, run_files
 from azure_tenant_audit.output import AuditWriter
 
 
@@ -126,6 +128,68 @@ def test_checkpoint_round_trip_preserves_collectors_and_operations(tmp_path: Pat
     reloaded = AuditWriter(tmp_path, tenant_name="acme", run_dir=writer.run_dir)
     assert reloaded.load_collector_checkpoint_state()["identity"]["item_count"] == 7
     assert reloaded.load_operation_checkpoint_state()["purview"]["auditLogJobs"]["item_count"] == 12
+
+
+@pytest.mark.parametrize(
+    ("state", "expected_reads"),
+    [("fresh", ["bounded"]), ("interrupted", ["raw", "bounded"]), ("resumed", ["bounded"])],
+)
+def test_writer_reuses_checkpoint_reads_with_the_same_guard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, state: str, expected_reads: list[str],
+) -> None:
+    tenant_id = "00000000-0000-4000-8000-000000000001"
+    created = "2025-02-03T09:10:11+00:00"
+    run_dir = None
+    if state != "fresh":
+        writer = AuditWriter(tmp_path, tenant_name="acme", run_name="read-count", tenant_id=tenant_id)
+        writer.write_checkpoint("identity", {"status": "ok", "item_count": 7})
+        writer.write_export_checkpoint("purview", "auditLogJobs", status="ok", item_count=12, message="export complete")
+        checkpoint = json.loads(writer.checkpoint_state_path.read_text(encoding="utf-8"))
+        checkpoint["collectors"]["identity"]["ts_utc"] = created
+        writer.checkpoint_state_path.write_text(json.dumps(checkpoint), encoding="utf-8")
+        if state == "resumed":
+            writer.write_bundle({"tenant_id": tenant_id, "collectors": [], "overall_status": "partial", "mode": "azure_cli"})
+        run_dir = writer.run_dir
+        writer.release_run_lock()
+
+    reads: list[str] = []
+    raw_read = guarded_io.read_guarded_bytes
+    bounded_read = run_files.read_run_file
+
+    def count_raw(path: str | Path, **kwargs: Any) -> bytes:
+        if Path(path).name == "checkpoint-state.json":
+            reads.append("raw")
+        return raw_read(path, **kwargs)
+
+    def count_bounded(directory: str | Path, relative: str | Path, **kwargs: Any) -> bytes:
+        if Path(relative).name == "checkpoint-state.json":
+            reads.append("bounded")
+        return bounded_read(directory, relative, **kwargs)
+
+    monkeypatch.setattr(guarded_io, "read_guarded_bytes", count_raw)
+    monkeypatch.setattr(run_files, "read_run_file", count_bounded)
+    reloaded = AuditWriter(tmp_path, tenant_name="acme", run_name="read-count", run_dir=run_dir, tenant_id=tenant_id)
+
+    assert reads == expected_reads
+    if state == "fresh":
+        assert reloaded.load_checkpoint_state() == {"collectors": {}, "operations": {}}
+    else:
+        assert reloaded._manifest["created_utc"] == created
+        assert reloaded.load_collector_checkpoint_state()["identity"]["item_count"] == 7
+        assert reloaded.load_operation_checkpoint_state()["purview"]["auditLogJobs"]["item_count"] == 12
+
+
+def test_writer_resumes_a_legacy_flat_checkpoint_without_a_manifest(tmp_path: Path) -> None:
+    writer = AuditWriter(tmp_path, tenant_name="acme", run_name="legacy")
+    created = "2025-02-03T09:10:11+00:00"
+    collector = {"status": "ok", "item_count": 7, "ts_utc": created}
+    writer.checkpoint_state_path.write_text(json.dumps({"identity": collector}), encoding="utf-8")
+    writer.release_run_lock()
+
+    reloaded = AuditWriter(tmp_path, tenant_name="acme", run_dir=writer.run_dir)
+
+    assert reloaded.load_checkpoint_state() == {"collectors": {"identity": collector}, "operations": {}}
+    assert reloaded._manifest["created_utc"] == created
 
 
 def test_run_manifest_schema_documents_assurance_coverage_fields() -> None:
@@ -249,6 +313,30 @@ def _summary_md(tmp_path: Path, metadata: dict, collectors: list[dict]) -> str:
     writer.write_bundle({"duration_seconds": 1, "mode": "offline", "platform": "google_workspace",
                          "selected_collectors": ["google_reports"], **metadata})
     return (writer.run_dir / "summary.md").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("recorded", "expected"), [(None, "fallback"), ("", "fallback"), (" \t", "fallback"), ("old-id", "old-id")])
+def test_resumed_writer_keeps_one_run_id_across_all_recorded_surfaces(tmp_path: Path, recorded, expected: str) -> None:
+    original = AuditWriter(tmp_path, tenant_name="acme", run_name="fallback")
+    original.write_bundle({"mode": "live", "overall_status": "ok"})
+    manifest_path = original.run_dir / "run-manifest.json"
+    prior = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if recorded is None:
+        prior.pop("run_id")
+    else:
+        prior["run_id"] = recorded
+    manifest_path.write_text(json.dumps(prior), encoding="utf-8")
+    original.release_run_lock()
+
+    resumed = AuditWriter(tmp_path, tenant_name="acme", run_dir=original.run_dir)
+    resumed.write_checkpoint("identity", {"status": "ok", "item_count": 1})
+    resumed.write_bundle({"mode": "live", "overall_status": "ok"})
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    summary = json.loads((resumed.run_dir / "summary.json").read_text(encoding="utf-8"))
+    checkpoint = json.loads(resumed.checkpoint_state_path.read_text(encoding="utf-8"))
+    assert resumed.run_id == manifest["run_id"] == summary["run_id"] == checkpoint["run_id"] == expected
+    assert manifest["created_utc"] == prior["created_utc"]
 
 
 def test_summary_md_leads_with_outcome_contract_and_gaps_above_the_register(tmp_path: Path) -> None:

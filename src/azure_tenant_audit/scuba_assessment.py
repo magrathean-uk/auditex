@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any
 
@@ -247,6 +250,30 @@ def _validate_explainer(row: dict[str, Any], requirement: dict[str, Any]) -> Non
         raise ValueError("Invalid value-rule explanation")
 
 
+_EXPLAINER_POLICY_CATALOGUES: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar("explainer_policy_catalogues", default=None)
+
+
+@contextmanager
+def explainer_operation() -> Iterator[None]:
+    """Share the catalogue only among explanations produced by this operation."""
+    token = _EXPLAINER_POLICY_CATALOGUES.set({})
+    try:
+        yield
+    finally:
+        _EXPLAINER_POLICY_CATALOGUES.reset(token)
+
+
+def _explanation_sections(policy_id: str) -> list[str]:
+    baseline = GWS_BASELINE if policy_id.startswith("GWS.") else M365_BASELINE
+    catalogues = _EXPLAINER_POLICY_CATALOGUES.get()
+    if catalogues is None:
+        catalogues = {}
+    if baseline not in catalogues:
+        catalogues[baseline] = {}
+        catalogues[baseline] = policy_catalogue(baseline, include_manual=True)["policies"]
+    return list(catalogues[baseline][policy_id]["sections"])
+
+
 def derive_explainer(row: dict[str, Any]) -> dict[str, Any] | None:
     """Re-derive a row's template explanation from its validated public rule fields and evidence references.
 
@@ -260,9 +287,7 @@ def derive_explainer(row: dict[str, Any]) -> dict[str, Any] | None:
         if row["reason"] != "rule_precheck" or detail.get("class") != "value_rule":
             return None
         pid = row["policy_id"]
-        catalogue = policy_catalogue(GWS_BASELINE if pid.startswith("GWS.") else M365_BASELINE,
-                                     include_manual=True)["policies"]
-        order = list(catalogue[pid]["sections"])
+        order = _explanation_sections(pid)
         requirement = next(c for c in row["claims"] if c["id"] == "requirement_met")
         present = set(requirement["evidence_ids"])
         # Placeholders only mark which cited sections the case carried; the explainer never renders their content.

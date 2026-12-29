@@ -197,7 +197,7 @@ def _section_gaps(
             else:
                 continue
             broken = True
-        if not broken and _records(snapshot, section) is None and (section == audit or "unknown" in states):
+        if not broken and (section == audit or "unknown" in states) and _records(snapshot, section) is None:
             add(hard, "section_absent")
         errors = SECTION_ERRORS.get(provider, {}).get(section)
         if errors and _records(snapshot, errors[0]):
@@ -208,8 +208,8 @@ def _section_gaps(
 
 
 def _rule_gaps(
-    signal: Mapping[str, Any], snapshot: Mapping[str, Any], window: int, now: datetime, hard: list[str], soft: list[str],
-    limits: list[str],
+    signal: Mapping[str, Any], snapshot: Mapping[str, Any], provider_gaps: Mapping[str, str],
+    provider_partials: Mapping[str, str], hard: list[str], soft: list[str], limits: list[str],
 ) -> None:
     """The rule modules' own per-rule gaps and partials. A signal whose every rule could not be judged is a hard gap;
     one with some rules judged and some not is a soft gap, and each rule's reason is kept in ``limits``. Where an open
@@ -217,15 +217,8 @@ def _rule_gaps(
     that could not be judged leaves the signal partial."""
     # A signal with no breach rule of its own is judged by the hygiene rules it maps, so their gaps are its gaps.
     rule_ids = list(signal.get("rule_ids") or signal.get("supporting_rule_ids") or [])
-    snap = dict(snapshot)
-    gapped: dict[str, str] = {}
-    soft_by_rule: dict[str, str] = {}
-    for check in coverage_checks(signal["provider"]):
-        gaps, partials = check(snap, window_days=window, now=now)
-        gapped.update(gaps)
-        soft_by_rule.update(partials)
-    gapped = {rule: reason for rule, reason in gapped.items() if rule in rule_ids}
-    soft_by_rule = {rule: reason for rule, reason in soft_by_rule.items() if rule in rule_ids}
+    gapped = {rule: reason for rule, reason in provider_gaps.items() if rule in rule_ids}
+    soft_by_rule = {rule: reason for rule, reason in provider_partials.items() if rule in rule_ids}
     for rule_id, reason in {**soft_by_rule, **gapped}.items():
         limits.append(f"{rule_id}:{reason}")
     if rule_ids and len(gapped) == len(rule_ids):
@@ -236,7 +229,7 @@ def _rule_gaps(
         from ..baselines import rule_inputs_gap
 
         for rule_id in signal.get("supporting_rule_ids") or []:
-            reason = rule_inputs_gap(rule_id, snap)
+            reason = rule_inputs_gap(rule_id, snapshot)
             if reason:
                 limits.append(f"{rule_id}:{reason}")
                 soft.extend([reason] if reason not in soft else [])
@@ -331,8 +324,18 @@ def build_breach_sweep(
     tolerance = timedelta(0) if isinstance(now, datetime) else INTERVAL_TOLERANCE
     as_of = now if isinstance(now, datetime) else datetime.now(UTC)
     as_of = as_of if as_of.tzinfo else as_of.replace(tzinfo=UTC)
+    signals = catalogue(provider)
+    if not signals:
+        return None
+    check_snapshot = dict(snapshot)
+    provider_gaps: dict[str, str] = {}
+    provider_partials: dict[str, str] = {}
+    for check in coverage_checks(provider):
+        gaps, partials = check(check_snapshot, window_days=window, now=as_of)
+        provider_gaps.update(gaps)
+        provider_partials.update(partials)
     rows: list[dict[str, Any]] = []
-    for signal in catalogue(provider):
+    for signal in signals:
         rule_ids, supporting = list(signal.get("rule_ids") or []), list(signal.get("supporting_rule_ids") or [])
         parameters = signal.get("parameters") if isinstance(signal.get("parameters"), Mapping) else {}
         # Mapped hygiene rules whose open finding answers the signal as found (external mailbox forwarding on the
@@ -348,7 +351,7 @@ def build_breach_sweep(
         soft: list[str] = []
         rule_limits: list[str] = []
         _section_gaps(signal, parameters, snapshot, ledger, hard, soft)
-        _rule_gaps(signal, snapshot, window, as_of, hard, soft, rule_limits)
+        _rule_gaps(signal, check_snapshot, provider_gaps, provider_partials, hard, soft, rule_limits)
         if provider == "gws" and AUDIT_SECTIONS[provider] in (signal.get("required_sections") or []):
             _gws_events(parameters, snapshot, span, window, as_of, tolerance, hard, soft, rule_limits)
         # Parts of the signal no active rule checks (Apps Script projects on the OAuth signal).

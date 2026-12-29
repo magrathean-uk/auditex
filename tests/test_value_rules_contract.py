@@ -312,12 +312,18 @@ def test_undecidable_keeps_baseline_review_and_missing_stays_missing(assessment)
     assert record["reason_code"] == "data_unavailable_no_baseline_text"
     result = assessment_for(assessment, record)
     assert result["policies"][0]["recommendations"] == ["review_policy_against_baseline_text"]
-    assert all(s.startswith("evidence_unusable") for s in result["policies"][0]["limitations"])
+    assert result["policies"][0]["limitations"] == [
+        "evidence_unusable", "evidence_unusable:dlp_policies:undecidable", "evidence_unusable:tenant_id:undecidable",
+    ]
     validate_assessment(result)
     record = assess("MS.POWERBI.1.1v1", {})
     result = assessment_for(assessment, record)
     assert result["policies"][0]["recommendations"] == ["collect_missing_evidence_section"]
-    assert all(s.startswith("required_evidence_section_not_collected") for s in result["policies"][0]["limitations"])
+    assert result["policies"][0]["limitations"] == [
+        "required_evidence_section_not_collected", "required_evidence_section_not_collected:powerbi_access_denied_reason",
+        "required_evidence_section_not_collected:powerbi_license_found",
+        "required_evidence_section_not_collected:powerbi_tenant_settings",
+    ]
     validate_assessment(result)
 
 

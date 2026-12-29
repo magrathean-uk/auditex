@@ -879,18 +879,23 @@ def test_exports_give_the_full_number_of_references_when_they_keep_ten() -> None
     from auditex.reporting import render_oscal, render_sarif
 
     def finding(count: int) -> dict:
-        return {"id": f"f{count}", "rule_id": "rule.alpha", "severity": "high", "title": "Alpha", "evidence_refs": [
-            {"artifact_path": "normalized/users.json", "record_key": f"user:{number}"} for number in range(count)]}
+        refs = [{"artifact_path": "normalized/users.json", "record_key": f"user:{number}"} for number in range(count)]
+        refs[0]["collected_at"] = "2026-10-18T12:00:00Z"
+        return {"id": f"f{count}", "rule_id": "rule.alpha", "severity": "high", "title": "Alpha",
+                "evidence_refs": [None, *reversed(refs)]}
 
     run = {"summary": {}, "manifest": {"run_id": "run-1", "created_utc": "2026-10-22T09:00:00Z"}}
-    findings = [finding(10), finding(12)]
-    ten, twelve = (row["properties"] for row in render_sarif(findings=findings, **run)["runs"][0]["results"])
+    findings = [finding(10), finding(11)]
+    ten, eleven = (row["properties"] for row in render_sarif(findings=findings, **run)["runs"][0]["results"])
     assert "auditex.evidence_total" not in ten
-    assert (len(twelve["auditex.evidence"]), twelve["auditex.evidence_total"]) == (10, 12)
-    ten, twelve = render_oscal(findings=findings, **run)["assessment-results"]["results"][0]["observations"]
+    assert eleven["auditex.evidence_total"] == 11
+    shown = [f"user:{number}" for number in range(10, 0, -1)]
+    assert [row["record_key"] for row in eleven["auditex.evidence"]] == shown
+    ten, eleven = render_oscal(findings=findings, **run)["assessment-results"]["results"][0]["observations"]
     assert "auditex.evidence_total" not in {prop["name"] for prop in ten["props"]}
-    assert len(twelve["relevant-evidence"]) == 10
-    assert {"name": "auditex.evidence_total", "value": "12"} in twelve["props"]
+    assert [row["props"][0]["value"] for row in eleven["relevant-evidence"]] == shown
+    assert {"name": "auditex.evidence_total", "value": "11"} in eleven["props"]
+    assert eleven["collected"] == "2026-10-18T12:00:00Z"
 
 
 def test_sarif_export_with_no_findings_is_valid_sarif(sarif_validator) -> None:

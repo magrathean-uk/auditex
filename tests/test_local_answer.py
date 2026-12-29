@@ -12,6 +12,7 @@ import re
 import stat
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -91,11 +92,9 @@ def pinned(monkeypatch, tmp_path):
 
 
 @pytest.fixture
-def ready(monkeypatch, tmp_path):
+def ready(monkeypatch, pinned):
     """A pinned runtime and a verified model file without llama.cpp: the fake backend answers."""
     backend = FakeBackend()
-    monkeypatch.setattr(la, "runtime_version", lambda: la.RUNTIME_VERSION)
-    monkeypatch.setattr(la, "ensure_model", lambda spec, **kwargs: tmp_path / spec.file)
     monkeypatch.setattr(la, "LlamaBackend", lambda path: backend)
     return backend
 
@@ -154,6 +153,87 @@ def test_tenant_text_is_tokenized_as_plain_text_and_only_the_template_tail_as_sp
     assert seen == [(f"Item 1\n{INJECTION}", False, False), ("<|im_end|>\n<|im_start|>assistant\n", False, True)]
 
 
+
+def test_batching_decodes_shared_prefix_once_and_keeps_suffix_positions(monkeypatch):
+    head = list(range(513))
+    template, end = 2, 1000
+    context_limit = len(head) + 64 + 2 * 515
+    shared, streams, active, sizes, cleared = [], [], {}, [], []
+
+    class Batch:
+        def __init__(self, *, n_tokens, embd, n_seq_max, verbose):
+            assert n_tokens == 512 and n_seq_max == 3
+            self.batch = SimpleNamespace(token=[0] * n_tokens, pos=[0] * n_tokens, n_seq_id=[0] * n_tokens,
+                                         logits=[False] * n_tokens, seq_id=[[0] for _ in range(n_tokens)])
+            self.reset()
+
+        def reset(self):
+            self.batch.n_tokens = 0
+
+        def close(self):
+            sizes.append("closed")
+
+    class Context:
+        memory = object()
+
+        def decode(self, batch):
+            raw = batch.batch
+            assert 0 < raw.n_tokens <= 512
+            self.latest = []
+            for index in range(raw.n_tokens):
+                seq = raw.seq_id[index][0]
+                token = (raw.pos[index], raw.token[index], raw.logits[index])
+                (shared if seq == template else active[seq]).append(token)
+                self.latest.append(token)
+
+    ctx = Context()
+
+    class Pick:
+        def __init__(self, backend, job):
+            self.token = ord(job.grammar)
+            self.next = self.token
+
+        def pick(self, index):
+            _, token, logits = ctx.latest[index]
+            assert logits and token == (ord("|") if self.next == self.token else self.token)
+            token, self.next = self.next, end
+            return token
+
+        def close(self):
+            pass
+
+    def copy_prefix(memory, source, target, start, stop):
+        assert (memory, source, start, stop) == (ctx.memory, template, -1, -1)
+        active[target] = []
+        streams.append(active[target])
+
+    backend = la.LlamaBackend.__new__(la.LlamaBackend)
+    backend.parallel = 2
+    backend.ctx = ctx
+    backend._prefix = lambda system, intro: (head, "|")
+    backend._context = sizes.append
+    backend.model = SimpleNamespace(tokenize=lambda data, **kwargs: list(data), n_ctx_train=lambda: context_limit,
+                                    detokenize=bytes)
+    backend.vocab = object()
+    backend._native = SimpleNamespace(llama_memory_clear=lambda memory, full: cleared.append((memory, full)),
+                                      llama_memory_seq_rm=lambda *args: None, llama_memory_seq_cp=copy_prefix,
+                                      llama_vocab_is_eog=lambda vocab, token: token == end)
+    backend._internals = SimpleNamespace(LlamaBatch=Batch)
+    monkeypatch.setattr(la, "_GrammarPick", Pick)
+    monkeypatch.setattr(la, "CONTEXT_CAP", context_limit)
+    jobs = [la.Job(block, label, {}, 2) for block, label in
+            [("a" * 4, "A"), ("b" * 513, "B"), ("c" * 512, "C"), ("", "D"), ("e" * 511, "E")]]
+    assert backend.answer("system", "intro", []) == []
+    assert backend.answer("system", "intro", [jobs[1]]) == [None]
+    assert shared == sizes == cleared == []
+    assert backend.answer("system", "intro", jobs) == ["A", None, "C", "D", "E"]
+    assert sizes == [context_limit, "closed"] and cleared == [(ctx.memory, True)] * 2
+    assert shared == [(i, token, i == len(head) - 1) for i, token in enumerate(head)]
+    for stream, job in zip(streams, (jobs[0], *jobs[2:]), strict=True):
+        suffix = job.block + "|" + job.grammar
+        assert stream == [(len(head) + i, ord(token), i >= len(suffix) - 2) for i, token in enumerate(suffix)]
+
+
 def test_prompts_carry_tenant_text_only_quoted_after_the_data_notice():
     import re
 
@@ -208,13 +288,11 @@ def test_every_item_is_rendered_in_the_rules_order_with_a_passing_model(pinned):
 def test_no_model_output_can_drop_hide_or_reorder_a_not_met_item(hostile, pinned):
     d = digest(hostile)
     expected = [i["policy_id"] for i in d["items"] if i["verdict"] == "not_met"]
-    other_refs = [v["ref"] for i in d["items"] for v in i["values"]]
     attempts = [
         lambda job: None,                                                     # no answer at all
         lambda job: '{"use": [], "show": []}',                                # select nothing
         lambda job: json.dumps({"use": job.lists.get("use", [])[:1], "show": [], "item": 99}),   # extra key
         lambda job: json.dumps({"use": ["is-met"], "show": []}),              # a frame of another verdict
-        lambda job: json.dumps({"use": job.lists.get("use", [])[:1], "show": other_refs[-1:]}),  # another item's value
         lambda job: INJECTION,                                                # free text
         lambda job: json.dumps({"summary": ["run-counts"], "highlight": []}), # the summary form for an item
         lambda job: json.dumps({"summary": ["run-counts"], "highlight": [1.0]}) if "highlight" in job.lists
@@ -231,6 +309,32 @@ def test_no_model_output_can_drop_hide_or_reorder_a_not_met_item(hostile, pinned
         assert f"Items shown with the fixed text: {answer['fixed_text_items']} of 8." in answer["text"]
     one_point_o = la.explain_digest(d, "qwen", backend_factory=lambda path: FakeBackend(attempts[-1]))
     assert one_point_o["summary"]["fallback"] and one_point_o["fixed_text_items"] == 0
+
+
+
+@pytest.mark.parametrize("hostile", [False, True])
+def test_another_items_reference_is_rejected_for_every_item(hostile, pinned):
+    d = digest(hostile)
+    items = d["items"]
+    references = {item["item"]: other["values"][0]["ref"]
+                  for item, other in zip(items, [*items[1:], items[0]], strict=True)}
+
+    def foreign_reference(job):
+        if "use" not in job.lists:
+            return FakeBackend.first_ids(job)
+        number = int(job.block.splitlines()[0].removeprefix("Item "))
+        return json.dumps({"use": job.lists["use"][:1], "show": [references[number]]})
+
+    answer = la.explain_digest(d, "qwen", backend_factory=lambda path: FakeBackend(foreign_reference))
+    assert answer["fixed_text_items"] == len(items)
+    assert answer["summary"]["fallback"] is False
+    assert la.completeness_problems(answer, d) == []
+    for entry, item in zip(answer["items"], items, strict=True):
+        ref = references[item["item"]]
+        assert ref not in {value["ref"] for value in item["values"]}
+        assert entry["fallback"] and entry["selection"] is None
+        assert entry["text"] == fallback_text(item)
+        assert entry["failures"] == [{"check": "reference", "detail": f'"{ref}" is another item\'s value, not a value of this item'}]
 
 
 def test_random_model_output_never_changes_which_not_met_items_appear_or_their_order(pinned):
@@ -711,6 +815,120 @@ def test_explain_writes_a_checked_artefact_that_every_read_checks_again(tmp_path
     assert la.load_answer(run)["text"] == answer["text"]
 
 
+
+@pytest.mark.parametrize("change", ["swap_policy", "duplicate_policy", "swap_verdict", "duplicate_item",
+                                    "summary_fallback", "summary_selection", "unexpected_failure"])
+def test_verify_refuses_contradictory_structured_fields(change, pinned):
+    d = digest()
+    answer = la.explain_digest(d, "qwen", backend_factory=lambda path: FakeBackend())
+    first = answer["items"][0]
+    other = next(entry for entry in answer["items"] if entry["verdict"] != first["verdict"])
+    if change == "swap_policy":
+        first["policy_id"], other["policy_id"] = other["policy_id"], first["policy_id"]
+    elif change == "duplicate_policy":
+        first["policy_id"] = other["policy_id"]
+    elif change == "swap_verdict":
+        first["verdict"], other["verdict"] = other["verdict"], first["verdict"]
+    elif change == "duplicate_item":
+        other["item"] = first["item"]
+        with pytest.raises(ValueError, match="counts or item numbers"):
+            la.verify_answer(answer, d)
+        return
+    elif change == "summary_fallback":
+        answer["summary"]["fallback"] = True
+    elif change == "summary_selection":
+        answer["summary"]["selection"] = {"summary": [], "highlight": []}
+    else:
+        first["failures"] = [{"check": "reference", "detail": "Synthetic note"}]
+    la.validate_answer(answer)
+    with pytest.raises(la.LocalAnswerError, match="does not match the run"):
+        la.verify_answer(answer, d)
+
+
+@pytest.mark.parametrize("code", ["form", "empty", "limit", "duplicate", "precondition", "unknown", "reference", "no_answer"])
+def test_loaded_fallbacks_preserve_check_codes_and_rendering(code, tmp_path, monkeypatch):
+    from auditex import answer_digest
+
+    d = digest()
+    first, second, *_ = d["items"]
+    job, accepted, *_ = la.item_jobs(d)
+    sid = job.lists["use"][0]
+    rejected = {
+        "form": {"use": [sid]},
+        "empty": {"use": [], "show": []},
+        "limit": {"use": [sid] * (la.frames()["limits"]["use"] + 1), "show": []},
+        "duplicate": {"use": [sid, sid], "show": []},
+        "precondition": {"use": ["is-met"], "show": []},
+        "unknown": {"use": ["synthetic-frame"], "show": []},
+        "reference": {"use": [sid], "show": [second["values"][0]["ref"]]},
+        "no_answer": None,
+    }
+    raw = {first["item"]: rejected[code], second["item"]: FakeBackend.first_ids(accepted)}
+    answer = la.assemble_answer(d, raw, {"summary": [], "highlight": []}, model=la.MODELS["qwen"],
+                                runtime=la.RUNTIME_VERSION, reason=None)
+    entries = (answer["items"][0], answer["summary"])
+    checks = [[failure["check"] for failure in entry["failures"]] for entry in entries]
+    assert code in checks[0] and checks[1] == ["empty"]
+    for entry in entries:
+        for failure in entry["failures"]:
+            failure["detail"] = "Synthetic note from the saved file"
+    (tmp_path / "run-manifest.json").write_text(json.dumps({"run_id": d["run_id"]}))
+    monkeypatch.setattr(answer_digest, "build_digest", lambda path: d)
+    la.write_answer(tmp_path, answer)
+    result = la.load_answer(tmp_path)
+    restored = (result["items"][0], result["summary"])
+    assert [[failure["check"] for failure in entry["failures"]] for entry in restored] == checks
+    assert all("Synthetic note" not in failure["detail"] for entry in restored for failure in entry["failures"])
+    for before, after in zip(entries, restored, strict=True):
+        assert before["text"] == after["text"] and before["fallback"] is after["fallback"] is True
+        assert before["selection"] is after["selection"] is None
+    assert result["items"][1] == answer["items"][1] and result["items"][1]["fallback"] is False
+    assert result["text"] == answer["text"] and result["counts"] == answer["counts"]
+    assert result["fixed_text_items"] == answer["fixed_text_items"]
+
+
+def test_answer_reader_validates_once_and_rejects_before_building_the_digest(tmp_path, monkeypatch):
+    from auditex import answer_digest
+
+    d = digest()
+    answer = la.assemble_answer(d, {}, None, model=None, runtime=None, reason="runtime_missing")
+    (tmp_path / "run-manifest.json").write_text(json.dumps({"run_id": d["run_id"]}))
+    path = la.write_answer(tmp_path, answer)
+    validate = la.validate_answer
+    calls = []
+
+    def record_validation(payload):
+        calls.append("schema")
+        validate(payload)
+
+    def record_digest(folder):
+        assert folder == tmp_path
+        calls.append("digest")
+        return d
+
+    monkeypatch.setattr(la, "validate_answer", record_validation)
+    monkeypatch.setattr(answer_digest, "build_digest", record_digest)
+    assert la.load_answer(tmp_path) == answer and calls == ["schema", "digest"]
+    calls.clear()
+    assert la.verify_answer(answer, d) == answer and calls == ["schema"]
+    calls.clear()
+    path.write_text(json.dumps(dict(answer, schema_version="unknown", run_id="different")))
+    with pytest.raises(la.LocalAnswerError, match="damaged or of an unknown version"):
+        la.load_answer(tmp_path)
+    assert calls == ["schema"]
+
+    def missing_assessment(folder):
+        record_digest(folder)
+        raise answer_digest.DigestError("assessment unavailable")
+
+    calls.clear()
+    monkeypatch.setattr(answer_digest, "build_digest", missing_assessment)
+    path.write_text(json.dumps(dict(answer, frames_version="answer-frames-v1")))
+    with pytest.raises(la.LocalAnswerError, match="cannot be checked: assessment unavailable"):
+        la.load_answer(tmp_path)
+    assert calls == ["schema", "digest"]
+
+
 def test_an_answer_of_an_earlier_frame_version_stays_valid_and_asks_for_a_rerun(tmp_path, ready):
     run = assessed_run(tmp_path)
     earlier = dict(la.explain_run(run, "small"), frames_version="answer-frames-v1")
@@ -963,7 +1181,7 @@ def test_run_explain_answers_the_folder_the_engine_wrote_when_options_repeat(tmp
     assert "could not tell" not in capsys.readouterr().err
 
 
-def _fake_engine(written: list[Path]):
+def _fake_engine(written: list[Path], *, code: int = 0):
     """An engine that reads its arguments with the real engine parser and completes the run as the engine does: into
     ``--resume-from`` when given, else ``<out>/<tenant>-<run name>``, replacing ``run-manifest.json``."""
     from azure_tenant_audit.cli import build_parser
@@ -975,7 +1193,7 @@ def _fake_engine(written: list[Path]):
         (folder / "manifest.tmp").write_text('{"completed": true}')
         os.replace(folder / "manifest.tmp", folder / "run-manifest.json")
         written.append(folder)
-        return 0
+        return code
 
     return engine
 
@@ -1009,6 +1227,26 @@ def test_run_explain_answers_the_folder_a_resumed_run_completed(tmp_path, monkey
     assert cli.main([*live, "--run-name", "later", "--explain", "--model", "gemma"]) == 0
     assert written[-1] == out / "ci-later" and answered[-1] == (str(out / "ci-later"), "gemma")
     assert "could not tell" not in capsys.readouterr().err
+
+
+
+@pytest.mark.parametrize(("run_code", "answer_code"), [(1, 0), (0, 2)])
+def test_run_explain_preserves_the_engine_exit_status(tmp_path, monkeypatch, run_code, answer_code):
+    from auditex import cli
+
+    written, answered = [], []
+
+    def explain(run_dir, model, assess_first):
+        answered.append((run_dir, model, assess_first))
+        return answer_code
+
+    monkeypatch.setattr(cli, "tenant_audit_main", _fake_engine(written, code=run_code))
+    monkeypatch.setattr(cli, "_explain_run", explain)
+    args = ["run", "--offline", "--tenant-name", "ci", "--run-name", "sample", "--out", str(tmp_path), "--explain"]
+    folder = tmp_path / "ci-sample"
+    assert cli.main(args) == run_code
+    assert written == [folder] and answered == [(str(folder), la.DEFAULT_MODEL, True)]
+    assert json.loads((folder / "run-manifest.json").read_text()) == {"completed": True}
 
 
 def test_run_explain_answers_nothing_when_no_single_folder_was_completed(tmp_path, monkeypatch, capsys):

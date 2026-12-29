@@ -418,15 +418,62 @@ def test_b2_probe_withholds_the_id_learned_from_the_api(tmp_path: Path, monkeypa
 
 
 def test_b3_probe_without_dependencies_prints_no_customer_id(tmp_path: Path, monkeypatch, capsys) -> None:
+    from auditex import bootstrap
+    from auditex.google_workspace import auth as google_auth
     from auditex.google_workspace import run as google_run
 
-    monkeypatch.setattr(
-        google_run, "google_dependency_status", lambda: {"available": False, "missing": ["x"], "install_hint": "pip"},
-    )
+    monkeypatch.setattr(bootstrap, "is_source_checkout", lambda: False)
+    monkeypatch.setattr(bootstrap, "_installed_from_file", lambda: None)
+    monkeypatch.setattr(bootstrap, "_installed_from_url", lambda: None)
+    monkeypatch.setattr(google_auth, "_module_available", lambda _module: False)
+
+    def reject_auth(_config):
+        pytest.fail("A missing dependency must stop the probe before authentication")
+
+    monkeypatch.setattr(google_run, "build_google_credentials", reject_auth)
     assert auditex_cli.main(_probe_argv(tmp_path / "out")) == 2
     printed = capsys.readouterr()
     assert "C0privA123" not in printed.out + printed.err
     assert _files_holding(tmp_path / "out", "C0privA123") == []
+    assert sys.executable not in printed.out + printed.err
+    assert _files_holding(tmp_path / "out", sys.executable) == []
+    assert "preflight" not in json.loads(printed.out)
+    run = tmp_path / "out" / "Example-probe"
+    readiness = json.loads((run / "live-readiness.json").read_text())
+    assert readiness["blocked_collectors"] == ["google_directory"]
+    assert readiness["evidence_gates"][0]["blocker_kind"] == "local_tool"
+    ledger = json.loads((run / "normalized/coverage_ledger.json").read_text())["records"]
+    assert [(row["actual_status"], row["coverage_status"], row["coverage_reason"]) for row in ledger] == [
+        ("skipped", "not_run", "missing_google_dependencies"),
+    ]
+
+
+def test_google_dns_notice_withholds_customer_ids_before_any_collector_can_learn_them(tmp_path: Path, monkeypatch, capsys) -> None:
+    from test_review_google_workspace_dns import _fake_dns_run
+
+    from auditex.google_workspace.run import GoogleRunConfig, run_google_live
+
+    selected_id = "dry-id-for-test"
+    endpoint = f"https://{selected_id}.C0privA123.example/private-resolver-path"
+
+    def check_notice() -> None:
+        notice = capsys.readouterr().err
+        assert "Collection notice" in notice
+        assert "<customer-id>.<customer-id>.example" in notice
+        assert "private-resolver-path" not in notice
+
+    _fake_dns_run(monkeypatch, on_collect=check_notice)
+    config = GoogleRunConfig(
+        tenant_name="Example", out=tmp_path, collectors="google_dns_posture", run_name="dns-notice",
+        customer_id=selected_id, doh_endpoint=endpoint,
+    )
+    assert run_google_live(config) == 0
+    run = tmp_path / "Example-dns-notice"
+    for relative in ("audit-log.jsonl", "data-handling.json"):
+        artifact = (run / relative).read_text().lower()
+        assert selected_id not in artifact
+        assert "c0priva123" not in artifact
+        assert "private-resolver-path" not in artifact
 
 
 def test_compare_and_drift_use_the_workspace_domain(tmp_path: Path) -> None:

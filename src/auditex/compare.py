@@ -35,9 +35,9 @@ from azure_tenant_audit.diffing import (
     shared_finding_drift,
 )
 from azure_tenant_audit.rule_parameters import (
+    RulePresence,
     recorded_product_version,
     recorded_rule_parameters,
-    rule_only_in,
     rule_parameter_gap,
 )
 from azure_tenant_audit.run_files import read_run_file
@@ -240,12 +240,12 @@ def _run_bundle(run: Mapping[str, Any]) -> RunBundle | None:
 def _compare_pair(
     left_run: dict[str, Any],
     right_run: dict[str, Any],
-    context: dict[str, Any],
     *,
     allow_cross_tenant: bool,
     classic: bool,
 ) -> dict[str, Any]:
-    if (left_run.get("platform") or "m365") != (right_run.get("platform") or "m365"):
+    context = _tenant_gate([left_run, right_run])
+    if not context["same_platform"]:
         return _blocked_diff(left_run, right_run, "same_platform_required")
     if context["gate"] in {"tenant_identity_conflict", "tenant_id_mismatch"}:
         return _blocked_diff(left_run, right_run, context["gate"])
@@ -345,7 +345,7 @@ def diff_two_runs(
     _require_run_dirs(paths)
     digests = _expected_digests(paths, expect_manifest_sha256)
     left, right = (_run_metadata(path, digest) for path, digest in zip(paths, digests, strict=True))
-    result = _compare_pair(left, right, _tenant_gate([left, right]), allow_cross_tenant=allow_cross_tenant, classic=classic)
+    result = _compare_pair(left, right, allow_cross_tenant=allow_cross_tenant, classic=classic)
     result.setdefault("run_a", str(paths[0]))
     result.setdefault("run_b", str(paths[1]))
     return compare_customer_ids([left, right]).scrub_legacy_output(result)
@@ -386,7 +386,7 @@ def compare_run_directories(
         # current run (R132). That holds for two undated runs too: the caller's argument order is not a time order.
         if left_run.get("_ordered_at") is None or right_run.get("_ordered_at") is None:
             return _blocked_diff(left_run, right_run, "run_created_utc_missing")
-        return _compare_pair(left_run, right_run, compare_context, allow_cross_tenant=allow_cross_tenant, classic=classic)
+        return _compare_pair(left_run, right_run, allow_cross_tenant=allow_cross_tenant, classic=classic)
 
     adjacent_diffs: list[dict[str, Any]] = [
         ordered_pair(left_run, right_run) for left_run, right_run in zip(ordered_runs, ordered_runs[1:], strict=False)
@@ -985,8 +985,8 @@ class LaterRun:
     """
 
     def __init__(self, baseline: Mapping[str, Any], bundle: RunBundle | None, rows: list[dict[str, Any]]) -> None:
-        self._baseline = baseline
         self._manifest = bundle.manifest() if bundle else {}
+        self._rule_presence = RulePresence(baseline, self._manifest)
         self._coverage = rule_coverage(bundle) if bundle else {}
         self._sections = NormalizedSections(bundle) if bundle else None
         self._parameters = (recorded_rule_parameters(baseline), recorded_rule_parameters(self._manifest))
@@ -997,7 +997,7 @@ class LaterRun:
 
     def gap(self, finding: dict[str, Any]) -> str | None:
         rule_id = str(finding.get("rule_id") or "")
-        if rule_only_in(rule_id, self._baseline, self._manifest):
+        if self._rule_presence.only_in_baseline(rule_id):
             return "rule_not_in_current"
         if self._overlaps:
             return "run_evidence_overlaps"
@@ -1010,6 +1010,9 @@ class LaterRun:
         if gap is None and self._sections is not None:
             gap = _breach_window_gap(finding, self._manifest, self._sections)
         return gap or self._mailboxes.gap(finding) or _section_gap(finding, self._manifest)
+
+    def is_new_rule(self, rule_id: str) -> bool:
+        return self._rule_presence.only_in_current(rule_id)
 
 
 # Findings whose id a release changed -> the ids they have now. Each is one finding for the whole tenant.
@@ -1167,7 +1170,7 @@ def _finding_delta_and_drift(
         # run without coverage reassesses nothing on the resolved side.
         # The later run is the reference here: a baseline that judged the rule with a larger window (or a window
         # either run did not record) could not have raised a finding the later, stricter window did.
-        if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
+        if later.is_new_rule(str(right[key].get("rule_id") or "")):
             gap: str | None = "rule_not_in_baseline"
         else:
             gap = reassessment_gap(

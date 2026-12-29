@@ -46,6 +46,13 @@ class _FakeClient:
 
 def test_probe_live_writes_capability_and_toolchain_artifacts(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
+    calls = []
+
+    class RecordingCollector(_FakeCollector):
+        def run(self, context):
+            calls.append(self.name)
+            return super().run(context)
+
     monkeypatch.setattr("azure_tenant_audit.probe.GraphClient", _FakeClient)
     monkeypatch.setattr(
         "azure_tenant_audit.probe._probe_toolchain_statuses",
@@ -62,7 +69,7 @@ def test_probe_live_writes_capability_and_toolchain_artifacts(tmp_path: Path, mo
             }
         ],
     )
-    monkeypatch.setattr("azure_tenant_audit.probe.REGISTRY", {"identity": _FakeCollector()})
+    monkeypatch.setattr("azure_tenant_audit.probe.REGISTRY", {"identity": RecordingCollector()})
 
     rc = run_live_probe(
         ProbeConfig(
@@ -70,12 +77,13 @@ def test_probe_live_writes_capability_and_toolchain_artifacts(tmp_path: Path, mo
             output_dir=tmp_path,
             tenant_id="tenant-id",
             mode="app",
-            surface="identity",
+            surface=" identity, identity ",
             run_name="probe-live",
             **CERTIFICATE,
         )
     )
     assert rc == 0
+    assert calls == ["identity"]
 
     run_dir = tmp_path / "contoso-probe-live"
     capability_matrix = json.loads((run_dir / "capability-matrix.json").read_text(encoding="utf-8"))
@@ -89,7 +97,7 @@ def test_probe_live_writes_capability_and_toolchain_artifacts(tmp_path: Path, mo
     assert live_readiness["trusted_collectors"] == ["identity"]
     assert toolchain["pwsh"]["status"] == "supported"
     assert manifest["probe_mode"] == "app" and manifest["mode"] == "app" and manifest["auth_path"] == "app"
-    assert manifest["probe_surface"] == "identity"
+    assert manifest["probe_surface"] == " identity, identity "
     assert manifest["capability_matrix_path"] == "capability-matrix.json"
     assert manifest["toolchain_readiness_path"] == "toolchain-readiness.json"
     assert manifest["live_readiness_path"] == "live-readiness.json"
@@ -431,7 +439,8 @@ def test_app_probe_all_includes_default_workloads_and_only_app_and_response_mode
     assert {"exchange_policy", "dns_posture"} <= set(default)
     # No guide asks for the permission of the Windows 365 reads, so they are made only when named.
     assert "windows365" not in default and "windows365" not in _resolve_requested_surfaces("", "app")
-    assert _resolve_requested_surfaces("all,windows365,identity", "app") == [*default, "windows365"]
+    assert _resolve_requested_surfaces("all, windows365, identity, windows365", "app") == [*default, "windows365"]
+    assert _resolve_requested_surfaces("security, identity, security", "app") == ["security", "identity"]
     assert probe_mode_choices() == ("app", "response")
 
 

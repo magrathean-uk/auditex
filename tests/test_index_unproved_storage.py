@@ -366,36 +366,21 @@ def _register(run: Path) -> None:
 
 def test_an_owned_run_logs_one_notice_whatever_the_thread_count(tmp_path, monkeypatch):
     import threading
+    from concurrent.futures import ThreadPoolExecutor
 
     run, _ = _summary_run(tmp_path)
     (run / "audit-debug.log").write_text("", encoding="utf-8")
     _proof(monkeypatch, tmp_path, False)
     _register(run)
-    barrier = threading.Barrier(8)
-    original = evidence_db.open_private_output
+    barrier = threading.Barrier(8, timeout=10)
 
-    def held_open(*args, **kwargs):
-        try:
-            barrier.wait(timeout=1)
-        except threading.BrokenBarrierError:
-            pass
-        return original(*args, **kwargs)
+    def work(_reader: int):
+        barrier.wait()
+        return evidence_db.load_run_index_summary(run)["created_utc"]
 
-    monkeypatch.setattr(evidence_db, "open_private_output", held_open)
-    errors = []
-
-    def work():
-        try:
-            assert evidence_db.load_run_index_summary(run)["created_utc"] == _HONEST
-        except BaseException as exc:  # noqa: BLE001
-            errors.append(exc)
-
-    threads = [threading.Thread(target=work) for _ in range(8)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
-    assert errors == []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert list(pool.map(work, range(8))) == [_HONEST] * 8
+    assert not barrier.broken
     assert len(_notice_lines(run)) == 1
     assert evidence_db.load_run_index_summary(run)["created_utc"] == _HONEST
     assert len(_notice_lines(run)) == 1
@@ -452,20 +437,21 @@ def test_an_index_rewritten_during_an_in_place_read_is_refused(tmp_path, monkeyp
 _ENDLESS = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n)"
 
 
-@pytest.mark.parametrize("schema", [
-    f"DROP TABLE run_meta; CREATE VIEW run_meta AS {_ENDLESS} SELECT 'k' || i AS key, i AS value FROM n",
-    f"DROP TABLE section_stats; CREATE VIEW section_stats AS {_ENDLESS} SELECT i AS section_name, i AS item_count, "
-    "'x' AS source_path FROM n",
-    "DROP TABLE run_meta; CREATE TABLE run_meta (key TEXT, value TEXT GENERATED ALWAYS AS (hex(zeroblob(1000000))))",
+@pytest.mark.parametrize(("schema", "code"), [
+    (f"DROP TABLE run_meta; CREATE VIEW run_meta AS {_ENDLESS} SELECT 'k' || i AS key, i AS value FROM n", "invalid_evidence_sqlite_schema"),
+    (f"DROP TABLE section_stats; CREATE VIEW section_stats AS {_ENDLESS} SELECT i AS section_name, i AS item_count, "
+     "'x' AS source_path FROM n", "invalid_evidence_sqlite_schema"),
+    ("DROP TABLE run_meta; CREATE TABLE run_meta (key TEXT, value TEXT GENERATED ALWAYS AS (hex(zeroblob(1000000))))",
+     "invalid_evidence_sqlite"),
 ])
-def test_an_index_whose_tables_are_computed_is_untrusted(tmp_path, monkeypatch, schema):
+def test_an_index_whose_tables_are_computed_is_untrusted(tmp_path, monkeypatch, schema, code):
     run, index = _summary_run(tmp_path)
     with sqlite3.connect(index) as conn:
         conn.executescript(schema)
     conn.close()
     _proof(monkeypatch, tmp_path, False)
     assert evidence_db.load_run_index_summary(run) == {}
-    assert _validation_codes(run) in (["invalid_evidence_sqlite_schema"], ["invalid_evidence_sqlite"], [])
+    assert _validation_codes(run) == [code]
 
 
 def test_a_query_on_a_run_index_stops_after_a_fixed_amount_of_work(tmp_path, monkeypatch):

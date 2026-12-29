@@ -19,8 +19,8 @@ Expected divergence classes (vectors-check.md section 1, exactly as the spec's c
   the legacy response (``legacy=True``, the offline pack form) equals the gold, the modern one differs from it only
   in those two lists (claims identical). 966 vectors.
 * D94 and D90 evidence ids: the gold of AAD 3.3v2 (D94, 7 vectors) and SS 3.2 (D90, 1 vector) cites sections the
-  rules no longer read. ADDENDUM-A2's 190 exact label overrides replace the AAD 3.3v2 claim's evidence ids first;
-  D90 and the A2 unchanged controls compare claim status and value, limitations and recommendations only.
+  rules no longer read. ADDENDUM-A2's 190 exact label overrides replace the AAD 3.3v2 claim's evidence ids first.
+  For D90 and the A2 unchanged controls, remove only citations to the retired sections before comparing the full response.
 * licensed twins (``packlic-train``, 45 vectors with a gold response): the gold cites the pack row's sections
   without the added licence section, so the spec compares no response for them; only the rule fields are compared.
 * A2 constructed vectors have no Rego gold ("NO GOLD (constructed A2 contract expectation)"); only the rule fields
@@ -45,7 +45,7 @@ from azure_tenant_audit.resources import open_text_resource
 from azure_tenant_audit.scuba_precheck import precheck_policy, precheck_response
 from azure_tenant_audit.value_rules import as_pack_response, assess, rule_policies
 from azure_tenant_audit.value_rules.catalogue import cells_for, row_for
-from azure_tenant_audit.value_rules.record import checked
+from azure_tenant_audit.value_rules.record import checked, evidence_kind
 
 FIXTURES = Path(__file__).parent / "fixtures/value-rules"
 SAMPLE = FIXTURES / "vectors-v391-sample.jsonl.xz"
@@ -249,6 +249,37 @@ def override_gold(vector: dict, entry: dict | None):
     return gold
 
 
+RESPONSE_CITATION_CORRECTIONS = {
+    "D90": ("MS.SECURITYSUITE.3.2v1", "D90: the gold response cites scuba_config, which the rule does not read from v3.6",
+            {"scuba_config"}),
+    "D94": ("MS.AAD.3.3v2", "D94: the gold response cites conditional_access_policies or scuba_config, which the rule does not read from v3.7",
+            {"conditional_access_policies", "scuba_config"}),
+}
+
+
+def corrected_gold_citations(vector: dict, gold: dict) -> tuple[str, dict]:
+    marker = vector.get("parity_exempt") or ""
+    key = marker[:3]
+    assert key in RESPONSE_CITATION_CORRECTIONS, vector["vector_id"]
+    policy, description, retired = RESPONSE_CITATION_CORRECTIONS[key]
+    assert (vector["policy"], marker) == (policy, description), vector["vector_id"]
+    removed = {f"e{index}" for index, name in enumerate(vector["sections"], 1) if name in retired}
+    corrected = deepcopy(gold)
+    requirement, = [claim for claim in corrected["claims"] if claim["id"] == "requirement_met"]
+    requirement["evidence_ids"] = [ref for ref in requirement["evidence_ids"] if ref not in removed]
+    return key, corrected
+
+
+def expected_named_limitations(pack_response: dict, code: str, cited_sections: list[str]) -> list[str]:
+    generic = pack_response["limitations"]
+    if generic == ["evidence_unusable"]:
+        kind = evidence_kind(code)
+        return [*generic, *(f"evidence_unusable:{name}:{kind}" for name in cited_sections)]
+    if generic == ["required_evidence_section_not_collected"]:
+        return [*generic, *(f"required_evidence_section_not_collected:{name}" for name in cited_sections)]
+    return generic
+
+
 def replay_one(vector: dict, entry: dict | None, tally: Counter, reached: set) -> None:
     """Replay one vector; raise AssertionError on any difference outside the documented classes."""
     policy, sections, vid = vector["policy"], vector["sections"], vector["vector_id"]
@@ -281,9 +312,8 @@ def replay_one(vector: dict, entry: dict | None, tally: Counter, reached: set) -
     legacy = precheck_response(detail, item, order, named_limitations=False)
     assert legacy == as_pack_response(record, item["criticality"], order, legacy=True), vid
     modern = precheck_response(detail, item, order)
-    assert modern["claims"] == legacy["claims"], vid
-    assert modern == {**as_pack_response(record, item["criticality"], order),
-                      "limitations": modern["limitations"]}, vid
+    pack = as_pack_response(record, item["criticality"], order)
+    assert modern == {**pack, "limitations": expected_named_limitations(pack, want[2], want[4])}, vid
     disagreement = vector.get("disagreement")
     if vector["origin"] == "a2-constructed":
         assert disagreement == "NO GOLD (constructed A2 contract expectation)" and vector.get("gold_verdict") is None, vid
@@ -304,15 +334,13 @@ def replay_one(vector: dict, entry: dict | None, tally: Counter, reached: set) -
         # the spec compares no response for them (no pack_response_matches), only the rule fields above.
         tally["response_not_compared"] += 1
         return
-    exempt = vector.get("parity_exempt", "")
+    exempt = vector.get("parity_exempt") or ""
     if legacy == gold:
         tally["response_equals_gold"] += 1
     elif exempt.startswith("D90") or exempt.startswith("D94"):
-        # D90 (SS 3.2 no longer reads scuba_config) and the A2 unchanged AAD 3.3v2 controls: evidence ids only.
-        assert [(c["id"], c["status"], c["value"]) for c in legacy["claims"]] == [
-            (c["id"], c["status"], c["value"]) for c in gold["claims"]], vid
-        assert (legacy["limitations"], legacy["recommendations"]) == (gold["limitations"], gold["recommendations"]), vid
-        tally["parity_exempt:" + exempt[:3]] += 1
+        key, corrected = corrected_gold_citations(vector, gold)
+        assert legacy == corrected, vid
+        tally["parity_exempt:" + key] += 1
     else:
         raise AssertionError("response differs from gold outside a documented class: " + vid)
 
@@ -327,6 +355,24 @@ def replay(vectors, overrides: dict[str, dict]) -> tuple[Counter, set]:
         replay_one(vector, overrides.get(vector["vector_id"]), tally, reached)
         tally["vectors"] += 1
     return tally, reached
+
+
+@pytest.mark.parametrize("replace", [[], [0, 1, 1, 2], [0, 2, 1], [0, 1]])
+def test_replay_requires_every_named_limitation_in_citation_order(monkeypatch, replace):
+    vector = next(row for row in _lines(SAMPLE) if row["vector_id"] == "constructed:MS.POWERPLATFORM.2.3v1:dlp_empty_list")
+    replay_one(vector, None, Counter(), set())
+    render = precheck_response
+
+    def mutated(*args, **kwargs):
+        response = render(*args, **kwargs)
+        if kwargs.get("named_limitations", True):
+            limits = response["limitations"]
+            response["limitations"] = [limits[index] for index in replace]
+        return response
+
+    monkeypatch.setitem(globals(), "precheck_response", mutated)
+    with pytest.raises(AssertionError, match=vector["vector_id"]):
+        replay_one(vector, None, Counter(), set())
 
 
 def _overrides(path: Path) -> dict[str, dict]:

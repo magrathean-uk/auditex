@@ -10,6 +10,7 @@ from azure_tenant_audit.scuba_assessment import (
     BASELINE_SCHEMA_VERSION,
     GWS_BASELINE,
     derive_explainer,
+    explainer_operation,
     validate_explainer,
 )
 from azure_tenant_audit.value_rules import gws
@@ -54,11 +55,12 @@ def assess_google_run(root: Path, selected: list[str], catalogue: dict[str, Any]
                       run_id: str, **bounds: int) -> dict[str, Any]:
     projection = project_gws_run(root, **bounds)
     records = []
-    for policy_id in selected:
-        policy = catalogue["policies"].get(policy_id)
-        record = _assess_policy(policy_id, policy, projection) if policy is not None else _skipped_record(policy_id)
-        record["comparison"] = _comparison(policy_id, record, {})
-        records.append(record)
+    with explainer_operation():
+        for policy_id in selected:
+            policy = catalogue["policies"].get(policy_id)
+            record = _assess_policy(policy_id, policy, projection) if policy is not None else _skipped_record(policy_id)
+            record["comparison"] = _comparison(policy_id, record, {})
+            records.append(record)
     result = _envelope(projection, records, {"status": "not_applicable"}, generated_at=generated_at,
                        run_id=run_id, schema_version=BASELINE_SCHEMA_VERSION)
     # The rule view and diagnostics stay in memory. Every persisted source is a bundle-relative artefact name.

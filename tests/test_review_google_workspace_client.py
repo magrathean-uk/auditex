@@ -704,6 +704,8 @@ def test_w2_25_a_completed_google_probe_read_is_still_live_verified() -> None:
 
     selected = ["google_alert_center"]
     preflight = build_google_preflight_rows(_Client(), selected, domain="example.com")
+    [read] = preflight
+    assert (read["status"], read["authenticated_read"], read["item_count"]) == ("ok", True, 0)
     capability = build_google_capability_rows(
         selected, auth_mode="domain-delegation", dependency_status={"available": True}, coverage_rows=preflight,
     )

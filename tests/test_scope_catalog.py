@@ -3,11 +3,30 @@ from __future__ import annotations
 from pathlib import Path
 
 from auditex.setup_guide import build_setup_guide
-from azure_tenant_audit.config import CollectorConfig
+from azure_tenant_audit.config import CollectorConfig, CollectorDefinition
 from azure_tenant_audit.diagnostics import load_permission_hints
 
 
 def test_m365_scope_catalog_merges_definition_and_hint_truth() -> None:
+    from azure_tenant_audit.scope_catalog import build_m365_scope_catalog
+
+    config = CollectorConfig(
+        collectors={"identity": CollectorDefinition(
+            description="Synthetic identity", enabled=True, query_plan=[],
+            required_permissions=["Definition.Read.All", "Shared.Read.All", "", " Definition.Read.All ", "Z.Read.All"],
+        )},
+        default_order=["identity"],
+    )
+    hints = {"identity": {"graph_scopes": [" A.Hint.Read.All ", "Shared.Read.All", " ", "A.Hint.Read.All", "B.Hint.Read.All"]}}
+
+    catalog = build_m365_scope_catalog(collector_config=config, permission_hints=hints)
+
+    assert catalog["identity"]["required_permissions"] == [
+        "Definition.Read.All", "Shared.Read.All", "Z.Read.All", "A.Hint.Read.All", "B.Hint.Read.All",
+    ]
+
+
+def test_m365_scope_catalog_uses_shipped_permissions_and_roles() -> None:
     from azure_tenant_audit.scope_catalog import (
         aggregate_catalog_rows,
         build_m365_scope_catalog,

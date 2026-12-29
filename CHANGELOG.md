@@ -71,6 +71,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **Attack routes.** A role limited to one unit or one application is no longer tenant-wide control.
 - **Collection.** A reply without its list, a refused or cut read, and a read that was never made are recorded as gaps,
   in a live run, a probe and a replay.
+- **Resumed runs.** The contract result is recorded after the new validation finishes. The manifest, summary and
+  checkpoint use the same run ID even when the previous manifest left it blank.
 
 ### Things that now stop or fail
 
@@ -116,6 +118,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Notifications label Microsoft 365 and Google Workspace probes as access checks and explain their scope (#444).
+- Stored local answers reject contradictory item and summary details. A reopened answer preserves the check codes
+  from rejected model responses and validates its schema once. Model jobs share the prompt prefix (#440).
+- The API inventory preserves repeated request selectors, recorded batch methods, and any non-read-only
+  execution of a repeated command. An explicit empty declaration now reports observed Graph and command calls
+  as outside the declaration (#395).
+- Repeated grants in one directory audit event are assessed together for each service principal so all
+  observed permissions contribute to the consent finding's severity (#405).
 - Detection coverage withholds scores and findings for individual signals supported only by unreadable risk
   conditions, contradictory mailbox audit bypass counts, or failed sign-in log reads (#409).
 - Teams federation distinguishes the full allow-all marker from domain text in an allow list.
@@ -426,6 +436,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- Live runs print the DNS resolver disclosure before collection and withhold customer IDs from the notice.
+- Probes report unread coverage when Google dependencies are missing or the sample provides no Gmail settings.
+  A successful Google API read still verifies access when it returns zero records.
 - The organisation's two-step verification status and finding use the highest-ranked enforcement policy per unit and
   group. Conflicting top ranks remain unknown. Repeated domain rows retain all listed aliases, and an unreadable device
   date leaves its normalized date unknown without interrupting the rest of the inventory.
@@ -990,6 +1003,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Release checks and verification
 
+- `auditex verify` reports a Git timeout or unreadable tag as `not checked` and still prints the verification results.
 - `auditex verify --require sbom` needs an SBOM for every wheel and sdist it checks. A file that none of the SBOMs
   describes is listed as `not checked`, and the command exits 2.
 - `auditex verify` reads the publishing environment from the signing certificate, so an attestation signed outside the
