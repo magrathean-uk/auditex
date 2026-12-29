@@ -162,9 +162,9 @@ def test_user_inventory_caps_at_250000_not_at_page_count() -> None:
                 yield {"value": []}
                 return
             assert params["$top"] == "500"
-            # Graph may return fewer rows than asked for, so 250,000 rows are not 500 pages.
+            # Graph may return fewer rows than asked for, so 250,000 rows are not 500 pages. The last page crosses the limit.
             start = 0
-            for size in cycle((500, 250, 499, 1)):
+            for size in cycle((500, 250, 499)):
                 self.pages_read += 1
                 end = min(start + size, 250_001)
                 yield {"value": [{"id": str(i)} for i in range(start, end)],
@@ -186,7 +186,7 @@ def test_user_inventory_caps_at_250000_not_at_page_count() -> None:
     client = _PagedClient()
     result = IdentityCollector().run({"client": client, "top": None, "chunk_writer": chunk_writer})
     assert result.status == "partial"
-    assert client.pages_read == 800
+    assert client.pages_read == 601
     assert kept == [str(i) for i in range(250_000)]
     assert result.payload["users"]["item_count"] == 250_000
     assert result.payload["users"]["truncation_reason"] == "pagination_not_followed"
