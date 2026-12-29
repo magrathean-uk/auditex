@@ -798,6 +798,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   unknown. A complete empty list still records zero owners. Provider rows are compared by content only when their ID repeats.
 - Repeated Intune policy or device rows no longer displace other targets at the fan-out limit. A non-object member
   of a per-object Graph list is now an incomplete read, including when the only member is null.
+- Graph collection records a gap when its safety ceiling discards rows from the same page that exhausts the operator's
+  window. A non-object list member or empty SharePoint settings reply leaves the corresponding read incomplete.
 - A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
   calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
