@@ -2950,6 +2950,16 @@ def build_normalized_snapshot(
         rows = _policy_rows(section, source_name)
         for item in rows:
             object_id = str(item.get("id") or item.get("displayName") or source_name)
+            policy_fields = _authorization_policy_fields(item) if source_name == "authorizationPolicy" else {}
+            if source_name == "adminConsentRequestPolicy":
+                if isinstance(item.get("notifyReviewers"), bool):
+                    policy_fields["notify_reviewers"] = item["notifyReviewers"]
+                reviewers = item.get("reviewers")
+                if isinstance(reviewers, list) and all(
+                    isinstance(reviewer, dict) and isinstance(reviewer.get("query"), str) and reviewer["query"].strip()
+                    for reviewer in reviewers
+                ):
+                    policy_fields["reviewer_count"] = len(reviewers)
             consent_policy_objects.append(
                 _record(
                     "consent_policy_object",
@@ -2958,7 +2968,7 @@ def build_normalized_snapshot(
                     source_name=source_name,
                     display_name=item.get("displayName"),
                     is_enabled=item.get("isEnabled"),
-                    **(_authorization_policy_fields(item) if source_name == "authorizationPolicy" else {}),
+                    **policy_fields,
                 )
             )
     app_policies = collector_payloads.get("consent_policy", {})

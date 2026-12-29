@@ -39,6 +39,7 @@ from .baselines import (
     SECURE_SCORE_LOW_THRESHOLD_PERCENT,
     application_permission_name,
     build_baseline_alignment,
+    cis_v8_admin_consent_review,
     global_admin_group_without_members,
     intune_assignments_are_a_sample,
     is_application_permission,
@@ -3520,6 +3521,7 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
                     grade,
                     {
                         "cis_m365_v7": "New and existing guests, or less permissive",
+                        "cis_m365_v8": "New and existing guests, or less permissive",
                         "cisa_scuba": "Existing guests, or only people in the organisation",
                         "cyber_essentials": "No anyone (anonymous) links; authenticated guests are not anonymous access",
                     },
@@ -4871,6 +4873,21 @@ def _normalized_findings(
     for item in consent_policy_records:
         if item.get("source_name") != "adminConsentRequestPolicy":
             continue
+        if cis_v8_admin_consent_review(item) is False:
+            rule_id = "consent_policy.cis_v8_admin_consent_safeguards_missing"
+            findings.append(_finalize_finding({
+                "id": f"consent_policy:{item.get('id')}:cis_v8_admin_consent_safeguards_missing",
+                "rule_id": rule_id,
+                "severity": "medium",
+                "category": "application",
+                "title": "Admin consent review safeguards are incomplete",
+                "status": "open",
+                "collector": "consent_policy",
+                "affected_objects": [item.get("id")],
+                "returned_value": {"notify_reviewers": item.get("notify_reviewers"), "reviewer_count": item.get("reviewer_count")},
+                "evidence_refs": _normalized_evidence_refs("consent_policy_objects", item, "consent_policy"),
+                **_metadata_for(rule_id),
+            }))
         if item.get("is_enabled") is not False:
             continue
         findings.append(

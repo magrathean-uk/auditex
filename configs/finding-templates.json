@@ -725,6 +725,20 @@
     ],
     "expected_value": "Admin consent request workflow enabled with named reviewers."
   },
+  "consent_policy.cis_v8_admin_consent_safeguards_missing": {
+    "risk_rating": "medium",
+    "description": "The admin consent workflow is enabled, but it has no selected reviewer or reviewer notifications are off.",
+    "impact": "Application consent requests can go unnoticed or wait without an assigned reviewer.",
+    "remediation": "Assign at least one reviewer and enable reviewer email notifications in the Microsoft Entra admin consent settings.",
+    "references": [
+      "Microsoft Entra admin consent workflow",
+      "https://maester.dev/docs/tests/CIS.M365.5.1.5.2"
+    ],
+    "control_ids": [
+      "AUDITEX-CONSENT-REVIEW-SAFEGUARDS"
+    ],
+    "expected_value": "At least one reviewer is selected and reviewer notifications are enabled."
+  },
   "consent_policy.app_password_lifetime_not_capped": {
     "risk_rating": "medium",
     "description": "No app management policy holds every application and service principal to a password lifetime of 180 days or less. The returned value says why: ``policy_switched_off`` (the default policy is not enforced), ``restriction_missing`` (it holds no lifetime restriction for applications or for service principals) or ``restriction_not_met`` (the restriction is disabled, longer than 180 days, limited to newer apps, or a custom policy weakens it for some apps).",

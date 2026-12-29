@@ -421,6 +421,7 @@ def grade_anyone_links(settings: Mapping[str, Any]) -> tuple[str | None, list[st
 
 # Frameworks whose controls the SharePoint rules map to, and whether each is breached by a finding.
 _CIS = "cis_m365_v7"
+_CIS_V8 = "cis_m365_v8"
 _SCUBA = "cisa_scuba"
 _CE = "cyber_essentials"
 
@@ -428,7 +429,7 @@ _CE = "cyber_essentials"
 def grade_external_sharing(settings: Mapping[str, Any]) -> dict[str, Any] | None:
     """The external sharing capability graded against what each benchmark allows, or ``None``.
 
-    CIS 7.2.3 allows new and existing guests, so only anyone links breach it. ScubaGear's
+    CIS v7 7.2.3 and v8 7.2.2 allow new and existing guests, so only anyone links breach them. ScubaGear's
     MS.SHAREPOINT.1.1v1 passes only for existing guests or sharing off, so new and existing guests
     already breach it. Anyone links are ``high`` (``medium`` when the anonymous-link settings were read
     and mitigate); new and existing guests are ``low`` and breach SCuBA only. For Cyber Essentials (users are
@@ -443,14 +444,14 @@ def grade_external_sharing(settings: Mapping[str, Any]) -> dict[str, Any] | None
         return {
             "severity": severity,
             "scope": "anyone_links",
-            "breaches": {_CIS: True, _SCUBA: True, _CE: True},
+            "breaches": {_CIS: True, _CIS_V8: True, _SCUBA: True, _CE: True},
             "mitigations": mitigations,
             "not_read": not_read,
         }
     return {
         "severity": "low",
         "scope": "new_and_existing_guests",
-        "breaches": {_CIS: False, _SCUBA: True, _CE: False},
+        "breaches": {_CIS: False, _CIS_V8: False, _SCUBA: True, _CE: False},
         "mitigations": [],
         "not_read": [],
     }

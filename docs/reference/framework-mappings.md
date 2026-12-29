@@ -30,6 +30,7 @@ authoritative wording.
 
 | Key | Framework | Version | Published | Identifier format |
 | --- | --- | --- | --- | --- |
+| `cis_m365_v8` | CIS Microsoft 365 Foundations Benchmark | 8.0.0 | 2026-12-18 | Section number, for example `5.2.2.1` |
 | `cis_m365_v7` | CIS Microsoft 365 Foundations Benchmark | 7.0.0 | 2026-05-19 | Section number, for example `5.2.2.1` |
 | `cisa_scuba` | CISA SCuBA Microsoft 365 secure configuration baselines | ScubaGear v2.0.0 baselines | 2026-10-22 | `MS.<PRODUCT>.<group>.<n>v<version>`, for example `MS.EXO.4.1v1` |
 | `ms_secure_score` | Microsoft Secure Score control profiles | Rolling Graph service | Rolling | `secureScoreControlProfile` id, for example `AdminMFAV2` |
@@ -40,10 +41,15 @@ authoritative wording.
 
 Verification sources:
 
-- CIS Microsoft 365 Foundations Benchmark: <https://www.cisecurity.org/benchmark/microsoft_365>
-  listed 7.0.0 as the supported version on 2026-10-02. On 2026-12-25 it lists 8.0.0 as the only benchmark version.
-  Auditex still maps to 7.0.0: no 8.0.0 number has been checked or mapped, and a 7.0.0 number can name another
-  recommendation in 8.0.0. The 7.0.0 release date and numbering are described at
+- The CIS Microsoft 365 Foundations Benchmark page lists 8.0.0 as the current benchmark and 7.0.0 under
+  CIS-CAT Pro. Maester’s merged 8.0.0 audit update dates the final release to 2026-12-18.
+  Its 154 catalogued recommendations and 14 manual recommendations overlap at `8.4.1`, giving a combined
+  list of 167 identifiers. Auditex checked the mapped recommendations against the published audit checks.
+  [CIS benchmark](https://www.cisecurity.org/benchmark/microsoft_365),
+  [Maester audit update](https://github.com/maester365/maester/pull/3066),
+  [framework catalogue](https://maester.dev/docs/tests/frameworks/cis-m365),
+  [manual recommendations](https://maester.dev/docs/tests/cis).
+- The 7.0.0 release date and numbering are described at
   <https://www.oneadvanced.com/resources/whats-new---cis-microsoft-365-foundations-benchmark-v7.0.0/>.
   Recommendation numbers were checked against the published v7.0.0 audit item lists at
   <https://www.tenable.com/audits/CIS_Microsoft_365_Foundations_v7.0.0_L1_E3> and

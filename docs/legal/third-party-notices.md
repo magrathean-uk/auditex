@@ -63,7 +63,7 @@ These ship in the wheel and the source package.
 ### Framework identifiers
 
 - Location: `configs/framework-catalog.json`, `configs/control-mappings.json`, `configs/finding-templates.json`
-- Content: control and recommendation numbers with titles written by Auditex, for CIS Microsoft 365 Foundations Benchmark v7.0.0, the CISA SCuBA baselines, Microsoft Secure Score, the Microsoft cloud security benchmark and Zero Trust; and headings of the NCSC Cyber Essentials: Requirements for IT Infrastructure v3.3 (Crown copyright; contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)).
+- Content: control and recommendation numbers with titles written by Auditex, for CIS Microsoft 365 Foundations Benchmark v7.0.0 and v8.0.0, the CISA SCuBA baselines, Microsoft Secure Score, the Microsoft cloud security benchmark and Zero Trust; and headings of the NCSC Cyber Essentials: Requirements for IT Infrastructure v3.3 (Crown copyright; contains public sector information licensed under the [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/)).
 - No benchmark or standard text is copied. The mappings are Auditex's own and have not been authorised, sponsored or otherwise approved by CIS or by any other framework owner. CIS Benchmarks are published by the Center for Internet Security under its own terms; get the Benchmark itself from CIS.
 
 ## Models downloaded on request (not distributed)

@@ -262,9 +262,12 @@ def test_the_capability_is_graded_against_what_each_benchmark_allows() -> None:
     guests = sharing.grade_external_sharing({"sharing_capability": "externalUserSharingOnly"})
     anyone = sharing.grade_external_sharing({"sharing_capability": ANYONE})
 
-    # CIS 7.2.3 allows new and existing guests; ScubaGear's MS.SHAREPOINT.1.1v1 does not.
-    assert guests["severity"] == "low" and guests["breaches"] == {"cis_m365_v7": False, "cisa_scuba": True, "cyber_essentials": False}
-    assert anyone["severity"] == "high" and anyone["breaches"] == {"cis_m365_v7": True, "cisa_scuba": True, "cyber_essentials": True}
+    assert guests["severity"] == "low" and guests["breaches"] == {
+        "cis_m365_v7": False, "cis_m365_v8": False, "cisa_scuba": True, "cyber_essentials": False,
+    }
+    assert anyone["severity"] == "high" and anyone["breaches"] == {
+        "cis_m365_v7": True, "cis_m365_v8": True, "cisa_scuba": True, "cyber_essentials": True,
+    }
 
 
 def test_domain_restriction_is_graded_against_what_each_benchmark_allows() -> None:

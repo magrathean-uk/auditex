@@ -1,6 +1,6 @@
 {
   "_documentation": "ATT&CK mapping policy (auditex 2026-05-09): every rule_id maps to at least one MITRE ATT&CK technique where the threat is real (collector.issue.* diagnostics are exempt — they're operational, not adversarial). Email-auth controls (SPF/DKIM/DMARC/BIMI) anchor to T1566 (Phishing) parent and T1566.002 (Spearphishing Link) sub-technique because spoofed-domain phishing campaigns most commonly use links — attachment-based delivery (T1566.001) does not lean on SPF/DMARC alignment as heavily. Application-credential rules (expired/expiring/long-validity/dormant) anchor to T1078.004 (Valid Accounts: Cloud Accounts) for the credential-abuse vector and T1098.001 (Account Manipulation: Additional Cloud Credentials) when the rule directly enables credential creation/persistence. Cross-tenant access rules anchor to T1199 (Trusted Relationship) for inbound and T1567 (Exfiltration Over Web Service) for outbound; rogue-consent surfaces anchor to T1528 (Steal Application Access Token). Mailbox forwarding anchors to T1114.003 (Email Collection: Email Forwarding Rule) plus T1098 (Account Manipulation) and T1567 for external recipients; hide-from-user rules anchor to T1564.008 (Hide Artifacts: Email Hiding Rules). SharePoint broad-link sharing anchors to T1530 (Data from Cloud Storage). When in doubt, prefer the parent technique over a too-specific sub-technique.",
-  "_documentation_baselines": "Baseline mapping policy (auditex 2026-10-02): cis_m365_v7, cisa_scuba, ms_secure_score, ms_zero_trust, mcsb and cyber_essentials values must be listed in configs/framework-catalog.json, which records the verified source version, date and URLs. Diagnostic and coverage rules (collector.issue.*, coverage.gap, service_health.*) do not claim benchmark controls. cis_m365_v3 is a deprecated legacy key and is no longer emitted. Leave a framework out rather than guess.",
+  "_documentation_baselines": "Baseline framework values, including cis_m365_v7 and cis_m365_v8, must be listed in configs/framework-catalog.json with their verified source version, date and URLs. Diagnostic and coverage rules (collector.issue.*, coverage.gap, service_health.*) do not claim benchmark controls. cis_m365_v3 is a deprecated legacy key and is no longer emitted. Leave a framework out rather than guess.",
   "_documentation_cyber_essentials": "Cyber Essentials mapping policy (auditex 2026-10-22): the cyber_essentials key lists requirement ids from configs/framework-catalog.json (Requirements for IT Infrastructure v3.3). A rule is mapped only when its evidence tests the condition a requirement names, or part of it. _cyber_essentials_confidence records, per rule and requirement, whether the rule tests the named condition for the audited tenant ('full'), a proxy or subset ('partial'), or is listed as 'supporting' evidence only: a supporting rule shows an assessor what Auditex saw (a failing supporting rule is listed, never decides the status). Use 'supporting' where a finding is a signal the requirement does not itself set, for example a count of administrators or a compliance state that does not say which setting failed. Every cyber_essentials mapping must have an entry. Google Workspace rules are mapped in src/auditex/google_workspace/findings.py and listed here for confidence only. Requirements whose catalog status is manual, ce_plus_assessor_test or provider_responsibility never report a verdict, so rules mapped to them are supporting evidence only. Diagnostic rules do not claim Cyber Essentials requirements.",
   "_documentation_thresholds": "Count thresholds (auditex 2026-10-22): a rule that counts something against a published range records the range per framework here, so the finding can say which framework's bound it breaches and baseline alignment reads each framework's controls against that framework's own bound. global_administrator_count: CIS Microsoft 365 Foundations v7.0.0 1.1.3 allows two to four Global Administrators and CISA SCuBA MS.AAD.7.1v1 two to eight. controls lists the controls of that framework the rule maps, and a test keeps it equal to the rule's mapping. A framework that is not listed (Zero Trust, MCSB, Secure Score) has no count of its own and fails when any bound is breached. MS.AAD.7.2v1 is a ratio of Global Administrators to other highly privileged users, which a count cannot establish, so no count rule maps to it.",
   "sharepoint.site_orphaned": {
@@ -449,9 +449,22 @@
       "T1530"
     ]
   },
+  "sharepoint.cis_v8_domain_allowlist_required": {
+    "cis_m365_v8": [
+      "7.2.5"
+    ]
+  },
+  "sharepoint.cis_v8_default_link_scope_broad": {
+    "cis_m365_v8": [
+      "7.2.6"
+    ]
+  },
   "sharepoint.external_sharing_broad": {
     "cis_m365_v7": [
       "7.2.3"
+    ],
+    "cis_m365_v8": [
+      "7.2.2"
     ],
     "cisa_scuba": [
       "MS.SHAREPOINT.1.1v1"
@@ -1877,6 +1890,9 @@
     "cis_m365_v7": [
       "5.1.6.3"
     ],
+    "cis_m365_v8": [
+      "5.1.6.3"
+    ],
     "cisa_scuba": [
       "MS.AAD.8.2v1"
     ],
@@ -1942,6 +1958,9 @@
     "cis_m365_v7": [
       "5.1.5.2"
     ],
+    "cis_m365_v8": [
+      "5.1.5.2"
+    ],
     "cisa_scuba": [
       "MS.AAD.5.3v1"
     ],
@@ -1976,8 +1995,16 @@
       "T1528"
     ]
   },
+  "consent_policy.cis_v8_admin_consent_safeguards_missing": {
+    "cis_m365_v8": [
+      "5.1.5.2"
+    ]
+  },
   "consent_policy.user_consent_unrestricted": {
     "cis_m365_v7": [
+      "5.1.5.1"
+    ],
+    "cis_m365_v8": [
       "5.1.5.1"
     ],
     "cisa_scuba": [
@@ -2019,6 +2046,9 @@
   },
   "consent_policy.user_consent_limited": {
     "cis_m365_v7": [
+      "5.1.5.1"
+    ],
+    "cis_m365_v8": [
       "5.1.5.1"
     ],
     "cisa_scuba": [
@@ -2076,6 +2106,11 @@
     ],
     "mitre_attack": [
       "T1078"
+    ]
+  },
+  "identity.cis_v8_global_admin_count_outside_range": {
+    "cis_m365_v8": [
+      "1.1.3"
     ]
   },
   "identity.global_admin_singleton": {
@@ -2294,6 +2329,16 @@
     "cyber_essentials": [
       "ce.uac.mfa_admin_accounts",
       "ce.uac.mfa_cloud_services"
+    ]
+  },
+  "ca.cis_v8_mfa_strength_not_enforced": {
+    "cis_m365_v8": [
+      "5.2.2.1"
+    ]
+  },
+  "ca.cis_v8_phishing_resistant_mfa_not_enforced": {
+    "cis_m365_v8": [
+      "5.2.2.2"
     ]
   },
   "ca.mfa_not_enforced": {

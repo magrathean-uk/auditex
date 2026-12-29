@@ -1520,6 +1520,7 @@ def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
 
 _GUEST_INVITE_RULE = "external_identity.broad_guest_invite_policy"
 _ADMIN_CONSENT_RULE = "consent_policy.admin_consent_workflow_disabled"
+_CIS_V8_CONSENT_REVIEW_RULE = "consent_policy.cis_v8_admin_consent_safeguards_missing"
 _LIFETIME_CAP_RULE = "consent_policy.app_password_lifetime_not_capped"
 # ``allowInvitesFrom``, lower-cased: the settings that let more people invite guests than the Guest Inviter role needs.
 BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters", "adminsguestinvitersandallmembers"})
@@ -1535,6 +1536,28 @@ def _admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
         for record in _records(snapshot, "consent_policy_objects")
     )
     return None if read else "admin_consent_setting_not_read"
+
+
+def cis_v8_admin_consent_review(record: Mapping[str, Any]) -> bool | None:
+    """Whether an enabled workflow sends notifications and has a selected reviewer."""
+    enabled = record.get("is_enabled")
+    if enabled is False:
+        # The disabled-workflow rule covers this failure for both versions.
+        return True
+    if enabled is not True:
+        return None
+    notify = record.get("notify_reviewers")
+    count = record.get("reviewer_count")
+    count_known = type(count) is int and count >= 0
+    if notify is False or (count_known and count == 0):
+        return False
+    return True if notify is True and count_known else None
+
+
+def _cis_v8_admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+    records = [row for row in _records(snapshot, "consent_policy_objects") if row.get("source_name") == "adminConsentRequestPolicy"]
+    read = records and all(cis_v8_admin_consent_review(record) is not None for record in records)
+    return None if read else "admin_consent_review_settings_not_read"
 
 
 # The field of an inbox rule each check reads.
@@ -1741,6 +1764,8 @@ def _inputs_gap(
         return _guest_invite_inputs_gap(snapshot)
     if rule_id == _ADMIN_CONSENT_RULE:
         return _admin_consent_inputs_gap(snapshot)
+    if rule_id == _CIS_V8_CONSENT_REVIEW_RULE:
+        return _cis_v8_admin_consent_inputs_gap(snapshot)
     if rule_id in _INBOX_RULE_FIELDS:
         return _inbox_rule_inputs_gap(rule_id, snapshot)
     if rule_id == _LIFETIME_CAP_RULE:
