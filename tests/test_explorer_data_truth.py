@@ -193,6 +193,44 @@ def test_detection_shows_the_known_denominator_and_is_not_weighted(tmp_path: Pat
     assert "eighted" not in json.dumps(detection)
 
 
+@pytest.mark.parametrize(("count", "names", "expected"), [
+    (0, [], "0 risk-based policies enabled"),
+    (1, ["Risk check"], "1 risk-based policy enabled: Risk check"),
+    (10, [f"Policy {i}" for i in range(10)], "10 risk-based policies enabled: Policy 0"),
+    (11, [f"Policy {i}" for i in range(10)], "11 risk-based policies enabled. Examples: Policy 0"),
+    (27, ["Same name"] * 10, "27 risk-based policies enabled. Examples: Same name, Same name"),
+    (2, ["Same name", "Same name"], "2 risk-based policies enabled: Same name, Same name"),
+    (None, ["Legacy policy"], "Enabled risk-based policy count not recorded. Examples: Legacy policy"),
+])
+def test_risk_policy_detail_uses_the_recorded_count(tmp_path: Path, count: int | None, names: list[str], expected: str) -> None:
+    artifact = "normalized/detection_signal_objects.json"
+    (tmp_path / "normalized").mkdir()
+    observed = {"policies": names}
+    if count is not None:
+        observed["policy_count"] = count
+    (tmp_path / artifact).write_text(json.dumps({"records": [{"key": "risk", "observed_value": observed}]}), encoding="utf-8")
+    detection = _detection({"score": 100, "signals": [{
+        "name": "risk", "status": "on", "reason": "enabled_risk_policies",
+        "evidence_ref": {"artifact_path": artifact, "record_key": "risk"},
+    }]}, tmp_path)
+
+    assert detection is not None and detection["signals"][0]["detail"].startswith(expected)
+
+
+def test_detection_text_and_denominator_use_the_same_status(tmp_path: Path) -> None:
+    signals = [{"name": "missing"}, {"name": "empty", "status": ""}, {"name": "other", "status": "unread"},
+               {"name": "on", "status": "on"}, {"name": "off", "status": "off"}]
+
+    detection = _detection({"score": 50, "signals": signals}, tmp_path)
+
+    assert detection is not None
+    assert [(row["status"], row["detail"]) for row in detection["signals"]] == [
+        ("unknown", "Not verified"), ("unknown", "Not verified"), ("unknown", "Not verified"),
+        ("on", "Verified on"), ("off", "Verified off"),
+    ]
+    assert detection["summary"] == "1 of 2 known signals enabled; 3 of 5 not verified and not counted"
+
+
 def test_the_verdict_never_claims_general_detection_capability() -> None:
     detection = {"score": 100, "summary": "1 of 1 known signals enabled; 4 of 5 not verified and not counted"}
     verdict, _ = _verdict("low", {k: 0 for k in ("critical", "high", "medium", "low", "info")}, [], [], _coverage(20, 20, 20), detection, [])
@@ -407,6 +445,75 @@ def _comparison_run(root: Path, name: str, timestamp: str | None, findings: list
         (run / "reports").mkdir()
         (run / "reports" / "report-pack.json").write_text(json.dumps({"findings": findings}), encoding="utf-8")
     return run
+
+
+@needs_node
+def test_comparison_marks_each_legacy_run_without_hashes_unverified(tmp_path: Path) -> None:
+    first = _comparison_run(tmp_path, "first", "2026-10-01T00:00:00Z", [])
+    second = _comparison_run(tmp_path, "second", "2026-10-02T00:00:00Z", [])
+
+    bundle = build_explorer_bundle([first, second])
+
+    assert bundle["compare"]["classified"] is True
+    for key in ("a", "b"):
+        side = bundle["compare"][key]
+        assert side["integrity"] == "absent" and side["verified"] is False and side["problem"] is None
+    text = _render(tmp_path, bundle, "compare")["view-compare"]
+    assert text.count("Bundle unverified (hash manifest absent)") == 2
+    assert "Bundle check passed" not in text
+
+
+@needs_node
+@pytest.mark.parametrize("location", ["default", "relocated", "conflicting-default"])
+def test_complete_explorer_reads_insights_and_illustrative_sequences_from_the_admitted_pack(tmp_path: Path, location: str) -> None:
+    run = _comparison_run(tmp_path, "pack", "2026-10-01T00:00:00Z")
+    default = run / "reports" / "report-pack.json"
+    destination = default if location == "default" else run / "custom" / "audit-pack.json"
+    manifest_path = run / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if location != "default":
+        manifest["report_pack_path"] = destination.relative_to(run).as_posix()
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    if location == "conflicting-default":
+        default.parent.mkdir()
+        default.write_text(json.dumps({"summary": {"risk": {"grade": "clean", "score": 0}}, "findings": []}), encoding="utf-8")
+    destination.parent.mkdir(exist_ok=True)
+    pack = {
+        "summary": {"risk": {"grade": "critical", "score": 97}},
+        "findings": [{"id": "synthetic:critical", "title": "Critical synthetic finding", "severity": "critical"}],
+        "detection_coverage": {"score": 100, "signals": [{"title": "Selected detection", "status": "on"}]},
+        "baseline_alignment": {"frameworks": {"sample": {"title": "Selected framework", "controls": []}}},
+        "attack_paths": [{"id": "synthetic:sequence", "severity": "critical", "chain": ["test_signal"]}],
+    }
+    destination.write_text(json.dumps(pack), encoding="utf-8")
+
+    bundle = build_explorer_bundle(run)
+    data = bundle["runs"][0]
+    overview = _render(tmp_path, bundle, "overview")["view-overview"]
+
+    assert data["risk"] == {"grade": "critical", "score": 97} and data["findings"][0]["id"] == "synthetic:critical"
+    assert data["detection"]["signals"][0]["title"] == "Selected detection"
+    assert data["baselines"]["frameworks"][0]["label"] == "Selected framework"
+    assert [(path["id"], path["kind"]) for path in data["attack_paths"]] == [("synthetic:sequence", "sequence")]
+    assert data["route_evaluation"]["route_count"] == 0
+    assert "The related findings are not an evaluated route to admin control." in overview
+    assert "The evaluated graph shows" not in overview
+
+
+def test_explorer_refuses_an_unreadable_declared_report_pack(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from auditex.cli import main
+
+    run = _comparison_run(tmp_path, "pack", "2026-10-01T00:00:00Z", [])
+    manifest_path = run / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["report_pack_path"] = "reports/custom.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (run / "reports" / "custom.json").write_text("{", encoding="utf-8")
+    output = tmp_path / "explorer.html"
+
+    assert main(["report", "explorer", str(run), "--output", str(output)]) == 2
+    assert "the declared report pack is unreadable" in capsys.readouterr().err
+    assert not output.exists()
 
 
 @needs_node

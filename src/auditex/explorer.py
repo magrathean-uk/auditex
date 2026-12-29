@@ -834,9 +834,10 @@ def _route_evaluation(
 # --------------------------------------------------------------------------- detection
 
 
-def _detection_detail(signal: dict[str, Any], record: dict[str, Any]) -> str:
-    status = _text(signal.get("status"))
-    reason = _text(signal.get("reason"))
+def _detection_detail(status: str, reason: str, record: dict[str, Any]) -> str:
+    detail = _DETECTION_DETAILS.get(reason, _humanise(reason))
+    if status == "unknown":
+        return f"Not verified: {detail[:1].lower() + detail[1:]}" if detail else "Not verified"
     observed = record.get("observed_value")
     if reason == "bypass_associations_present":
         count = observed if isinstance(observed, int) and not isinstance(observed, bool) else None
@@ -844,11 +845,15 @@ def _detection_detail(signal: dict[str, Any], record: dict[str, Any]) -> str:
     if reason == "enabled_alert_policies" and isinstance(observed, dict):
         return f"{observed.get('enabled_count')} of {observed.get('policy_count')} alert policies enabled"
     if reason == "enabled_risk_policies" and isinstance(observed, dict):
-        names = [str(name) for name in observed.get("policies") or []]
-        return f"{_plural(len(names), 'risk-based policy', 'risk-based policies')} enabled" + (f": {', '.join(names)}" if names else "")
-    detail = _DETECTION_DETAILS.get(reason, _humanise(reason))
-    if status == "unknown":
-        return f"Not verified: {detail[:1].lower() + detail[1:]}" if detail else "Not verified"
+        policies = observed.get("policies")
+        names = [name for name in policies if isinstance(name, str) and name] if isinstance(policies, list) else []
+        count = observed.get("policy_count")
+        if type(count) is not int or count < 0:
+            return "Enabled risk-based policy count not recorded" + (f". Examples: {', '.join(names)}" if names else "")
+        headline = f"{_plural(count, 'risk-based policy', 'risk-based policies')} enabled"
+        if not names or count == 0:
+            return headline
+        return headline + (". Examples: " if count > len(names) else ": ") + ", ".join(names[:count])
     return detail or ("Verified on" if status == "on" else "Verified off")
 
 
@@ -861,14 +866,15 @@ def _detection(coverage: dict[str, Any], run_dir: Path) -> dict[str, Any] | None
     for signal in signals:
         ref = _ref_key(signal.get("evidence_ref"))
         record = records.get(ref[1], {}) if ref else {}
-        status = _text(signal.get("status"))
+        raw_status = signal.get("status")
+        status = raw_status if raw_status in ("on", "off") else "unknown"
         rows.append(
             {
                 "key": _text(signal.get("name")),
                 "title": _text(signal.get("title") or signal.get("name")),
                 "why": _text(signal.get("why_it_matters")),
-                "status": status if status in {"on", "off"} else "unknown",
-                "detail": _detection_detail(signal, record),
+                "status": status,
+                "detail": _detection_detail(status, _text(signal.get("reason")), record),
                 "source": _text((signal.get("evidence_ref") or {}).get("source_name")),
             }
         )
@@ -1219,7 +1225,7 @@ def _verdict(
 ) -> tuple[str, str]:
     """The scoped conclusion and the next action.
 
-    ``paths`` are evaluated routes only: an illustrative sequence of related findings is not a route to admin control.
+    ``paths`` contains evaluated routes and illustrative sequences of related findings. Only routes count towards control.
     ``route_state`` and ``route_count`` come from the evaluation of the privilege graph (``_route_evaluation``).
     ``coverage_gaps`` are the surfaces that counted towards the grade because their evidence could not be read.
     """
@@ -1357,17 +1363,18 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     """Return the explorer payload for one finalized run directory."""
     run_dir = Path(run_dir)
     current_context().bind_run(run_dir)
-    manifest = _read_json(run_dir / "run-manifest.json", {})
-    manifest = manifest if isinstance(manifest, dict) else {}
-    report_pack = _read_json(run_dir / "reports" / "report-pack.json", {})
+    from .run_bundle import summarize_recomputed_validation
+
+    bundle = RunBundle(run_dir)
+    manifest = bundle.manifest()
+    pack_path, report_pack = bundle.report_pack()
+    if manifest.get("report_pack_path") and pack_path and bundle.unreadable_finding_source() == pack_path.relative_to(run_dir).as_posix():
+        raise ExplorerCompareError("the declared report pack is unreadable")
     report_pack = report_pack if isinstance(report_pack, dict) else {}
     data_handling = _read_json(run_dir / "data-handling.json", {})
     data_handling = data_handling if isinstance(data_handling, dict) else {}
     validation = _read_json(run_dir / "validation.json", {})
     validation = validation if isinstance(validation, dict) else {}
-    from .run_bundle import RunBundle, summarize_recomputed_validation
-
-    bundle = RunBundle(run_dir)
     # The same sources, in the same order, as the report: the pack's findings, then the legacy findings file.
     raw_findings = bundle.finding_rows()
     findings_source = bundle.finding_source_state()
@@ -1418,8 +1425,6 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         for name, gaps in _section_gaps(manifest).items()
         if name in selected_names and any(not is_expected_skip(gap) for gap in gaps)
     )
-    routes = [path for path in paths if path["kind"] == "route"]
-
     refs: list[tuple[str, str]] = []
     for path in paths:
         refs.extend((hop["evidence"]["artifact"], hop["evidence"]["key"]) for hop in path["hops"] if hop["evidence"]["key"])
@@ -1448,7 +1453,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         action = "Restore the findings from the original run folder, or re-run the audit, before relying on this result."
     else:
         verdict, action = _verdict(
-            grade, open_counts, findings, routes, coverage, detection, nv_areas,
+            grade, open_counts, findings, paths, coverage, detection, nv_areas,
             route_state=route_evaluation["state"],
             route_count=route_evaluation["route_count"],
             coverage_gaps=_active_coverage_gaps(
@@ -1710,7 +1715,7 @@ def _compare(
             "findings": None if source_key in unavailable else len(run["findings"]),
             "integrity": check.get("integrity"),
             "problem": check.get("problem"),
-            "verified": bool(check) and check.get("problem") is None,
+            "verified": check.get("integrity") == "verified" and check.get("problem") is None,
         }
 
     def detection_of(run: dict[str, Any]) -> dict[str, Any] | None:

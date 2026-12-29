@@ -1230,7 +1230,10 @@
   }
   function verifyLine(run, classified) {
     if (!classified) return 'Bundle check not run for this pair';
-    return run.problem ? 'Bundle check failed: ' + String(run.problem).replace(/_/g, ' ') : run.verified ? 'Bundle check passed (hash manifest ' + (run.integrity || 'unknown') + ')' : 'Bundle check: ' + (run.integrity || 'unknown');
+    if (run.problem) return 'Bundle check failed: ' + String(run.problem).replace(/_/g, ' ');
+    if (run.verified) return 'Bundle check passed (hash manifest verified)';
+    if (run.integrity === 'absent') return 'Bundle unverified (hash manifest absent)';
+    return 'Bundle check: ' + (run.integrity || 'unknown');
   }
   function viewCompare(sec) {
     var c = RAW.compare;
