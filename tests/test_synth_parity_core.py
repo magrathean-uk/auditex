@@ -55,15 +55,41 @@ def test_seed_and_index_give_byte_identical_models_and_seed_matters(gws_pools) -
     assert _lines(spec, gws_pools, [17]) == [first[17]]  # (seed, index) alone reproduces a tenant
 
 
-def test_a_new_section_does_not_move_the_others(gws_pools) -> None:
+@pytest.mark.parametrize("shared_stream", [False, True], ids=["independent", "shared-stream-control"])
+def test_a_new_section_does_not_move_the_others(gws_pools, monkeypatch, shared_stream) -> None:
     spec = _spec()
-    extra = model.Registry()
-    extra.register("gws", "gws_tenant", model.REGISTRY.entries("gws")[0].builder, order=0)
-    before = [model.build_model(spec, i, gws_pools, extra).sections["gws_tenant"] for i in range(20)]
-    extra.register("gws", "gws_extra", lambda ctx: {"n": ctx.rng.random()}, order=5)
-    after = [model.build_model(spec, i, gws_pools, extra).sections for i in range(20)]
-    assert [s["gws_tenant"] for s in after] == before
-    assert all("gws_extra" in s for s in after)
+    if shared_stream:
+        tenant_rng = model.tenant_rng
+        shared = {}
+
+        def shared_section_rng(seed, index):
+            if seed == f"{spec.seed}:users":  # the first stream requested for each build
+                shared[index] = tenant_rng(f"{spec.seed}:shared", index)
+            if seed in (f"{spec.seed}:gws:gws_tenant", f"{spec.seed}:gws:gws_extra"):
+                return shared[index]
+            return tenant_rng(seed, index)
+
+        monkeypatch.setattr(model, "tenant_rng", shared_section_rng)
+
+    builder = next(entry.builder for entry in model.REGISTRY.entries("gws") if entry.section == "gws_tenant")
+
+    def build(extra_order=None):
+        registry = model.Registry()
+        registry.register("gws", "gws_tenant", builder, order=0)
+        if extra_order is not None:
+            registry.register("gws", "gws_extra", lambda ctx: {"n": ctx.rng.random()}, order=extra_order)
+        return [model.build_model(spec, i, gws_pools, registry) for i in range(20)]
+
+    baseline, earlier, later = build(), build(-5), build(5)
+    assert [m.users for m in baseline] == [m.users for m in earlier] == [m.users for m in later]
+    observed = [m.sections["gws_tenant"] for m in baseline]
+    assert [m.sections["gws_tenant"] for m in later] == observed
+    if shared_stream:
+        assert [m.sections["gws_tenant"] for m in earlier] != observed
+        assert earlier[0].sections["gws_extra"] != later[0].sections["gws_extra"]
+    else:
+        assert [m.sections["gws_tenant"] for m in earlier] == observed
+        assert [m.sections["gws_extra"] for m in earlier] == [m.sections["gws_extra"] for m in later]
 
 
 @pytest.mark.parametrize("count", [1, 7, 60, 1001])
