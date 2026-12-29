@@ -17,11 +17,13 @@ breaks SARIF/OSCAL exporters and downstream framework reporting.
 """
 from __future__ import annotations
 
+import ast
 import json
-import re
 from pathlib import Path
 
 import pytest
+
+from azure_tenant_audit.breach import catalogue
 
 _REPO = Path(__file__).resolve().parent.parent
 _FINDINGS_SRC = (_REPO / "src" / "azure_tenant_audit" / "findings.py").read_text(
@@ -33,21 +35,40 @@ _TEMPLATES = json.loads(
 _MAPPINGS = json.loads(
     (_REPO / "configs" / "control-mappings.json").read_text(encoding="utf-8")
 )
-# Breach-sweep rules live in ``azure_tenant_audit/breach/*.py`` and name their ids as string constants.
-_BREACH_SRC = "\n".join(
-    path.read_text(encoding="utf-8")
-    for path in sorted((_REPO / "src" / "azure_tenant_audit" / "breach").glob("*.py"))
-)
-_EMITTED_RULE_IDS = sorted(
-    set(re.findall(r'"rule_id": "([a-z0-9_]+\.[a-z0-9_]+)"', _FINDINGS_SRC))
-    | set(re.findall(r'"(breach\.[a-z0-9_]+)"', _BREACH_SRC))
-    | set(re.findall(r'rule_id"?\s*[:=]\s*"(breach\.[a-z0-9_]+)"', _BREACH_SRC))
-)
+
+
+def _literal_rule_ids(source: str) -> set[str]:
+    return {
+        value.value
+        for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values, strict=True)
+        if isinstance(key, ast.Constant) and key.value == "rule_id"
+        and isinstance(value, ast.Constant) and isinstance(value.value, str)
+    }
+
+
+_BREACH_RULE_IDS = {
+    node.value
+    for path in (_REPO / "src" / "azure_tenant_audit" / "breach").glob("*.py")
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+    if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    and node.value.startswith("breach.") and node.value.removeprefix("breach.").replace("_", "").isalnum()
+}
+_EMITTED_RULE_IDS = sorted(_literal_rule_ids(_FINDINGS_SRC) | _BREACH_RULE_IDS)
 
 
 def test_at_least_one_rule_id_is_emitted() -> None:
-    """Sanity guard against a regex that silently matches zero."""
     assert len(_EMITTED_RULE_IDS) > 20
+
+
+def test_breach_source_ids_match_the_catalogue() -> None:
+    assert _BREACH_RULE_IDS == {rule_id for signal in catalogue("m365") for rule_id in signal["rule_ids"]}
+
+
+def test_literal_discovery_finds_untemplated_ids_regardless_of_spacing() -> None:
+    rule_id = "fixture.untemplated_rule"
+    assert rule_id not in _TEMPLATES
+    assert _literal_rule_ids("finding = {'rule_id':'fixture.untemplated_rule'}") == {rule_id}
 
 
 @pytest.mark.parametrize("rule_id", _EMITTED_RULE_IDS)

@@ -24,9 +24,10 @@ REPO = Path(__file__).resolve().parents[1]
 TEMPLATES = json.loads((REPO / "configs" / "finding-templates.json").read_text(encoding="utf-8"))
 MAPPINGS = json.loads((REPO / "configs" / "control-mappings.json").read_text(encoding="utf-8"))
 TEMPLATE_FIELDS = ("risk_rating", "description", "impact", "remediation", "control_ids", "expected_value")
+DEMO_FIXTURES = sorted((REPO / "examples" / "demo_tenant").glob("*.json"))
 M365_FIXTURES = [
     *sorted(path for path in (REPO / "examples" / "sample_audit_bundle").glob("*.json") if not path.name.startswith("external_")),
-    *sorted((REPO / "examples" / "demo_tenant").glob("*.json")),
+    *DEMO_FIXTURES,
 ]
 # Findings that used to be emitted with no rule, and the rule each one reports under now.
 FORMERLY_RULELESS = {
@@ -72,19 +73,14 @@ def test_every_m365_fixture_finding_has_a_rule_id_and_template(tmp_path: Path) -
     seen: set[str] = set()
     for fixture in M365_FIXTURES:
         findings = _run_findings(tmp_path, fixture)
+        if fixture in DEMO_FIXTURES:
+            assert findings, fixture.name
         for finding in findings:
             _assert_rule_and_template(finding)
             seen.add(finding["rule_id"])
 
     assert len(seen) > 30
     assert FORMERLY_RULELESS <= seen, f"fixtures no longer reach {sorted(FORMERLY_RULELESS - seen)}"
-
-
-def test_demo_tenant_emits_no_finding_without_a_rule_id(tmp_path: Path) -> None:
-    for fixture in sorted((REPO / "examples" / "demo_tenant").glob("*.json")):
-        findings = _run_findings(tmp_path, fixture)
-        assert findings
-        assert [item["id"] for item in findings if not item.get("rule_id")] == []
 
 
 def test_every_new_rule_has_a_control_mapping_with_a_framework_floor() -> None:
@@ -111,8 +107,13 @@ def test_no_m365_finding_builder_omits_its_rule_id() -> None:
     assert len(literals) > 40, "the scan should see every finding builder"
     missing = []
     for node in literals:
-        keys = [key.value if isinstance(key, ast.Constant) else None for key in node.keys]
-        if "rule_id" not in keys and None not in keys:  # None marks a ``**spread`` that supplies the rule
+        explicit_rule = any(isinstance(key, ast.Constant) and key.value == "rule_id" for key in node.keys)
+        # Attack paths select their rule ID in the metadata dictionary above the emitted finding.
+        attack_path_metadata = any(
+            key is None and isinstance(value, ast.Name) and value.id == "metadata"
+            for key, value in zip(node.keys, node.values, strict=True)
+        )
+        if not (explicit_rule or attack_path_metadata):
             missing.append(node.lineno)
     assert missing == [], f"finding dicts without a rule_id at findings.py lines {missing}"
 
