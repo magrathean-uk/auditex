@@ -468,6 +468,18 @@ def test_review_command_help_needs_no_run(command, arguments, flag, capsys) -> N
     assert captured.err == ""
 
 
+@pytest.mark.parametrize("command", [["summarize"], ["probe", "summarize"], ["blockers"]])
+def test_review_commands_print_the_raw_run_result(command, tmp_path, capsys) -> None:  # noqa: ANN001
+    from auditex.mcp_server import list_blockers_raw, summarize_run_raw
+
+    run = str(RunBundleBuilder(tmp_path).blockers([{"collector": "identity"}]).build())
+    expected = list_blockers_raw(run) if command == ["blockers"] else summarize_run_raw(run)
+    assert auditex_cli.main([*command, run]) == 0
+    captured = capsys.readouterr()
+    assert captured.out == json.dumps(expected, indent=2) + "\n"
+    assert captured.err == ""
+
+
 def test_review_commands_still_dispatch_with_their_usage_errors(capsys) -> None:  # noqa: ANN001
     assert auditex_cli.main(["summarize"]) == 2
     assert auditex_cli.main(["blockers"]) == 2
