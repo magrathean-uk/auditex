@@ -426,6 +426,65 @@ def test_omitted_diagnostics_point_at_a_place_that_holds_them(tmp_path: Path) ->
     assert entry["path"].endswith("diagnostics.json")
 
 
+@pytest.mark.parametrize("normalized_only", [False, True])
+def test_summary_cites_and_points_to_the_selected_run_files(tmp_path: Path, normalized_only: bool) -> None:
+    from support import RunBundleBuilder
+
+    from auditex.mcp_server import _cap_summary, summarize_run_raw
+
+    run = RunBundleBuilder(tmp_path).build()
+    summary_value = {"overall_status": "partial", "collectors": []}
+    source_rows = [{"collector": f"collector-{index}", "details": "x" * 1_000} for index in range(60)]
+    capability = "normalized/capability_matrix.json" if normalized_only else "capability-matrix.json"
+    auth = "normalized/auth_context.json" if normalized_only else "auth-context.json"
+    values = {
+        "summary": ("summary.json", summary_value),
+        "capability_matrix": (capability, {"records": source_rows} if normalized_only else source_rows),
+        "auth_context": (auth, {"records": source_rows}),
+        "coverage_ledger": ("normalized/coverage_ledger.json", {"records": source_rows}),
+        "diagnostics": ("diagnostics.json", []),
+    }
+    for path, payload in values.values():
+        artifact = run / path
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text(json.dumps(payload), encoding="utf-8")
+    if not normalized_only:
+        (run / "normalized" / "capability_matrix.json").write_text('{"records":[]}', encoding="utf-8")
+        (run / "normalized" / "auth_context.json").write_text("{}", encoding="utf-8")
+
+    summary = summarize_run_raw(str(run))
+    cited = {row["artifact_path"] for row in summary["citations"]}
+    for name, (path, payload) in values.items():
+        assert summary[name] == payload and path in cited
+        assert Path(summary[f"{name}_path"]).relative_to(run).as_posix() == path
+    assert all((run / path).is_file() for path in cited)
+    assert summary["evidence_missing"] == []
+
+    capped = _cap_summary(summary, budget=12_000)
+    for name in ("capability_matrix", "auth_context"):
+        omitted = capped["omitted_sections"][name]
+        assert omitted["artifact"] == values[name][0]
+        assert (run / omitted["artifact"]).is_file()
+
+
+def test_a_list_shaped_summary_is_unreadable_but_a_real_empty_diagnostics_list_is_valid(tmp_path: Path) -> None:
+    from support import RunBundleBuilder
+
+    from auditex.mcp_server import summarize_run_raw
+
+    run = RunBundleBuilder(tmp_path).build()
+    (run / "summary.json").write_text("[]", encoding="utf-8")
+    (run / "diagnostics.json").write_text("[]", encoding="utf-8")
+
+    summary = summarize_run_raw(str(run))
+    assert "summary" not in summary
+    assert summary["diagnostics"] == []
+    assert summary["unreadable_artifacts"] == summary["evidence_missing"] == ["summary.json"]
+    cited = {row["artifact_path"] for row in summary["citations"]}
+    assert "summary.json" not in cited
+    assert "diagnostics.json" in cited
+
+
 def test_emptied_citations_leave_a_citation_summary_that_agrees() -> None:
     # Bot review (coderabbit, PR 172): the summary still counted the citation the cap had removed.
     from auditex.mcp_server import _cap_summary

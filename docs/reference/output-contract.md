@@ -1200,9 +1200,13 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   before, then the lists and objects inside `manifest` and `metadata`, then the fields of `summary` that also stand at
   the top of the answer (`provider_scorecard`, `coverage_gaps`, `surface_coverage`). Each is named in
   `omitted_sections`.
+- Run-summary citations and local artifact hints identify the file that supplied each section, including normalized
+  coverage and authentication files. A summary whose JSON root is a list is reported as unreadable evidence.
 - On page 2 and later of a cut MCP result, `summary`, `compare_context` and `status_reasons` can be `{"omitted": true,
   "field": NAME, "bytes": N, "page": 1}`, and `result_verdicts` leaves out the values of a field that page 1 shows
   whole.
+- MCP pagination gives a complete result one page even when a later page is requested first. The error retains the
+  run verdict fields. Omitted verdict sizes count compact UTF-8 bytes.
 - `tenant_text_paths` of the comparison tools lists the leaf paths of `drift_summary`, `finding_delta` and
   `risk.top_open_findings` instead of `/**`; Auditex's own values there are no longer fenced. The proof table and the
   handoff gain paths for finding ids and waiver text.

@@ -32,6 +32,57 @@ def test_small_result_is_unchanged_but_puts_its_verdict_first() -> None:
     assert fitted == result and list(fitted)[:3] == ["status", "reason", "summary"]
 
 
+@pytest.mark.parametrize("size", [46_999, 47_999, 48_001])
+def test_direct_page_requests_use_the_same_layout_and_past_end_error(size: int) -> None:
+    tool = "auditex_report_preview"
+    result = {"status": "partial", "reason": "scope", "verdict": "review", "content": ""}
+    result["content"] = "\n" if (size - mcp_text.emitted_size(result)) % 2 else ""
+    result["content"] += "x" * ((size - mcp_text.emitted_size(result)) // 2)
+    assert mcp_text.emitted_size(result) == size
+
+    layout = lay_out(tool, result)
+    total = 1 + len(layout.later)
+    assert (total == 1) is (size <= mcp_text.RESULT_BUDGET_BYTES)
+    pages = []
+    for page in range(1, total + 2):
+        read = fit_result(tool, result, page=page)
+        assert read == layout.page(page) == lay_out(tool, result, page=page).page(page)
+        assert {key: read[key] for key in ("status", "reason", "verdict")} == {
+            "status": "partial", "reason": "scope", "verdict": "review",
+        }
+        assert mcp_text.emitted_size(read) <= mcp_text.RESULT_BUDGET_BYTES
+        pages.append(read)
+    assert pages[-1]["result_truncated"] == {
+        "page": total + 1, "pages": total, "error": f"no page {total + 1}; this result has {total}",
+    }
+    assert _rebuild(pages[:-1]) == result
+
+
+def test_omitted_verdict_counts_use_compact_utf8_members(monkeypatch) -> None:
+    tool = "sample_tool"
+    patterns = ("/rows/*/status", "/rows/*/verdict")
+    monkeypatch.setitem(mcp_text.TENANT_TEXT_PATHS, tool, patterns)
+    result = {"rows": [{"status": "ascii", "verdict": "é漢"}, {"status": "other", "verdict": "Å雪"}]}
+    withheld = {"/rows/*/status": ["ascii", "other"], "/rows/*/verdict": ["é漢", "Å雪"]}
+    compact_member_bytes = sum(
+        len(json.dumps({pointer: entries}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) - 2
+        for pointer, entries in withheld.items()
+    )
+    assert mcp_text._verdict_block(tool, result, 48_000) == {
+        "<omitted>": {"/rows": {"pointers": len(withheld), "bytes": compact_member_bytes}},
+    }
+
+
+def test_a_tool_without_identifier_filters_leaves_the_input_tree_intact() -> None:
+    tool = "auditex_report_preview"
+    result = {"status": "ok", "content": "Synthetic example", "rows": [{"id": "contains spaces"}]}
+    saved = json.dumps(result)
+    assert mcp_text._hide_invalid_ids(result, ()) is result
+    expected = mcp_text.mark_tenant_text(tool, mcp_text.shape_value(json.loads(saved)))
+    assert mcp_text._json_bytes(mcp_text.shape_result(tool, result)) == mcp_text._json_bytes(expected)
+    assert json.dumps(result) == saved
+
+
 def test_cut_result_keeps_its_verdict_on_every_page_and_pages_every_item() -> None:
     result, budget = _diff(120), 6_000
     pages = _pages("auditex_diff_runs", result, budget)
