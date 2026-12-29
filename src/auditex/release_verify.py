@@ -300,6 +300,11 @@ def _git(repo: Path, *args: str, extra: Iterable[str] = ()) -> subprocess.Comple
     )
 
 
+def _git_failure_detail(exc: OSError | subprocess.TimeoutExpired, action: str) -> str:
+    outcome = "timed out" if isinstance(exc, subprocess.TimeoutExpired) else "could not run"
+    return f"git {outcome} while {action}"
+
+
 def _first_line(text: str) -> str:
     return next((line.strip() for line in text.splitlines() if line.strip()), "no output")
 
@@ -333,7 +338,7 @@ def _check_tag_signature(version: str, *, repo: Path | None, allowed_signers: Pa
     try:
         top = _git(base, "rev-parse", "--show-toplevel")
     except (OSError, subprocess.TimeoutExpired) as exc:
-        return _check("tag", tag, NOT_CHECKED, f"git did not run: {exc}"), None
+        return _check("tag", tag, NOT_CHECKED, _git_failure_detail(exc, "locating the checkout")), None
     if top.returncode != 0:
         detail = ("the --repo folder is not a git checkout" if repo is not None
                   else "not run inside a git checkout of Auditex; run from a clone or pass --repo")
@@ -344,15 +349,27 @@ def _check_tag_signature(version: str, *, repo: Path | None, allowed_signers: Pa
         return _check("tag", tag, NOT_CHECKED, "the current folder is in a git checkout of another project; run from a "
                       "clone of Auditex or pass --repo"), None
     ref = f"refs/tags/{tag}"
-    kind = _git(checkout, "cat-file", "-t", ref)
-    if kind.returncode != 0:
-        return _check("tag", tag, NOT_CHECKED, f"tag {tag} is not in this checkout; git fetch --tags"), None
-    if kind.stdout.strip() != "tag":
-        return _check("tag", tag, MISMATCH, f"{tag} is a lightweight tag; release tags are annotated and signed"), None
-    # Every later git call names the tag object itself, so the ref cannot move between reading and verifying it.
-    obj = _git(checkout, "rev-parse", "--verify", "--quiet", ref).stdout.strip()
-    commit = _git(checkout, "rev-parse", f"{obj}^{{commit}}").stdout.strip()
-    body = _git(checkout, "cat-file", "tag", obj).stdout
+    try:
+        kind = _git(checkout, "cat-file", "-t", ref)
+        if kind.returncode != 0:
+            return _check("tag", tag, NOT_CHECKED, f"tag {tag} is not in this checkout; git fetch --tags"), None
+        if kind.stdout.strip() != "tag":
+            return _check("tag", tag, MISMATCH, f"{tag} is a lightweight tag; release tags are annotated and signed"), None
+        # Every later git call names the tag object itself, so the ref cannot move between reading and verifying it.
+        tag_object = _git(checkout, "rev-parse", "--verify", "--quiet", ref)
+        obj = tag_object.stdout.strip()
+        if tag_object.returncode != 0 or not obj:
+            return _check("tag", tag, NOT_CHECKED, "git could not resolve the release tag object"), None
+        tag_commit = _git(checkout, "rev-parse", f"{obj}^{{commit}}")
+        commit = tag_commit.stdout.strip()
+        if tag_commit.returncode != 0 or not commit:
+            return _check("tag", tag, NOT_CHECKED, "git could not resolve the release tag's commit"), None
+        tag_body = _git(checkout, "cat-file", "tag", obj)
+        if tag_body.returncode != 0:
+            return _check("tag", tag, NOT_CHECKED, "git could not read the release tag object", commit=commit), None
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return _check("tag", tag, NOT_CHECKED, _git_failure_detail(exc, "reading the release tag")), None
+    body = tag_body.stdout
     header, _, message = body.partition("\n\n")
     if f"\ntag {tag}\n" not in f"\n{header}\n":
         return _check("tag", tag, MISMATCH, f"the tag object under {ref} is not the {tag} tag", commit=commit), None
@@ -375,7 +392,8 @@ def _check_tag_signature(version: str, *, repo: Path | None, allowed_signers: Pa
         try:
             result = _git(checkout, "verify-tag", "--raw", obj, extra=extra)
         except (OSError, subprocess.TimeoutExpired) as exc:
-            return _check("tag", tag, NOT_CHECKED, f"git verify-tag did not run: {exc}", commit=commit), None
+            return _check("tag", tag, NOT_CHECKED, _git_failure_detail(exc, "verifying the release tag"),
+                          commit=commit), None
     output = result.stdout + result.stderr
     good = re.search(r'Good "git" signature (?:for (?P<principal>.+?) )?with (?P<type>\S+) key (?P<key>SHA256:\S+)', output)
     trust = "the Auditex release key" if allowed_signers is None else "the --allowed-signers file"

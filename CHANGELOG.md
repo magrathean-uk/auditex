@@ -1003,6 +1003,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Release checks and verification
 
+- `auditex verify` reports a Git timeout or unreadable tag as `not checked` and still prints the verification results.
 - `auditex verify --require sbom` needs an SBOM for every wheel and sdist it checks. A file that none of the SBOMs
   describes is listed as `not checked`, and the command exits 2.
 - `auditex verify` reads the publishing environment from the signing certificate, so an attestation signed outside the
