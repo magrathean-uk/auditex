@@ -12,6 +12,9 @@ import tempfile
 from hashlib import sha256
 from pathlib import Path
 
+POLICIES = frozenset(f"MS.POWERPLATFORM.{number}v1" for number in
+                     ("1.1", "1.2", "2.1", "2.2", "2.3", "3.1", "5.1", "6.1"))
+
 
 def build(source: Path, target: Path) -> dict:
     spec = importlib.util.spec_from_file_location("shared_fixture", Path(__file__).with_name("build-value-rule-fixture.py"))
@@ -24,9 +27,9 @@ def build(source: Path, target: Path) -> dict:
         with source.open("rb") as incoming, subset.open("wb") as outgoing:
             for raw in incoming:
                 source_hash.update(raw)
-                if json.loads(raw)["policy"].startswith("MS.POWERPLATFORM."):
+                if json.loads(raw)["policy"] in POLICIES:
                     outgoing.write(raw)
-        manifest = shared.build_v3(subset, target)
+        manifest = shared.build_v3(subset, target, policies=POLICIES)
     manifest["policy_subset_sha256"] = manifest["source_sha256"]
     manifest["source_sha256"] = source_hash.hexdigest()
     manifest["stage"] = 8
