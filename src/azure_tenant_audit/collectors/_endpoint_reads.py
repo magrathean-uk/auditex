@@ -245,7 +245,10 @@ def list_coverage_row(
     return row
 
 
-def input_rows(source: Any, run_dir: Any) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool, bool]:
+EndpointInput = tuple[list[dict[str, Any]], list[dict[str, Any]], bool, bool]
+
+
+def input_rows(source: Any, run_dir: Any) -> EndpointInput:
     """``(rows, issues, failed, cut)`` of a list the collector already read, chunk files included."""
     section = source if isinstance(source, Mapping) else {}
     issues: list[dict[str, Any]] = []
@@ -368,25 +371,29 @@ def assignment_fanout(
     collector: str,
     client: Any,
     name: str,
-    source: Any,
-    run_dir: Any,
+    inputs: EndpointInput,
     endpoint_for: Callable[[str], str],
     endpoint_template: str,
     scope: str,
     api_version: str = "v1.0",
     rows_filter: Callable[[dict[str, Any]], bool] | None = None,
     limit: int = ASSIGNMENT_FANOUT_LIMIT,
+    completed_reads: Mapping[str, ObjectRead] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Read ``.../assignments`` for each selected row of ``source``; return the section and its coverage rows."""
+    """Read assignments for the selected input rows and return the section and its coverage."""
     started = time.perf_counter()
-    rows, issues, failed_input, cut = input_rows(source, run_dir)
+    rows, issues, failed_input, cut = inputs
     selected, input_count = _eligible_inputs(rows, rows_filter)
     targets = [] if (issues or failed_input) else selected[:limit]
-    results = read_endpoints(client, [endpoint_for(str(row["id"])) for row in targets], rows=True, api_version=api_version)
+    endpoints = [endpoint_for(row["id"]) for row in targets]
+    reusable = completed_reads or {}
+    unread = [endpoint for endpoint in endpoints if endpoint not in reusable]
+    new_results = iter(read_endpoints(client, unread, rows=True, api_version=api_version))
+    results = [reusable[endpoint] if endpoint in reusable else next(new_results) for endpoint in endpoints]
     values: list[dict[str, Any]] = []
     failures: list[ObjectRead] = []
     total = 0
-    for row, result in zip(targets, results, strict=False):
+    for row, result in zip(targets, results, strict=True):
         if result.status == STATUS_OK and result.rows is not None:
             values.append({"policyId": row["id"], "displayName": row.get("displayName"), "assignments": result.rows})
             total += len(result.rows)

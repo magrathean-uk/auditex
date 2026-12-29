@@ -60,7 +60,10 @@ def test_app_consent_keeps_its_evidence_when_a_fanout_next_page_fails() -> None:
 def test_intune_depth_keeps_its_sections_when_an_assignment_next_page_fails() -> None:
     fake = _NextPageFails(
         "/deviceManagement/deviceConfigurations/cfg-1/assignments",
-        lists={"/deviceManagement/deviceConfigurations": [{"id": "cfg-1", "displayName": "Baseline"}],
+        lists={"/deviceManagement/deviceConfigurations": [{
+                   "id": "cfg-1", "displayName": "Ring",
+                   "@odata.type": "#microsoft.graph.windowsUpdateForBusinessConfiguration",
+               }],
                "/deviceManagement/deviceManagementScripts": [{"id": "script-1"}]},
     )
     result = IntuneDepthCollector().run({"client": fake, "top": None})
@@ -69,3 +72,12 @@ def test_intune_depth_keeps_its_sections_when_an_assignment_next_page_fails() ->
     assert row["status"] == "failed" and row["truncation_reason"] == "pagination_failed"
     # Assignment reads are section-scoped by design: the unassigned-policy rule reports their gap itself.
     assert row.get("section_scoped") is True
+    (configuration,) = result.payload["deviceConfigurationAssignments"]["value"]
+    assert configuration["collection_truncated"] is True
+    assert [item["id"] for item in configuration["assignments"]] == ["first-page-row", "second-page-row"]
+    rings = result.payload["windowsUpdateRingAssignments"]
+    assert rings["value"] == [] and rings["fanout"]["failed_operation_count"] == 1
+    assert rings["fanout"]["fanout_complete"] is False
+    ring = _row(result, "windowsUpdateRingAssignments")
+    assert ring["status"] == "failed" and ring["item_count"] == 0
+    assert ring["error_class"] == row["error_class"] == "graph_transient"

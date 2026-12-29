@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections import Counter
 from typing import Any
 
 from ..collection_gaps import (
@@ -15,6 +16,7 @@ from ..endpoint_posture import UPDATE_RING_FIELDS, is_update_ring, project
 from ..graph import GraphClient
 from ._endpoint_reads import (
     STATUS_OK,
+    EndpointInput,
     ObjectRead,
     assignment_fanout,
     collector_partial,
@@ -125,6 +127,12 @@ class IntuneDepthCollector(Collector):
         failures: list[ObjectRead] = []
         started = time.perf_counter()
         results = read_endpoints(client, endpoints, rows=True)
+        endpoint_counts = Counter(endpoints)
+        completed_reads = {
+            endpoint: result
+            for endpoint, result in zip(endpoints, results, strict=True)
+            if endpoint_counts[endpoint] == 1 and result.status == STATUS_OK and result.rows is not None
+        }
         for policy, endpoint, result in zip(policies, endpoints, results, strict=True):
             if result.rows is not None:
                 entry = {"policyId": policy["id"], "displayName": policy.get("displayName"), "assignments": result.rows}
@@ -165,7 +173,9 @@ class IntuneDepthCollector(Collector):
         mark_section_scoped(
             [row for row in coverage if row.get("name") in _UPDATE_PROFILE_LISTS | _POLICY_ASSIGNMENT_SECTIONS]
         )
-        coverage.extend(self._update_management(client, context.get("run_dir"), payload))
+        run_dir = context.get("run_dir")
+        configurations = input_rows(payload.get("deviceConfigurations"), run_dir)
+        coverage.extend(self._update_management(client, run_dir, payload, configurations, completed_reads))
         total = sum(item.get("item_count", 0) for item in coverage)
         partial = collector_partial(coverage)
         return CollectorResult(
@@ -177,11 +187,17 @@ class IntuneDepthCollector(Collector):
             coverage=coverage,
         )
 
-    def _update_management(self, client: GraphClient, run_dir: Any, payload: dict[str, Any]) -> list[dict[str, Any]]:
+    def _update_management(
+        self,
+        client: GraphClient,
+        run_dir: Any,
+        payload: dict[str, Any],
+        configurations: EndpointInput,
+        completed_reads: dict[str, ObjectRead],
+    ) -> list[dict[str, Any]]:
         """Windows Update for Business rings and update profiles, each with its assignments."""
         coverage: list[dict[str, Any]] = []
-        source = payload.get("deviceConfigurations")
-        rows, issues, failed, cut = input_rows(source, run_dir)
+        rows, issues, failed, cut = configurations
         rings = [project(row, UPDATE_RING_FIELDS) for row in rows if is_update_ring(row)]
         if failed or issues:
             payload["windowsUpdateRings"] = {
@@ -216,12 +232,13 @@ class IntuneDepthCollector(Collector):
             collector=self.name,
             client=client,
             name="windowsUpdateRingAssignments",
-            source=source,
-            run_dir=run_dir,
+            inputs=configurations,
             endpoint_for=lambda policy_id: f"/deviceManagement/deviceConfigurations/{policy_id}/assignments",
             endpoint_template="/deviceManagement/deviceConfigurations/{id}/assignments",
             scope="windows_update_rings",
             rows_filter=is_update_ring,
+            # Partial reads are recorded by each section under its own policy.
+            completed_reads=completed_reads,
         )
         payload["windowsUpdateRingAssignments"] = section
         coverage.extend(rows_coverage)
@@ -230,8 +247,7 @@ class IntuneDepthCollector(Collector):
                 collector=self.name,
                 client=client,
                 name=assignments_name,
-                source=payload.get(list_name),
-                run_dir=run_dir,
+                inputs=input_rows(payload.get(list_name), run_dir),
                 endpoint_for=lambda profile_id, path=list_name: f"/deviceManagement/{path}/{profile_id}/assignments",
                 endpoint_template=f"/deviceManagement/{list_name}/{{id}}/assignments",
                 scope=scope,
