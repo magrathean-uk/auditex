@@ -2240,6 +2240,7 @@ isadmin
 isadvancedrule
 isapprovalrequired
 isbuiltin
+iscompliantdeviceaccepted
 isdataverseenabled
 isdefault
 isdelegatedadmin
@@ -2249,7 +2250,9 @@ isencrypted
 iserror
 isexpirationrequired
 isguest
+ishybridazureadjoineddeviceaccepted
 islocalhost
+ismfaaccepted
 ismfacapable
 ismfaregistered
 iso27001
@@ -4584,6 +4587,7 @@ unreadablemanifest
 unreadablenormalized
 unreadablerule
 unreadableschedule
+unreadabletrustflags
 unreadcollectors
 unreadconditions
 unrecognised

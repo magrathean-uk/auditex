@@ -1673,6 +1673,10 @@ _CROSS_TENANT_DEFAULT_RULES = {
     "cross_tenant_access.default_b2b_direct_connect_inbound_open": "b2b_direct_connect_inbound_access",
     "cross_tenant_access.default_b2b_direct_connect_outbound_open": "b2b_direct_connect_outbound_access",
 }
+_CROSS_TENANT_CONSENT_RULES = {
+    "cross_tenant_access.auto_user_consent_inbound_enabled": "automatic_user_consent_inbound_allowed",
+    "cross_tenant_access.auto_user_consent_outbound_enabled": "automatic_user_consent_outbound_allowed",
+}
 _CROSS_TENANT_PARTNER_RULE = "cross_tenant_access.partner_inbound_no_mfa"
 
 
@@ -1705,6 +1709,9 @@ def _cross_tenant_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -
     records = _records(snapshot, "cross_tenant_default_objects")
     if not records:
         return "cross_tenant_default_policy_not_read"
+    if rule_id in _CROSS_TENANT_CONSENT_RULES:
+        flag = _CROSS_TENANT_CONSENT_RULES[rule_id]
+        return None if all(isinstance(record.get(flag), bool) for record in records) else "automatic_user_consent_not_read"
     key = _CROSS_TENANT_DEFAULT_RULES[rule_id]
     return next((gap for record in records if (gap := _cross_tenant_access_gap(record, key))), None)
 
@@ -1744,7 +1751,7 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return None if latest_secure_score(snapshot) else "secure_score_not_returned"
     if rule_id in exchange_protection.MAIL_FLOW_RULES:
         return exchange_protection.mail_flow_inputs_gap(rule_id, snapshot)
-    if rule_id in _CROSS_TENANT_DEFAULT_RULES or rule_id == _CROSS_TENANT_PARTNER_RULE:
+    if rule_id in {*_CROSS_TENANT_DEFAULT_RULES, *_CROSS_TENANT_CONSENT_RULES, _CROSS_TENANT_PARTNER_RULE}:
         return _cross_tenant_inputs_gap(snapshot, rule_id)
     if rule_id in _BREAK_GLASS_RULES:
         return _break_glass_inputs_gap(snapshot, rule_id)

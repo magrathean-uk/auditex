@@ -122,8 +122,7 @@ _CROSS_TENANT_ACCESS_KEYS = (
     "b2b_direct_connect_outbound_access",
     "b2b_direct_connect_inbound_access",
 )
-_CROSS_TENANT_INHERITABLE_KEYS = (
-    *_CROSS_TENANT_ACCESS_KEYS,
+_CROSS_TENANT_TRUST_KEYS = (
     "inbound_trust_mfa_accepted",
     "inbound_trust_compliant_device_accepted",
     "inbound_trust_hybrid_aad_joined_accepted",
@@ -688,6 +687,10 @@ def _present_text(value: Any) -> Any:
         return _scalar_or_none(value)
     entries = value if isinstance(value, list) else []
     return next((item for item in entries if isinstance(item, str) and item), UNREADABLE)
+
+
+def _bool_or_none(value: Any) -> bool | None:
+    return value if isinstance(value, bool) else None
 
 
 def _present_flag(value: Any) -> Any:
@@ -3124,17 +3127,17 @@ def build_normalized_snapshot(
             "cross_tenant_default",
             "cross_tenant_access.defaultPolicy",
             "default",
-            is_service_default=item.get("is_service_default"),
+            is_service_default=_bool_or_none(item.get("is_service_default")),
             b2b_collaboration_outbound_access=item.get("b2b_collaboration_outbound_access"),
             b2b_collaboration_inbound_access=item.get("b2b_collaboration_inbound_access"),
             b2b_direct_connect_outbound_access=item.get("b2b_direct_connect_outbound_access"),
             b2b_direct_connect_inbound_access=item.get("b2b_direct_connect_inbound_access"),
             **{f"{key}_scope": item.get(f"{key}_scope") for key in _CROSS_TENANT_ACCESS_KEYS},
-            inbound_trust_mfa_accepted=item.get("inbound_trust_mfa_accepted"),
-            inbound_trust_compliant_device_accepted=item.get("inbound_trust_compliant_device_accepted"),
-            inbound_trust_hybrid_aad_joined_accepted=item.get("inbound_trust_hybrid_aad_joined_accepted"),
-            automatic_user_consent_inbound_allowed=bool(item.get("automatic_user_consent_inbound_allowed")),
-            automatic_user_consent_outbound_allowed=bool(item.get("automatic_user_consent_outbound_allowed")),
+            inbound_trust_mfa_accepted=_bool_or_none(item.get("inbound_trust_mfa_accepted")),
+            inbound_trust_compliant_device_accepted=_bool_or_none(item.get("inbound_trust_compliant_device_accepted")),
+            inbound_trust_hybrid_aad_joined_accepted=_bool_or_none(item.get("inbound_trust_hybrid_aad_joined_accepted")),
+            automatic_user_consent_inbound_allowed=_bool_or_none(item.get("automatic_user_consent_inbound_allowed")),
+            automatic_user_consent_outbound_allowed=_bool_or_none(item.get("automatic_user_consent_outbound_allowed")),
         )
         for item in _values(collector_payloads.get("cross_tenant_access", {}), "defaultPolicy")
     ]
@@ -3147,13 +3150,20 @@ def build_normalized_snapshot(
             continue
         effective: dict[str, Any] = {}
         inherited: list[str] = []
-        for key in _CROSS_TENANT_INHERITABLE_KEYS:
+        unreadable_flags = item.get("unreadable_trust_flags", [])
+        known_flag_list = isinstance(unreadable_flags, list) and all(
+            flag in _CROSS_TENANT_TRUST_KEYS for flag in unreadable_flags
+        )
+        for key in (*_CROSS_TENANT_ACCESS_KEYS, *_CROSS_TENANT_TRUST_KEYS):
+            is_access = key in _CROSS_TENANT_ACCESS_KEYS
+            if not is_access and (not known_flag_list or key in unreadable_flags):
+                continue  # an unreadable override prevents inheritance
             value = item.get(key)
             if value is None and cross_tenant_default.get(key) is not None:
                 value = cross_tenant_default.get(key)
                 inherited.append(key)
-            effective[key] = value
-            if key in _CROSS_TENANT_ACCESS_KEYS:
+            effective[key] = value if is_access else _bool_or_none(value)
+            if is_access:
                 source = cross_tenant_default if key in inherited else item
                 effective[f"{key}_scope"] = source.get(f"{key}_scope")
         cross_tenant_partner_objects.append(
