@@ -189,11 +189,7 @@ class PowerShellGraphAdapter(Adapter):
     @staticmethod
     def _looks_like_not_found(text: str) -> bool:
         lowered = text.lower()
-        return (
-            "not recognized" in lowered
-            or "command not found" in lowered
-            or ("the term" in lowered and "is not recognized" in lowered)
-        )
+        return "not recognized" in lowered or "command not found" in lowered
 
     @staticmethod
     def _looks_like_auth_required(text: str) -> bool:
@@ -386,7 +382,7 @@ class PowerShellGraphAdapter(Adapter):
 
             start = time.time()
             result = subprocess.run(
-                [exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", prepared],
+                self._child_argv(exe, prepared),
                 text=True,
                 capture_output=True,
                 timeout=process_timeout,
@@ -395,7 +391,9 @@ class PowerShellGraphAdapter(Adapter):
             duration_ms = round((time.time() - start) * 1000, 2)
             stdout = result.stdout or ""
             stderr = result.stderr or ""
-            combined = f"{stdout}\n{stderr}".lower()
+            parsed_ok, parsed = _parse_success_json(result.returncode, stdout)
+            # Tenant rows are never searched for refusal text (R020).
+            combined = stderr if parsed_ok else f"{stdout}\n{stderr}"
 
             def completed(error_class: str | None) -> None:
                 # The outcome is logged with the command words, not only the return code: a command can exit 0 and
@@ -418,10 +416,6 @@ class PowerShellGraphAdapter(Adapter):
                         },
                     )
 
-            if _json_success(result.returncode, stdout):
-                # Tenant rows are never searched for refusal text (R020): a zero exit with JSON is classified from
-                # stderr alone, which still names a refused or missing command.
-                combined = stderr.lower()
             if (result.returncode != 0 or self._looks_like_not_found(combined)
                     or self._looks_like_auth_required(combined)):
                 module_missing = adapter_label == "m365dsc" and self._looks_like_module_missing(stderr)
@@ -465,9 +459,10 @@ class PowerShellGraphAdapter(Adapter):
                     "stderr": redact_output(stderr),
                 }
 
-            try:
-                parsed = json.loads(stdout)
-            except json.JSONDecodeError:
+            if not parsed_ok:
+                # Preserve the ordinary runner's exception diagnostic for decoder errors other than invalid JSON.
+                if not isinstance(parsed, json.JSONDecodeError):
+                    raise parsed
                 completed("command_parse_error")
                 return {
                     "error": "command_output_parse_error",
@@ -566,7 +561,8 @@ class PowerShellGraphAdapter(Adapter):
                 stdout = None
             run.stdout = bytearray()
             stderr = run.stderr
-            combined = f"{stdout or ''}\n{stderr}".lower()
+            parsed_ok, parsed = _parse_success_json(run.returncode, stdout)
+            combined = stderr if parsed_ok else f"{stdout or ''}\n{stderr}"
 
             def completed(error_class: str | None) -> None:
                 event("command.completed", "PowerShell command completed", {
@@ -575,8 +571,6 @@ class PowerShellGraphAdapter(Adapter):
                     "stdout_bytes": numbers["stdout_bytes"], "stderr_bytes": numbers["stderr_bytes"],
                 })
 
-            if _json_success(run.returncode, stdout):
-                combined = stderr.lower()  # never the tenant rows (R020)
             if run.returncode != 0 or self._looks_like_not_found(combined) or self._looks_like_auth_required(combined):
                 module_missing = adapter_label == "m365dsc" and self._looks_like_module_missing(stderr)
                 if module_missing:
@@ -596,17 +590,14 @@ class PowerShellGraphAdapter(Adapter):
                 completed("command_parse_error")
                 return failure("command_output_parse_error", "command_parse_error", numbers)
             if not stdout.strip() and not stderr.strip() and script.startswith(",@(") and script.endswith(")"):
-                parsed: Any = []
+                parsed = []
             elif not stdout.strip():
                 error_class = "command_error" if stderr.strip() else "command_output_empty"
                 completed(error_class)
                 return failure(error_class, error_class, numbers)
-            else:
-                try:
-                    parsed = json.loads(stdout)
-                except (ValueError, RecursionError):
-                    completed("command_parse_error")
-                    return failure("command_output_parse_error", "command_parse_error", numbers)
+            elif not parsed_ok:
+                completed("command_parse_error")
+                return failure("command_output_parse_error", "command_parse_error", numbers)
             if _cut_by_the_service(script, stderr):
                 completed(INCOMPLETE_LIST)
                 return failure("command_output_cut", INCOMPLETE_LIST, numbers)
@@ -663,16 +654,16 @@ def _without_executable_path(text: str, exe: str) -> str:
     return text
 
 
-def _json_success(returncode: int | None, stdout: str | None) -> bool:
+def _parse_success_json(returncode: int | None, stdout: str | None) -> tuple[bool, Any]:
     """A zero exit whose stdout parses as JSON is a read that ran (R020): tenant rows such as a rule named 'Block
-    unauthorized sharing' must never be searched for refusal text, so only stderr is."""
+    unauthorized sharing' must never be searched for refusal text, so only stderr is.
+    Return the decoded value on success and any decoding exception on failure."""
     if returncode != 0 or not stdout or not stdout.strip():
-        return False
+        return False, None
     try:
-        json.loads(stdout)
-    except (ValueError, RecursionError):
-        return False
-    return True
+        return True, json.loads(stdout)
+    except (ValueError, RecursionError) as exc:
+        return False, exc
 
 
 # Exchange answers a read that asks for no number of rows with its first page and only a warning that there is more. The
