@@ -243,7 +243,12 @@ def _fic_target(target: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _logged_keys(value: Any) -> dict[str, str]:
-    """Key id to key type from one side of a KeyDescription change; the display names are dropped."""
+    """Key id to key type from one side of a KeyDescription change; the display names are dropped.
+
+    One id can be listed twice: the password that protects a signing certificate carries the id of that certificate
+    (https://learn.microsoft.com/en-us/graph/application-saml-sso-configure-api). The certificate is the credential, so
+    its type is kept, whatever the order of the entries. Of two certificate types the first by name is kept.
+    """
     entries = _json(value)
     if not isinstance(entries, list):
         raise ValueError("unreadable key list")
@@ -253,7 +258,7 @@ def _logged_keys(value: Any) -> dict[str, str]:
         key_id = directory_object_id(match[1].strip()) if match else None
         if key_id is None:
             raise ValueError("unreadable key")
-        keys[key_id] = match[2]
+        keys[key_id] = min(keys.get(key_id, match[2]), match[2], key=lambda kind: (kind == "Password", kind))
     return keys
 
 
