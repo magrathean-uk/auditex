@@ -429,7 +429,8 @@ def test_findings_source_state_and_pack_only_findings_agree_with_the_report(
     assert build_explorer_data(run)["findings_source"] == "empty"
 
 
-def test_verified_collector_with_a_skipped_section_keeps_its_limitation(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("read_type", "expected_status"), [("api", "verified"), ("derived", "not_verified"), (None, "not_verified")])
+def test_verified_collector_with_a_skipped_section_keeps_its_limitation(tmp_path: Path, read_type: str | None, expected_status: str) -> None:
     from auditex.explorer import _collector_rows
     from azure_tenant_audit.collection_gaps import SECTION_GAP_REASON_TEXT
 
@@ -439,6 +440,8 @@ def test_verified_collector_with_a_skipped_section_keeps_its_limitation(tmp_path
     (run / "normalized" / "coverage_ledger.json").write_text(
         json.dumps([{"collector": "mail", "coverage_status": "complete", "item_count": 0}]), encoding="utf-8"
     )
+    if read_type is not None:
+        (run / "coverage.json").write_text(json.dumps([{"collector": "mail", "status": "ok", "type": read_type}]), encoding="utf-8")
     manifest = {
         "selected_collectors": ["mail"], "mode": "live", "platform": "google_workspace",
         "coverage_gaps": [{"section_gaps": [{"collector": "mail", "status": "skipped", "reason": reason_code}]}],
@@ -446,6 +449,7 @@ def test_verified_collector_with_a_skipped_section_keeps_its_limitation(tmp_path
 
     row = _collector_rows(run, manifest, {})[0]
 
+    assert row["status"] == expected_status
     assert row["limitations"], "the skipped section is carried as its own field"
     assert SECTION_GAP_REASON_TEXT[reason_code] in row["reason"]
     script = (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
