@@ -122,7 +122,7 @@ class EDiscoveryCollector(Collector):
         case_top = None if operator_limit is None else max(1, operator_limit // 2)
         # A streamed case list keeps only a 20-row inline sample; read every case from its chunk files.
         cases, case_issues, _failed, _cut = input_rows(base_payload.get("cases"), run_dir)
-        case_ids = [case["id"] for case in cases if isinstance(case.get("id"), str) and case["id"]]
+        case_ids = list(dict.fromkeys(case["id"] for case in cases if isinstance(case.get("id"), str) and case["id"]))
         if case_issues:
             coverage.append(
                 {

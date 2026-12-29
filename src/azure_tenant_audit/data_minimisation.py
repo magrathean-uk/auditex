@@ -441,8 +441,8 @@ def policy_unit_id(value: Any) -> bool:
     return isinstance(value, str) and bool(POLICY_UNIT_ID.fullmatch(value)) and CUSTOMER_ID.search(value) is None
 
 
-def _address_entries(container: Any) -> list[str] | None:
-    """The entries of one address-list container, or ``None`` when it cannot be read."""
+def _address_counts(container: Any) -> tuple[int, int] | None:
+    """The total and domain entry counts, or ``None`` for an unreadable list."""
     if not isinstance(container, dict) or any(key != "address" for key in container):
         # An unknown key may be the entries under a new name: unreadable, not empty. ``{}`` is an empty list
         # (proto3 JSON omits an empty repeated field).
@@ -450,14 +450,15 @@ def _address_entries(container: Any) -> list[str] | None:
     entries = container.get("address", [])
     if not isinstance(entries, list):
         return None
-    texts: list[str] = []
+    domains = 0
     for entry in entries:
         text = entry.get("address") if isinstance(entry, dict) else entry
-        if not isinstance(text, str) or not text.strip():
+        if not isinstance(text, str) or not (clean := text.strip()):
             # A blank entry is unreadable, not an entry that is or is not a domain.
             return None
-        texts.append(text.strip())
-    return texts
+        if _DOMAIN_ENTRY.fullmatch(clean):
+            domains += 1
+    return len(entries), domains
 
 
 def _address_list_summary(entry: Any) -> dict[str, Any]:
@@ -473,16 +474,18 @@ def _address_list_summary(entry: Any) -> dict[str, Any]:
         if type(total) is int and type(domains) is int and 0 <= domains <= total:
             return {"id": entry["id"], "entry_count": total, "domain_entry_count": domains}
         return unknown
-    texts: list[str] = []
+    total, domains = 0, 0
     for container in containers:
-        entries = _address_entries(container)
-        if entries is None:
+        counts = _address_counts(container)
+        if counts is None:
             return unknown
-        texts.extend(entries)
+        count, domain_count = counts
+        total += count
+        domains += domain_count
     return {
         "id": entry["id"],
-        "entry_count": len(texts),
-        "domain_entry_count": sum(1 for text in texts if _DOMAIN_ENTRY.fullmatch(text)),
+        "entry_count": total,
+        "domain_entry_count": domains,
     }
 
 
@@ -788,13 +791,13 @@ def minimise_mailbox_settings(settings: dict[str, Any]) -> dict[str, Any]:
 def _minimise_ediscovery_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """The ediscovery payload: a ``cases`` list and one ``case_<id>`` section per case read."""
     result = dict(payload)
+    result["cases"] = minimise_ediscovery_cases(payload["cases"])
     for name, section in payload.items():
         if isinstance(name, str) and name.startswith("case_") and isinstance(section, dict):
             result[name] = {
                 **section,
                 **{key: minimise(section[key]) for key, minimise in _EDISCOVERY_CASE_READS.items() if key in section},
             }
-            result["cases"] = minimise_ediscovery_cases(payload["cases"])
     return result
 
 

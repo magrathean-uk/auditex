@@ -106,6 +106,30 @@ def test_ediscovery_keeps_no_search_query_or_export_file_details(tmp_path) -> No
 # ----- R107: the retired CLI operations are named skips, not command_not_found failures -----
 
 
+@pytest.mark.parametrize("children", [0, 1, 30])
+def test_ediscovery_replay_projects_case_rows_once_without_needing_children(monkeypatch, children):
+    from azure_tenant_audit import data_minimisation
+
+    payload = {
+        "cases": {"value": [{"id": "c1", "displayName": "Matter", "description": "synthetic private matter"}]},
+        **{f"case_{i}": {"searches": {"error_class": "insufficient_permissions"}} for i in range(children)},
+    }
+    original = data_minimisation.minimise_ediscovery_cases
+    visited = []
+
+    def observe(rows):
+        visited.append(rows)
+        return original(rows)
+
+    monkeypatch.setattr(data_minimisation, "minimise_ediscovery_cases", observe)
+    replayed = data_minimisation.minimise_user_text(payload)
+    assert len(visited) == 1
+    assert replayed["cases"]["value"] == [{"id": "c1", "displayName": "Matter"}]
+    assert payload["cases"]["value"][0]["description"] == "synthetic private matter"
+    assert all(replayed[f"case_{i}"]["searches"]["error_class"] == "insufficient_permissions" for i in range(children))
+    assert data_minimisation.minimise_user_text(replayed) == replayed
+
+
 def _skips(result) -> dict[str, dict[str, object]]:
     return {row["name"]: row for row in result.coverage if row.get("type") == "command"}
 
@@ -201,6 +225,25 @@ def test_r108_case_fanout_past_its_limit_records_a_gap(tmp_path) -> None:
     assert len([name for name in result.payload if name.startswith("case_")]) == CASE_FANOUT_LIMIT
     (gap,) = [row for row in result.coverage if row.get("collection_truncated")]
     assert gap["type"] == "derived" and gap["fanout_total"] == CASE_FANOUT_LIMIT + 3
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_ediscovery_fanout_limits_distinct_case_ids_in_first_seen_order(tmp_path, extra):
+    from azure_tenant_audit.collectors.ediscovery import CASE_FANOUT_LIMIT
+
+    base = "/security/cases/ediscoveryCases"
+    ids = ["a", "A", *[str(i) for i in range(CASE_FANOUT_LIMIT + extra - 2)]]
+    cases = [{"id": case_id} for case_id in [ids[0], ids[0], *ids[1:]]]
+    client = _PagedGraphClient({base: cases})
+    result = EDiscoveryCollector().run({
+        "client": client, "run_dir": tmp_path, "chunk_writer": _chunk_writer(tmp_path), "page_size": 100,
+    })
+
+    assert [path for path, _ in client.calls if path.endswith("/searches")] == [
+        f"{base}/{case_id}/searches" for case_id in ids[:CASE_FANOUT_LIMIT]
+    ]
+    gaps = [row for row in result.coverage if row.get("collection_truncated")]
+    assert [row["fanout_total"] for row in gaps] == ([len(ids)] if extra else [])
 
 
 def test_r108_graph_cases_and_searches_are_normalised() -> None:

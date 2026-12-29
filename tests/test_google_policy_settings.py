@@ -979,6 +979,13 @@ def test_m2_blank_entries_ids_and_contradictory_counts_are_unknown_not_counts() 
     assert summary({"emailAddressList": [{"id": "a", "addressList": {"address": [{"address": "www.example"}, {"address": "localhost"}]}}]}) == [
         {"id": "a", "entry_count": 2, "domain_entry_count": 1}
     ]
+    assert summary({"emailAddressList": [{
+        "id": "a", "addressList": {"address": [" example.com ", "operator@example.com", "example.com"]},
+        "blockedAddressList": {"address": [{"address": "other.example"}]},
+    }, {"id": "b", "addressList": {}}]}) == [
+        {"id": "a", "entry_count": 4, "domain_entry_count": 3},
+        {"id": "b", "entry_count": 0, "domain_entry_count": 0},
+    ]
     rows = [{"policyQuery": {"orgUnit": "orgUnits/root", "sortOrder": 1}, "setting": {"type": "settings/gmail.email_address_lists", "value": {
         "emailAddressList": [{"id": "a", "addressList": {"address": [{"address": ""}]}}]}}}]
     state = _read_state(_normalise({"policySettings": {"value": rows}}, "ok", [{"collector": "google_policies", "name": "policySettings", "status": "ok"}]))
