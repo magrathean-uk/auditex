@@ -93,17 +93,17 @@ def _shown_data(value: Any, *, included: bool = True, count: bool = False) -> st
 
 
 def _findings_count(selected_sections: Mapping[str, Any], findings_available: bool = True) -> int | None:
-    """The recorded finding count, else the rows of an included, readable findings source, else None.
+    """Use the recorded count and let included, readable findings overrule a recorded zero.
 
     None means the count is unknown: the findings section is excluded, or its source is missing or unreadable, so an
     empty list in the selection is a fallback and not a measurement.
     """
     count = _mapping(selected_sections.get("summary")).get("finding_count")
-    if _is_count(count):
+    if _is_count(count) and count > 0:
         return count
     if findings_available and "findings" in selected_sections:
         return len(_dict_rows(selected_sections.get("findings")))
-    return None
+    return count if _is_count(count) else None
 
 
 def _first_reader_coverage_rows(selected_sections: Mapping[str, Any], key: str) -> list[dict[str, Any]]:

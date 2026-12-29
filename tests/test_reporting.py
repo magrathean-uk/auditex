@@ -943,6 +943,36 @@ def test_measured_zero_findings_still_reads_zero(tmp_path: Path) -> None:
     assert "No findings in the selected report sections." in md
 
 
+@pytest.mark.parametrize("profile", ["local", "shareable"])
+@pytest.mark.parametrize("format_name", ["md", "html"])
+def test_a_readable_finding_prevents_a_stale_zero_from_claiming_a_clear_run(tmp_path: Path, profile: str, format_name: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    findings = [{"id": "finding-visible", "rule_id": "identity.global_admin_singleton",
+                 "title": "Only one global administrator", "severity": "high", "status": "open"}]
+    (run_dir / "findings/findings.json").write_text(json.dumps(findings), encoding="utf-8")
+
+    document = preview_report(run_dir=str(run_dir), format_name=format_name, profile=profile)["content"]
+
+    assert "complete, no findings" not in document
+    assert "complete. Every surface was read in full; the findings below come from complete data." in document
+    assert "identity.global_admin_singleton" in document
+
+
+@pytest.mark.parametrize("recorded", [0, 1, None])
+@pytest.mark.parametrize("source", ["findings", "empty", "unavailable", "excluded"])
+def test_finding_count_reconciles_only_selected_readable_evidence(recorded: int | None, source: str) -> None:
+    from auditex.report_reader import _findings_count
+
+    sections = {"summary": {"finding_count": recorded} if recorded is not None else {}}
+    if source != "excluded":
+        sections["findings"] = [{"id": "finding-one"}, {"id": "finding-two"}] if source == "findings" else []
+    fallback_counts = {"findings": 2, "empty": 0, "unavailable": recorded, "excluded": recorded}
+    expected = 1 if recorded == 1 else fallback_counts[source]
+
+    assert _findings_count(sections, findings_available=source != "unavailable") == expected
+
+
 def test_action_plan_only_selection_shows_actions_without_findings_provider_scores_or_totals(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     _write_run(run_dir)
