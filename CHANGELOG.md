@@ -681,6 +681,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Finishing a run builds the evidence index once and holds one normalized section in memory at a time.
 - A sensitive-users file that is too large or not a regular file is named as such, as the partner domain list already
   was.
+- A Microsoft 365 run no longer waits after its last collector (0.5 seconds in the safe throttle mode, 1.5 in the
+  ultra-safe mode). The audit log holds one `run.collector.pause` event less, and each stands just before the next read.
 
 #### Devices, detection and scores
 

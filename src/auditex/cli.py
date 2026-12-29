@@ -947,7 +947,8 @@ def _child_dirs(path: Path) -> set[str]:
 
 def _engine_run_places(engine_argv: list[str]) -> tuple[list[Path], Path | None] | None:
     """Where the engine may write this run, read by the engine's own parser (the last of a repeated option wins):
-    the base folders it may name under (``--out`` as the offline replay and as the live run take it) and the folder
+    the base folders it may name under (``--out`` as the offline replay and as the live run take it, which are the same
+    folder unless it starts with a tilde) and the folder
     a live ``--resume-from`` completes into. None when the engine parser refuses the arguments (the engine reports
     that itself)."""
     import contextlib
@@ -962,7 +963,7 @@ def _engine_run_places(engine_argv: list[str]) -> tuple[list[Path], Path | None]
         return None
     out = str(getattr(args, "out", None) or "audit-output")
     resume = getattr(args, "resume_from", None)
-    return [Path(out), Path(out).expanduser()], Path(resume).expanduser() if resume else None
+    return list(dict.fromkeys((Path(out), Path(out).expanduser()))), Path(resume).expanduser() if resume else None
 
 
 def _manifest_marks(bases: list[Path], resume: Path | None) -> dict[str, tuple[Path, tuple[int, ...]]]:

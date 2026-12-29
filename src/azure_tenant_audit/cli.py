@@ -1159,6 +1159,7 @@ def run_live(
     collector_pause_seconds = run_core.collector_pause_seconds(args.throttle_mode)
     writer_adapter = AuditWriterCollectorAdapter(writer)
     collector_runner = CollectorRunner(writer_adapter)
+    last_read: str | None = None
 
     for name, skip in preflight_skipped.items():
         skip_row: dict[str, object] = {
@@ -1213,6 +1214,14 @@ def run_live(
             )
             continue
 
+        # Only a collector that reads the tenant after another one waits: a carried one reads nothing.
+        if last_read and collector_pause_seconds > 0:
+            writer.log_event(
+                "run.collector.pause",
+                "Pausing before next collector",
+                {"collector": last_read, "delay_seconds": collector_pause_seconds},
+            )
+            time.sleep(collector_pause_seconds)
         staged = name in retained_payloads
         output = collector_runner.run(
             collector,
@@ -1262,14 +1271,7 @@ def run_live(
         collector_payloads[name] = payload
         result_rows.append(dict(output.result_row))
         summary_rows.append(result_rows[-1])
-
-        if collector_pause_seconds > 0:
-            writer.log_event(
-                "run.collector.pause",
-                "Pausing before next collector",
-                {"collector": name, "delay_seconds": collector_pause_seconds},
-            )
-            time.sleep(collector_pause_seconds)
+        last_read = name
 
     duration = round(time.time() - start, 2)
     if resume_from:

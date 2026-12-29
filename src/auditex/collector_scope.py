@@ -92,8 +92,11 @@ def _preflight_skipped(bundle: RunBundle) -> Any:
 
 def run_platform(bundle: RunBundle) -> str:
     """The platform of a run; an older one records it only beside its data handling."""
-    _, handling = bundle.data_handling()
-    recorded = bundle.manifest().get("platform") or (handling.get("platform") if isinstance(handling, Mapping) else None)
+    return _platform(bundle.manifest(), bundle.data_handling()[1])
+
+
+def _platform(manifest: Mapping[str, Any], handling: Any) -> str:
+    recorded = manifest.get("platform") or (handling.get("platform") if isinstance(handling, Mapping) else None)
     return str(recorded or "m365")
 
 
@@ -101,24 +104,28 @@ def selected_collectors(bundle: RunBundle) -> list[str]:
     """Every collector the run set out to read. ``selected_collectors`` of the manifest leaves out one that a preflight
     found blocked, and after a resume it holds only those of the last session; the summary, the coverage gaps and the
     preflight plan name the others."""
-    manifest = bundle.manifest()
+    return _selection(bundle, bundle.manifest())[0]
+
+
+def _selection(bundle: RunBundle, manifest: Mapping[str, Any]) -> tuple[list[str], dict[str, dict[str, Any]]]:
+    """The collectors the run set out to read, and every one that its platform can select."""
     _, handling = bundle.data_handling()
+    catalogue = selectable_collectors(_platform(manifest, handling))
     recorded: Iterable[Any] = (manifest.get("selected_collectors"), manifest.get("collectors"),
                                handling.get("collectors") if isinstance(handling, Mapping) else None)
     names = [name for source in recorded for name in collector_names(source)]
-    known = {*selectable_collectors(run_platform(bundle)), *RETIRED_COLLECTORS}
+    known = {*catalogue, *RETIRED_COLLECTORS}
     gaps = manifest.get("coverage_gaps")
     unread = [gap.get("unread_collectors") for gap in gaps if isinstance(gap, Mapping)] if isinstance(gaps, list) else []
     carried = (bundle.summary().get("collectors"), _preflight_skipped(bundle), *unread)
     names.extend(name for source in carried for name in collector_names(source) if name in known)
-    return list(dict.fromkeys(names))
+    return list(dict.fromkeys(names)), catalogue
 
 
 def run_scope(bundle: RunBundle) -> RunScope:
     manifest = bundle.manifest()
-    selected = selected_collectors(bundle)
+    selected, catalogue = _selection(bundle, manifest)
     if manifest.get("probe_mode"):
         return RunScope(selected=tuple(selected), probe=True)
-    catalogue = selectable_collectors(run_platform(bundle)) if selected else {}
-    left_out = tuple(name for name in catalogue if name not in selected)
+    left_out = tuple(name for name in catalogue if name not in selected) if selected else ()
     return RunScope(tuple(selected), left_out, tuple(name for name in left_out if catalogue[name].get("enabled") is False))
