@@ -13,7 +13,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from .graph import token_only_session
 
@@ -895,13 +895,17 @@ FALLBACK_DKIM_SELECTORS = ("s1", "s2", "google", "default", "k1", "mail")
 CISA_RUA = "reports@dmarc.cyber.dhs.gov"
 
 
-def _names_a_mailbox(uri: str) -> bool:
-    """Whether a ``mailto:`` URI has text on both sides of the ``@`` of its address."""
+def _report_mailboxes(uri: str) -> list[str]:
+    """The addresses of a ``mailto:`` URI that have text on both sides of the ``@``: those before the ``?`` and those of
+    its ``to`` header fields (RFC 6068 section 2). No other header field names a recipient."""
     scheme, _, rest = uri.strip().partition(":")
-    address = rest.split("!", 1)[0]
-    # An address may stand in a ``to`` header field instead (RFC 6068 section 2).
-    mailbox, _, host = (address.split("?", 1)[0] or address).rpartition("@")
-    return scheme.lower() == "mailto" and bool(mailbox.strip()) and bool(host.strip())
+    if scheme.lower() != "mailto":
+        return []
+    to, _, header_fields = rest.split("!", 1)[0].partition("?")
+    named = (field.partition("=") for field in header_fields.split("&"))
+    recipients = [to, *(value for name, _, value in named if unquote(name).lower() == "to")]
+    mailboxes = [mailbox.strip() for recipient in recipients for mailbox in unquote(recipient).split(",")]
+    return [mailbox for mailbox in mailboxes if all(part.strip() for part in mailbox.rpartition("@")[::2])]
 
 
 def own_report_addresses(addresses: Any) -> list[str] | None:
@@ -912,8 +916,8 @@ def own_report_addresses(addresses: Any) -> list[str] | None:
     """
     if not isinstance(addresses, list):
         return None
-    usable = [entry for entry in addresses if isinstance(entry, str) and _names_a_mailbox(entry)]
-    return [entry for entry in usable if entry.strip().lower().split("!", 1)[0] != f"mailto:{CISA_RUA}"]
+    return [entry for entry in addresses
+            if isinstance(entry, str) and any(mailbox.lower() != CISA_RUA for mailbox in _report_mailboxes(entry))]
 
 
 def dmarc_policy_valid(record: Mapping[str, Any]) -> bool | None:

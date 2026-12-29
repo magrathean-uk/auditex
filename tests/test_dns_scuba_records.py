@@ -885,6 +885,13 @@ def test_the_source_of_an_inherited_dmarc_record_costs_no_extra_query():
 @pytest.mark.parametrize('entry,counts', [
     ('mailto:a@example.invalid', True), (' MAILTO:a@example.invalid!10m ', True), ('mailto:a@example.invalid?subject=x', True),
     ('mailto:?to=a@example.invalid', True), ('mailto:"a@b"@example.invalid', True),
+    ('mailto:?To=a%40example.invalid!5k', True), ('mailto:?subject=x&to=a@example.invalid', True), ('mailto:a%40example.invalid', True),
+    ('mailto:@example.invalid?to=a@example.invalid', True), ('mailto:reports@dmarc.cyber.dhs.gov%2Ca@example.invalid', True),
+    ('mailto:?to=@example.invalid', False), ('mailto:?to=a@', False), ('mailto:?subject=a@example.invalid', False),
+    ('mailto:?cc=a@example.invalid', False), ('mailto:?to=%40', False),
+    # CISA's address is no contact of the organisation, however it is written.
+    ('mailto:reports@dmarc.cyber.dhs.gov', False), ('mailto:?to=reports@dmarc.cyber.dhs.gov', False),
+    ('mailto:Reports%40dmarc.cyber.dhs.gov?subject=x!10m', False),
     ('mailto:@example.invalid', False), ('mailto:a@', False), ('mailto:@', False), ('mailto: @ ', False), ('mailto:a@!10m', False),
     ('mailto:a@?subject=b@example.invalid', False), ('mailto:@!10m', False), ('mailto:nobody', False), ('mailto:', False),
     ('https://a@example.invalid', False), ('a@example.invalid', False), ('', False),
