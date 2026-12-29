@@ -183,7 +183,7 @@ def run_command(args: argparse.Namespace) -> int:
         raise SweepError(f"pools: {exc}") from None
     builders = pmodel.load_builders()
     backends = make_backends(args.provider, spec, args)
-    header = {"spec": raw, "pins": pins(), "pool_id": pools.digest(), "builders": builders}
+    header = {"spec": raw, "pins": pins(), **pmodel.pool_ids(spec.provider, pools), "builders": builders}
     args.out.mkdir(parents=True, exist_ok=True)
     _hold_header(args.out / f"run-{args.provider}.json", header)
     shard_dir = args.out / args.provider / f"shard-{shard}-of-{shards}"
@@ -214,6 +214,19 @@ def shards_complete(directory: Path) -> bool:
     return len({n for _, n in found}) == 1 and sorted(i for i, _ in found) == list(range(found[0][1]))
 
 
+def _recorded_ids(header: dict[str, Any]) -> dict[str, Any]:
+    return {key: header[key] for key in ("pool_id", "teams_pool_id") if key in header}
+
+
+def _run_pools(header: dict[str, Any]) -> Any:
+    """The pools that regenerate a recorded run's tenants; refused when they are not the ones the run recorded."""
+    provider = header["spec"]["provider"]
+    pools = load_pools(provider)
+    if pmodel.pool_ids(provider, pools) != _recorded_ids(header):
+        raise SweepError(f"{provider}: the run recorded other pools, or no Teams pool; its tenants cannot be regenerated")
+    return pools
+
+
 def _regenerated(spec: Any, indexes: list[int], pools: Any, backends: sweep.Backends) -> list[Any]:
     """Views of the sample tenants, regenerated from the spec; tenants that fail to render are skipped."""
     views = []
@@ -225,9 +238,8 @@ def _regenerated(spec: Any, indexes: list[int], pools: Any, backends: sweep.Back
     return [v for v in views if getattr(v, backends.needs) is not None]
 
 
-def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: sweep.Backends) -> dict[str, Any]:
+def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: sweep.Backends, pools: Any) -> dict[str, Any]:
     """Rego line coverage on every 100th tenant of the spec, one batched ``opa eval --coverage`` per package."""
-    pools = load_pools(spec.provider)
     views = _regenerated(spec, list(range(0, spec.count, SAMPLE_EVERY)), pools, backends)
     opa = _need(args.opa, "OPA")
     from scuba_parity.opa_batch import as_of_ns
@@ -282,18 +294,18 @@ def report_command(args: argparse.Namespace) -> int:
             print(f"scuba-parity-sweep: {provider}: the shards are not one complete set; not publishable", file=sys.stderr)
         aggregates[provider] = summary.merge_aggregates(parts)
         specs[provider] = {"seed": header["spec"]["seed"], "count": header["spec"]["count"],
-                           "as_of": header["spec"]["as_of"], "pool_id": header["pool_id"],
+                           "as_of": header["spec"]["as_of"], **_recorded_ids(header),
                            "builders": header["builders"],
                            "sha256": hashlib.sha256(json.dumps(header["spec"], sort_keys=True).encode()).hexdigest()[:16]}
         rows = _rows(directory)
         found = clustering.cluster(rows)
-        if args.minimise:
+        wanted = [c for c in found if "documented_divergence" not in c["categories"]
+                  and c["signature"]["lane"] != "not_expressible"][:args.minimise]
+        pools = _run_pools(header) if wanted or args.rego_coverage else None  # only these two regenerate tenants
+        if wanted:
             spec = parse_parity_spec(header["spec"])
             backends = make_backends(provider, spec, args)
-            pools = load_pools(provider)
             (args.out / "reproducers").mkdir(exist_ok=True)
-            wanted = [c for c in found if "documented_divergence" not in c["categories"]
-                      and c["signature"]["lane"] != "not_expressible"][:args.minimise]
             for item in wanted:
                 result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests)
                 _json_write(args.out / "reproducers" / f"{provider}-{item['id']}.json", result)
@@ -306,7 +318,7 @@ def report_command(args: argparse.Namespace) -> int:
         cell_hits[provider] = coverage.cell_hits(aggregates[provider]["cells"])
         if args.rego_coverage:
             spec = parse_parity_spec(header["spec"])
-            rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args))
+            rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args), pools)
         sections = _sections_of(provider)
         boosts = coverage.pass2_boosts(cells_cov[provider], sections)
         if boosts:

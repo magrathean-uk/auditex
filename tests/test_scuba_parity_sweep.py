@@ -766,6 +766,63 @@ def test_parallel_shards_never_read_a_half_written_run_header(tmp_path) -> None:
     assert sorted(path.name for path in tmp_path.iterdir()) == [f"run-{i}.json" for i in range(8)]
 
 
+def test_a_sweep_records_its_teams_overlay_and_refuses_another_one(tmp_path, monkeypatch, capsys) -> None:
+    from synth_tenants.parity import m365_collab as collab
+
+    def overlay(mode: str) -> None:
+        monkeypatch.setattr(collab, "_teams_rows", lambda: ({"broadcast_policies": [{"BroadcastRecordingMode": mode}]},))
+
+    def judged(spec, shard, shards, backends, directory, **options):
+        directory.mkdir(parents=True)
+        aggregate = {**summary.new_aggregate(), "tenants": 2}
+        (directory / "aggregate.json").write_text(json.dumps(aggregate), encoding="utf-8")
+        return aggregate
+
+    monkeypatch.setattr(cli, "make_backends", lambda *args: _backends())
+    monkeypatch.setattr(cli.sweep, "run_shard", judged)
+    monkeypatch.setattr(cli, "rego_lines", lambda *args: {"covered": 1, "total": 1, "percent": 100.0, "files": {}})
+    spec, out = tmp_path / "spec.json", tmp_path / "out"
+    spec.write_text(json.dumps({**RAW, "provider": "m365", "count": 4}), encoding="utf-8")
+
+    def run(shard: str) -> int:
+        return cli.main(["run", "--spec", str(spec), "--provider", "m365", "--shard", shard, "--out", str(out)])
+
+    regenerate = ["report", "--out", str(out), "--rego-coverage"]
+    overlay("ModeA")
+    assert run("0/2") == 0
+    header = json.loads((out / "run-m365.json").read_text(encoding="utf-8"))
+    assert header["pool_id"] == load_pools("m365").digest() != header["teams_pool_id"]
+    overlay("ModeB")
+    assert run("1/2") == 2
+    assert "another spec, pins, pools or builders" in capsys.readouterr().err
+    assert cli.main(regenerate) == 2
+    assert "recorded other pools" in capsys.readouterr().err
+    overlay("ModeA")
+    assert run("1/2") == 0
+    assert cli.main(regenerate) == 0
+    recorded = json.loads((out / "summary.json").read_text(encoding="utf-8"))["specs"]["m365"]
+    assert (recorded["pool_id"], recorded["teams_pool_id"]) == (header["pool_id"], header["teams_pool_id"])
+
+    # A run from before the overlay was recorded still reports; only regenerating its tenants is refused.
+    del header["teams_pool_id"]
+    (out / "run-m365.json").write_text(json.dumps(header), encoding="utf-8")
+    assert cli.main(["report", "--out", str(out)]) == 0
+    assert cli.main(regenerate) == 2
+
+    # --minimise regenerates tenants only for a cluster that no documented divergence explains.
+    minimised = []
+    monkeypatch.setattr(cli.sweep, "minimise_cluster", lambda item, *args, **options: minimised.append(item) or {})
+    cluster = {"id": "c1", "categories": ["documented_divergence"], "documented": [], "signature": {"lane": "A"}}
+    monkeypatch.setattr(cli.clustering, "cluster", lambda rows: [dict(cluster)])
+    minimise_report = ["report", "--out", str(out), "--minimise", "3"]
+    assert cli.main(minimise_report) == 0
+    cluster["categories"] = []
+    capsys.readouterr()
+    assert cli.main(minimise_report) == 2
+    assert "recorded other pools" in capsys.readouterr().err
+    assert minimised == []
+
+
 def test_failed_setting_event_read_renders_a_collector_error() -> None:
     from synth_tenants.parity.gws_events import render_events
 

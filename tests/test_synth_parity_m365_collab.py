@@ -1,9 +1,11 @@
 """The parity M365 collab sections (E3): SharePoint, Teams, Power Platform and Power BI, as one model with two views."""
 from __future__ import annotations
 
+import gc
 import importlib
 import json
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
@@ -59,6 +61,41 @@ def test_teams_sections_also_draw_from_the_teams_rule_vectors(m365_pools) -> Non
     assert merged.digest() != m365_pools.digest()
     assert merged.values("SPO_tenant", "[]") == m365_pools.values("SPO_tenant", "[]")  # only Teams sections change
     assert merged.values("meeting_policies", "[].AutoAdmittedUsers")
+
+
+def test_the_merged_teams_pool_follows_additions_and_goes_away_with_its_base_pool() -> None:
+    def base(*modes: str) -> pools.Pools:
+        built = pools.Pools()
+        for mode in modes:
+            built.add("broadcast_policies", "[].BroadcastRecordingMode", mode)
+        return built
+
+    pool = base("ModeA")
+    first = collab._with_teams(pool)
+    pool.add("broadcast_policies", "[].BroadcastRecordingMode", "ModeA")  # already held, so not a change
+    assert collab._with_teams(pool) is first
+    pool.add("broadcast_policies", "[].BroadcastRecordingMode", "ModeB")
+    merged, fresh = collab._with_teams(pool), collab._with_teams(base("ModeA", "ModeB"))
+    assert '"ModeB"' in merged.values("broadcast_policies", "[].BroadcastRecordingMode")
+    assert merged.keys() == fresh.keys() and all(merged.values(*key) == fresh.values(*key) for key in fresh.keys())
+    assert collab._with_teams(pool) is merged
+
+    released = weakref.ref(pool), weakref.ref(merged)
+    del pool, merged
+    gc.collect()
+    assert [ref() for ref in released] == [None, None]
+
+
+def test_the_recorded_pool_ids_tell_two_teams_overlays_apart(monkeypatch) -> None:
+    def ids(mode: str) -> dict[str, str]:
+        monkeypatch.setattr(collab, "_teams_rows", lambda: ({"broadcast_policies": [{"BroadcastRecordingMode": mode}]},))
+        return model.pool_ids("m365", pools.Pools())
+
+    first, second = ids("ModeA"), ids("ModeB")
+    assert first["pool_id"] == second["pool_id"] == pools.Pools().digest()  # the tenants' own pool_id does not move
+    assert first["teams_pool_id"] != second["teams_pool_id"]
+    assert ids("ModeA") == first
+    assert set(model.pool_ids("gws", pools.Pools())) == {"pool_id"}
 
 
 def test_boundary_tenants_hit_the_collab_sections_and_the_views_never_raise(m365_pools) -> None:

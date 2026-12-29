@@ -276,6 +276,10 @@ lane B runs Auditex's other read path on every Nth tenant and must give the same
 - The upstream clock is pinned: every OPA call evaluates at the spec's as-of date at 12:00 UTC, the instant Auditex
   evaluates at, and the run header records it (`upstream_clock`). Without the pin ScubaGoggles' Common Controls 2SV
   rules read the wall clock and the same tenants give different answers on different days.
+- The run header, the report and each reproducer name the value pools: `pool_id`, and for Microsoft 365 also
+  `teams_pool_id`, which covers the Teams rule vectors that the Teams sections also draw from. A shard with other pools
+  is refused, and so is a report that regenerates tenants (`--minimise`, `--rego-coverage`) from other pools or from a
+  Microsoft 365 run that recorded no `teams_pool_id`.
 - The OPA binary has to report the pinned version before a run starts, because the run header names that version.
 - Cell coverage counts each (policy, verdict and reason) cell of the rule catalogue: measured (50 or more hits),
   thin (1 to 49), unreachable by specification (listed in `scripts/scuba-parity-unreachable.json` with the rule file
