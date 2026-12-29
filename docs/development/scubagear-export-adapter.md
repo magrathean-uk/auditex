@@ -89,8 +89,8 @@ in force.
 A forwarding allow-list that the operator configured for ScubaGear
 (`scuba_config.Exo` under `MS.EXO.1.1v2`) reaches that policy's private rule view,
 so the rule judges the same list as ScubaGear. The projected view never holds it.
-The sidecar says `configured` or `default` under `configuration.forwarding_allow_list`,
-without the domains.
+The sidecar says `configured`, `default`, or `unreadable` under `configuration.forwarding_allow_list`,
+without the domains. A syntactic repair in `scuba_config` makes it unreadable as rule evidence.
 
 An export made with a certificate holds `CertificateBasedAuth: true` in place of the org-wide Teams app settings.
 ScubaGear then passes or fails MS.TEAMS.5.1v2 to 5.3v2 on the app permission policies. Auditex leaves them not
@@ -103,12 +103,12 @@ With `--results`, a tenant id or report UUID that both files carry must match;
 otherwise the script stops with exit 2 and writes nothing. The sidecar records the
 SHA-256 of the results file under `verdicts.results_file`, with a `binding`:
 `report` (the same run), `tenant` (the same tenant, run unknown) or `not_bound`
-(a TestResults file, or nothing to compare). A `not_bound` file can hold the
+(a TestResults file, no common identifier, or conflicting tenant identifiers in the export). A `not_bound` file can hold the
 verdicts of any tenant.
 
 ## Evidence boundaries and privacy
 
-The projection reads catalogue section keys, provider command ledgers and the relevant `scuba_config` keys. Baseline comparison reads `Results` control IDs and result labels, or the corresponding TestResults fields. The parser reads `MetaData.ToolVersion` and `MetaData.ReportUUID` (and `MetaData.TenantId` of a results file, only to compare it), or the provider export's `module_version` and `report_uuid`; only validated forms reach output. `tenant_details.TenantId` is consulted only to detect a conflict with `tenant_id` or with a results file. Other export keys, including connectors, `cap_table_data`, licence detail, arbitrary `tenant_details` fields and credential-shaped configuration fields, are not put into assessment cases, the envelope or the sidecar. The provider export, `Raw` when wrapped, is canonicalised in memory for the redaction key; its content is not emitted. The parser accepts equal top-level `accepted_domains` copies, withholds that section when the copies differ and refuses every other duplicate; it rejects non-finite JSON and lone surrogates, and caps a file at 64 MiB. Its one ScubaGear repair turns a missing JSON value after a key into `[]`; the enclosing section or provider ledger is withheld because repaired data is not evidence. A repair pattern inside a string is refused. The sidecar lists only fixed known section or ledger names, capped at 64, and counts all other repaired key names without emitting them.
+The projection reads catalogue section keys, provider command ledgers and the relevant `scuba_config` keys. Baseline comparison reads `Results` control IDs and result labels, or the corresponding TestResults fields. The parser reads `MetaData.ToolVersion` and `MetaData.ReportUUID` (and `MetaData.TenantId` of a results file, only to compare it), or the provider export's `module_version` and `report_uuid`; only validated forms reach output. The parser compares `tenant_id`, `tenant_details.TenantId` and `MetaData.TenantId` to detect tenant conflicts. Other export keys, including connectors, `cap_table_data`, licence detail, arbitrary `tenant_details` fields and credential-shaped configuration fields, are not put into assessment cases, the envelope or the sidecar. The provider export, `Raw` when wrapped, is canonicalised in memory for the redaction key; its content is not emitted. The parser accepts equal top-level `accepted_domains` copies, withholds that section when the copies differ and refuses every other duplicate; it rejects non-finite JSON and lone surrogates, and caps a file at 64 MiB. Its one ScubaGear repair turns a missing JSON value after a key into `[]`; the enclosing section or provider ledger is withheld because repaired data is not evidence. A repair pattern inside a string is refused. The sidecar lists only fixed known section or ledger names, capped at 64, and counts all other repaired key names without emitting them.
 
 Default redaction pseudonymises `privileged_users` display names and immutable IDs. It rewrites an e-mail local part to `***@domain` anywhere in projected evidence. Domain names remain unmasked, including in `accepted_domains`, SPF, DKIM, DMARC and similar sections. A projected `tenant_id` remains an unmasked UUID. Redaction is unconditional: `--no-redaction`, `--endpoint`, `--model`, `--dry-run` and `--shadow-model-on-precheck` are not parsed, so the script rejects each with a usage error (exit 2). Nothing is sent to a model endpoint. The canonicaliser drops GUID keys and each entry's `id` before projection, whatever the redaction setting.
 

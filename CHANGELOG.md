@@ -28,6 +28,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **ScubaGear reference results.** Conflicting verdict rows are recorded as `not_assessed`. Results files with duplicate
   fields are unreadable, and both export formats apply the configured verdict map consistently. The manual control is
   listed under the shipped catalogue.
+- **ScubaGear export evidence.** Ambiguous privileged-user identities and repaired configuration are withheld. Every copy
+  of a repeated accepted-domain section is validated. Conflicting tenant identifiers prevent results binding.
 - **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
   neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
