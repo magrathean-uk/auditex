@@ -137,6 +137,13 @@ def test_guided_run_after_setup_needs_only_the_tools_the_run_uses(monkeypatch, t
 
 # An installed package cannot install tools, so guided run offers what is possible: the manual steps, and a run without.
 
+@pytest.fixture
+def no_saved_guided_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    for variable in ("AUDIT_COLLECTORS", "AZURE_TENANT_ID", "AZURE_CLIENT_ID"):
+        monkeypatch.delenv(variable, raising=False)
+
+
+@pytest.mark.usefixtures("no_saved_guided_settings")
 @pytest.mark.parametrize(("answer", "rc"), [("", 0), ("n", 2)])
 def test_guided_run_in_an_installed_package_asks_whether_to_run_without_the_exchange_checks(  # noqa: ANN201
         monkeypatch, tmp_path, capsys, answer, rc) -> None:  # noqa: ANN001
@@ -156,6 +163,7 @@ def test_guided_run_in_an_installed_package_asks_whether_to_run_without_the_exch
     assert ("argv" in seen) is (rc == 0)
 
 
+@pytest.mark.usefixtures("no_saved_guided_settings")
 @pytest.mark.parametrize(("doctor", "extra"), [
     (_doctor(exchange=False), ("--non-interactive",)),
     (_doctor(exchange=False), ("--non-interactive", "--install-tools")),
@@ -806,8 +814,26 @@ def test_guided_report_line_names_the_returned_file_and_none_is_claimed_without_
     _, out = _guided_output(tmp_path, capsys, "--report-format", "html")
     assert "Report: none written" in out and "custom-name.html" not in out
 
-    _ending_engine(monkeypatch, {"overall_status": "ok", "contract_status": "valid"}, rc=2)
-    _, out = _guided_output(tmp_path, capsys, "--report-format", "html")
+
+def test_guided_does_not_render_after_the_engine_writes_a_manifest_and_exits_two(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    name = "ACME-new-failed-run"
+    manifest = tmp_path / name / "run-manifest.json"
+    assert not manifest.exists()
+    _ending_engine(monkeypatch, {"overall_status": "ok", "contract_status": "valid", "run_id": "new-failure"}, rc=2, name=name)
+    calls = []
+
+    def forbidden(**kwargs: object) -> None:
+        calls.append(kwargs)
+        pytest.fail("guided run tried to render a report after engine exit 2")
+
+    monkeypatch.setattr("auditex.reporting.render_report", forbidden)
+
+    rc, out = _guided_output(tmp_path, capsys, "--report-format", "html")
+
+    assert rc == 2 and calls == []
+    assert json.loads(manifest.read_text(encoding="utf-8"))["run_id"] == "new-failure"
     assert "Report: none written" in out
 
 
