@@ -117,6 +117,15 @@ There is no hosted CI for changes; checks run locally, and the only hosted relea
 
 Record the clean commit and keep a copy of the reviewed `dist/SHA256SUMS` outside the build directory before preparing an authorised tag. Before pushing, compare all four rebuilt hashes with that copy and confirm the tag points to the reviewed commit. Stop on any difference. Record missing acceptance inputs as unverified. After publication, download both distributions afresh from PyPI and check them against the signed list as described in [release verification](release-verification.md).
 
+### Installed guides and rule data
+
+Keep the operator guides and output contract in the wheel so readers can use the documentation for their installed
+version offline. Both shipped-file manifests list these resources and their paths.
+
+Build the installed rule, baseline and collection data from the reviewed files without compacting them. The replay
+fixtures pin those bytes. Revisit a separate distribution or a compact build representation when there is a documented
+download or storage budget that requires it.
+
 ### Acceptance replays
 
 `make acceptance` runs the Microsoft 365 replay kit and the rule contract checks, then runs the explainer acceptance jobs from `tests/explainer_checks/README.md` serially. `make value-rule-acceptance` runs the rule checks on their own. `make test` deselects both acceptance markers through `pytest.ini`. Run the full acceptance target at each milestone close; `make release-check` runs it at the release gate.
