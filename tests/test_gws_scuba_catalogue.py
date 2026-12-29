@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from collections import Counter
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -249,12 +250,14 @@ def test_generation_refuses_a_cut_baseline_and_writes_nothing(generator, tmp_pat
 
 
 def test_check_detects_edited_catalogue(tmp_path, catalogue):
-    catalogue["policies"]["GWS.SITES.1.1v1"]["baseline_text"] = "edited"
+    changed = deepcopy(catalogue)
+    changed["policies"]["GWS.SITES.1.1v1"]["baseline_text"] = "edited"
     edited = tmp_path / "edited.json"
-    edited.write_text(json.dumps(catalogue), encoding="utf-8")
+    edited.write_text(json.dumps(changed), encoding="utf-8")
     result = run_generator("--source", FIXTURE, "--out", edited, "--check", "--partial", PARTIAL)
     assert result.returncode == 1
     assert "GWS.SITES.1.1v1" in result.stderr
+    assert catalogue == json.loads(CATALOGUE.read_text(encoding="utf-8"))
 
 
 def test_check_with_missing_catalogue_is_drift(tmp_path):

@@ -4,7 +4,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-import re
 import socket
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -464,17 +463,18 @@ def test_a_group_only_policy_is_kept_under_the_top_unit(tmp_path: Path) -> None:
     run_dir = replay(tmp_path, [
         ENROLLED, _policy("security.two_step_verification_enforcement", {"enforcedFrom": "2020-01-01T00:00:00Z"}),
         _policy("security.two_step_verification_enrollment", {"allowEnrollment": False}, org_unit=None,
-                group="g1grp01", order=2)], groups=[{"id": "g1grp01", "email": "g1@example.com"}])
+                group="g1grp01", order=2)], groups=[{"id": "g1grp01", "email": "g1@example.com"},
+                                                    {"id": "g2grp02", "email": "g2@example.org"}])
     projection = project_gws_run(run_dir)
     policies = projection["gws_policies"]
     assert policies["complete"] is True
-    # The replay writes its own pseudonym key, so the group's pseudonym is checked by shape.
-    assert [(re.sub(r"group:[0-9a-f]{16}\Z", "group:G", entry["unit"]), entry["unit_kind"], entry["section"])
+    assert [(entry["unit"], entry["unit_kind"], entry["section"])
             for entry in policies["policies"]] == [
         (ROOT, "org_unit", "security_two_step_verification_enrollment"),
         (ROOT, "org_unit", "security_two_step_verification_enforcement"),
-        (f"{ROOT}/group:G", "group", "security_two_step_verification_enrollment")]
-    assert "g1grp01" not in json.dumps(dict(projection))
+        (f"{ROOT}/{G1}", "group", "security_two_step_verification_enrollment")]
+    result = json.dumps(dict(projection))
+    assert "g1grp01" not in result and "g2grp02" not in result
     sections = {**projection, "gws_tenant": {**projection["gws_tenant"], "as_of": "2026-11-20T00:00:00Z"}}
     assert verdict(sections, "GWS.COMMONCONTROLS.1.2v1") == ("not_met", "unit_violates")
 
@@ -2159,15 +2159,10 @@ def test_repeats_must_match_the_raw_read_one_for_one(bundle: Path) -> None:
 
 def scubagoggles_reduce(policies: list[dict], top: str, orgunits: dict[str, str], groups: dict[str, str],
                         reducers: dict[str, str]) -> dict[tuple[str, str], object]:
-    """A literal transcription of ScubaGoggles v1.1.0 ``PolicyAPI._reduce`` (SG:scubagoggles/policy_api.py:752-871)
-    with its reducers ``_max_map``, ``_merge`` and ``_list`` (:973-1095) and ``_settings`` (:948-960). The query is
-    never read. ``reducers`` maps a section to ``_merge``, ``_list``, ``_max_map`` (with its key) or ``""``."""
-    reduction: dict[tuple[str, str], object] = {}
+    """The first-value and field-merge paths of ScubaGoggles v1.1.0 ``PolicyAPI._reduce`` used by the parity cases."""
+    reduction: dict[tuple[str, str], dict] = {}
     policies = copy.deepcopy(policies)
     policies.sort(key=lambda policy: policy["policyQuery"]["sortOrder"], reverse=True)
-
-    def settings(policy):
-        return [p["setting"]["value"] for p in policy] if isinstance(policy, list) else policy["setting"]["value"]
 
     for policy in policies:
         if "orgUnit" in policy["policyQuery"]:
@@ -2182,31 +2177,13 @@ def scubagoggles_reduce(policies: list[dict], top: str, orgunits: dict[str, str]
             orgunit_name += f" (group {groups.get(group_id, group_id)})"
         section = policy["setting"]["type"].removeprefix("settings/").replace(".", "_")
         key = (orgunit_name, section)
-        reduce_name = reducers.get(section, "")
+        settings = policy["setting"]["value"]
         if key not in reduction:
-            reduction[key] = [policy] if reduce_name == "_list" else policy
-            continue
-        if reduce_name == "_merge":
-            current_settings = settings(reduction[key])
-            for setting, value in settings(policy).items():
-                if setting not in current_settings:
-                    current_settings[setting] = value
-        elif reduce_name == "_list":
-            reduction[key].append(policy)
-        elif reduce_name.startswith("_max_map:"):
-            primary_key_name, setting_name = reduce_name.split(":")[1:]
-            current_settings = settings(reduction[key])
-            key_map = {e[primary_key_name]: e for e in current_settings[setting_name]}
-            for entry in settings(policy)[setting_name]:
-                if entry[primary_key_name] in key_map:
-                    current_entry = key_map[entry[primary_key_name]]
-                    for field_name, field_value in entry.items():
-                        if field_name not in current_entry:
-                            current_entry[field_name] = field_value
-                else:
-                    current_settings[setting_name].append(entry)
-                    key_map[entry[primary_key_name]] = entry
-    return {key: settings(policy) for key, policy in reduction.items()}
+            reduction[key] = settings
+        elif reducers.get(section) == "_merge":
+            for setting, value in settings.items():
+                reduction[key].setdefault(setting, value)
+    return reduction
 
 
 SG_REDUCERS = {"security_super_admin_account_recovery": "_merge", "gmail_mail_delegation": "_merge",
@@ -2270,11 +2247,23 @@ PARITY_CASES = {
 }
 
 
+def test_scubagoggles_reference_keeps_equal_rank_order_and_fills_only_missing_fields() -> None:
+    policies = [ranked(DELEGATION, {"additionalSetting": "from-low-rank"}, 1),
+                ranked(DELEGATION, {"enableMailDelegation": False}, 2),
+                ranked(DELEGATION, {"enableMailDelegation": True}, 2)]
+    original = copy.deepcopy(policies)
+    for ordered, winning in ((policies, False), (policies[::-1], True)):
+        assert scubagoggles_reduce(ordered, "root", {"root01": "root"}, {}, SG_REDUCERS) == {
+            ("root", "gmail_mail_delegation"): {"enableMailDelegation": winning, "additionalSetting": "from-low-rank"}}
+    assert policies == original
+
+
 @pytest.mark.parametrize("case", PARITY_CASES)
 def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, case: str) -> None:
     from azure_tenant_audit.value_rules.gws.reduce import UNUSABLE, effective_units
 
     policies, ties = PARITY_CASES[case]
+    original = copy.deepcopy(policies)
     groups = [{"id": "g1", "email": "team@example.com", "name": "Team"}]
     run = replay(tmp_path, [ENROLLED, *policies], groups=groups)
     projection = project_gws_run(run)
@@ -2284,6 +2273,7 @@ def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, cas
     ours = {(names[unit], section): value for unit, values in units.values.items() for section, value in values.items()}
 
     expected = scubagoggles_reduce(policies, "root", {"root01": "root", "ou0a1": "Sales"}, {"g1": "g1"}, SG_REDUCERS)
+    assert policies == original
     expected.update({key: UNUSABLE for key in ties})
     # Auditex also fills ScubaGoggles' pinned defaults on the top unit (:1097-1170); compare where a policy is set.
     assert {key: ours[key] for key in expected if key in ours} == expected
@@ -2384,8 +2374,7 @@ def test_r1_format_or_control_text_in_identities_changes_no_verdict(tmp_path: Pa
     planted = _shipped(tmp_path / "planted", *changes)
     assert control[:2] == (0, "ok")
     assert planted[:2] == control[:2]
-    assert {policy: (control[2][policy], verdict) for policy, verdict in planted[2].items()
-            if verdict != control[2][policy]} == {}
+    assert planted[2] == control[2]
     assert planted[3] == control[3]
 
 
@@ -2512,8 +2501,7 @@ def _r1b_run(tmp_path: Path, sample: dict, *, live: bool) -> tuple[int, str, dic
 def _r1b_same(control: tuple, planted: tuple) -> None:
     assert control[:2] == (0, "ok")
     assert planted[:2] == control[:2]
-    assert {policy: (control[2][policy], verdict) for policy, verdict in planted[2].items()
-            if verdict != control[2][policy]} == {}
+    assert planted[2] == control[2]
     assert planted[3] == control[3]
 
 
@@ -2568,6 +2556,8 @@ def test_r1b_colliding_user_keys_are_a_visible_gap(tmp_path: Path, live, plant) 
     control = _r1b_run(tmp_path / "control", _r1b_sample(), live=live)
     planted = _r1b_run(tmp_path / "planted", _r1b_users(_r1b_sample(), plant), live=live)
     _r1b_gap(control, planted, "google.collector_issue:google_directory:users")
+    assert {policy: planted[2][policy] for policy in ("GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1")} == {
+        "GWS.COMMONCONTROLS.6.1v1": "not_assessed", "GWS.COMMONCONTROLS.6.2v1": "not_assessed"}
 
 
 @pytest.mark.parametrize("live", [False, True], ids=["offline", "live"])
