@@ -346,8 +346,8 @@ def _proof_rows_by_rule(rows: list[dict[str, Any]], findings: list[dict[str, Any
 
     A row joins the finding whose id is exactly its finding id (no stripping or other normalisation, so two distinct
     ids never join). When a finding matches, the finding's rule id and severity are used and the row's saved fields
-    are ignored; the saved fields count only for a row no finding matches (a legacy table has none, so its row is
-    unattributed). A rule id is listed only when it is exactly one Auditex ships (``rules.shipped_rule_ids``), so the
+    are ignored. Rows for IDs shared by multiple findings remain unattributed. For rows whose IDs are absent from the
+    finding register, the saved fields count. A rule id is listed only when it is exactly one Auditex ships, so the
     list is bounded by the catalogue and never carries text from a saved bundle; any other id is counted in
     ``proof_rows_unrecognised_rule`` and a row with no rule id in ``proof_rows_unattributed``. A severity outside
     ``_SEVERITY_RANK`` never becomes ``max_severity``: it is counted in the rule's ``unrecognised_severity_rows``
@@ -355,16 +355,18 @@ def _proof_rows_by_rule(rows: list[dict[str, Any]], findings: list[dict[str, Any
     from .rules import shipped_rule_ids
 
     catalogue = shipped_rule_ids()
-    by_finding: dict[str, dict[str, Any]] = {}
+    by_finding: dict[str, dict[str, Any] | None] = {}
     for finding in findings:
         finding_id = _text(finding.get("id"))
         if finding_id.strip():
-            by_finding.setdefault(finding_id, finding)
+            by_finding[finding_id] = None if finding_id in by_finding else finding
     by_rule: dict[str, dict[str, Any]] = {}
     other = {"proof_rows_unattributed": 0, "proof_rows_unrecognised_rule": 0}
     for row in rows:
-        finding = by_finding.get(_text(row.get("finding_id") or row.get("id")))
-        source = finding if finding is not None else row
+        source = by_finding.get(_text(row.get("finding_id") or row.get("id")), row)
+        if source is None:
+            other["proof_rows_unattributed"] += 1
+            continue
         rule_id = _text(source.get("rule_id"))
         if not rule_id.strip():
             other["proof_rows_unattributed"] += 1
@@ -389,6 +391,7 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
     report_pack = _mapping(report_pack_payload)
     rows = bundle.proof_table_rows()
     findings = bundle.finding_rows()
+    findings_source = bundle.finding_source_state()
     by_rule, outside_catalogue = _proof_rows_by_rule(rows, findings)
     counts: dict[str, Any] = {
         "findings": len(findings),
@@ -404,15 +407,20 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
     # Saved status strings are counted in their own mapping of the known statuses only, so a saved value that names
     # a product counter (``rules_with_proof_rows`` and the like) can never move it (check of 7642bb55, new high).
     status_counts = {"supported": 0, "missing_evidence": 0, "unsupported": 0}
+    proof_finding_ids: set[str] = set()
     unsupported_claims: list[str] = []
     for row in rows:
         status = _text(row.get("proof_status"), "unsupported") or "unsupported"
         if status in status_counts:
             status_counts[status] += 1
         finding_id = _text(row.get("finding_id") or row.get("id"))
+        if finding_id.strip():
+            proof_finding_ids.add(finding_id)
         if status != "supported" and finding_id:
             unsupported_claims.append(finding_id)
     counts.update(status_counts)
+    if findings_source in {"empty", "recorded"}:
+        counts["findings_without_proof_rows"] = sum(_text(finding.get("id")) not in proof_finding_ids for finding in findings)
     citations = (
         [_citation(relative_source(path, run_path), reason="Proof table source for finding-to-evidence mapping.")]
         if path is not None
@@ -436,8 +444,8 @@ def proof_table(run_dir: str | Path) -> dict[str, Any]:
         "report_pack_path": str(path) if path is not None else str(bundle.path("reports/report-pack.json")),
         "present": path is not None,
         # A pack that holds an empty register needs no proof rows: nothing is missing.
-        "evidence_missing": path is None or (not rows and bundle.finding_source_state() != "empty"),
-        "findings_source": bundle.finding_source_state(),
+        "evidence_missing": path is None or (not rows and findings_source != "empty"),
+        "findings_source": findings_source,
         "summary": bundle.report_summary(),
         "counts": counts,
         "proof_rows_by_rule": by_rule,
@@ -768,9 +776,9 @@ def _proof_status_lines(payload: Mapping[str, Any]) -> list[str]:
         f"- Rows with missing evidence: {_markdown_cell(_shown_data(missing, count=True))}",
         f"- Rows unsupported or unresolved: {_markdown_cell(_shown_data(unsupported, count=True))}",
     ]
-    with_rows = {_text(row.get("finding_id") or row.get("id")) for row in rows} - {""}
-    if _is_count(finding_total) and len(with_rows) <= finding_total:
-        lines.append(f"- Findings with no proof row: {finding_total - len(with_rows)}")
+    without_rows = counts.get("findings_without_proof_rows", 0 if source == "empty" else None)
+    if _is_count(finding_total) and _is_count(without_rows) and without_rows <= finding_total:
+        lines.append(f"- Findings with no proof row: {without_rows}")
     unsupported_claims = [str(item) for item in payload.get("unsupported_claims") or [] if str(item)]
     if unsupported_claims:
         lines.append(f"- Findings with a row that is not supported: {len(unsupported_claims)}")

@@ -959,6 +959,42 @@ def test_a_readable_finding_prevents_a_stale_zero_from_claiming_a_clear_run(tmp_
     assert "identity.global_admin_singleton" in document
 
 
+@pytest.mark.parametrize("choice", ["pack-only", "both", "standalone", "absent"])
+def test_preview_cites_the_artifact_that_supplied_findings_and_actions(tmp_path: Path, choice: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    (run_dir / "reports").mkdir()
+    standalone = [
+        ("findings/findings.json", {"id": "standalone-finding"}),
+        ("reports/action-plan.json", {"id": "standalone-action"}),
+    ]
+    for relative, row in standalone:
+        path = run_dir / relative
+        if choice in {"both", "standalone"}:
+            path.write_text(json.dumps([row]), encoding="utf-8")
+        else:
+            path.unlink(missing_ok=True)
+    _set_manifest(run_dir, report_pack_path="reports/relocated.json")
+    packed = ({"findings": [{"id": "pack-finding"}], "action_plan": [{"id": "pack-action"}]}
+              if choice in {"pack-only", "both"} else {"summary": {"overall_status": "ok"}})
+    (run_dir / "reports/relocated.json").write_text(json.dumps(packed), encoding="utf-8")
+
+    preview = preview_report(run_dir=str(run_dir), format_name="json", profile="local",
+                             include_sections=["findings", "action_plan"])
+    selected = json.loads(preview["content"])["sections"]
+    citations = {row["artifact_path"] for row in preview["citations"]}
+    assert selected["findings"] == ([{"id": "pack-finding"}] if choice in {"pack-only", "both"}
+                                    else [standalone[0][1]] if choice == "standalone" else [])
+    assert selected["action_plan"] == ([{"id": "pack-action"}] if choice in {"pack-only", "both"}
+                                       else [standalone[1][1]] if choice == "standalone" else [])
+    standalone_paths = {item[0] for item in standalone}
+    if choice == "absent":
+        assert not citations and set(preview["evidence_missing"]) == standalone_paths
+    else:
+        assert citations == ({"reports/relocated.json"} if choice in {"pack-only", "both"} else standalone_paths)
+        assert preview["evidence_missing"] == []
+
+
 @pytest.mark.parametrize("recorded", [0, 1, None])
 @pytest.mark.parametrize("source", ["findings", "empty", "unavailable", "excluded"])
 def test_finding_count_reconciles_only_selected_readable_evidence(recorded: int | None, source: str) -> None:
@@ -1093,7 +1129,8 @@ def test_permission_ledger_without_permission_evidence_is_not_zero_missing() -> 
 def _proof_payload(**overrides: object) -> dict:
     payload: dict = {
         "run_dir": "r", "report_pack_path": "reports/report-pack.json", "findings_source": "recorded",
-        "counts": {"findings": 3, "proof_rows": 4, "supported": 1, "missing_evidence": 1, "unsupported": 2},
+        "counts": {"findings": 3, "findings_without_proof_rows": 1, "proof_rows": 4, "supported": 1,
+                   "missing_evidence": 1, "unsupported": 2},
         "unsupported_claims": ["f1", "f2"],
         "proof_rows_by_rule": [{"rule_id": "R-1", "rows": 4, "max_severity": "high"}],
         "proof_table": [
@@ -1415,7 +1452,8 @@ def test_complete_empty_run_has_no_action_region_and_states_scope_and_evidence_b
 def test_first_evidence_pointer_supports_the_priority_action_or_is_labelled_general() -> None:
     sections = _gap_sections(1)
     sections["proof_table"] = [{"finding_id": "other", "artifact_path": "normalized/other.json", "record_key": "o"},
-                               {"finding_id": "f1", "artifact_path": "normalized/f1.json", "record_key": "r1"}]
+                               {"finding_id": "f1", "artifact_path": "normalized/f1.json", "record_key": "r1",
+                                "proof_status": "supported"}]
     evidence = dict(_first_reader_lines(sections, "md"))["Evidence"]
     assert evidence == "supports priority action 1 (f1): normalized/f1.json, record r1"
 
@@ -1424,8 +1462,35 @@ def test_first_evidence_pointer_supports_the_priority_action_or_is_labelled_gene
     assert evidence == "general coverage evidence, not tied to priority action 1: normalized/other.json"
 
     sections["findings"] = [{"id": "f1"}, {"id": "f1"}]  # an id two findings share names no single finding
-    sections["proof_table"] = [{"finding_id": "f1", "artifact_path": "normalized/f1.json"}]
+    sections["proof_table"] = [{"finding_id": "f1", "artifact_path": "normalized/f1.json", "proof_status": "supported"}]
     assert dict(_first_reader_lines(sections, "md"))["Evidence"].startswith("general coverage evidence")
+
+
+@pytest.mark.parametrize("format_name", ["md", "html"])
+@pytest.mark.parametrize("case", ["unsupported", "stale", "mixed", "reversed", "missing_finding"])
+def test_preview_attributes_the_priority_only_to_resolved_support(tmp_path: Path, format_name: str, case: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    path = run_dir / "reports/report-pack.json"
+    pack = json.loads(path.read_text(encoding="utf-8"))
+    (support,) = pack["proof_table"]
+    unsupported = {**support, "proof_status": "unsupported", "artifact_path": "summary.json"}
+    stale = {**support, "json_pointer": "/records/9999"}
+    if case == "missing_finding":
+        pack["findings"] = [pack["findings"][1]]
+    pack["proof_table"] = {
+        "unsupported": [unsupported], "stale": [stale], "mixed": [unsupported, stale, support],
+        "reversed": [support, stale, unsupported], "missing_finding": [support],
+    }[case]
+    path.write_text(json.dumps(pack), encoding="utf-8")
+
+    preview = preview_report(run_dir=str(run_dir), format_name=format_name, profile="local")["content"]
+
+    if case in {"mixed", "reversed"}:
+        assert "supports priority action 1 (finding-1): normalized/users.json, record user:alice" in preview
+    else:
+        assert "supports priority action 1" not in preview
+        assert "general coverage evidence, not tied to priority action 1" in preview
 
 
 def test_priority_actions_keep_the_supplied_order_and_the_disclaimer_and_sections_stay_in_both_formats(tmp_path: Path) -> None:

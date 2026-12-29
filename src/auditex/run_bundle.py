@@ -399,12 +399,19 @@ class RunBundle:
         return {**fallback, **pack_summary} if pack_summary else fallback
 
     def finding_rows(self) -> list[dict[str, Any]]:
-        _, report_pack = self.report_pack()
-        rows = _dict_rows(_mapping(report_pack).get("findings"))
+        return self.finding_rows_with_source()[0]
+
+    def finding_rows_with_source(self) -> tuple[list[dict[str, Any]], Path | None]:
+        pack_path, report_pack = self.report_pack()
+        packed = _mapping(report_pack).get("findings")
+        rows = _dict_rows(packed)
         if rows:
-            return rows
-        _, payload = self.findings()
-        return _dict_rows(payload)
+            return rows, pack_path
+        path, payload = self.findings()
+        rows = _dict_rows(payload)
+        if rows or isinstance(payload, list) or (isinstance(payload, Mapping) and isinstance(payload.get("findings"), list)):
+            return rows, path
+        return rows, pack_path if isinstance(packed, list) else None
 
     def unreadable_finding_source(self) -> str | None:
         """The finding artifact ``finding_rows`` would read that is present but not JSON of its shape, else ``None``.
@@ -461,12 +468,19 @@ class RunBundle:
         return "missing"
 
     def action_plan_rows(self) -> list[dict[str, Any]]:
-        _, report_pack = self.report_pack()
-        rows = _action_rows(_mapping(report_pack).get("action_plan"))
+        return self.action_plan_rows_with_source()[0]
+
+    def action_plan_rows_with_source(self) -> tuple[list[dict[str, Any]], Path | None]:
+        pack_path, report_pack = self.report_pack()
+        packed = _mapping(report_pack).get("action_plan")
+        rows = _action_rows(packed)
         if rows:
-            return rows
-        _, payload = self.action_plan()
-        return _action_rows(payload)
+            return rows, pack_path
+        path, payload = self.action_plan()
+        rows = _action_rows(payload)
+        if rows or (path is not None and self.unreadable(path, list, dict) is None):
+            return rows, path
+        return rows, pack_path if isinstance(packed, (list, Mapping)) else None
 
     def proof_table_rows(self) -> list[dict[str, Any]]:
         _, report_pack = self.report_pack()
