@@ -21,7 +21,7 @@ Usage: run-enterprise-audit.sh [options]
   --top N                       Top items per collector (default: 500)
   --out PATH                    Audit output base directory (default: tenant-bootstrap/audit-output/<run-name>-evidence);
                                 the audit makes the folder <tenant-name>-<run-name>-evidence in it
-  --days N                      Days of sample data to generate
+  --days N                      Days of sample data to generate; 0 creates none
   --include-exchange            Accepted for older callers and ignored; use --collectors exchange_policy
   --skip-bootstrap              Skip bootstrap and run audit only
   --skip-verify                 Skip bootstrap population verification

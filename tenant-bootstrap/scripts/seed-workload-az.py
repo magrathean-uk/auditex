@@ -1198,6 +1198,17 @@ def _ca_policy_replacements(template_text: str, group_ids: dict[str, str], cfg: 
     return template_text, missing
 
 
+def _enforced_policy_exists(client: GraphClient, logger: JsonlLogger, display_name: str) -> bool:
+    """Read a policy back by name; only an enabled one counts, and a failed read confirms nothing."""
+    path = f"/identity/conditionalAccess/policies?$filter=displayName eq '{_safe_graph_filter_value(display_name)}'&$select=id,displayName,state"
+    try:
+        found = client.request("GET", path).get("value", [])
+    except (RuntimeError, requests.RequestException) as exc:
+        logger.event("security.policy.lookup.failed", "warn", policy=display_name, reason=str(exc)[:360])
+        return False
+    return any(policy.get("state") == "enabled" for policy in found)
+
+
 def seed_security(
     client: GraphClient,
     logger: JsonlLogger,
@@ -1313,8 +1324,17 @@ def seed_security(
                 enforced_in_place = enforced_in_place or enforced
             except RuntimeError as exc:
                 msg = str(exc).lower()
-                if "conflict" in msg or "already exists" in msg:
+                conflict = "conflict" in msg or "already exists" in msg
+                if conflict and not enforced:
                     logger.event("security.policy.exists", "success", policy=display_name)
+                elif conflict and _enforced_policy_exists(client, logger, display_name):
+                    logger.event("security.policy.exists", "success", policy=display_name)
+                    enforced_in_place = True
+                elif conflict:
+                    # The conflict alone does not show that the policy is enforced, so it replaces no security defaults.
+                    logger.event("security.policy.unconfirmed", "warn", policy=display_name, file=policy_file.name, reason="conflict-without-enforced-policy")
+                    skipped_count += 1
+                    failed.append(display_name)
                 else:
                     logger.event("security.policy.create.failed", "warn", policy=display_name, file=policy_file.name, reason=msg[:240])
                     skipped_count += 1
@@ -1368,7 +1388,9 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
         "Proposal Draft",
         "Follow-up and Open Actions",
     ]
-    days = min(int(cfg["counts"]["daysOfHistory"]), max_days or int(cfg["counts"]["daysOfHistory"]))
+    days = int(cfg["counts"]["daysOfHistory"])
+    if max_days is not None:  # zero is a limit too: it creates no history
+        days = min(days, max_days)
     sample_counts = {
         "mailCreated": 0,
         "mailSkipped": 0,
@@ -1381,6 +1403,11 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
         "teamMessagesCreated": 0,
         "teamMessagesSkipped": 0,
     }
+
+    # A team's channel list is kept once it holds every channel that gets messages. Until then it is read each day, because
+    # Graph can list a channel that this kit has just created only after a while.
+    channel_names = {"General", "Incidents", "Projects"}
+    channels_by_team: dict[str, list[dict]] = {}
 
     for offset in range(days):
         day = (datetime.now(UTC) - timedelta(days=days - offset - 1)).replace(microsecond=0).date().strftime("%Y-%m-%d")
@@ -1511,8 +1538,12 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
                         can_seed_onedrive = False
 
         for team_id in team_ids:
-            channels_payload = client.request("GET", f"/teams/{team_id}/channels?$select=id,displayName").get("value", [])
-            channels_to_seed = [c for c in channels_payload if c.get("displayName") in {"General", "Incidents", "Projects"}]
+            channels_to_seed = channels_by_team.get(team_id)
+            if channels_to_seed is None:
+                channels_payload = client.request("GET", f"/teams/{team_id}/channels?$select=id,displayName").get("value", [])
+                channels_to_seed = [c for c in channels_payload if c.get("displayName") in channel_names]
+                if {c["displayName"] for c in channels_to_seed} == channel_names:
+                    channels_by_team[team_id] = channels_to_seed
             for channel in channels_to_seed:
                 if dry_run:
                     logger.event("sample.teamsmessage.wouldCreate", "success", team=team_id, channel=channel["displayName"], day=day)
@@ -1532,6 +1563,8 @@ def seed_sample_data(client: GraphClient, logger: JsonlLogger, cfg: dict, group_
                         sample_counts["teamMessagesCreated"] += 1
                     except RuntimeError as exc:
                         sample_counts["teamMessagesSkipped"] += 1
+                        if " failed: 404 " in str(exc):  # the channel is gone: read the team's list again on the next day
+                            channels_by_team.pop(team_id, None)
                         logger.event(
                             "sample.teamsmessage.skipped",
                             "warn",
@@ -2088,17 +2121,18 @@ def _assign_to_all_devices(
         logger.event("device_policy.assign.failed", "warn", policy=policy_name, policyType=policy_type, reason=message[:240])
 
 
-def _kit_intune_policy_names(endpoint: str) -> set[str]:
-    """Display names of the policies in this kit's policies/intune folder that belong to one Graph endpoint."""
+def _kit_intune_policy_names() -> dict[str, set[str]]:
+    """Display names of the policies in this kit's policies/intune folder, by the Graph endpoint they belong to."""
     policy_root = Path(__file__).resolve().parent.parent / "policies" / "intune"
-    names = set()
+    names: dict[str, set[str]] = {}
     for policy_file in policy_files_in_dir(policy_root):
         try:
             policy = json.loads(policy_file.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
             continue
-        if policy.get("displayName") and _endpoint_for_intune_policy(policy) == endpoint:
-            names.add(policy["displayName"])
+        endpoint = _endpoint_for_intune_policy(policy)
+        if policy.get("displayName") and endpoint:
+            names.setdefault(endpoint, set()).add(policy["displayName"])
     return names
 
 
@@ -2178,10 +2212,11 @@ def seed_devices(
         config_policies = []
         logger.event("device.intune_policy_lookup.skipped", "warn", policyType="deviceConfigurations", reason=str(exc)[:240])
 
-    kit_names = _kit_intune_policy_names("/deviceManagement/deviceCompliancePolicies")
-    compliance_policies = [policy for policy in compliance_policies if policy.get("displayName") in kit_names]
-    kit_names = _kit_intune_policy_names("/deviceManagement/deviceConfigurations")
-    config_policies = [policy for policy in config_policies if policy.get("displayName") in kit_names]
+    kit_names = _kit_intune_policy_names()
+    compliance_names = kit_names.get("/deviceManagement/deviceCompliancePolicies", set())
+    config_names = kit_names.get("/deviceManagement/deviceConfigurations", set())
+    compliance_policies = [policy for policy in compliance_policies if policy.get("displayName") in compliance_names]
+    config_policies = [policy for policy in config_policies if policy.get("displayName") in config_names]
 
     for policy in compliance_policies:
         _assign_to_all_devices(
@@ -2524,6 +2559,13 @@ def seed_exchange_baseline(
     return policy_specs
 
 
+def _day_limit(value: str) -> int:
+    days = int(value)
+    if days < 0:
+        raise argparse.ArgumentTypeError("must be zero or more")
+    return days
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Azure CLI + Graph enterprise bootstrap workload seed.", allow_abbrev=False)
     parser.add_argument("--config", type=Path, default=Path("tenant-bootstrap/config.example.json"))
@@ -2531,7 +2573,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--run-dir", type=Path, default=None, help="Folder for the logs and manifests (default: runs/<run-name> beside the config).")
     parser.add_argument("--steps", default="licenses,windows365,teams,intune,security,devices,exchange,sample")
     parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--days", type=int, default=None)
+    parser.add_argument("--days", type=_day_limit, default=None, help="Limit the days of sample data; 0 creates none (default: the configured days).")
     parser.add_argument("--disable-security-defaults", action="store_true")
     parser.add_argument("--interactive", action="store_true", help="Use delegated interactive Graph auth with a public client app.")
     parser.add_argument("--client-id", default=None, help="Public client app ID used for interactive Graph auth.")

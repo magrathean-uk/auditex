@@ -22,7 +22,7 @@ Usage: ./run-enterprise-lab-max.sh [options]
 
   --live              Run live tenant writes. Default is dry-run.
   --run-name NAME     Use a specific run name.
-  --days N            Limit sample-data days for this run.
+  --days N            Limit sample-data days for this run; 0 creates none.
   --disable-security-defaults
                      Disable Entra security defaults before enforced CA policy creation.
                      They stay on, or are switched on again, when no enforced policy can be created.
@@ -95,6 +95,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$SKIP_WORKLOAD" -eq 0 && -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
+  echo "--days must be zero or more" >&2
+  exit 2
+fi
 
 if [[ "$SKIP_VERIFY" -eq 0 ]]; then
   # Keep the precision of workload manifest times when a run name is reused.

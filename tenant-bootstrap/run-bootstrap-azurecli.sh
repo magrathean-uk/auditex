@@ -16,7 +16,7 @@ Usage: run-bootstrap-azurecli.sh [options]
   --tenant-id ID       Lab tenant ID; must equal the config tenantId (checked before any write)
   --run-name NAME      Base run name prefix (defaults to az-bootstrap-<timestamp>)
   --steps STEP_LIST    workload steps: licenses,windows365,teams,intune,security,devices,exchange,sample (default: licenses,windows365,teams,intune,security,devices,exchange,sample)
-  --days DAYS          sample data days window (default: full config count)
+  --days DAYS          sample data days window; 0 creates none (default: full config count)
   --interactive-workload  Use delegated interactive Graph auth for workload seeding
   --client-id ID          Public client app ID for delegated interactive Graph auth
   --audit-collectors LIST     audit collectors (default: identity,security,intune,teams,exchange_policy)
@@ -191,6 +191,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$SKIP_WORKLOAD" -eq 0 && -n "$DAYS" && ! "$DAYS" =~ ^[0-9]+$ ]]; then
+  echo "--days must be zero or more" >&2
+  exit 2
+fi
 
 if [[ ! -f "$CONFIG" ]]; then
   echo "Config file not found: $CONFIG"

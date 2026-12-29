@@ -952,6 +952,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Lab kit: security defaults. The seeders switch the security defaults off only after the report-only Conditional
   Access policies could be created, and switch them on again when no enforced policy is in place. A run that could not
   create a policy ends as failed, and the verifier fails a lab without defaults and without the enforced policies.
+- Lab kit: an enforced Conditional Access policy that cannot be created because one already exists counts only when it
+  is read back as enforced. Otherwise the run ends as failed, and the security defaults it switched off are switched on again
+  if no enforced policy is in place (#546).
+- Lab kit: sample data. `--days 0` creates no history; it used to create the whole configured history. A negative number
+  is refused before anything is seeded. A team's channel list is no longer read every day once it holds every channel
+  that gets messages; it is read again after one of them is gone (#546).
+- Lab kit: PowerShell counts. The mailbox licence step counts only licences it assigned, and the sample-data step
+  reports the mails it sent, not every member times every day (#546).
 - Lab kit: PowerShell route. `run-bootstrap.ps1` sets up the security baseline straight after the identities, no
   longer stops at the sample-data step, keeps one manifest for all steps, and collects evidence with the reader app's
   certificate (`-AuditClientId`, `-AuditCertificatePath`, `-AuditCertificateThumbprint`). A failed collector is
