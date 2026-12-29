@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -178,8 +179,7 @@ def test_report_command_writes_the_documents(tmp_path, monkeypatch) -> None:
     for i in range(2):
         sweep.run_shard(SPEC, i, 2, _backends(ours=planted), tmp_path / "gws" / f"shard-{i}-of-2", entries=[],
                         pools=POOLS, registry=registry)
-    (tmp_path / "run-gws.json").write_text(json.dumps({"spec": RAW, "pins": {}, "pool_id": POOLS.digest(),
-                                                       "builders": []}))
+    _header(tmp_path)
     assert cli.main(["report", "--out", str(tmp_path)]) == 0
     document = json.loads((tmp_path / "summary.json").read_text())
     block = document["providers"]["gws"]
@@ -188,6 +188,283 @@ def test_report_command_writes_the_documents(tmp_path, monkeypatch) -> None:
     assert "gws" in json.loads((tmp_path / "coverage.json").read_text())["cells"]
     assert (tmp_path / "summary.md").read_text().startswith("# SCuBA parity sweep")
     assert cli.main(["report", "--out", str(tmp_path), "--strict"]) == 1
+
+
+def _header(out: Path, provider: str = "gws", **changes) -> dict:
+    """The run header a sweep of the toy spec writes, with the changes a test needs."""
+    header = {"spec": {**RAW, "provider": provider}, "pins": cli.pins(), "pool_id": POOLS.digest(),
+              "builders": pmodel.load_builders(), **changes}
+    (out / f"run-{provider}.json").write_text(json.dumps(header), encoding="utf-8")
+    return header
+
+
+def _flipped(model, views) -> dict:
+    """Our side, always the opposite of the toy truth on P1."""
+    out = {p: {"verdict": v, "reason_code": "toy"} for p, v in _truth(model.sections).items()}
+    out[P1]["verdict"] = {"met": "not_met", "not_met": "met"}[out[P1]["verdict"]]
+    return out
+
+
+def _report(out: Path, *options: str) -> dict:
+    assert cli.main(["report", "--out", str(out), *options]) == 0
+    return json.loads((out / "summary.json").read_text(encoding="utf-8"))
+
+
+def test_a_report_names_the_pins_the_run_recorded(tmp_path, monkeypatch, capsys) -> None:
+    """A run from before the upstream clock was pinned, on another ScubaGear: its report claimed today's of both."""
+    registry, backends = _registry(), _backends(ours=_flipped)
+    sweep.run_shard(SPEC, 0, 1, backends, tmp_path / "gws" / "shard-0-of-1", entries=[], pools=POOLS, registry=registry)
+    monkeypatch.setattr(cli, "make_backends", lambda *args: backends)
+    monkeypatch.setattr(cli.sweep, "minimise_cluster", partial(sweep.minimise_cluster, registry=registry))
+    monkeypatch.setattr(cli, "rego_lines", lambda *args: {"covered": 1, "total": 1, "percent": 100.0, "files": {}})
+    _header(tmp_path)
+    assert _report(tmp_path, "--minimise", "1", "--rego-coverage")["pins"] == cli.pins()
+    assert len(list((tmp_path / "reproducers").iterdir())) == 1
+
+    old = {name: value for name, value in cli.pins().items() if name != "upstream_clock"} | {"scubagear": "0ldc0mm1t"}
+    _header(tmp_path, pins=old)
+    assert _report(tmp_path)["pins"] == old
+    text = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "scubagear 0ldc0mm1t" in text and "upstream_clock" not in text
+
+    # Judging its tenants again would mix two runs: refused for each input that changed.
+    for changes, name in (({"pins": old}, "pins"), ({"pool_id": "0" * 16}, "pools"), ({"builders": ["gws_old"]}, "builders")):
+        _header(tmp_path, **changes)
+        _report(tmp_path)
+        for option in (["--minimise", "1"], ["--rego-coverage"]):
+            capsys.readouterr()
+            assert cli.main(["report", "--out", str(tmp_path), *option]) == 2
+            assert f"the run recorded other {name};" in capsys.readouterr().err
+
+
+def test_a_report_refuses_runs_with_different_pins(tmp_path, capsys) -> None:
+    _header(tmp_path)
+    _header(tmp_path, "m365", pins={**cli.pins(), "opa": "1.0.0"})
+    assert cli.main(["report", "--out", str(tmp_path)]) == 2
+    assert "different pins" in capsys.readouterr().err and not (tmp_path / "summary.json").exists()
+
+
+@pytest.mark.parametrize("changes", [
+    {"pins": {}}, {"pins": None}, {"pins": {"opa": 1}}, {"pool_id": None}, {"pool_id": ""}, {"builders": None},
+    {"spec": None}, {"spec": {**RAW, "provider": "m365"}}, {"spec": {**RAW, "count": "many"}}])
+def test_a_report_refuses_a_header_that_does_not_say_what_the_run_used(tmp_path, capsys, changes) -> None:
+    sweep.run_shard(SPEC, 0, 1, _backends(), tmp_path / "gws" / "shard-0-of-1", entries=[], pools=POOLS, registry=_registry())
+    _header(tmp_path, **changes)
+    assert cli.main(["report", "--out", str(tmp_path)]) == 2
+    assert "run-gws.json is not a usable run header" in capsys.readouterr().err
+
+
+def test_a_mixed_cluster_gets_a_reproducer_from_an_open_tenant(tmp_path, monkeypatch) -> None:
+    """One signature, documented on the tenants in some state and open on the others: the open rows had no reproducer."""
+    def entry(did: str, cisa: str, auditex: str, **extra) -> dict:
+        return {"policy_id": P1, "id": did, "cite": f"toy {did}", "cisa": [cisa], "auditex": [auditex], **extra}
+
+    entries = [entry("D1", "pass", "not_met", condition="clocks_differ"), entry("D2", "fail", "met")]
+    registry, backends = _registry(), _backends(ours=_flipped)
+    sections = [pmodel.build_model(SPEC, i, POOLS, registry).sections for i in range(SPEC.count)]
+    strict = [i for i, held in enumerate(sections) if held["alpha"]["mode"] == "strict"]
+    in_state = sections[strict[0]]["alpha"]["size"]  # the first tenant of the cluster is a documented one
+    monkeypatch.setattr(sweep.conditions, "holds", lambda name, policy, held, export: held["alpha"].get("size") == in_state)
+    opened = [i for i in strict if sections[i]["alpha"]["size"] != in_state]
+    assert opened and len(opened) < len(strict)
+
+    sweep.run_shard(SPEC, 0, 1, backends, tmp_path / "gws" / "shard-0-of-1", entries=entries, pools=POOLS, registry=registry)
+    _header(tmp_path)
+    monkeypatch.setattr(cli, "load_divergences", lambda: entries)
+    monkeypatch.setattr(cli, "make_backends", lambda *args: backends)
+    monkeypatch.setattr(cli.sweep, "minimise_cluster", partial(sweep.minimise_cluster, registry=registry))
+    _report(tmp_path, "--minimise", "5")
+    found = {c["signature"]["cisa"]: c for c in json.loads((tmp_path / "clusters.json").read_text(encoding="utf-8"))}
+    mixed, documented = found["pass"], found["fail"]
+    assert mixed["categories"] == {"disagreement": len(opened), "documented_divergence": len(strict) - len(opened)}
+    assert mixed["examples"][0]["index"] == strict[0]
+    assert [e["index"] for e in mixed["open_examples"]] == opened[:cluster.EXAMPLES]
+    assert set(documented["categories"]) == {"documented_divergence"}
+    assert "open_examples" not in documented and "reproducer" not in documented
+    result = json.loads((tmp_path / mixed["reproducer"]).read_text(encoding="utf-8"))
+    assert result["reproduces"] and result["index"] == opened[0] and list(result["sections"]) == ["alpha"]
+    # A documented tenant gives the same verdicts and is no reproducer of the open row.
+    holds = sweep.reproducer_check(mixed["signature"], backends, entries)
+    assert not holds(pmodel.build_model(SPEC, strict[0], POOLS, registry))
+    assert holds(pmodel.build_model(SPEC, opened[0], POOLS, registry))
+
+
+def test_a_reproducer_keeps_the_upstream_template() -> None:
+    """Same verdicts with another upstream finding are another cluster, so the section behind the text has to stay."""
+    def upstream(batch):
+        return [{**_theirs(v.export), P1: sweep.Theirs("Fail" if v.export["alpha"]["mode"] == "loose" else "Pass",
+                                                       "fail" if v.export["alpha"]["mode"] == "loose" else "pass",
+                                                       "listed" if v.export.get("beta", {}).get("size", 0) > 5 else "none")}
+                for v in batch]
+
+    registry, backends = _registry(), _backends(ours=_flipped, upstream=upstream)
+    _, rows, _ = _run(backends, registry)
+    found = [c for c in cluster.cluster(rows) if c["signature"]["template"] == "listed"]
+    assert len(found) == 2
+    result = sweep.minimise_cluster(found[0], SPEC, backends, pools=POOLS, registry=registry)
+    assert result["reproduces"] and set(result["sections"]) == {"alpha", "beta"}
+    model = pmodel.build_model(SPEC, found[0]["examples"][0]["index"], POOLS, registry)
+    holds = sweep.reproducer_check(found[0]["signature"], backends)
+    assert holds(model)
+    del model.sections["beta"]
+    assert not holds(model)
+
+
+def test_a_missing_upstream_row_is_reproduced_as_missing() -> None:
+    def upstream(batch):
+        out = [_theirs(v.export) for v in batch]
+        for answers, views in zip(out, batch, strict=True):
+            if views.export["alpha"]["size"] > 7:
+                del answers[P1]  # upstream gave no row for the policy
+        return out
+
+    registry, backends = _registry(), _backends(upstream=upstream)
+    _, rows, _ = _run(backends, registry)
+    found = cluster.cluster(rows)
+    assert found and {(c["signature"]["cisa"], c["signature"]["template"]) for c in found} == {("error", "-")}
+    result = sweep.minimise_cluster(found[0], SPEC, backends, pools=POOLS, registry=registry)
+    assert result["reproduces"] and set(result["sections"]) == {"alpha"} and result["evidence"]["upstream"] is None
+    model = pmodel.build_model(SPEC, found[0]["examples"][0]["index"], POOLS, registry)
+
+    def error_row(batch):
+        return [{**_theirs(v.export), P1: sweep.Theirs("Error", "error", "tmpl")} for v in batch]
+
+    def broken(batch):
+        raise RuntimeError("opa exploded")
+
+    assert sweep.reproducer_check(found[0]["signature"], backends)(model)
+    for other in (None, error_row, broken):  # a real verdict, a real Error row, and no answer for the tenant at all
+        assert not sweep.reproducer_check(found[0]["signature"], _backends(upstream=other))(model)
+
+
+def test_a_control_only_upstream_answers_is_reproduced() -> None:
+    extra = "GWS.TOY.9.1v1"
+
+    def upstream(batch):
+        return [{**_theirs(v.export), **({extra: sweep.Theirs("Fail", "fail", "t")} if v.export["alpha"]["size"] > 7 else {})}
+                for v in batch]
+
+    registry, backends = _registry(), _backends(upstream=upstream)
+    _, rows, _ = _run(backends, registry)
+    [item] = cluster.cluster(rows)
+    assert item["signature"]["policy"] == extra and item["categories"] == {"cisa_only": len(rows)}
+    assert sweep.minimise_cluster(item, SPEC, backends, pools=POOLS, registry=registry)["reproduces"]
+
+
+def test_lane_b_rows_and_failures_are_reproduced() -> None:
+    """A lane B failure needs the lane B stage, as a lane B difference does."""
+    def other(model, views):
+        if model.sections["alpha"]["size"] > 7:
+            raise RuntimeError("replay failed")
+        out = {p: {"verdict": v, "reason_code": "toy"} for p, v in _truth(model.sections).items()}
+        if model.sections["alpha"]["size"] == 3:
+            out[P2] = {"verdict": "not_assessed", "reason_code": "other_path"}
+        return out
+
+    registry, backends = _registry(), _backends(other=other)
+    _, rows, _ = _run(backends, registry)
+    found = cluster.cluster(rows)
+    assert {c["signature"]["lane"] for c in found} == {"harness", "B"}
+    for item in found:
+        result = sweep.minimise_cluster(item, SPEC, backends, pools=POOLS, registry=registry)
+        assert result["reproduces"] and "gamma" not in result["sections"], item["signature"]
+        if item["signature"]["lane"] == "harness":
+            assert item["signature"]["stage"] == "lane_b" and list(result["sections"]) == ["alpha"]
+
+
+def test_a_lane_b_candidate_only_one_view_can_hold_is_no_reproducer() -> None:
+    def other(model, views):
+        return {p: {"verdict": "not_assessed", "reason_code": "other_path"} for p in (P1, P2)}
+
+    backends = _backends(other=other)
+    backends.cited = lambda policy: ["beta"]
+    model = pmodel.build_model(SPEC, 0, POOLS, _registry())
+    _, rows, _ = _run(backends)
+    signature = cluster.signature(next(r for r in rows if r["index"] == 0 and r["kind"] == "lane_b"))
+    assert sweep.reproducer_check(signature, backends)(model)
+    backends.render = lambda m: sweep.Views(sample={"s": 1}, export=m.sections, export_only=frozenset({"beta"}))
+    assert not sweep.reproducer_check(signature, backends)(model)
+
+
+def test_a_report_and_the_combined_coverage_give_the_same_figures(tmp_path) -> None:
+    """The report listed the other provider's unreachable cells too: 324 of them for either provider."""
+    policy = "GWS.CALENDAR.1.1v1"
+    aggregate = {**summary.new_aggregate(), "tenants": 60, "rendered": 60}
+    aggregate["cells"] = {policy: {"met/no_unit_violates": {"pass": {"agree": 60}}}}
+    unreachable = ROOT / "scripts" / "scuba-parity-unreachable.json"
+    listed = coverage.load_unreachable(json.loads(unreachable.read_text(encoding="utf-8")))
+    for provider, count in (("gws", 177), ("m365", 147)):
+        out = tmp_path / provider
+        shard = out / provider / "shard-0-of-1"
+        shard.mkdir(parents=True)
+        (shard / "aggregate.json").write_text(json.dumps(aggregate), encoding="utf-8")
+        (shard / "rows.jsonl").write_text("", encoding="utf-8")
+        (shard / "timings.json").write_text("{}", encoding="utf-8")
+        _header(out, provider)
+        brief = _report(out, "--unreachable", str(unreachable))["coverage"]["cells"]
+        assert cli.main(["coverage", "--hits", str(out / "cell-hits.json"), "--unreachable", str(unreachable),
+                         "--write", str(out / "combined.json")]) == 0
+        single = json.loads((out / "coverage.json").read_text(encoding="utf-8"))["cells"]
+        assert single == json.loads((out / "combined.json").read_text(encoding="utf-8"))["cells"]
+        assert brief == {provider: summary.coverage_brief(single[provider])} and brief[provider]["unreachable"] == count
+        assert single[provider]["cells_unreachable"] == sorted(coverage.cells_of_provider(listed, provider))
+
+
+def _publishable(out: Path) -> bool:
+    return _report(out)["providers"]["gws"]["publishable"]
+
+
+def _clean_shards(out: Path) -> list[Path]:
+    """Both shards of a whole run on which the two sides agree everywhere: a publishable sweep."""
+    directories = [out / "gws" / f"shard-{i}-of-2" for i in range(2)]
+    for i, directory in enumerate(directories):
+        sweep.run_shard(SPEC, i, 2, _backends(), directory, entries=[], pools=POOLS, registry=_registry())
+    _header(out)
+    return directories
+
+
+@pytest.mark.parametrize("stop_before", ["timings.json", ".aggregate.json.tmp", "aggregate.json"])
+def test_a_shard_interrupted_between_two_files_is_not_publishable(tmp_path, monkeypatch, stop_before) -> None:
+    import shutil
+
+    class Interrupted(BaseException):
+        pass
+
+    whole, last = _clean_shards(tmp_path)
+    assert _publishable(tmp_path) and sorted(p.name for p in last.iterdir()) == sorted(sweep.SHARD_FILES)
+    shutil.rmtree(last)
+    write, replace = Path.write_text, os.replace
+
+    def write_text(self, *args, **kwargs):
+        if self.name == stop_before:
+            raise Interrupted
+        return write(self, *args, **kwargs)
+
+    def os_replace(source, target):
+        if Path(target).name == stop_before:
+            raise Interrupted
+        return replace(source, target)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "write_text", write_text)
+        patched.setattr(os, "replace", os_replace)
+        with pytest.raises(Interrupted):
+            sweep.run_shard(SPEC, 1, 2, _backends(), last, entries=[], pools=POOLS, registry=_registry())
+    assert (last / "rows.jsonl").exists() and not (last / "aggregate.json").exists()
+    assert not _publishable(tmp_path)
+    shutil.rmtree(whole)
+    assert cli.main(["report", "--out", str(tmp_path)]) == 2  # nothing complete is left
+
+
+@pytest.mark.parametrize("missing", [["rows.jsonl"], ["timings.json"], ["rows.jsonl", "timings.json"]])
+def test_a_shard_without_one_of_its_files_is_not_publishable(tmp_path, capsys, missing) -> None:
+    """Older sweeps wrote the counts first, so an interrupted shard has them and lacks its rows or timings."""
+    _, last = _clean_shards(tmp_path)
+    for name in missing:
+        (last / name).unlink()
+    capsys.readouterr()
+    assert not _publishable(tmp_path)
+    assert "files are missing from shard-1-of-2" in capsys.readouterr().err
 
 
 def test_documented_kinds_split_and_not_expressible_leaves_the_denominator() -> None:

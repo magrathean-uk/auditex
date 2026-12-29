@@ -121,12 +121,12 @@ def build_venv(venv: Path, base_python: Path) -> Path:
         subprocess.run([str(venv_python(fresh)), "-m", "pip", "install", "--quiet", "--require-hashes", "--no-deps",
                         "--disable-pip-version-check", "-r", str(REQUIREMENTS)], check=True)
         (fresh / INSTALLED).write_text(digest + "\n", encoding="ascii")
-        if venv.exists():
-            os.replace(venv, old)
         try:
+            if venv.exists():
+                os.replace(venv, old)
             os.replace(fresh, venv)
-        except OSError:
-            if old.exists():
+        except BaseException:  # the old one goes back before the work directory is removed
+            if old.exists() and not venv.exists():
                 os.replace(old, venv)
             raise
     finally:
