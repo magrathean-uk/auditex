@@ -99,25 +99,53 @@ def test_audit_retention_past_the_calendar_floors_at_the_window_start() -> None:
 # ---- Google: a forwarding address listed twice (duplicate_finding_ids in the replayed bundle) --------------------
 
 
-def test_google_findings_from_a_repeated_row_have_unique_ids() -> None:
+def _forwarding_fixture(*mailboxes: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     from auditex.google_workspace.findings import build_google_findings
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
-    ready = {"forwardingEmail": "ready@other.test", "verificationStatus": "accepted"}
-    mailbox = {"userEmail": "admin@example.com", "forwardingAddresses": [ready, dict(ready)]}
     payloads = {
         "google_directory": {"domains": {"value": [{"domainName": "example.com", "isPrimary": True, "verified": True}]}},
-        "google_gmail_settings": {"mailboxSettings": {"value": [mailbox, dict(mailbox)]}},
+        "google_gmail_settings": {"mailboxSettings": {"value": list(mailboxes)}},
     }
     snapshot = build_google_normalized_snapshot(
         tenant_name="example.com", run_id="run-1", collector_payloads=payloads, as_of=AS_OF,
     )
 
-    findings = build_google_findings(snapshot, now=AS_OF)
+    return snapshot, build_google_findings(snapshot, now=AS_OF)
+
+
+def test_google_findings_from_a_repeated_row_have_unique_ids() -> None:
+    ready = {"forwardingEmail": "ready@other.test", "verificationStatus": "accepted"}
+    mailbox = {"userEmail": "admin@example.com", "forwardingAddresses": [ready, dict(ready)]}
+    _, findings = _forwarding_fixture(mailbox, dict(mailbox))
 
     ids = [row["id"] for row in findings]
     assert len(ids) == len(set(ids))
-    assert ids.count("google.gmail_external_forwarding_address_ready:admin@example.com:ready@other.test") == 1
+    [finding] = [row for row in findings if row["rule_id"] == "google.gmail_external_forwarding_address_ready"]
+    assert finding["id"] == "google.gmail_external_forwarding_address_ready:admin@example.com:ready@other.test"
+    [ref] = finding["evidence_refs"]
+    assert ref["artifact_path"] == "normalized/google_mailbox_settings.json"
+    assert ref["record_key"] == "google_mailbox_setting:admin@example.com"
+    assert finding["returned_value"] == "ready@other.test"
+
+
+def test_google_forwarding_findings_keep_distinct_rows_with_a_shared_identity() -> None:
+    mailboxes = [
+        {"userEmail": "admin@example.com", "forwardingAddresses": [{"forwardingEmail": "ready@other.test", "verificationStatus": status}]}
+        for status in ("accepted", "verified")
+    ]
+    snapshot, findings = _forwarding_fixture(*mailboxes)
+    ready = [row for row in findings if row["rule_id"] == "google.gmail_external_forwarding_address_ready"]
+    assert len(ready) == len({row["id"] for row in ready}) == 2
+    assert {row["returned_value"] for row in ready} == {"ready@other.test"}
+    records = {row["key"]: row for row in snapshot["google_mailbox_settings"]["records"]}
+    cited_statuses = []
+    for finding in ready:
+        [ref] = finding["evidence_refs"]
+        assert ref["artifact_path"] == "normalized/google_mailbox_settings.json"
+        [address] = records[ref["record_key"]]["forwarding_addresses"]
+        cited_statuses.append(address["verificationStatus"])
+    assert sorted(cited_statuses) == ["accepted", "verified"]
 
 
 # ---- DNS posture: a DMARC policy that is an object (unsafe_contract_artifact in the replayed report pack) --------

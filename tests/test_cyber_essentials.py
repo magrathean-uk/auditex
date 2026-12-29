@@ -405,21 +405,24 @@ def _synthetic_entry() -> dict[str, Any]:
     return {"title": "T", "version": "v0", "controls": controls}
 
 
-def _build(statuses_by_rule: dict[str, str]) -> dict[str, Any]:
+def _build(status: str, *, evaluated: bool, reason: str | None = None) -> dict[str, Any]:
     controls = {f"ce.test.{status}" for status in (*REQUIREMENT_STATUSES, "bogus", "missing")}
     rules = {control: {"rule.a"} for control in controls}
+    evaluation = {"rule_id": "rule.a", "status": status, "evaluated": evaluated}
+    if reason is not None:
+        evaluation["reason"] = reason
     return build_cyber_essentials_section(
         _synthetic_entry(),
         rules,
-        evaluate=lambda rule_id: {"rule_id": rule_id, "status": statuses_by_rule[rule_id], "evaluated": statuses_by_rule[rule_id] == "pass"},
-        open_by_rule={},
+        evaluate=lambda rule_id: evaluation,
+        open_by_rule={"rule.a": ["open-finding"]} if status == "fail" else {},
         control_status=baselines._control_status,
         status_order=baselines._STATUS_ORDER,
     )
 
 
 def test_a_passing_rule_gives_a_pass_only_to_an_automated_requirement() -> None:
-    rows = {row["control_id"]: row for row in _build({"rule.a": "pass"})["controls"]}
+    rows = {row["control_id"]: row for row in _build("pass", evaluated=True)["controls"]}
 
     assert rows["ce.test.automated"]["status"] == "pass" and "reason" not in rows["ce.test.automated"]
     # A partial requirement records the clean result as not assessed, keeping the evidence counts.
@@ -436,24 +439,39 @@ def test_a_passing_rule_gives_a_pass_only_to_an_automated_requirement() -> None:
 
 
 def test_a_failing_rule_fails_only_the_requirements_that_may_report_a_verdict() -> None:
-    rows = {row["control_id"]: row for row in _build({"rule.a": "fail"})["controls"]}
+    rows = {row["control_id"]: row for row in _build("fail", evaluated=True)["controls"]}
 
     assert rows["ce.test.automated"]["status"] == rows["ce.test.partial"]["status"] == "fail"
     assert "reason" not in rows["ce.test.partial"]
-    assert all(rows[f"ce.test.{status}"]["status"] == "not_assessed" for status in ("manual", "ce_plus_assessor_test", "provider_responsibility"))
+    for row in rows.values():
+        assert row["evidence"]["rules_evaluated"] == row["evidence"]["rules_failed"] == row["evidence"]["open_findings"] == 1
+        assert row["finding_ids"] == ["open-finding"]
+    for status in ("manual", "ce_plus_assessor_test", "provider_responsibility"):
+        row = rows[f"ce.test.{status}"]
+        assert row["status"] == "not_assessed" and row["reason"] == f"requirement_status:{status}"
 
 
-def test_an_accepted_risk_keeps_its_status_on_a_partial_requirement() -> None:
-    rows = {row["control_id"]: row for row in _build({"rule.a": "accepted_risk"})["controls"]}
+@pytest.mark.parametrize("evaluated", [True, False])
+def test_an_accepted_risk_keeps_its_status_on_a_partial_requirement(evaluated: bool) -> None:
+    reason = None if evaluated else "collector_not_complete:identity"
+    rows = {row["control_id"]: row for row in _build("accepted_risk", evaluated=evaluated, reason=reason)["controls"]}
 
-    assert rows["ce.test.automated"]["status"] == rows["ce.test.partial"]["status"] == "accepted_risk"
+    for status in ("automated", "partial"):
+        row = rows[f"ce.test.{status}"]
+        assert row["status"] == "accepted_risk"
+        assert row["evidence"]["rules_accepted_risk"] == 1
+        assert row["evidence"]["rules_evaluated"] == int(evaluated)
+        assert row.get("not_assessed_reasons", []) == ([reason] if reason else [])
+    assert rows["ce.test.manual"]["status"] == "not_assessed"
 
 
 def test_a_partial_requirement_with_a_rule_not_evaluated_says_so() -> None:
-    rows = {row["control_id"]: row for row in _build({"rule.a": "not_assessed"})["controls"]}
+    reason = "collector_not_complete:identity"
+    rows = {row["control_id"]: row for row in _build("not_assessed", evaluated=False, reason=reason)["controls"]}
 
     assert rows["ce.test.partial"]["status"] == "not_assessed"
     assert rows["ce.test.partial"]["reason"] == "rules_not_evaluated"
+    assert rows["ce.test.partial"]["not_assessed_reasons"] == [reason]
 
 
 def test_an_automated_requirement_with_no_rule_is_not_assessed_with_a_reason() -> None:

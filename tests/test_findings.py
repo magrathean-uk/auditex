@@ -253,7 +253,11 @@ def test_build_findings_applies_waivers_and_adds_richer_fields(tmp_path: Path) -
     assert findings[0]["references"]
 
 
-def test_build_findings_uses_registry_metadata_for_templates_and_framework_mappings() -> None:
+def test_build_findings_uses_registry_metadata_for_templates_and_framework_mappings(monkeypatch: pytest.MonkeyPatch) -> None:
+    rule_id = "collector.issue.permission"
+    template = findings_module._FINDING_TEMPLATE_REGISTRY[rule_id]
+    registry_description = "A distinctive description recorded in the finding template registry."
+    monkeypatch.setitem(findings_module._FINDING_TEMPLATE_REGISTRY, rule_id, {**template, "description": registry_description})
     findings = build_findings(
         [
             {
@@ -268,7 +272,7 @@ def test_build_findings_uses_registry_metadata_for_templates_and_framework_mappi
 
     finding = findings[0]
     assert finding["rule_id"] == "collector.issue.permission"
-    assert finding["description"] == "Auditex could not read the requested Microsoft 365 surface with the supplied identity."
+    assert finding["description"] == registry_description
     assert finding["impact"] == "The report has a confirmed evidence gap for this area, so the related control cannot be asserted from this run."
     assert finding["remediation"] == "Rerun with the minimum read permission required for the blocked surface, or exclude that surface from the agreed scope."
     assert finding["control_ids"] == ["AUDITEX-COLLECTOR-PERMISSION"]
@@ -316,9 +320,10 @@ def test_finding_schema_framework_mappings_match_contract_keys() -> None:
     from azure_tenant_audit.contracts import _KNOWN_FRAMEWORK_KEYS
 
     schema = json.loads(Path("schemas/finding.schema.json").read_text(encoding="utf-8"))
-    allowed = set(schema["properties"]["framework_mappings"]["properties"])
-
-    assert _KNOWN_FRAMEWORK_KEYS.issubset(allowed)
+    mapping_schema = schema["properties"]["framework_mappings"]
+    assert set(mapping_schema["properties"]) == _KNOWN_FRAMEWORK_KEYS
+    assert mapping_schema["additionalProperties"] is False
+    assert "cis_m365_v3" in mapping_schema["properties"]
 
 
 def test_build_report_pack_excludes_accepted_findings_from_action_plan() -> None:
@@ -549,10 +554,10 @@ def test_build_findings_makes_conditional_access_ids_unique() -> None:
 
     findings = build_findings([], normalized_snapshot=normalized)
 
-    assert {item["id"] for item in findings} == {
+    assert sorted(item["id"] for item in findings) == [
         "conditional_access:ca_reporting_only:policy-1",
         "conditional_access:ca_reporting_only:policy-2",
-    }
+    ]
 
 
 def test_build_findings_flags_m365_global_admin_resilience() -> None:
@@ -639,6 +644,8 @@ def test_build_findings_flags_disabled_global_admin_assignment() -> None:
 
 
 def test_build_findings_flags_global_admin_stale_password() -> None:
+    now = datetime(2026, 12, 29, tzinfo=UTC)
+    threshold = now - timedelta(days=365)
     normalized = {
         "users": {
             "records": [
@@ -646,13 +653,13 @@ def test_build_findings_flags_global_admin_stale_password() -> None:
                     "id": "user-1",
                     "principal_name": "stale-admin@example.com",
                     "enabled": True,
-                    "last_password_change_at": "2020-01-01T00:00:00Z",
+                    "last_password_change_at": (threshold - timedelta(seconds=1)).isoformat(),
                 },
                 {
                     "id": "user-2",
                     "principal_name": "fresh-admin@example.com",
                     "enabled": True,
-                    "last_password_change_at": "2026-01-01T00:00:00Z",
+                    "last_password_change_at": threshold.isoformat(),
                 },
             ]
         },
@@ -680,8 +687,8 @@ def test_build_findings_flags_global_admin_stale_password() -> None:
         },
     }
 
-    findings = build_findings([], normalized_snapshot=with_effective_admin_set(normalized))
-    stale = next(item for item in findings if item["rule_id"] == "identity.global_admin_stale_password")
+    findings = build_findings([], normalized_snapshot=with_effective_admin_set(normalized), now=now)
+    [stale] = [item for item in findings if item["rule_id"] == "identity.global_admin_stale_password"]
 
     assert stale["severity"] == "medium"
     assert stale["affected_objects"] == ["stale-admin@example.com"]
@@ -742,7 +749,7 @@ def test_build_findings_flags_global_admin_without_mfa_registration() -> None:
     }
 
     findings = build_findings([], normalized_snapshot=with_effective_admin_set(normalized))
-    mfa = next(item for item in findings if item["rule_id"] == "identity.global_admin_mfa_not_registered")
+    [mfa] = [item for item in findings if item["rule_id"] == "identity.global_admin_mfa_not_registered"]
 
     assert mfa["severity"] == "critical"
     assert mfa["affected_objects"] == ["no-mfa-admin@example.com"]
@@ -915,7 +922,7 @@ def test_build_findings_flags_noncompliant_intune_device() -> None:
     }
 
     findings = build_findings([], normalized_snapshot=normalized)
-    device = next(item for item in findings if item["rule_id"] == "intune.device_noncompliant")
+    [device] = [item for item in findings if item["rule_id"] == "intune.device_noncompliant"]
 
     assert device["severity"] == "medium"
     assert device["affected_objects"] == ["Laptop 1"]
