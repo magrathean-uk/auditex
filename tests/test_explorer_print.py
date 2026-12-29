@@ -47,15 +47,30 @@ def _drive(bundle_path: Path, scenario: str) -> dict[str, Any]:
 @needs_node
 def test_zero_matches_or_expanded_card_print_the_same_scope_as_a_fresh_view(bundle_path: Path) -> None:
     fresh = _drive(bundle_path, "fresh")["printing"]
+    findings = json.loads(bundle_path.read_text(encoding="utf-8"))["runs"][0]["findings"]
+    expanded = [row for row in findings if row["severity"] in {"critical", "high"}]
+    expected_evidence = [
+        [row["id"], ref["artifact_path"], f"Continued · {ref['record_key']}"]
+        for row in expanded for ref in row["evidence_refs"][:3]
+    ]
+    assert expanded and expected_evidence
+    assert fresh["expanded"] == [row["id"] for row in expanded]
+    assert fresh["evidence"] == expected_evidence
     full = re.search(r"Showing (\d+) of (\d+) findings", fresh["findings"])
-    assert full and int(full.group(1)) == int(full.group(2)) > 0  # every recorded finding, none narrowed
+    assert full and int(full.group(1)) == int(full.group(2)) == len(findings)
     for scenario in ("zero_matches", "expanded_card"):
         run = _drive(bundle_path, scenario)
-        assert "Showing 0 of" in run["before"]["findings"] or scenario == "expanded_card"
+        if scenario == "expanded_card":
+            assert run["initial"]["expanded"] == []
+            assert run["before"]["expanded"] == [run["selectedFinding"]]
+        else:
+            assert "Showing 0 of" in run["before"]["findings"]
         # Same counts and the same evidence scope as a fresh view, whatever was typed or opened on screen.
         assert run["printing"]["findings"] == fresh["findings"], scenario
         assert run["printing"]["cover"] == fresh["cover"], scenario
+        assert run["printing"]["expanded"] == fresh["expanded"] and run["printing"]["evidence"] == expected_evidence
         assert "No findings match" not in run["printing"]["findings"]
+        assert run["after"]["expanded"] == run["before"]["expanded"]
 
 
 @needs_node
@@ -103,6 +118,8 @@ def test_page_button_and_browser_print_prepare_the_same_document(bundle_path: Pa
 @needs_node
 def test_unavailable_print_leaves_the_previous_view_and_filters_usable(bundle_path: Path) -> None:
     run = _drive(bundle_path, "print_unavailable")
+    assert run["printCalls"] == 1 and run["printTheme"] == "light"
+    assert run["before"]["theme"] == run["after"]["theme"] == "dark"
     assert run["after"]["coverHidden"] and run["after"]["findings"] == run["before"]["findings"]
     assert run["searchValueAfter"] == "" or run["searchValueAfter"] is None
 

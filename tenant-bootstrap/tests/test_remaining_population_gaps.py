@@ -1,20 +1,11 @@
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 
+from lab_test_support import load_lab_script as load_module
+
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def load_module(path: Path):
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def load_enterprise_cfg() -> dict:
@@ -159,7 +150,6 @@ def test_windows365_provisioning_artifact_exposes_managed_device_evidence(tmp_pa
 
 
 def test_audit_graph_client_get_all_accepts_full_urls():
-    sys.path.insert(0, str(ROOT))
     from azure_tenant_audit import config, graph  # type: ignore
 
     client = graph.GraphClient(config.AuthConfig(tenant_id="tenant", client_id=None), _token="token")

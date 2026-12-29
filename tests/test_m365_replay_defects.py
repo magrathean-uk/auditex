@@ -96,12 +96,20 @@ def test_a_repeated_federation_row_gives_one_finding() -> None:
     assert len(ids) == len(set(ids)) == 1
 
 
+def _federation_ids_by_setting(snapshot: dict[str, Any]) -> dict[bool, str]:
+    findings = build_findings([], normalized_snapshot=snapshot)
+    assert len(findings) == len({finding["id"] for finding in findings}) == 2
+    assert all(finding["rule_id"] == "teams.external_federation_open" for finding in findings)
+    by_setting = {finding["returned_value"]["allow_teams_consumer"]: finding["id"] for finding in findings}
+    assert set(by_setting) == {False, True}
+    return by_setting
+
+
 def test_federation_rows_sharing_an_identity_but_differing_give_unique_ids_whatever_the_order() -> None:
     open_consumer = {**FEDERATION, "AllowTeamsConsumer": True}
-    forward = _finding_ids(_teams([FEDERATION, open_consumer]))
-    backward = _finding_ids(_teams([open_consumer, FEDERATION]))
-    assert len(forward) == len(set(forward)) == 2
-    assert sorted(forward) == sorted(backward)
+    forward = _federation_ids_by_setting(_snapshot(_teams([FEDERATION, open_consumer])))
+    backward = _federation_ids_by_setting(_snapshot(_teams([open_consumer, FEDERATION])))
+    assert forward == backward
 
 
 def _saved_snapshot(rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -114,10 +122,7 @@ def _saved_snapshot(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 def test_findings_over_colliding_saved_records_get_unique_ids_whatever_the_order() -> None:
     rows = [{"allow_teams_consumer": False}, {"allow_teams_consumer": True}]
-    forward = [f["id"] for f in build_findings([], normalized_snapshot=_saved_snapshot(rows))]
-    backward = [f["id"] for f in build_findings([], normalized_snapshot=_saved_snapshot(rows[::-1]))]
-    assert len(forward) == len(set(forward)) == 2
-    assert sorted(forward) == sorted(backward)
+    assert _federation_ids_by_setting(_saved_snapshot(rows)) == _federation_ids_by_setting(_saved_snapshot(rows[::-1]))
 
 
 def test_findings_over_identical_saved_records_are_one_finding() -> None:
@@ -287,10 +292,12 @@ def test_a_conflicting_unregistered_row_of_a_global_admin_raises_the_mfa_finding
     registered = rows[0]
     unregistered = {**registered, "isMfaRegistered": False}
     rows[0:1] = [unregistered, registered] if unregistered_first else [registered, unregistered]
-    baseline = {finding["id"] for finding in _admin_run(_admin_payloads())[1]}
+    expected = f"identity:global_admin_mfa_not_registered:{registered['id']}"
+    assert expected not in {finding["id"] for finding in _admin_run(_admin_payloads())[1]}
     _snapshot_, findings = _admin_run(payloads)
-    raised = {finding["id"] for finding in findings} - baseline
-    assert any(registered["id"] in finding_id for finding_id in raised), raised
+    [finding] = [finding for finding in findings if finding["id"] == expected]
+    assert finding["rule_id"] == "identity.global_admin_mfa_not_registered"
+    assert finding["severity"] == "critical"
 
 
 def test_an_identical_repeat_of_a_user_row_changes_nothing() -> None:

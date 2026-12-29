@@ -11,7 +11,7 @@ from __future__ import annotations
 from azure_tenant_audit.findings import build_findings
 
 
-def _diag(collector: str, item: str, endpoint: str) -> dict:
+def _diag(collector: str, item: str, endpoint: str, *, pointer: str = "/value/0") -> dict:
     return {
         "collector": collector,
         "item": item,
@@ -26,23 +26,25 @@ def _diag(collector: str, item: str, endpoint: str) -> dict:
                 "collector": collector,
                 "record_key": f"{collector}:{item}",
                 "source_name": item,
+                "json_pointer": pointer,
             }
         ],
     }
 
 
 def test_diagnostics_with_same_finding_id_aggregate_to_one_finding() -> None:
+    endpoints = [f"/sites/site-{i}/permissions" for i in range(5)]
     diagnostics = [
-        _diag("sharepoint_access", "sitePermissions", f"/sites/site-{i}/permissions")
-        for i in range(5)
+        _diag("sharepoint_access", "sitePermissions", endpoint, pointer=f"/value/{i}")
+        for i, endpoint in enumerate(endpoints)
     ]
     findings = build_findings(diagnostics)
     matches = [f for f in findings if f["id"] == "sharepoint_access:sitePermissions"]
     assert len(matches) == 1
     finding = matches[0]
     assert finding["aggregated_count"] == 5
-    assert len(finding["affected_objects"]) == 5
-    assert all("/sites/site-" in obj for obj in finding["affected_objects"])
+    assert finding["affected_objects"] == endpoints
+    assert finding["evidence_refs"] == [diag["evidence_refs"][0] for diag in diagnostics]
 
 
 def test_single_diagnostic_does_not_set_aggregated_count() -> None:
@@ -67,12 +69,12 @@ def test_diagnostics_with_distinct_targets_do_not_merge() -> None:
 
 def test_aggregation_preserves_evidence_refs_from_every_diagnostic() -> None:
     diagnostics = [
-        _diag("sharepoint_access", "sitePermissions", f"/sites/site-{i}/permissions")
+        _diag("sharepoint_access", "sitePermissions", f"/sites/site-{i}/permissions", pointer=f"/value/{i}")
         for i in range(3)
     ]
     findings = build_findings(diagnostics)
     finding = next(f for f in findings if f["id"] == "sharepoint_access:sitePermissions")
-    assert len(finding["evidence_refs"]) == 3
+    assert finding["evidence_refs"] == [diag["evidence_refs"][0] for diag in diagnostics]
 
 
 def test_no_duplicate_finding_ids_after_aggregation() -> None:

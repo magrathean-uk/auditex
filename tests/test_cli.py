@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,53 @@ class _IdentityCollector:
             message="ok",
             payload={"value": [{"id": "1"}]},
         )
+
+
+class _CoveredIdentityCollector:
+    name = "identity"
+
+    def run(self, context):
+        return CollectorResult(
+            name=self.name,
+            status="ok",
+            item_count=1,
+            message="ok",
+            payload={"users": {"value": [{"id": "1"}]}},
+            coverage=[{"collector": "identity", "name": "users", "type": "graph", "status": "ok", "item_count": 1}],
+        )
+
+
+class _FailingSecurityCollector:
+    name = "security"
+
+    def run(self, context):
+        return CollectorResult(
+            name=self.name,
+            status="partial",
+            item_count=0,
+            message="security collector failed",
+            error="security collector failed",
+            payload={"securityAlerts": {"error": "forbidden"}},
+            coverage=[
+                {
+                    "collector": "security",
+                    "type": "graph",
+                    "name": "securityAlerts",
+                    "endpoint": "/security/alerts",
+                    "status": "failed",
+                    "item_count": 0,
+                    "error_class": "insufficient_permissions",
+                    "error": "Forbidden",
+                }
+            ],
+        )
+
+
+class _BasicGraphClient:
+    def __init__(self, auth, audit_event=None, *, claims=None):
+        self.auth = auth
+        if claims is not None:
+            self.token_claims = lambda: claims
 
 
 def test_offline_creates_bundle(tmp_path: Path) -> None:
@@ -84,13 +132,15 @@ def test_main_offline_preserves_plane_and_time_window(tmp_path: Path) -> None:
     assert manifest["time_window"]["until"] == "2026-04-02T00:00:00Z"
 
 
-def test_parser_supports_version_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parser_supports_version_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr("azure_tenant_audit.cli.package_version_line", lambda name="auditex": f"{name} 9.9.9")
 
     with pytest.raises(SystemExit) as excinfo:
         cli.build_parser().parse_args(["--version"])
 
     assert excinfo.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == "azure-tenant-audit 9.9.9\n" and captured.err == ""
 
 
 def test_parser_accepts_waiver_file() -> None:
@@ -188,32 +238,17 @@ def test_run_live_logs_run_events(tmp_path: Path, monkeypatch) -> None:
 
 def test_run_live_writes_auth_context_and_capability_artifacts(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
-    class _FakeCollector:
-        name = "identity"
 
-        def run(self, context):
-            return CollectorResult(
-                name=self.name,
-                status="ok",
-                item_count=1,
-                message="ok",
-                payload={"users": {"value": [{"id": "1"}]}},
-                coverage=[{"collector": "identity", "name": "users", "type": "graph", "status": "ok", "item_count": 1}],
-            )
-
-    class _FakeClient:
-        def __init__(self, auth, audit_event=None):
-            self.auth = auth
-
-    monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth))
-    monkeypatch.setattr(cli, "REGISTRY", {"identity": _FakeCollector()})
-    _FakeClient.token_claims = lambda self: {
+    monkeypatch.setattr(cli, "REGISTRY", {"identity": _CoveredIdentityCollector()})
+    app_roles = ["Directory.Read.All", "User.Read.All", "Group.Read.All", "Application.Read.All", "AuditLog.Read.All"]
+    claims = {
         "tenant_id": "tenant-ctx",
         "audience": "https://graph.microsoft.com",
-        "delegated_scopes": ["Directory.Read.All", "User.Read.All", "Group.Read.All", "Application.Read.All", "AuditLog.Read.All"],
-        "app_roles": [],
+        "delegated_scopes": [],
+        "app_roles": app_roles,
         "expires_at_utc": "2030-01-01T00:00:00Z",
     }
+    monkeypatch.setattr(cli, "GraphClient", partial(_BasicGraphClient, claims=claims))
     monkeypatch.delenv("AZURE_TENANT_ID", raising=False)
 
     args = cli.build_parser().parse_args(
@@ -244,8 +279,11 @@ def test_run_live_writes_auth_context_and_capability_artifacts(tmp_path: Path, m
 
     assert auth_context["auth_mode"] == "app"
     assert auth_context["token_claims"]["tenant_id"] == "tenant-ctx"
+    assert auth_context["token_claims"]["delegated_scopes"] == []
+    assert sorted(auth_context["token_claims"]["app_roles"]) == sorted(app_roles)
     assert capability_matrix["records"][0]["collector"] == "identity"
     assert capability_matrix["records"][0]["status"] == "supported_exact_scope"
+    assert capability_matrix["records"][0]["observed_permissions"] == sorted(app_roles)
     assert coverage_ledger["records"][0]["collector"] == "identity"
     assert coverage_ledger["records"][0]["coverage_status"] == "complete_exact_scope"
     assert ai_context["privacy"]["safe_for_external_llm"] is False
@@ -444,18 +482,6 @@ def test_resume_does_not_trust_stale_success_after_all_reads_are_skipped(tmp_pat
 
 def test_run_live_app_mode_uses_client_token_claims(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
-    class _FakeCollector:
-        name = "identity"
-
-        def run(self, context):
-            return CollectorResult(
-                name=self.name,
-                status="ok",
-                item_count=1,
-                message="ok",
-                payload={"users": {"value": [{"id": "1"}]}},
-                coverage=[{"collector": "identity", "name": "users", "type": "graph", "status": "ok", "item_count": 1}],
-            )
 
     class _FakeClient:
         def __init__(self, auth, audit_event=None):
@@ -471,7 +497,7 @@ def test_run_live_app_mode_uses_client_token_claims(tmp_path: Path, monkeypatch)
             }
 
     monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth))
-    monkeypatch.setattr(cli, "REGISTRY", {"identity": _FakeCollector()})
+    monkeypatch.setattr(cli, "REGISTRY", {"identity": _CoveredIdentityCollector()})
 
     args = cli.build_parser().parse_args(
         [
@@ -502,34 +528,6 @@ def test_run_live_app_mode_uses_client_token_claims(tmp_path: Path, monkeypatch)
 
 def test_run_live_applies_waiver_file_to_findings_and_report_pack(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
-    class _FailingCollector:
-        name = "security"
-
-        def run(self, context):
-            return CollectorResult(
-                name=self.name,
-                status="partial",
-                item_count=0,
-                message="security collector failed",
-                error="security collector failed",
-                payload={"securityAlerts": {"error": "forbidden"}},
-                coverage=[
-                    {
-                        "collector": "security",
-                        "type": "graph",
-                        "name": "securityAlerts",
-                        "endpoint": "/security/alerts",
-                        "status": "failed",
-                        "item_count": 0,
-                        "error_class": "insufficient_permissions",
-                        "error": "Forbidden",
-                    }
-                ],
-            )
-
-    class _FakeClient:
-        def __init__(self, auth, audit_event=None):
-            self.auth = auth
 
     waiver_path = tmp_path / "waivers.json"
     waiver_path.write_text(
@@ -547,15 +545,15 @@ def test_run_live_applies_waiver_file_to_findings_and_report_pack(tmp_path: Path
         encoding="utf-8",
     )
 
-    monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth, **kwargs))
-    monkeypatch.setattr(cli, "REGISTRY", {"security": _FailingCollector()})
-    _FakeClient.token_claims = lambda self: {
+    monkeypatch.setattr(cli, "REGISTRY", {"security": _FailingSecurityCollector()})
+    claims = {
         "tenant_id": "tenant-ctx",
         "audience": "https://graph.microsoft.com",
         "delegated_scopes": ["SecurityEvents.Read.All"],
         "app_roles": [],
         "expires_at_utc": "2030-01-01T00:00:00Z",
     }
+    monkeypatch.setattr(cli, "GraphClient", partial(_BasicGraphClient, claims=claims))
 
     args = cli.build_parser().parse_args(
         [
@@ -617,11 +615,6 @@ def test_run_live_applies_collector_preset_and_limits_selected_collectors(tmp_pa
                 payload={"value": [{"id": "2"}]},
             )
 
-    class _FakeClient:
-        def __init__(self, auth, audit_event=None):
-            self.auth = auth
-
-    monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth, **kwargs))
     monkeypatch.setattr(
         cli,
         "load_collector_presets",
@@ -635,13 +628,14 @@ def test_run_live_applies_collector_preset_and_limits_selected_collectors(tmp_pa
         },
     )
     monkeypatch.setattr(cli, "REGISTRY", {"identity": _IdentityCollector(), "security": _SecurityCollector()})
-    _FakeClient.token_claims = lambda self: {
+    claims = {
         "tenant_id": "tenant-ctx",
         "audience": "https://graph.microsoft.com",
         "delegated_scopes": ["User.Read"],
         "app_roles": [],
         "expires_at_utc": "2030-01-01T00:00:00Z",
     }
+    monkeypatch.setattr(cli, "GraphClient", partial(_BasicGraphClient, claims=claims))
 
     args = cli.build_parser().parse_args(
         [
@@ -674,37 +668,9 @@ def test_run_live_applies_collector_preset_and_limits_selected_collectors(tmp_pa
 
 def test_run_live_writes_diagnostics(tmp_path: Path, monkeypatch) -> None:
     use_fake_certificate(monkeypatch)
-    class _FailingCollector:
-        name = "security"
 
-        def run(self, context):
-            return CollectorResult(
-                name=self.name,
-                status="partial",
-                item_count=0,
-                message="security collector failed",
-                error="security collector failed",
-                payload={"securityAlerts": {"error": "forbidden"}},
-                coverage=[
-                    {
-                        "collector": "security",
-                        "type": "graph",
-                        "name": "securityAlerts",
-                        "endpoint": "/security/alerts",
-                        "status": "failed",
-                        "item_count": 0,
-                        "error_class": "insufficient_permissions",
-                        "error": "Forbidden",
-                    }
-                ],
-            )
-
-    class _FakeClient:
-        def __init__(self, auth, audit_event=None):
-            self.auth = auth
-
-    monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth))
-    monkeypatch.setattr(cli, "REGISTRY", {"security": _FailingCollector()})
+    monkeypatch.setattr(cli, "GraphClient", _BasicGraphClient)
+    monkeypatch.setattr(cli, "REGISTRY", {"security": _FailingSecurityCollector()})
 
     args = cli.build_parser().parse_args(
         [
@@ -957,24 +923,6 @@ def test_run_live_resume_skips_completed_collectors(tmp_path: Path, monkeypatch)
     assert not (output_dir / "blockers" / "blockers.json").exists()
     assert normalized_snapshot["collector_count"] == 2
     assert normalized_snapshot["object_counts"]["users"] == 1
-    args = cli.build_parser().parse_args(
-        [
-            "--tenant-name",
-            "acme",
-            "--tenant-id",
-            "t-123",
-            *CERTIFICATE,
-            "--collectors",
-            "identity",
-            "--out",
-            str(tmp_path),
-        ]
-    )
-    rc = cli.run_live(args)
-    assert rc == 0
-
-    output_dirs = list(tmp_path.glob("acme-*"))
-    assert output_dirs
 
 
 def test_run_live_exchange_can_be_explicitly_selected_without_include_flag(tmp_path: Path, monkeypatch) -> None:
@@ -997,11 +945,7 @@ def test_run_live_exchange_can_be_explicitly_selected_without_include_flag(tmp_p
 
     exchange_collector = _FakeCollector()
 
-    class _FakeClient:
-        def __init__(self, auth, audit_event=None):
-            self.auth = auth
-
-    monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth, **kwargs))
+    monkeypatch.setattr(cli, "GraphClient", _BasicGraphClient)
     monkeypatch.setattr(cli, "REGISTRY", {"exchange": exchange_collector})
 
     args = cli.build_parser().parse_args(

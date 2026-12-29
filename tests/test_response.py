@@ -53,7 +53,7 @@ def test_response_execute_requires_matching_lab_tenant_even_with_allow_flag(tmp_
     blockers = json.loads((run_dir / "blockers" / "blockers.json").read_text(encoding="utf-8"))
     manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
     validation = json.loads((run_dir / "validation.json").read_text(encoding="utf-8"))
-    assert blockers[0]["error_class"] == "lab_guard"
+    assert any(row["item"] == "response.lab_guard" and row["error_class"] == "lab_guard" for row in blockers)
     assert manifest["overall_status"] == "partial"
     assert manifest["contract_status"] == "valid"
     assert validation["valid"] is True

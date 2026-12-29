@@ -72,13 +72,18 @@ global.document = {
   removeEventListener() { }
 };
 let printCalls = 0;
+let printTheme = null;
 global.window = {
   matchMedia: () => ({ matches: false }),
-  location: { search: `?view=${scenario === 'foothold' ? 'paths' : 'findings'}&run=0&theme=light` },
+  location: { search: `?view=${scenario === 'foothold' ? 'paths' : 'findings'}&run=0&theme=dark` },
   scrollTo() { },
   addEventListener(t, f) { (winListeners[t] = winListeners[t] || []).push(f); },
   removeEventListener() { },
-  print() { printCalls++; if (scenario === 'print_unavailable') throw new Error('no print'); }
+  print() {
+    printCalls++;
+    printTheme = document.documentElement.getAttribute('data-theme');
+    if (scenario === 'print_unavailable') throw new Error('no print');
+  }
 };
 global.setTimeout = (f) => { f(); return 0; };
 (0, eval)(fs.readFileSync(scriptPath, 'utf8'));
@@ -86,17 +91,31 @@ global.setTimeout = (f) => { f(); return 0; };
 const text = (id) => get(id).textContent.replace(/\s+/g, ' ').trim();
 const fire = (list, t) => (list[t] || []).forEach((f) => f({}));
 const all = (el, tag) => el.querySelectorAll(tag);
-const snap = () => ({ cover: text('ax-cover'), coverHidden: get('ax-cover').hidden, findings: text('view-findings'), paths: text('view-paths'), theme: get('ax-print').textContent });
-const out = { scenario, initial: snap() };
 const findingsView = () => get('view-findings');
+const snap = () => {
+  const cards = all(findingsView(), '.ax-card');
+  return {
+    cover: text('ax-cover'), coverHidden: get('ax-cover').hidden, findings: text('view-findings'), paths: text('view-paths'),
+    theme: document.documentElement.getAttribute('data-theme'),
+    expanded: cards.filter((card) => card.querySelector('.ax-card-btn').getAttribute('aria-expanded') === 'true')
+      .map((card) => card.getAttribute('data-fid')),
+    evidence: cards.flatMap((card) => all(card, '.ax-ev-table').map((table) => {
+      const context = table.querySelector('.ax-ev-ctx');
+      return [card.getAttribute('data-fid'), context.getAttribute('data-ctx2'), context.getAttribute('data-ctx')];
+    }))
+  };
+};
+const out = { scenario, initial: snap() };
 const search = () => all(findingsView(), 'input')[0];
 if (scenario === 'zero_matches' || scenario === 'cancelled') {
   const box = search(); box.value = 'zzz-no-such-finding';
   fire(box.listeners, 'input');
 }
 if (scenario === 'expanded_card') {
-  const btn = all(findingsView(), 'button').filter((b) => b.className.includes('ax-card-btn')).pop();
-  btn.listeners.click.forEach((f) => f({ currentTarget: btn }));
+  const card = all(findingsView(), '.ax-card').pop();
+  const btn = card.querySelector('.ax-card-btn');
+  out.selectedFinding = card.getAttribute('data-fid');
+  (btn.listeners.click || []).forEach((f) => f({ currentTarget: btn }));
 }
 if (scenario === 'foothold') {
   // Choose another hop's evidence in the open route, then narrow the list to the last kind of foothold.
@@ -114,6 +133,7 @@ if (scenario === 'print_unavailable' || scenario === 'cancelled') {
 }
 out.printing = snap();
 out.printCalls = printCalls;
+out.printTheme = printTheme;
 if (scenario === 'cancelled') fire(docListeners, 'pointerdown');
 else if (scenario !== 'print_unavailable') fire(winListeners, 'afterprint');
 out.after = snap();

@@ -21,7 +21,18 @@ def _replay(out: Path, sample: Path = SAMPLE) -> Path:
 
 
 def test_shipped_google_sample_exercises_every_rule_kind(tmp_path, monkeypatch):
-    run = _replay(tmp_path / "runs")
+    dmarc_address = "synthetic-dmarc-marker@example.invalid"
+    dmarc = f"v=DMARC1; p=none; rua=mailto:{dmarc_address}"
+    sample = json.loads(SAMPLE.read_text())
+    sample["google_dns_posture"]["domainPosture"]["value"][0]["dmarc"].update(present=True, records=[dmarc])
+    with_dmarc = tmp_path / "sample-with-dmarc.json"
+    with_dmarc.write_text(json.dumps(sample))
+    run = _replay(tmp_path / "runs", with_dmarc)
+    raw_dns = json.loads((run / "raw" / "google_dns_posture.json").read_text())
+    assert raw_dns["domainPosture"]["value"][0]["dmarc"]["records"] == [dmarc]
+    normalized_dns = json.loads((run / "normalized" / "google_dns_posture.json").read_text())
+    [primary] = [row for row in normalized_dns["records"] if row["domain"] == "example.com"]
+    assert primary["dmarc"]["records"] == [dmarc]
     assert json.loads((run / "validation.json").read_text())["valid"] is True
     assessment = assess_run(run)
     validate_assessment(assessment)
@@ -57,16 +68,26 @@ def test_shipped_google_sample_exercises_every_rule_kind(tmp_path, monkeypatch):
     assert verify_bundle_hashes(run)["status"] == "verified"
     report = preview_report(run_dir=str(run), format_name="md", profile="shareable")
     assert "## CISA SCuBA Google Workspace (ScubaGoggles v1.1.0)" in report["content"]
+    shareable_json = preview_report(run_dir=str(run), format_name="json", profile="shareable")["content"]
+    public_dns = json.loads(shareable_json)["sections"]["normalized"]["google_dns_posture"]["records"]
+    assert [row["dmarc"]["record_text"] for row in public_dns if row["dmarc"]["record_count"] == 1] == ["withheld"]
     monkeypatch.setattr(local_answer, "runtime_version", lambda: None)
     assert main(["explain", str(run)]) == 0
     answer = json.loads((run / "local_answer.json").read_text())
     assert answer["status"] == "fixed_text"
     assert verify_bundle_hashes(run)["status"] == "verified"
 
+    public_outputs = {
+        "shareable Markdown": report["content"], "shareable JSON": shareable_json,
+        "assessment": (run / "model_assessment.json").read_text(), "explanation": (run / "local_answer.json").read_text(),
+    }
+    for name, output in public_outputs.items():
+        assert "v=DMARC1" not in output and dmarc_address not in output, name
+
     for path in run.rglob("*"):
         if path.is_file():
             content = path.read_bytes()
-            for needle in (b"discarded-list-entry@example.net", b"v=DMARC1", str(tmp_path).encode()):
+            for needle in (b"discarded-list-entry@example.net", str(tmp_path).encode()):
                 assert needle not in content, path.relative_to(run)
 
 

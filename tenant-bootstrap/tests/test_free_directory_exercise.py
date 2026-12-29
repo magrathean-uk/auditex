@@ -1,21 +1,27 @@
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
 
 import pytest
+from lab_test_support import EXPECTED_SEED_EDGES, load_lab_script
 
 
 @pytest.fixture
 def module(monkeypatch):
-    path = Path(__file__).resolve().parents[1] / "scripts/exercise-free-directory.py"
-    spec = importlib.util.spec_from_file_location("free_directory_exercise", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    module = load_lab_script("exercise-free-directory.py")
     monkeypatch.setattr(module.seed, "access_token", lambda *_: pytest.fail("unexpected authentication"))
     return module
+
+
+def expected_links(*, applied: bool = False) -> dict[str, set[str]]:
+    links: dict[str, set[str]] = {}
+    for source, relation, target in EXPECTED_SEED_EDGES:
+        links.setdefault(f"{source}/{relation}", set()).add(target)
+    if applied:
+        links["app-owned/owners"] = {"user-02"}
+        links["group-nested-inner/members"] = {"user-02", "user-04"}
+    return links
 
 
 def source(module):
@@ -43,7 +49,7 @@ class Session:
         self.source, self.module = src, module
         self.objects = {row["fixture"]: row for row in src["created"]}
         self.by_id = {row["id"]: name for name, row in self.objects.items()}
-        self.links = {key: set(value) for key, value in module.states()[0].items()}
+        self.links = expected_links()
         self.calls = []
         self.fail_write = False
         self.licensed = False
@@ -91,12 +97,12 @@ def test_apply_and_restore_exact_lab_edges(module, tmp_path):
     change = module.Exercise(src, tmp_path / "change", "apply", session)
     change.token = "test-token"
     change.execute()
-    assert change.data["complete"] and session.links == module.states()[1]
+    assert change.data["complete"] and session.links == expected_links(applied=True)
     assert len(change.data["operations"]) == 4
     restore = module.Exercise(src, tmp_path / "restore", "restore", session)
     restore.token = "test-token"
     restore.execute()
-    assert restore.data["complete"] and session.links == module.states()[0]
+    assert restore.data["complete"] and session.links == expected_links()
     assert len(restore.data["operations"]) == 4
     for method, url in session.calls:
         if method != "GET":
@@ -142,4 +148,4 @@ def test_write_failure_is_not_retried_and_restore_handles_known_partial_state(mo
     session.links["app-owned/owners"].add("user-02")
     restore = module.Exercise(src, tmp_path / "restore", "restore", session)
     restore.execute()
-    assert session.links == module.states()[0]
+    assert session.links == expected_links()

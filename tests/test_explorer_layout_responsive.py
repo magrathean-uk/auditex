@@ -667,7 +667,10 @@ def test_a_single_run_print_has_no_comparison_page_and_keeps_every_finding(singl
         const a = boot({ bundle, script, view: 'findings' });
         a.click(a.get('ax-print'));
         const sections = ['overview', 'findings', 'paths', 'detection', 'baselines', 'access', 'compare'].map((v) => [v, a.get('view-' + v).hidden, a.text(a.get('view-' + v))]);
-        return { sections, cards: a.cards(), tech: a.get('view-findings').querySelectorAll('.ax-evtable').length };
+        const root = a.get('view-findings');
+        const expanded = root.querySelectorAll('.ax-card').filter((card) => card.querySelector('.ax-card-btn').getAttribute('aria-expanded') === 'true');
+        const evidence = root.querySelectorAll('.ax-ev-table').map((table) => table.getAttribute('aria-label'));
+        return { sections, cards: a.cards(), expanded: expanded.map((card) => card.getAttribute('data-fid')), evidence };
     """)
 
     compare = next(row for row in out["sections"] if row[0] == "compare")
@@ -675,6 +678,9 @@ def test_a_single_run_print_has_no_comparison_page_and_keeps_every_finding(singl
     assert not any(hidden for name, hidden, _ in out["sections"] if name in ("overview", "findings"))
     assert all(text for _, hidden, text in out["sections"] if not hidden), "no visible section is empty"
     assert out["cards"] == 45, "print lists every finding, not the first twenty"
+    expanded = [row for row in bundle["runs"][0]["findings"] if row["severity"] in {"critical", "high"}]
+    assert expanded and out["expanded"] == [row["id"] for row in expanded]
+    assert out["evidence"] == [f"Evidence record {row['evidence_refs'][0]['record_key']}" for row in expanded]
 
 
 @needs_node
