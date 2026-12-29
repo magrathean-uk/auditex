@@ -364,6 +364,52 @@ def test_missing_tag_is_not_checked(tmp_path, capsys, signed_repo) -> None:
     assert code == 2
 
 
+@pytest.mark.parametrize("stage", ["type", "object", "commit", "body"])
+@pytest.mark.parametrize("failure", ["timeout", "os-error", "exit-status"])
+def test_intermediate_git_failures_are_not_checked(tmp_path, capsys, monkeypatch, stage, failure) -> None:
+    folder = _release(tmp_path)
+    checkout = tmp_path / "constructed-private-checkout"
+    tag_ref = f"refs/tags/v{VERSION}"
+    object_id = "a" * 40
+    steps = {
+        "checkout": (("rev-parse", "--show-toplevel"), str(checkout)),
+        "type": (("cat-file", "-t", tag_ref), "tag"),
+        "object": (("rev-parse", "--verify", "--quiet", tag_ref), object_id),
+        "commit": (("rev-parse", f"{object_id}^{{commit}}"), "b" * 40),
+        "body": (("cat-file", "tag", object_id), "constructed tag body"),
+    }
+    seen = []
+    pending = iter(steps.items())
+    private_detail = f"git internal output containing {checkout} and constructed private diagnostics"
+
+    def fake_git(repo, *args, **kwargs):
+        name, (expected, stdout) = next(pending)
+        assert repo == checkout and args == expected
+        seen.append(name)
+        if name != stage:
+            return subprocess.CompletedProcess(args, 0, stdout, "")
+        if failure == "timeout":
+            raise subprocess.TimeoutExpired([str(repo), *args], 1, stderr=private_detail)
+        if failure == "os-error":
+            raise OSError(private_detail)
+        return subprocess.CompletedProcess(args, 1, "", private_detail)
+
+    monkeypatch.setattr(release_verify, "_git", fake_git)
+    monkeypatch.setattr(release_verify.shutil, "which", lambda name: name)
+
+    code, payload = _run([str(folder), "--repo", str(checkout), "--require", "tag"], capsys)
+
+    assert code == payload["exit_code"] == 2
+    [row] = [row for row in payload["checks"] if row["check"] == "tag"]
+    assert (row["subject"], row["status"]) == (f"v{VERSION}", "not_checked")
+    assert str(checkout) not in row["detail"] and "constructed private diagnostics" not in row["detail"]
+    if failure == "timeout":
+        assert row["detail"] == "git timed out while reading the release tag"
+    elif failure == "os-error":
+        assert row["detail"] == "git could not run while reading the release tag"
+    assert seen == list(steps)[:list(steps).index(stage) + 1]
+
+
 def test_outside_a_checkout_the_tag_is_not_checked(tmp_path, capsys) -> None:
     folder = _release(tmp_path)
     code, payload = _run([str(folder)], capsys)
@@ -732,20 +778,7 @@ def _fake_pypi_attestations(calls: list, *, fail: bool = False) -> types.ModuleT
                 raise _FakeVerificationError("constructed failure")
             return "https://docs.pypi.org/attestations/publish/v1", None
 
-    class Bundle:
-        def __init__(self, raw):
-            self.publisher = types.SimpleNamespace(**raw["publisher"])
-            self.attestations = [Attestation(item) for item in raw["attestations"]]
-
-    class Provenance:
-        def __init__(self, raw):
-            self.attestation_bundles = [Bundle(item) for item in raw["attestation_bundles"]]
-
-        @classmethod
-        def model_validate(cls, raw):
-            return cls(raw)
-
-    module.Distribution, module.Provenance, module.VerificationError = Distribution, Provenance, _FakeVerificationError
+    module.Distribution, module.VerificationError = Distribution, _FakeVerificationError
     module.Attestation = Attestation
     return module
 
@@ -887,9 +920,13 @@ def test_the_full_check_itself_refuses_another_tag_repository_or_digest(real_sig
         assert status == "mismatch" and "Sigstore verification failed" in detail, (value, detail)
 
 
-@pytest.mark.parametrize("changes", [{"version": "2.34.1"}, {"expected_repo": "magrathean-uk/auditex"}])
-def test_a_genuine_provenance_of_another_release_is_a_mismatch(changes) -> None:
-    assert _check_genuine(**changes)["status"] == "mismatch"
+@pytest.mark.parametrize(("changes", "detail"), [
+    ({"version": "2.34.1"}, "published from refs/tags/v2.34.2, not refs/tags/v2.34.1"),
+    ({"expected_repo": "magrathean-uk/auditex"}, "publisher is psf/requests, not magrathean-uk/auditex"),
+], ids=["version", "repository"])
+def test_a_genuine_provenance_of_another_release_is_a_mismatch(real_sigstore, changes, detail) -> None:
+    row = _check_genuine(**changes)
+    assert (row["status"], row["detail"]) == ("mismatch", detail)
 
 
 def test_the_environment_is_read_from_a_genuine_certificate(monkeypatch) -> None:
@@ -990,8 +1027,7 @@ def test_fetch_provenance_from_pypi(tmp_path, capsys, monkeypatch, no_pypi_attes
             "application/vnd.pypi.integrity.v1+json", False) in seen
 
 
-@pytest.mark.parametrize("response", [_Response(500), _Response(200, b"x" * (release_verify._JSON_LIMIT + 1)),
-                                      _Response(200, b"not json"), "raise"])
+@pytest.mark.parametrize("response", [_Response(500), _Response(200, b"not json"), "raise"])
 def test_fetch_failures_are_not_checked(tmp_path, capsys, monkeypatch, no_pypi_attestations, response) -> None:
     import requests
 
@@ -1005,6 +1041,29 @@ def test_fetch_failures_are_not_checked(tmp_path, capsys, monkeypatch, no_pypi_a
     code, payload = _run([str(folder / WHEEL), "--fetch-provenance"], capsys)
     assert code == 2
     assert _statuses(payload, "attestation") == {WHEEL: "not_checked"}
+
+
+@pytest.mark.parametrize("extra_bytes", [b"", b" "], ids=["exact-limit", "one-byte-over"])
+def test_fetched_provenance_size_limit_counts_bytes_before_parsing(tmp_path, capsys, monkeypatch, fake_policy, extra_bytes) -> None:
+    import requests
+
+    folder = _release(tmp_path)
+    digest = _sha((folder / WHEEL).read_bytes())
+    body = json.dumps(_provenance(WHEEL, digest)).encode("utf-8")
+    calls = []
+    monkeypatch.setattr(release_verify, "_JSON_LIMIT", len(body))
+    monkeypatch.setattr(requests, "get", lambda *args, **kwargs: _Response(200, body + extra_bytes))
+    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
+
+    code, payload = _run([str(folder / WHEEL), "--fetch-provenance", "--require", "attestation"], capsys)
+
+    [row] = [row for row in payload["checks"] if row["check"] == "attestation"]
+    if extra_bytes:
+        assert (code, row["status"], row["detail"]) == (2, "not_checked", "PyPI provenance is too large")
+        assert calls == []
+    else:
+        assert (code, row["status"]) == (0, "verified")
+        assert calls == [(("policy", "magrathean-uk/auditex", VERSION), WHEEL, digest, False)]
 
 
 # --- parser rules -------------------------------------------------------------------------------------------------

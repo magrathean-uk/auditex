@@ -106,7 +106,8 @@ name and version leave the machine.
 | 1 | A check contradicts the files: a hash, SBOM, tag signature, tag file list or attestation does not match. |
 | 2 | Could not check or not authenticated: a file no trusted source vouches for (`CONSISTENT, NOT AUTHENTICATED` when they only match an unsigned `SHA256SUMS`), no release file at the target, or a `--require`d check (`tag`, `sbom`, `attestation`) that is not `verified`. |
 
-Checks that could not run (no SBOM, no checkout, no provenance) are listed as `not checked`; they do not cause exit 1.
+Checks that could not run are listed as `not checked`. This includes a Git timeout or operating system error while
+reading the release tag. With `--require tag`, an unreadable tag yields exit 2 when no check contradicts the files.
 When all downloads are authenticated but a required check is incomplete, the headline names that check and the
 command still exits 2. Read its detail row, then supply the requested evidence (for example, pass `--sbom FILE` or
 provide provenance) and repeat the command. If that extra check is not needed, run again without its `--require`;
