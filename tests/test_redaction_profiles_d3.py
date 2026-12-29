@@ -292,6 +292,77 @@ def test_d3_url_password_scheme_limit_and_id_boundaries() -> None:
     assert redact_output({"immutable_id": "abc"}, context=context)["immutable_id"].startswith("Id ")
 
 
+def test_d3_reuses_immutable_id_patterns_without_reusing_a_different_spelling_or_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    from dataclasses import replace
+
+    from azure_tenant_audit import output_redaction as redaction
+
+    original = "fixture-case-id"
+    variant = "FIXTURE-CASE-ID"
+    text = f"Review {original}."
+    context = redaction.RedactionContext(key=bytes(32), protected_ids=frozenset({original}))
+    builds = []
+    prepare = redaction._prepare_identifier_pattern
+
+    def tracked(ids):
+        builds.append(frozenset(ids))
+        return prepare(ids)
+
+    monkeypatch.setattr(redaction, "_prepare_identifier_pattern", tracked)
+    assert builds == []
+    first = f"Id {redaction.pseudonym(context.key, original)}"
+    alternate = f"Id {redaction.pseudonym(context.key, variant)}"
+    assert redaction.redact_output(text, context=context) == f"Review {first}."
+    assert redaction.redact_output({"immutable_id": original, "text": text}, context=context) == {
+        "immutable_id": first, "text": f"Review {first}.",
+    }
+    assert builds == [frozenset({original})]
+    assert redaction.redact_output({"immutable_id": variant, "text": text}, context=context) == {
+        "immutable_id": alternate, "text": f"Review {alternate}.",
+    }
+    assert redaction.redact_output(text, context=context) == f"Review {first}."
+    other = replace(context, key=bytes(range(32)))
+    assert redaction.redact_output(text, context=other) == f"Review Id {redaction.pseudonym(other.key, original)}."
+    assert builds == [frozenset({original}), frozenset({original, variant}), frozenset({original})]
+
+
+def test_discovery_preserves_raw_key_aliases_and_embedded_people_with_linear_normalisation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from azure_tenant_audit import output_redaction as redaction
+
+    group = {
+        "principal_type": "user", "principalType": "group",
+        "display_name": "Avery Example", "displayName": "Review Group", "roles": ["Reviewer", "Observer"],
+        **{f"fixture_field_{index}": "retained value" for index in range(64)},
+    }
+    person = {"kind": "user", "display_name": "Avery Example", "mail": "avery@example.invalid"}
+    embedded = {"Owner-Type": "user", "OwnerDisplayName": "Rory Example", "RoleNames": ["Local role", "Second role"]}
+    value = {"group": group, "person": person, "embedded": json.dumps(embedded), "text": "Rory Example reviewed it."}
+    context = redaction.RedactionContext(key=bytes(32))
+    seen: list[str] = []
+    norm = redaction._norm
+
+    def counted(key):
+        seen.append(str(key))
+        return norm(key)
+
+    found = redaction._Found()
+    with monkeypatch.context() as discovery:
+        discovery.setattr(redaction, "_norm", counted)
+        redaction._collect(value, found, names=True)
+    assert len(seen) == 2 * sum(map(len, (value, group, person, embedded)))
+    assert found.vocabulary == {"avery example", "review group", "reviewer", "observer", "local role", "second role"}
+    assert {entry[0] for entry in found.persons} == {"Avery Example", "Rory Example"}
+    result = redaction.redact_output(value, context=context)
+    avery = redaction.pseudonym(context.key, "Avery Example")
+    rory = redaction.pseudonym(context.key, "Rory Example")
+    assert result["group"] == group
+    assert result["person"] == {**person, "display_name": f"User {avery}", "mail": "***@example.invalid"}
+    assert json.loads(result["embedded"]) == {**embedded, "OwnerDisplayName": f"User {rory}"}
+    assert result["text"] == f"User {rory} reviewed it."
+
+
 def test_d3_unknown_profile_is_refused(run: Path) -> None:
     from auditex.reporting import preview_report
 

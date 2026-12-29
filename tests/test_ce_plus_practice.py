@@ -282,6 +282,39 @@ def test_stale_at_fifteen_days_and_not_at_fourteen() -> None:
     assert "ce.act.run.recollect_stale_evidence" not in [row["action_id"] for row in fresh["next_actions"]]
 
 
+@pytest.mark.parametrize("section", [None, _section(), _section({"control_id": MANUAL, "requirement_status": False})])
+def test_only_catalogued_tenant_evidence_can_become_stale_when_rows_are_missing(section: Any) -> None:
+    for days in (14, 15):
+        payload = build_practice_run(section, M365, CATALOGUE, as_of=date(2026, 11, 1 + days))
+        rows = _by_id(payload)
+        stale = {key for key, value in rows.items() if "stale" in value["evidence_flags"]}
+        expected = {key for key, status in STATUSES.items() if status in {"partial", "automated"}}
+        assert stale == (expected if days == 15 else set())
+        assert "missing" in rows[MANUAL]["evidence_flags"]
+
+
+def test_duplicate_control_or_rule_conflicts_do_not_depend_on_read_order() -> None:
+    observed = _clean(PARTIAL, "ca.mfa_not_enforced")
+    gap = _row(PARTIAL, "fail", [_rule("ca.mfa_not_enforced", "fail")])
+    rule_copies = [observed["rule_statuses"][0], gap["rule_statuses"][0], _rule("another.rule", "pass")]
+    for forward, reverse in [
+        (_section(observed, gap), _section(gap, observed)),
+        (_section({**observed, "rule_statuses": rule_copies}),
+         _section({**observed, "rule_statuses": rule_copies[::-1]})),
+    ]:
+        first = build_practice_run(forward, M365, CATALOGUE, as_of=AS_OF)
+        second = build_practice_run(reverse, M365, CATALOGUE, as_of=AS_OF)
+        assert json.dumps(first, ensure_ascii=False) == json.dumps(second, ensure_ascii=False)
+        result = _by_id(first)[PARTIAL]
+        assert result["evidence_state"] == "evidence_unknown"
+        assert "ce.act.run.recollect_missing_evidence" in result["proof_still_needed"]
+
+    clean = build_practice_run(_section(observed), M365, CATALOGUE, as_of=AS_OF)
+    repeated = build_practice_run(_section(observed, observed), M365, CATALOGUE, as_of=AS_OF)
+    same_rule = build_practice_run(_section({**observed, "rule_statuses": [rule_copies[0]] * 2}), M365, CATALOGUE, as_of=AS_OF)
+    assert json.dumps(repeated, ensure_ascii=False) == json.dumps(same_rule, ensure_ascii=False) == json.dumps(clean, ensure_ascii=False)
+
+
 @pytest.mark.parametrize("created", [None, "", "yesterday", 20261101, "2026-13-45T00:00:00Z"])
 def test_an_unreadable_evidence_date_gives_no_age(created: Any) -> None:
     manifest = {**M365, "created_utc": created}
@@ -451,6 +484,15 @@ def test_null_or_empty_rule_statuses_on_a_partial_row_get_the_recollection_actio
     result = _by_id(payload)[PARTIAL]
 
     assert (result["evidence_state"], result["unknown_reasons"]) == ("evidence_unknown", ["state_unreadable"])
+    assert "ce.act.run.recollect_missing_evidence" in result["proof_still_needed"]
+
+
+@pytest.mark.parametrize("rules", [[None], [{"rule_id": " ", "status": "pass", "evaluated": True}]])
+def test_all_unreadable_rule_entries_get_the_recollection_action(rules: list[Any]) -> None:
+    row = _row(PARTIAL, "not_assessed", rules, reason="partial_requirement_no_gap_found")
+    payload = build_practice_run(_full_section(**{PARTIAL: row}), M365, CATALOGUE, as_of=AS_OF)
+    result = _by_id(payload)[PARTIAL]
+    assert (result["evidence_state"], result["unknown_reasons"]) == ("evidence_unknown", ["status_unreadable"])
     assert "ce.act.run.recollect_missing_evidence" in result["proof_still_needed"]
 
 

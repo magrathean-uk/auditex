@@ -76,10 +76,11 @@ def _join_id(value: Any, label: str) -> str:
     ``\\ud800`` escape) cannot be written as valid text, and any repaired spelling of it is text an earlier import (or
     another export) may already hold literally, so a malformed ID is refused rather than repaired: it never joins.
     """
-    text = _text(value, label)
-    if _SURROGATE.search(text):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{label} must be a nonempty string")
+    if _SURROGATE.search(value):
         raise ValueError(f"a {label} is not valid text (a lone surrogate), so it cannot be kept exactly as a join key")
-    return text
+    return value
 
 
 def _version(value: Any) -> str | None:
@@ -244,19 +245,19 @@ def _maester(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, Any
     checks = []
     for index, raw in enumerate(tests):
         row = _object(raw, "Maester test")
-        check_id = _text(row.get("Id"), "Maester test ID")
+        check_id = _join_id(row.get("Id"), "Maester test ID")
         detail = _optional_object(row.get("ResultDetail"), "Maester ResultDetail")
         resources = []
         for related in _list(detail.get("RelatedObjects", []), "Maester RelatedObjects"):
             related = _object(related, "Maester related object")
             if related.get("Id") is not None:
-                resources.append(_text(related["Id"], "related object ID"))
+                resources.append(_join_id(related["Id"], "related object ID"))
         checks.append(_check(
             "maester", digest, _pointer("Tests", index), check_id=check_id,
             title=row.get("Title"),
             status=_status(row.get("Result"), {"passed": "pass", "failed": "fail", "error": "error"}),
             severity=row.get("Severity"), resources=resources,
-            controls=[check_id] if check_id.startswith(("CIS.", "CISA.")) else [],
+            controls=[check_id] if check_id.lstrip().startswith(("CIS.", "CISA.")) else [],
         ))
     return checks, [root.get("TenantId"), context.get("TenantId")], root.get("CurrentVersion"), root.get("ExecutedAt")
 
@@ -273,7 +274,7 @@ def _scubagear(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, A
             group = _object(group, "ScubaGear group")
             for index, raw in enumerate(_list(group.get("Controls"), "ScubaGear Controls")):
                 row = _object(raw, "ScubaGear control")
-                control = _text(row.get("Control ID"), "ScubaGear control ID")
+                control = _join_id(row.get("Control ID"), "ScubaGear control ID")
                 # N/A means manual/not-implemented/third-party in this writer,
                 # rather than proof that the control does not apply.
                 status = _status(row.get("Result"), {
@@ -312,7 +313,7 @@ def _monkey365(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, A
         if timestamp:
             timestamps.append(timestamp)
         resource = _optional_object(row.get("resources"), "Monkey365 resources")
-        resources = [_text(resource["id"], "Monkey365 resource ID")] if resource.get("id") else []
+        resources = [_join_id(resource["id"], "Monkey365 resource ID")] if resource.get("id") else []
         checks.append(_check(
             "monkey365", digest, _pointer(index) if isinstance(payload, list) else "",
             check_id=finding.get("id"), title=finding.get("title"), severity=row.get("severity"),
@@ -323,7 +324,8 @@ def _monkey365(payload: Any, digest: str) -> tuple[list[dict], list[Any], Any, A
         raise ValueError("Monkey365 export contains conflicting tool versions")
     # No benchmark version/controls are present in the OCSF JSON writer. Do not
     # infer them from titles, severity, plugin IDs or the separate ruleset files.
-    return checks, tenant_ids, next(iter(versions), None), max(timestamps, default=None)
+    latest = max(timestamps, key=lambda stamp: datetime.fromisoformat(stamp.replace("Z", "+00:00")), default=None)
+    return checks, tenant_ids, next(iter(versions), None), latest
 
 
 def validate_assessment(payload: Any, *, strict: bool = False) -> dict:

@@ -346,24 +346,40 @@ def _rule_state(item: Mapping[str, Any]) -> dict[str, Any]:
     return row
 
 
-def _read_rules(row: Mapping[str, Any]) -> tuple[list[dict[str, Any]], bool, bool]:
-    """(rule states, list readable, every entry readable) from a section row's ``rule_statuses``."""
+def _read_rules(row: Mapping[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+    """Return rule states and whether every entry is readable and consistent."""
     raw = row.get("rule_statuses")
     if not isinstance(raw, list):
         # A null or unreadable list reads as an empty one: no rule to show, so the requirement is unknown.
-        return [], True, True
-    states = []
+        return [], True
+    states: dict[str, dict[str, Any]] = {}
     clean = True
+    repeated = False
     for item in raw:
         if not isinstance(item, Mapping) or not _id(item.get("rule_id")):
             clean = False
             continue
-        states.append(_rule_state(item))
-    return states, True, clean
+        current = _rule_state(item)
+        rule_id = current["rule_id"]
+        previous = states.get(rule_id)
+        if previous is None:
+            states[rule_id] = current
+            continue
+        repeated = True
+        if previous != current:
+            clean = False
+            supporting_only = previous["confidence"] == current["confidence"] == "supporting"
+            states[rule_id] = {
+                "rule_id": rule_id,
+                "state": "not_evaluated",
+                "confidence": "supporting" if supporting_only else "partial",
+                "reason": REASON_STATUS_UNREADABLE,
+            }
+    return ([states[rule] for rule in sorted(states)] if repeated else list(states.values())), clean
 
 
 def _evidence_state(
-    row: Any, requirement_status: str | None, rules: list[dict[str, Any]], readable: bool, clean: bool
+    row: Any, requirement_status: str | None, rules: list[dict[str, Any]], clean: bool
 ) -> tuple[str, list[str]]:
     if not isinstance(row, Mapping) or requirement_status is None:
         return "evidence_unknown", [REASON_ROW_MALFORMED]
@@ -386,7 +402,7 @@ def _evidence_state(
             reasons.add(REASON_STATUS_UNREADABLE)
         return "evidence_unknown", sorted(reasons)
     clean_result = status == "pass" or (status == "not_assessed" and row.get("reason") == _PARTIAL_NO_GAP_REASON)
-    if readable and deciding and clean_result and all(rule["state"] == "no_gap_found" for rule in deciding):
+    if deciding and clean_result and all(rule["state"] == "no_gap_found" for rule in deciding):
         return "evidence_observed_partial", []
     return "evidence_unknown", [REASON_STATE_UNREADABLE]
 
@@ -441,6 +457,14 @@ def _ranking_formula(catalogue: Mapping[str, Any]) -> str:
     )
 
 
+def _same_control(left: Mapping[str, Any], right: Mapping[str, Any]) -> bool:
+    """Treat JSON types as part of the evidence when comparing repeated controls."""
+    try:
+        return json.dumps(dict(left), sort_keys=True, allow_nan=False) == json.dumps(dict(right), sort_keys=True, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return False
+
+
 def _section_rows(section: Any, known: frozenset[str]) -> tuple[dict[str, Any] | None, str | None, int]:
     """(rows by requirement id, section version, requirement ids dropped) or (None, None, 0) for a missing section.
 
@@ -456,7 +480,10 @@ def _section_rows(section: Any, known: frozenset[str]) -> tuple[dict[str, Any] |
             continue
         control_id = row.get("control_id")
         if isinstance(control_id, str) and control_id in known:
-            rows.setdefault(control_id, row)
+            if control_id not in rows:
+                rows[control_id] = row
+            elif rows[control_id] is not None and not _same_control(rows[control_id], row):
+                rows[control_id] = None
         else:
             dropped.add(control_id if isinstance(control_id, str) else ("row", index))
     listed = section.get("uncatalogued_requirement_ids")
@@ -506,11 +533,11 @@ def build_practice_run(
         row = rows_by_id.get(requirement_id) if rows_by_id is not None else None
         requirement_status = row.get("requirement_status") if isinstance(row, Mapping) else None
         requirement_status = requirement_status if requirement_status in REQUIREMENT_STATUSES else None
-        rules, readable, clean = _read_rules(row) if isinstance(row, Mapping) else ([], False, False)
+        rules, clean = _read_rules(row) if isinstance(row, Mapping) else ([], False)
         if rows_by_id is None:
             state, reasons = "evidence_unknown", [REASON_SECTION_MISSING]
         else:
-            state, reasons = _evidence_state(row, requirement_status, rules, readable, clean)
+            state, reasons = _evidence_state(row, requirement_status, rules, clean)
         tenant_evidence = requirement_status in TENANT_EVIDENCE_STATUSES
         deciding = [rule for rule in rules if rule["confidence"] != "supporting"] if tenant_evidence else []
         unevaluated = [rule for rule in deciding if rule["state"] == "not_evaluated"]
@@ -522,7 +549,7 @@ def build_practice_run(
         feeding = {collector for rule in rules for collector in rule_evidence_collectors(rule["rule_id"])}
         if feeding & truncated_collectors:
             flags.append("truncated")
-        if stale and (tenant_evidence or requirement_status is None):
+        if stale and (requirement_status or spec["requirement_status"]) in TENANT_EVIDENCE_STATUSES:
             flags.append("stale")
         states = {rule["rule_id"]: rule["state"] for rule in deciding}
         rule_states_by_requirement[requirement_id] = states
@@ -577,7 +604,10 @@ def build_practice_run(
             listed = action["rule_ids"] or list(states)
             hits = [rule for rule in listed if states.get(rule) == "not_evaluated"]
             if not action["rule_ids"] and requirement["evidence_state"] == "evidence_unknown":
-                hits += [reason for reason in requirement["unknown_reasons"] if reason in _ROW_REASONS]
+                reasons = requirement["unknown_reasons"]
+                hits += [reason for reason in reasons if reason in _ROW_REASONS]
+                if not requirement["evidence_observed"]["rule_states"] and REASON_STATUS_UNREADABLE in reasons:
+                    hits.append(REASON_STATUS_UNREADABLE)
             return hits
         if trigger == "conflict":
             held = {item["conflict_id"] for item in held_conflicts.get(requirement_id, [])}

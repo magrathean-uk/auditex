@@ -729,15 +729,23 @@ def _sensitive_option(option: str, flags: set[str]) -> bool:
     )
 
 
-def redact_text(value: str, sensitive_values: Iterable[str] | None = None) -> str:
+def _prepare_text_replacements(sensitive_values: Iterable[str]) -> list[str]:
+    return sorted({str(item) for item in sensitive_values if item}, key=len, reverse=True)
+
+
+def _redact_prepared_text(value: str, replacements: Iterable[str]) -> str:
     redacted = value or ""
-    for sensitive in sorted({str(item) for item in sensitive_values or [] if item}, key=len, reverse=True):
+    for sensitive in replacements:
         redacted = redacted.replace(sensitive, "***redacted***")
     redacted = BEARER_RE.sub("Bearer ***redacted***", redacted)
     redacted = PRIVATE_KEY_PEM_RE.sub("***redacted-private-key***", redacted)
     redacted = JWT_RE.sub("***redacted-jwt***", redacted)
     redacted = INLINE_SECRET_RE.sub(lambda match: f"{match.group('prefix')}***redacted***", redacted)
     return redacted
+
+
+def redact_text(value: str, sensitive_values: Iterable[str] | None = None) -> str:
+    return _redact_prepared_text(value, _prepare_text_replacements(sensitive_values or ()))
 
 
 def redact_output(
@@ -756,12 +764,11 @@ def redact_output(
     if limit is not None:
         text = text[:max(0, limit) + _OUTPUT_SAMPLE_MARGIN]
     text = text.decode("utf-8", errors="replace") if isinstance(text, bytes) else text
-    # Credentials take precedence over decoding, which can change a literal
-    # sensitive value. Reuse iterators for the post-decoding pass as well.
-    sensitive_values = tuple(sensitive_values) if sensitive_values is not None else None
-    text = redact_text(text, sensitive_values)
+    # Decoding can change a literal sensitive value, so apply the same replacements before and after it.
+    replacements = _prepare_text_replacements(sensitive_values if sensitive_values is not None else ())
+    text = _redact_prepared_text(text, replacements)
     text = _OUTPUT_ENCODING_RE.sub(lambda match: _OUTPUT_ENCODINGS[match[0].lower()], text)
-    redacted = redact_text(text, sensitive_values)
+    redacted = _redact_prepared_text(text, replacements)
 
     def mask_email(match: re.Match[str]) -> str:
         # Package versions and the conventional Git SSH user are diagnostics.

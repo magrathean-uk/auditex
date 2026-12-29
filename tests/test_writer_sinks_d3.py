@@ -6,6 +6,7 @@ import importlib.util
 import re
 from pathlib import Path
 
+import pytest
 from sink_expansions import WILDCARD_EXPANSIONS
 
 from auditex.output_writers import (
@@ -102,6 +103,12 @@ def _scan_tree() -> dict[tuple[str, str], set[str]]:
     return hits
 
 
+
+@pytest.fixture(scope="module")
+def sink_hits() -> dict[tuple[str, str], set[str]]:
+    return _scan_tree()
+
+
 def _functions(module: str) -> dict[str, ast.AST]:
     tree = ast.parse((SRC / (module.replace(".", "/") + ".py")).read_text(encoding="utf-8"))
     found: dict[str, ast.AST] = {}
@@ -160,10 +167,21 @@ def test_the_scan_finds_the_sink_shapes_the_review_named() -> None:
     assert "K.m" in _scan_source(list(shapes)[-2])
 
 
-def test_every_sink_the_scan_finds_in_src_is_classified_and_every_entry_is_live() -> None:
-    hits = _scan_tree()
+def _unclassified_sinks(hits: dict[tuple[str, str], set[str]]) -> list[str]:
+    return sorted(f"{module}:{qualname} {sorted(kinds)}" for (module, qualname), kinds in hits.items()
+                  if sink_entry(module, qualname) is None)
+
+
+def test_an_unclassified_function_stays_visible_to_the_inventory_check() -> None:
+    source = "def write_report(path, data):\n    path.write_text(data)\n"
+    hits = {("synthetic.writer", qualname): kinds for qualname, kinds in _scan_source(source).items()}
+    assert _unclassified_sinks(hits) == ["synthetic.writer:write_report ['write:write_text']"]
+
+
+def test_every_sink_the_scan_finds_in_src_is_classified_and_every_entry_is_live(sink_hits) -> None:
+    hits = sink_hits
     assert hits, "the scan found nothing: it is broken"
-    unknown = sorted(f"{module}:{qualname} {sorted(kinds)}" for (module, qualname), kinds in hits.items() if sink_entry(module, qualname) is None)
+    unknown = _unclassified_sinks(hits)
     assert not unknown, (
         "these functions write, print or send but are not in SINK_INVENTORY (src/auditex/output_writers.py); "
         f"classify each as routed (and redact) or private (with the reason): {unknown}"
@@ -195,9 +213,9 @@ def _unreviewed_wildcard_matches(
     return unreviewed
 
 
-def test_a_wildcard_never_classifies_a_new_sink_function_silently() -> None:
+def test_a_wildcard_never_classifies_a_new_sink_function_silently(sink_hits) -> None:
     """S9: every function a wildcard pattern matches is listed in ``tests/sink_expansions.py``; the list is exact."""
-    hits = set(_scan_tree())
+    hits = set(sink_hits)
     unreviewed = _unreviewed_wildcard_matches(hits)
     assert not unreviewed, (
         "these functions write, print or send and are matched only by a wildcard in SINK_INVENTORY that has not "
@@ -284,13 +302,16 @@ def test_profiled_report_routes_choose_their_audience() -> None:
 
 def _missing_report_profiles(source: str, module: str) -> list[int]:
     """Find calls to the reporting APIs without a literal ``profile=`` keyword, including imported aliases."""
-    targets = {"auditex.reporting.preview_report", "auditex.reporting.render_report"}
+    reporting_modules = {"auditex.reporting", "auditex.report_render"}
+    api_names = {"preview_report", "render_report"}
+    targets = {f"{path}.{name}" for path in reporting_modules for name in api_names}
     package = module.rpartition(".")[0]
 
     def bindings(node: ast.AST) -> dict[str, str | None]:
         result: dict[str, str | None] = {}
-        if module == "auditex.reporting" and isinstance(node, ast.Module):
-            result.update({name.rsplit(".", 1)[-1]: name for name in targets})
+        is_reporting_module = module in reporting_modules and isinstance(node, ast.Module)
+        if is_reporting_module:
+            result.update({name: f"{module}.{name}" for name in api_names})
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             args = node.args
             for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs):
@@ -302,8 +323,7 @@ def _missing_report_profiles(source: str, module: str) -> list[int]:
 
         def collect(child: ast.AST) -> None:
             if child is not node and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
-                if hasattr(child, "name") and not (module == "auditex.reporting" and isinstance(node, ast.Module)
-                                                     and child.name in {"preview_report", "render_report"}):
+                if hasattr(child, "name") and not (is_reporting_module and child.name in api_names):
                     result[child.name] = None
                 return
             if isinstance(child, ast.Import):
@@ -314,7 +334,7 @@ def _missing_report_profiles(source: str, module: str) -> list[int]:
                 if child.level:
                     name = importlib.util.resolve_name("." * child.level + name, package)
                 for alias in child.names:
-                    if alias.name == "*" and name == "auditex.reporting":
+                    if alias.name == "*" and name in reporting_modules:
                         raise AssertionError("wildcard reporting imports defeat the profile caller scan")
                     result[alias.asname or alias.name] = f"{name}.{alias.name}"
             for part in ast.iter_child_nodes(child):
@@ -372,6 +392,44 @@ def good():
 """
     assert _missing_report_profiles(source, "tests.example") == [4, 5]
     assert _missing_report_profiles("preview_report(run_dir='r', format_name='json')", "auditex.reporting") == [1]
+
+
+
+@pytest.mark.parametrize(("binding", "call"), [
+    ("from auditex.report_render import render_report as render", "render"),
+    ("from .report_render import preview_report as render", "render"),
+    ("import auditex.report_render as report", "report.render_report"),
+    ("from . import report_render as report", "report.preview_report"),
+    ("import auditex.report_render", "auditex.report_render.render_report"),
+])
+def test_split_renderer_imports_require_a_profile(binding: str, call: str) -> None:
+    source = f"def caller():\n    {binding}\n    {call}(run_dir='synthetic', format_name='json')\n"
+    assert _missing_report_profiles(source, "auditex.example") == [3]
+    assert _missing_report_profiles(source.replace("format_name='json'", "format_name='json', profile='local'"),
+                                    "auditex.example") == []
+
+
+def test_split_renderer_calls_are_detected_without_counting_locally_shadowed_names() -> None:
+    source = """from auditex.report_render import preview_report
+preview_report(run_dir='synthetic', format_name='json')
+def local(preview_report):
+    preview_report('synthetic')
+async def mcp_local():
+    from .mcp_server import preview_report
+    preview_report('synthetic')
+def nested():
+    def preview_report(run_dir):
+        return run_dir
+    preview_report('synthetic')
+"""
+    assert _missing_report_profiles(source, "auditex.example") == [2]
+    assert _missing_report_profiles("preview_report(run_dir='synthetic', format_name='json')", "auditex.report_render") == [1]
+
+
+@pytest.mark.parametrize("module", ["auditex.reporting", "auditex.report_render", ".report_render"])
+def test_wildcard_reporting_imports_are_refused(module: str) -> None:
+    with pytest.raises(AssertionError, match="wildcard reporting imports"):
+        _missing_report_profiles(f"from {module} import *", "auditex.example")
 
 
 def test_every_reporting_caller_selects_a_profile_explicitly() -> None:

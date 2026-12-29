@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from azure_tenant_audit import secret_hygiene
 from azure_tenant_audit.auth_runtime import SENSITIVE_CLI_ARGS, scrub_command_line
 from azure_tenant_audit.secret_hygiene import (
     SENSITIVE_ARG_FLAGS,
@@ -139,6 +140,31 @@ def test_redact_text_masks_quoted_secret_with_escaped_quote() -> None:
     assert "Secret99" not in double
     assert double.endswith(', "x": 1}')
     assert "Secret99" not in single
+
+
+@pytest.mark.parametrize("source", ["list", "iterator", "empty"])
+def test_diagnostic_replacements_are_prepared_once_for_both_complete_passes(
+    monkeypatch: pytest.MonkeyPatch, source: str,
+) -> None:
+    replacements = ["orchard", "orchard-long", "", "orchard", "harvest-marker"]
+    inputs = {"list": replacements, "iterator": iter(replacements), "empty": ()}
+    text = b"markers [orchard-long] [orchard] [harvest%2dmarker] retain user@example.invalid"
+    prepared: list[list[str]] = []
+    prepare = secret_hygiene._prepare_text_replacements
+
+    def count(values):
+        result = prepare(values)
+        prepared.append(result)
+        return result
+
+    monkeypatch.setattr(secret_hygiene, "_prepare_text_replacements", count)
+    result = secret_hygiene.redact_output(text, inputs[source], limit=None)
+    if source == "empty":
+        assert result == "markers [orchard-long] [orchard] [harvest-marker] retain ***@example.invalid"
+        assert prepared == [[]]
+    else:
+        assert result == "markers [***redacted***] [***redacted***] [***redacted***] retain ***@example.invalid"
+        assert prepared == [["harvest-marker", "orchard-long", "orchard"]]
 
 
 def test_redact_argv_masks_single_token_flag_and_value() -> None:

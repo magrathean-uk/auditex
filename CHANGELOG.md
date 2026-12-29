@@ -121,6 +121,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- CE+ treats conflicting duplicate evidence as unreadable and asks for recollection when no rule entry can be read.
+  The stale flag applies to tenant-evidence requirements (#402).
+- External assessment imports preserve whitespace in join identifiers. Monkey365 uses the latest timestamp by
+  UTC instant across its findings (#469).
 - A malformed Home and Pro end-of-support date leaves Windows support unknown. Device summaries reuse a successful
   lifecycle lookup and evaluate it on the run's date (#418).
 - Finding volume stays within the risk grade set by the most severe open finding or coverage gap. Each unread
@@ -996,6 +1000,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   empty.
 - The demo shows the write-capable Exchange permission in its access plan, no longer doubts the coverage of its two
   complete runs, and names both the proof rows and the findings.
+- Both demo tenants record that their DMARC record names no address for failure reports, as a collected run would. The
+  demo therefore shows one more low finding, `dns_posture.dmarc_ruf_missing` (#493).
 - The operator skill's Google probe command shows the sign-in options it needs.
 - A live Microsoft 365 run that reads SharePoint settings or Power Platform names that write-capable access in
   `data-handling.json`, the handoff and the explorer.
