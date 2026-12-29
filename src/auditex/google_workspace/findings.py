@@ -811,30 +811,28 @@ def _domain_set(domains: Any) -> frozenset[str]:
     return frozenset(str(item).strip().lower() for item in domains if str(item or "").strip())
 
 
-def _external_email(value: Any, internal_domains: Any) -> bool:
+def _external_email(value: Any, internal_domains: frozenset[str]) -> bool:
     """True for an address outside every internal domain. Without a domain set nothing is called external;
     the caller reports that as unknown (``google.internal_domains_unknown``) instead of skipping silently."""
     text = str(value or "").strip().lower()
-    domains = _domain_set(internal_domains)
-    if "@" not in text or not domains:
+    if "@" not in text or not internal_domains:
         return False
-    return text.rsplit("@", 1)[1] not in domains
+    return text.rsplit("@", 1)[1] not in internal_domains
 
 
-def _external_domain(value: Any, internal_domains: Any) -> bool:
+def _external_domain(value: Any, internal_domains: frozenset[str]) -> bool:
     text = str(value or "").strip().lower()
-    domains = _domain_set(internal_domains)
-    if not text or not domains:
+    if not text or not internal_domains:
         return False
-    return text not in domains
+    return text not in internal_domains
 
 
-def _internal_domain(value: Any, internal_domains: Any) -> bool:
+def _internal_domain(value: Any, internal_domains: frozenset[str]) -> bool:
     text = str(value or "").strip().lower()
-    return bool(text) and text in _domain_set(internal_domains)
+    return bool(text) and text in internal_domains
 
 
-def _tenant_domains_for_drive(snapshot: dict[str, Any]) -> frozenset[str] | None:
+def _tenant_domains_for_drive(snapshot: dict[str, Any], internal_domains: frozenset[str]) -> frozenset[str] | None:
     """The tenant's domains for judging Drive file ownership, or ``None`` unless they are positively complete.
 
     Only the whole Directory domains list counts: ``internal_domains_status`` must be ``known`` and its source
@@ -849,7 +847,7 @@ def _tenant_domains_for_drive(snapshot: dict[str, Any]) -> frozenset[str] | None
     declared = snapshot.get("internal_domains")
     if not isinstance(declared, list):
         return None
-    return _domain_set(declared) or None
+    return internal_domains or None
 
 
 def _drive_file_owned_outside(drive_file: dict[str, Any], tenant_domains: frozenset[str] | None) -> bool:
@@ -1309,8 +1307,8 @@ def build_google_findings(
     for user in users:
         privileged = _is_privileged(user)
         active = _is_active(user)
-        # The rules below fire on an explicit False only, so an absent flag is evidence not returned.
-        absent_2sv = {
+        # Enforcement and enrollment require Boolean evidence; a malformed flag also leaves the check unknown.
+        unreadable_2sv = {
             field: rule_id
             for field, key, rule_id in (
                 ("isEnforcedIn2Sv", "is_enforced_in_2sv",
@@ -1318,12 +1316,12 @@ def build_google_findings(
                 ("isEnrolledIn2Sv", "is_enrolled_in_2sv",
                  "google.admin_2sv_not_enrolled" if privileged else "google.user_2sv_not_enrolled"),
             )
-            if user.get(key) is None
+            if type(user.get(key)) is not bool
         }
-        if absent_2sv and active:
+        if unreadable_2sv and active:
             unknown_2sv.append(user)
-            unknown_2sv_fields.update(absent_2sv)
-            unknown_2sv_rules.update(absent_2sv.values())
+            unknown_2sv_fields.update(unreadable_2sv)
+            unknown_2sv_rules.update(unreadable_2sv.values())
         if privileged and active and user.get("is_enforced_in_2sv") is False:
             findings.append(
                 _finding(
@@ -1889,7 +1887,7 @@ def build_google_findings(
                 remove_labels = []
             if _external_email(forward_to, internal_domains):
                 rule_id = "google.gmail_hidden_forwarding_filter" if "INBOX" in remove_labels else "google.gmail_filter_external_forwarding"
-                rule_metadata = google_rule_metadata().get(rule_id, {})
+                rule_metadata = _rule_metadata(rule_id)
                 findings.append(
                     _finding(
                         rule_id=rule_id,
@@ -1943,7 +1941,7 @@ def build_google_findings(
                         returned_value=delegate_email,
                     )
                 )
-    drive_tenant_domains = _tenant_domains_for_drive(snapshot)
+    drive_tenant_domains = _tenant_domains_for_drive(snapshot, internal_domains)
     for drive_file in _records(normalized_snapshot, "google_drive_files"):
         if _drive_file_owned_outside(drive_file, drive_tenant_domains):
             # Someone else's file the subject can see: its sharing is that owner's, not the tenant's exposure.
@@ -2207,7 +2205,10 @@ def build_google_findings(
                     returned_value=group_setting.get("email"),
                 )
             )
-        if str(group_setting.get("who_can_post_message") or "").upper() == "ANYONE_CAN_POST":
+        posting = str(group_setting.get("who_can_post_message") or "").upper()
+        moderation = group_setting.get("message_moderation_level")
+        unmoderated = isinstance(moderation, str) and moderation.strip().upper() == "MODERATE_NONE"
+        if posting == "ANYONE_CAN_POST":
             findings.append(
                 _finding(
                     rule_id="google.group_anyone_can_post",
@@ -2222,8 +2223,7 @@ def build_google_findings(
                     returned_value=group_setting.get("email"),
                 )
             )
-            moderation = str(group_setting.get("message_moderation_level") or "").upper()
-            if moderation not in {"MODERATE_NON_MEMBERS", "MODERATE_ALL_MESSAGES"}:
+            if unmoderated:
                 findings.append(
                     _finding(
                         rule_id="google.group_anyone_can_post_unmoderated",
@@ -2242,7 +2242,7 @@ def build_google_findings(
                         },
                     )
                 )
-        if str(group_setting.get("who_can_post_message") or "").upper() == "ALL_IN_DOMAIN_CAN_POST":
+        if posting == "ALL_IN_DOMAIN_CAN_POST":
             findings.append(
                 _finding(
                     rule_id="google.group_domain_can_post",
@@ -2257,8 +2257,7 @@ def build_google_findings(
                     returned_value=group_setting.get("email"),
                 )
             )
-            moderation = str(group_setting.get("message_moderation_level") or "").upper()
-            if moderation not in {"MODERATE_NON_MEMBERS", "MODERATE_ALL_MESSAGES"}:
+            if unmoderated:
                 findings.append(
                     _finding(
                         rule_id="google.group_domain_can_post_unmoderated",

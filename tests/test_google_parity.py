@@ -19,6 +19,7 @@ import pytest
 from auditex import cli as auditex_cli
 from auditex.google_workspace import auth as google_auth
 from auditex.google_workspace import collectors as google_collectors
+from auditex.google_workspace import findings as google_findings
 from auditex.google_workspace import run as google_run
 from auditex.google_workspace.client import GoogleWorkspaceClient
 from auditex.google_workspace.collectors import (
@@ -40,6 +41,7 @@ from auditex.google_workspace.run import (
     run_google_live,
     run_google_offline,
 )
+from azure_tenant_audit.baselines import build_baseline_alignment
 
 REPO = Path(__file__).resolve().parents[1]
 SAMPLE = REPO / "examples" / "google_workspace_sample.json"
@@ -521,6 +523,67 @@ def test_the_internal_domain_set_is_primary_secondary_and_alias_domains() -> Non
     assert snapshot["snapshot"]["object_counts"]["google_domains"] == 3
 
 
+@pytest.mark.parametrize("status", ["known", "partial", "unknown"])
+def test_external_findings_prepare_the_domain_set_once_without_changing_scope(monkeypatch, status) -> None:
+    domains = {} if status == "unknown" else {
+        "domains": {"value": _DOMAINS, "collection_truncated": status == "partial"}
+    }
+    snapshot = _snapshot(
+        domain=None, directory_extra=domains,
+        group_members=[
+            {"groupEmail": "team@example.com", "id": "internal", "email": "member@example.net"},
+            {"groupEmail": "team@example.com", "id": "external", "email": "member@outside.example"},
+        ],
+    )
+    reads = []
+    domain_set = google_findings._domain_set
+
+    def read_domains(value):
+        reads.append(value)
+        return domain_set(value)
+
+    monkeypatch.setattr(google_findings, "_domain_set", read_domains)
+    findings = build_google_findings(snapshot)
+    assert len(reads) == 1
+    members = _by_rule(findings, "google.group_external_member")
+    assert [row["returned_value"]["member"] for row in members] == ([] if status == "unknown" else ["member@outside.example"])
+    coverage = _by_rule(findings, "google.internal_domains_unknown")
+    assert [row["returned_value"]["status"] for row in coverage] == ([] if status == "known" else [status])
+
+
+def test_gmail_filter_findings_reuse_metadata_and_keep_their_order_and_evidence(monkeypatch) -> None:
+    filters = [
+        {"id": "plain", "action": {"forward": "outside@other.example"}},
+        {"id": "hidden", "action": {"forward": "different@other.example", "removeLabelIds": ["INBOX"]}},
+        {"id": "internal", "action": {"forward": "inside@example.net"}},
+    ]
+    snapshot = _snapshot(domain=None, domains=_DOMAINS, gmail=[{"userEmail": "mailbox@example.com", "filters": filters}])
+    metadata = google_rule_metadata()
+    calls = []
+
+    def read_metadata():
+        calls.append(True)
+        return metadata
+
+    monkeypatch.setattr(google_findings, "_METADATA_CACHE", {})
+    monkeypatch.setattr(google_findings, "google_rule_metadata", read_metadata)
+    findings = build_google_findings(snapshot)
+    assert build_google_findings(snapshot) == findings
+    assert calls == [True]
+    filters_found = [row for row in findings if row["rule_id"] in {
+        "google.gmail_filter_external_forwarding", "google.gmail_hidden_forwarding_filter",
+    }]
+    assert [(row["rule_id"], row["returned_value"]) for row in filters_found] == [
+        ("google.gmail_filter_external_forwarding", "outside@other.example"),
+        ("google.gmail_hidden_forwarding_filter", "different@other.example"),
+    ]
+    for row, filter_id in zip(filters_found, ("plain", "hidden"), strict=True):
+        assert row["id"].endswith(f":{filter_id}")
+        assert row["remediation"] == metadata[row["rule_id"]]["remediation"]
+        assert row["references"] == metadata[row["rule_id"]]["references"]
+        assert row["evidence_refs"][0]["artifact_path"] == "normalized/google_mailbox_settings.json"
+
+
 def test_the_domain_label_joins_the_directory_set_and_never_replaces_it() -> None:
     snapshot = _snapshot(domain="extra.example", domains=_DOMAINS)
 
@@ -791,6 +854,36 @@ def test_the_user_enforcement_rule_is_unknown_when_google_returns_no_enforcement
     assert unknown["id"] == "google.evidence_unknown:user_2sv_enforcement"
     assert unknown["returned_value"]["objects_without_field"] == 2 and unknown["returned_value"]["objects_total"] == 2
     assert unknown["returned_value"]["rules_not_evaluated"] == ["google.user_2sv_not_enforced"]
+
+
+@pytest.mark.parametrize(("field", "outcome"), [("isEnrolledIn2Sv", "enrolled"), ("isEnforcedIn2Sv", "enforced")])
+@pytest.mark.parametrize("malformed", [0, "false", " ", ["false"]])
+def test_malformed_2sv_flags_withhold_verdicts_for_users_and_delegated_admins(field, outcome, malformed) -> None:
+    flags = {"isEnrolledIn2Sv": True, "isEnforcedIn2Sv": True, field: malformed}
+    snapshot = _snapshot(users=[
+        _user("regular@example.com", lastLoginTime=_ago(1), **flags),
+        _user("delegated@example.com", isDelegatedAdmin=True, lastLoginTime=_ago(1), **flags),
+    ])
+    findings = build_google_findings(snapshot)
+    rules = [f"google.user_2sv_not_{outcome}", f"google.admin_2sv_not_{outcome}"]
+    assert not set(rules).intersection(_rules(findings))
+    (unknown,) = _by_rule(findings, "google.evidence_unknown")
+    evidence = unknown["returned_value"]
+    assert evidence["check"] == "user_2sv_enforcement"
+    assert evidence["field"] == field and evidence["objects_without_field"] == evidence["objects_total"] == 2
+    assert evidence["rules_not_evaluated"] == rules
+    alignment = build_baseline_alignment(
+        findings, normalized_snapshot=snapshot,
+        coverage_ledger=[{"collector": "google_directory", "coverage_status": "complete_offline_sample"}],
+    )
+    statuses = {
+        row["rule_id"]: (row["status"], row.get("reason"))
+        for control in alignment["frameworks"]["cyber_essentials"]["controls"]
+        for row in control["rule_statuses"]
+    }
+    assert {rule: statuses[rule] for rule in rules} == {
+        rule: ("not_assessed", "evidence_not_returned:user_2sv_enforcement") for rule in rules
+    }
 
 
 def _policy(

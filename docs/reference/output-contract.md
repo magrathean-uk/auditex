@@ -3162,6 +3162,10 @@ The delegated-admin flag also moves `google.admin_2sv_not_enforced`, `google.adm
 
 **Waivers.** `auditex google run --waiver-file` takes the file the Microsoft 365 run takes (`azure_tenant_audit.waivers`): every populated field must match (AND), a waiver names a `finding_id` or `rule_id` (`collector` and `category` only narrow it), an expired waiver never matches, and a file that is missing, unreadable or invalid stops the run with exit status 2 before any API call or output. A matched finding becomes `accepted_risk` with its `waiver`; the manifest records `waiver_path` (an absolute path as `<local-path>/<file name>`).
 
+The `user_2sv_enforcement` diagnostic covers absent and non-Boolean enrollment or enforcement flags for active
+users and administrators. Public and domain-wide posting findings can stand on readable posting permissions.
+The separate unmoderated-posting findings require an explicit `MODERATE_NONE` setting.
+
 ### SCuBA answers for Google Workspace
 
 `auditex assess <run>` on a run whose manifest `platform` is `google_workspace` writes `model_assessment.json` schema
