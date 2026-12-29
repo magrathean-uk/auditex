@@ -805,6 +805,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   that time wait, or are recorded as throttled gaps.
 - A throttled or failed batch request no longer discards the answers already read, nor sends up to 100 single requests
   in its place.
+- Graph batch replies with a repeated request ID withhold that item while keeping the other replies. A throttle hold
+  expires at the deadline from the original reply. A bounded item iterator stops before fetching an extra page.
 - Single Graph reads honour Retry-After on server errors.
 - A run goes on with a new token after the computer slept, and a refused token is replaced once.
 - One missing permission no longer stops reads that need another one: without `AuditLog.Read.All`, the mailbox,

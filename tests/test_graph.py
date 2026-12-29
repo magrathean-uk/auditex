@@ -172,11 +172,11 @@ def test_graph_client_batches_get_requests_in_chunks_of_20_and_preserves_order(m
                     },
                 }
             )
-        return graph_response(200, {"responses": responses})
+        return graph_response(200, {"responses": responses[::-1]})
 
     monkeypatch.setattr(client, "_request", _request)
 
-    requests = [{"path": f"/users/{index}", "params": {"$select": "id"}} for index in range(21)]
+    requests = [{"path": f"/users/{index // 2}", "params": {"$select": "id"}} for index in range(21)]
     responses = client.get_batch(requests)
 
     assert len(calls) == 2
@@ -184,8 +184,10 @@ def test_graph_client_batches_get_requests_in_chunks_of_20_and_preserves_order(m
     assert calls[0]["url"] == "https://graph.microsoft.com/v1.0/$batch"
     assert len(calls[0]["body"]["requests"]) == 20
     assert len(calls[1]["body"]["requests"]) == 1
-    assert responses[0]["body"]["value"][0]["id"] == "0"
-    assert responses[20]["request"]["path"] == "/users/20"
+    assert [row["request"] for row in responses] == requests
+    assert [row["body"] for row in responses] == [
+        {"value": [{"id": str(index % 20), "url": f"/users/{index // 2}?%24select=id"}]} for index in range(21)
+    ]
 
 
 def test_graph_client_batches_get_requests_exposes_item_errors(monkeypatch) -> None:

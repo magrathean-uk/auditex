@@ -2422,6 +2422,10 @@ that endpoint's chunks and metadata sidecars from disk and the artifact manifest
 Custom chunk callbacks must provide `discard(chunk_files)` to support this removal;
 without it, the section is withheld but its previously written files remain.
 
+A Microsoft Graph batch that returns more than one reply for the same request ID withholds that item as
+`incomplete_evidence` while retaining uniquely matched replies. Later requests to a throttled service use the
+remaining time from the original `Retry-After` deadline, including any time already spent retrying other items.
+
 `normalized/snapshot.json` and the AI-safe summary expose
 `normalization_complete`, `normalization_issue_count`,
 `normalization_incomplete_sections` and `collection_limited_sections`.

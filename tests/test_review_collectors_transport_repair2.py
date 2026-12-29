@@ -1,6 +1,8 @@
 """Regression tests for the collectors-transport lane, repair round 2 (redirect retries, response session, folder scope)."""
 from __future__ import annotations
 
+import json
+
 import pytest
 from support import fake_graph_client, graph_response
 
@@ -11,23 +13,34 @@ def test_a_transient_failure_on_a_download_redirect_hop_is_retried(monkeypatch, 
     from requests import exceptions
 
     client = fake_graph_client(throttle_mode="safe")
-    client.sleep = lambda _seconds: None
-    signed = "https://reports.office.com/data/download/abc123?sig=SIGNED&se=2026"
-    download_failures = [getattr(exceptions, error_name)("blip")]
+    waits: list[float] = []
+    client.sleep = waits.append
+    graph_url = "https://graph.microsoft.com/v1.0/reports/getMailboxUsageDetail(period='D7')"
+    first, second = (f"https://reports.office.com/data/download/{name}" for name in ("first-fixture", "second-fixture"))
+    links = iter((f"{first}?sig=first-canary", f"{second}?sig=second-canary"))
     sent: list[str] = []
+    redirect_events = []
+    client.audit_event = lambda name, _message, details: redirect_events.append((name, details))
 
     def _request(method, url, headers=None, timeout=None, **kwargs):  # noqa: ARG001
         sent.append(url.split("?")[0])
-        if url.startswith("https://graph.microsoft.com"):
-            return graph_response(302, {}, headers={"Location": signed})
-        if download_failures:
-            raise download_failures.pop(0)
+        if url == graph_url:
+            return graph_response(302, {}, headers={"Location": next(links)})
+        assert "Authorization" not in headers
+        if url == f"{first}?sig=first-canary":
+            raise getattr(exceptions, error_name)("blip")
+        assert url == f"{second}?sig=second-canary"
         return graph_response(200, "Report Refresh Date,User Principal Name\n")
 
     monkeypatch.setattr(client.session, "request", _request)
     assert client.get_content("/reports/getMailboxUsageDetail(period='D7')").startswith("Report Refresh Date")
-    # Graph, failed hop, Graph again (a fresh signed link), successful hop.
-    assert len(sent) == 4 and sent[0] == sent[2] and sent[1] == sent[3]
+    assert sent == [graph_url, first, graph_url, second]
+    assert [details["path"] for name, details in redirect_events if name == "graph.request.redirect"] == [
+        "/data/download/first-fixture", "/data/download/second-fixture",
+    ]
+    assert [details["attempt"] for name, details in redirect_events if name == "graph.request.retry"] == [1]
+    assert waits == [1.5]
+    assert "sig=" not in json.dumps(redirect_events)
 
 
 class _NamedRecordingAdapter:
@@ -120,7 +133,6 @@ def _documented_grant(path: str) -> str:
 
 def test_the_declared_folder_scope_is_the_grant_documented_for_the_routes_the_collector_calls(monkeypatch) -> None:
     """R006 (round 2): the shipped consent instructions must name the grant Microsoft documents for the actual calls."""
-    import json
     from pathlib import Path
     from urllib.parse import urlparse
 
