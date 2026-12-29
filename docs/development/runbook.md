@@ -170,6 +170,10 @@ Without a matching publisher, upload by hand after `make dist-check` passes: `tw
 
 `tenant-bootstrap/` seeds lab tenant data and contains writable operations. `run-enterprise-audit.sh` runs bootstrap before audit by default; it is not a production audit shortcut. Inspect its `--help` and the selected configuration before any separately authorized lab work. Keep lab credentials and outputs separate from customer audits, in the git-ignored `runs` and `.secrets` folders under `tenant-bootstrap`. Its only `azure_tenant_audit` is a forwarder to `src/azure_tenant_audit`.
 
+The supported layout is this repository checkout. `tenant-bootstrap/scripts/run-audit-collector.sh` runs the engine in `src/` with `configs/collector-definitions.json` and `configs/collector-permissions.json` from the repository root. The kit has no collector files of its own. Outside a checkout, the script runs the installed `azure_tenant_audit` with the files of that package.
+
+Of the Intune objects that the seeders can create, `intune_depth` reads the iOS and Android app protection policies, and the `windows365` probe reads the Cloud PCs and their provisioning policies. No collector reads device categories or enrollment configurations.
+
 The response plane is hidden by default and guarded separately. Do not enable it for an ordinary audit. Agent command templates under `agent/` hold read-only audit commands only; lab seeding is not offered there.
 
 ### Pending playground checks
