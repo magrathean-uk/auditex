@@ -764,6 +764,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- Repeated Intune policy or device rows no longer displace other targets at the fan-out limit. A non-object member
+  of a per-object Graph list is now an incomplete read, including when the only member is null.
 - A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
   calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
