@@ -538,7 +538,6 @@ def test_empty_list_rule_is_served_and_validated(tmp_path, monkeypatch):
     from test_model_serving import fake_projection
     pid = "MS.AAD.1.1v1"
     # AAD 1.1 has a value rule (stage 7), which answers first; this is the legacy empty-list class kept for rollback.
-    monkeypatch.setenv("AUDITEX_DISABLE_VALUE_RULES", "1")
     (tmp_path / "run-manifest.json").write_text('{"run_id":"precheck-test"}')
     def projected(root, **kw):
         projection = fake_projection(root, {"conditional_access_policies": [],
@@ -571,18 +570,28 @@ def test_empty_list_rule_is_served_and_validated(tmp_path, monkeypatch):
         validate_assessment(tampered)
 
 
-@pytest.mark.parametrize("rule_projection", [None, {}])
+@pytest.mark.parametrize("rule_projection", [None, {}, {"federation_configuration": [{"AllowFederatedUsers": False}]}],
+                         ids=["case_evidence", "empty_rule_view", "populated_rule_view"])
 def test_rule_failure_on_case_evidence_and_rule_view(monkeypatch, caplog, rule_projection):
-    """Both value-rule inputs (the serving rule view and the case evidence) answer a raising rule with the catalogued
-    product-fault reason; nothing of the exception reaches the record or the log."""
+    """A rule fault uses the intended evidence and gives the catalogue's public answer."""
     from azure_tenant_audit import value_rules
+
+    pid = "MS.TEAMS.2.2v2"
     secret = "Failure Canary DisplayName"
+    calls = []
+
     def broken(policy_id, sections):
+        calls.append((policy_id, deepcopy(sections)))
         raise KeyError(secret)
+
     monkeypatch.setattr(value_rules, "assess", broken)
-    case = build_case("MS.TEAMS.2.2v2", {}, "unused")
+    case = build_case(pid, {"federation_configuration": [{"AllowFederatedUsers": True}]}, "unused")
+    case_sections = {item["section"]: item["observed"] for item in case["evidence"][1:]}
+    assert case_sections and case_sections != rule_projection
     with caplog.at_level("DEBUG"):
         record = precheck_case(case, value_rules=True, rule_projection=rule_projection)
+    expected_sections = case_sections if rule_projection is None else rule_projection
+    assert calls == [(pid, expected_sections)]
     assert record["rule_precheck"]["cell"] is None and record["rule_precheck"]["reason_code"] == "rule_evaluation_failed"
     assert record["rule_precheck"]["section"] == ["federation_configuration", "scuba_config"]
     assert record["recommendations"] == ["report_product_fault"] and record["limitations"] == []
