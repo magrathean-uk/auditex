@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from azure_tenant_audit import identity_controls
 from azure_tenant_audit.baselines import build_baseline_alignment
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.identity_controls import (
@@ -100,6 +101,43 @@ def _block(policy_id: str = "ca-block", **kwargs: Any) -> dict[str, Any]:
     kwargs.setdefault("client_app_types", ["exchangeActiveSync", "other"])
     kwargs.setdefault("grant", {"operator": "OR", "builtInControls": ["block"]})
     return _policy(policy_id, **kwargs)
+
+
+@pytest.mark.parametrize("policy_count", [1, 30])
+def test_administrator_role_policies_share_the_itemised_directory(monkeypatch, policy_count) -> None:
+    scope = AdminScope(complete=True, held_role_ids=frozenset({GLOBAL_ADMIN}),
+                       principal_roles={ADMIN: frozenset({GLOBAL_ADMIN})})
+    create_directory = identity_controls._Directory.__init__
+    constructions = []
+
+    def count_directory(self, *args):
+        constructions.append(args)
+        create_directory(self, *args)
+
+    monkeypatch.setattr(identity_controls._Directory, "__init__", count_directory)
+    policies = [_policy(f"roles-{index}", users={"includeRoles": [GLOBAL_ADMIN]}) for index in range(policy_count)]
+
+    verdict = evaluate_administrator_mfa(
+        policies=_collected(*policies), security_defaults=_defaults(), authentication_strengths=_collected(),
+        lookups=LOOKUPS, admin_scope=scope,
+    )
+
+    assert verdict["verdict"] == "enforced"
+    assert constructions == [(scope, dict(scope.principal_roles))]
+
+
+def test_shared_explicit_exclusions_do_not_copy_the_user_lookup() -> None:
+    class Users(dict):
+        def items(self):
+            pytest.fail("the comparison already established the shared exclusion")
+
+    lookup = {"user": Users({ADMIN: LOOKUPS["user"][ADMIN]})}
+    shared = {"type": "user", "id": ADMIN, "resolved": True, "display_name": LOOKUPS["user"][ADMIN], "sanctioned": False}
+    policies = [{"id": "a", "exclusions": [shared]}, {"id": "b", "exclusions": [dict(shared)]}]
+
+    result = identity_controls._common_exclusions(policies, identity_controls._Directory(None), lookups=lookup, guest_scopes={})
+
+    assert result == [{**shared, "policy_ids": ["a", "b"]}]
 
 
 # --- effective MFA with exclusions -------------------------------------------------------------------

@@ -938,9 +938,15 @@ def _common_exclusions(
     implied: set[str] = set()
     for row in result:
         implied |= set(_excluded_principals([row], directory))
+    remaining = (shared | possible) - implied
+    if not remaining:
+        return result
     sanctioned_members = {member for item in sanctioned_ids for member in directory.members(item)}
-    names = {key.lower(): value for key, value in ((lookups or {}).get("user") or {}).items()}
-    for principal in sorted((shared | possible) - implied):
+    names = {
+        principal: value for key, value in ((lookups or {}).get("user") or {}).items()
+        if (principal := key.lower()) in remaining
+    }
+    for principal in sorted(remaining):
         is_sanctioned = principal in sanctioned_ids or principal in sanctioned_members
         if principal in possible and is_sanctioned:
             continue
@@ -1434,7 +1440,9 @@ _MFA_ROLE_POLICY_REASONS = frozenset({"not_all_users", "authentication_strength_
 _ADMIN_COVERAGE_REASONS = _ADMIN_UNVERIFIED_REASONS | {"covers_only_some_administrator_roles"}
 
 
-def _administrator_reach(targeting: Mapping[str, Any], scope: AdminScope | None) -> tuple[str | None, list[str]]:
+def _administrator_reach(
+    targeting: Mapping[str, Any], scope: AdminScope | None, directory: _Directory,
+) -> tuple[str | None, list[str]]:
     """How a policy reaches the administrators: ``all_users``, ``administrator_roles``, or ``None`` and why not.
 
     A role-targeted policy reaches every administrator on its own only when it includes every role an administrator
@@ -1449,9 +1457,9 @@ def _administrator_reach(targeting: Mapping[str, Any], scope: AdminScope | None)
         return None, ["not_all_administrators"]
     if scope is None or not scope.complete:
         return None, ["administrator_set_unknown"]
-    if scope.held_role_ids - include_roles or _only_eligible(include_roles, scope) or _only_scoped(include_roles, scope):
+    if (scope.held_role_ids - include_roles or _only_eligible(include_roles, scope)
+            or _only_scoped(include_roles, scope, directory)):
         return None, ["covers_only_some_administrator_roles"]
-    directory = _Directory(scope)
     if any(not include_roles & (directory.active_roles(principal) - unknown) for principal, unknown in scope.unknown_scope_roles.items()):
         return None, ["administrator_set_unknown"]
     return "administrator_roles", []
@@ -1465,16 +1473,15 @@ def _only_eligible(roles: Collection[str], scope: AdminScope) -> bool:
     )
 
 
-def _only_scoped(roles: Collection[str], scope: AdminScope) -> bool:
+def _only_scoped(roles: Collection[str], scope: AdminScope, directory: _Directory) -> bool:
     """Whether an administrator holds ``roles`` actively, but only for part of the directory, so a policy for them never applies."""
-    directory = _Directory(scope)
-    return any(not directory.active_roles(principal) & set(roles) for principal in scope.scoped_roles)
+    return any(directory.active_roles(principal).isdisjoint(roles) for principal in scope.scoped_roles)
 
 
-def _scoped_only_note(policies: Iterable[Mapping[str, Any]], scope: AdminScope | None) -> str:
+def _scoped_only_note(policies: Iterable[Mapping[str, Any]], scope: AdminScope | None, directory: _Directory) -> str:
     if scope is None or not any("covers_only_some_administrator_roles" in policy.get("reasons", []) for policy in policies):
         return ""
-    if not _only_scoped(scope.held_role_ids, scope):
+    if not _only_scoped(scope.held_role_ids, scope, directory):
         return ""
     return " A policy for a role does not apply to an administrator who holds the role only for an administrative unit."
 
@@ -1874,6 +1881,16 @@ def evaluate_administrator_mfa(
     unread_conditions: list[str] = []
     coverers: list[_Coverer] = []
     strength_definitions = _strength_definitions(authentication_strengths)
+    principals = _admin_principals(admin_scope)
+    directory = _Directory(admin_scope, principals)
+    # Flat scopes get synthetic role holders for per-administrator outcomes. Policy reach uses the actual
+    # principals when that flat scope separately supplies scoped assignments or assignments of unknown scope.
+    reach_directory = (
+        _Directory(admin_scope)
+        if admin_scope is not None and principals and not admin_scope.principal_roles
+        and (admin_scope.scoped_roles or admin_scope.unknown_scope_roles)
+        else directory
+    )
     for policy in policy_rows:
         targeting = policy_targeting(policy)
         if targeting["state"].lower() not in _ENFORCING_STATES:
@@ -1883,7 +1900,7 @@ def evaluate_administrator_mfa(
         if grant_class == "not_mfa":
             continue
         phishing_resistant = _phishing_resistant(targeting, strength_resistant)
-        reach, reasons = _administrator_reach(targeting, admin_scope)
+        reach, reasons = _administrator_reach(targeting, admin_scope, reach_directory)
         if not _covers_all_cloud_apps(targeting):
             reasons.append("not_all_cloud_apps")
         if not _client_types_cover(targeting["client_app_types"], _MODERN_CLIENT_APP_TYPES):
@@ -1919,8 +1936,6 @@ def evaluate_administrator_mfa(
             )
 
     policy_view = _policy_view(policies, policy_rows)
-    principals = _admin_principals(admin_scope)
-    directory = _Directory(admin_scope, principals)
     guest_scopes = {id(coverer.summary): coverer.targeting["exclude_guests_or_external_users"] for coverer in coverers}
     outcome_kwargs: dict[str, Any] = {"sanctioned": sanctioned, "lookups": lookups, "guest_scopes": guest_scopes}
     kind, exclusions, relied_on, outcome_reasons = _administrator_outcome(
@@ -1968,7 +1983,7 @@ def evaluate_administrator_mfa(
             "administrator role, on all cloud apps."
             + _exempt_locations_note(near_miss)
             + _eligible_only_note(near_miss, admin_scope)
-            + _scoped_only_note(near_miss, admin_scope)
+            + _scoped_only_note(near_miss, admin_scope, reach_directory)
         )
     else:
         verdict = VERDICT_UNKNOWN
