@@ -246,13 +246,13 @@ def device_posture_summary(
     edition_dependent = 0
     not_covered = 0
     for device in devices:
-        _family_name, release, reason = os_lifecycle.lookup(device.get("platform"), device.get("os_version"))
+        platform = device.get("platform")
+        family, release, reason = os_lifecycle.lookup(platform, device.get("os_version"))
         if release is None and reason == os_lifecycle.REASON_PLATFORM_NOT_COVERED:
             # A platform known to be outside the table (Linux, Windows Server, Windows Phone) is outside the
             # end-of-life rule, not an unknown that holds it open. A device that reports no platform, or one the
             # table does not recognise (Intune's "Unknown"), could be anything.
-            platform = str(device.get("platform") or "").strip()
-            if not platform:
+            if not str(platform or "").strip():
                 lifecycle_reasons["platform_missing"] += 1
             elif platform_outside_lifecycle_table(platform):
                 not_covered += 1
@@ -261,7 +261,7 @@ def device_posture_summary(
         elif release is None:
             lifecycle_reasons[str(reason)] += 1
         else:
-            result = lifecycle(device, today)
+            result = os_lifecycle.classify_release(platform, family, release, today, apple_device=device.get("apple_device"))
             if result.state == os_lifecycle.STATE_EDITION_DEPENDENT:
                 edition_dependent += 1
             elif result.state == os_lifecycle.STATE_UNKNOWN:

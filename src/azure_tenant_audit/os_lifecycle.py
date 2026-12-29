@@ -159,21 +159,11 @@ def _iso_date(value: Any) -> date | None:
         return None
 
 
-def _release_key(family: str, os_version: str) -> int | None:
-    """The number the table matches on: the Windows build, or the major version of the other platforms."""
-    if family == FAMILY_WINDOWS:
-        match = _WINDOWS_VERSION.match(os_version)
-        # Windows 10 and 11 both report 10.0.<build>; an older kernel is matched on a row's "kernel" instead.
-        return int(match.group(3)) if match and (match.group(1), match.group(2)) == ("10", "0") else None
-    match = _LEADING_NUMBER.match(os_version)
-    return int(match.group(1)) if match else None
-
-
-def _releases(table: dict[str, Any], family: str) -> list[dict[str, Any]]:
+def _releases(table: dict[str, Any], family: str) -> list[Any]:
     platforms = table.get("platforms")
     platform = platforms.get(family) if isinstance(platforms, dict) else None
     releases = platform.get("releases") if isinstance(platform, dict) else None
-    return [row for row in releases if isinstance(row, dict)] if isinstance(releases, list) else []
+    return releases if isinstance(releases, list) else []
 
 
 def lookup(operating_system: Any, os_version: Any, table: dict[str, Any] | None = None) -> tuple[str | None, dict[str, Any] | None, str | None]:
@@ -188,28 +178,36 @@ def lookup(operating_system: Any, os_version: Any, table: dict[str, Any] | None 
     text = str(os_version or "").strip()
     if text.lower() in _NO_VERSION_WORDS:
         return family, None, REASON_VERSION_MISSING
-    key = _release_key(family, text)
-    kernel = _WINDOWS_VERSION.match(text) if family == FAMILY_WINDOWS else None
-    if key is None and kernel is not None:
-        # Windows before 10 (8.1 reports 6.3.<build>) is described by a row keyed on its kernel version.
-        kernel_version = f"{int(kernel.group(1))}.{int(kernel.group(2))}"
-        for row in _releases(table, family):
-            if str(row.get("kernel") or "") == kernel_version:
-                return family, row, None
+    if family == FAMILY_WINDOWS:
+        match = _WINDOWS_VERSION.match(text)
+        if match is None:
+            return family, None, REASON_VERSION_UNPARSABLE
+        # Windows 10 and 11 share 10.0.<build>. Older Windows releases match their kernel version.
+        if (match.group(1), match.group(2)) == ("10", "0"):
+            key = int(match.group(3))
+            for row in _releases(table, family):
+                if isinstance(row, dict) and row.get("build") == key:
+                    return family, row, None
+        else:
+            kernel = f"{int(match.group(1))}.{int(match.group(2))}"
+            for row in _releases(table, family):
+                if isinstance(row, dict) and str(row.get("kernel") or "") == kernel:
+                    return family, row, None
         return family, None, REASON_NOT_IN_TABLE
-    if key is None:
-        # A Windows version that is not 10.0.<build> is a release the table does not describe, not garbage.
-        return family, None, (REASON_NOT_IN_TABLE if family == FAMILY_WINDOWS and _WINDOWS_VERSION.match(text) else REASON_VERSION_UNPARSABLE)
-    releases = _releases(table, family)
-    match_field = "build" if family == FAMILY_WINDOWS else "major"
-    for row in releases:
-        if row.get(match_field) == key:
+    match = _LEADING_NUMBER.match(text)
+    if match is None:
+        return family, None, REASON_VERSION_UNPARSABLE
+    key = int(match.group(1))
+    floor = None
+    for row in _releases(table, family):
+        if not isinstance(row, dict):
+            continue
+        if row.get("major") == key:
             return family, row, None
-    for row in releases:
         below = row.get("major_below")
-        if family != FAMILY_WINDOWS and isinstance(below, int) and not isinstance(below, bool) and key < below:
-            return family, row, None
-    return family, None, REASON_NOT_IN_TABLE
+        if floor is None and isinstance(below, int) and not isinstance(below, bool) and key < below:
+            floor = row
+    return family, floor, None if floor is not None else REASON_NOT_IN_TABLE
 
 
 def classify(
@@ -219,6 +217,14 @@ def classify(
     family, release, reason = lookup(operating_system, os_version, table)
     if release is None:
         return Lifecycle(state=STATE_UNKNOWN, family=family, reason=reason)
+    return classify_release(operating_system, family, release, today, table, apple_device=apple_device)
+
+
+def classify_release(
+    operating_system: Any, family: str | None, release: dict[str, Any], today: date,
+    table: dict[str, Any] | None = None, *, apple_device: str | None = None,
+) -> Lifecycle:
+    """Apply dates and device-specific rules to a release already matched by ``lookup``."""
     end = _iso_date(release.get("end_of_support"))
     earliest = _iso_date(release.get("end_of_support_home_pro"))
     ltsc = _iso_date(release.get("ltsc_end_of_support"))
@@ -229,7 +235,11 @@ def classify(
         end = _iso_date(iphone_end)
     if iphone_end and device not in {APPLE_IPHONE, APPLE_IPAD}:
         state, reason = STATE_UNKNOWN, REASON_APPLE_DEVICE_UNKNOWN
-    elif (end is None and release.get("end_of_support")) or (ltsc is None and release.get("ltsc_end_of_support")):
+    elif (
+        (end is None and release.get("end_of_support") not in (None, ""))
+        or (earliest is None and release.get("end_of_support_home_pro") not in (None, ""))
+        or (ltsc is None and release.get("ltsc_end_of_support") not in (None, ""))
+    ):
         # A date that does not parse is not a date; never read it as "still supported".
         state, reason = STATE_UNKNOWN, REASON_NOT_IN_TABLE
     elif end is None and table_out_of_date(today, table):

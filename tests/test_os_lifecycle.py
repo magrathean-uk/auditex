@@ -274,6 +274,25 @@ def test_a_windows_version_without_a_revision_still_matches_its_build() -> None:
     assert classify("Windows", "10.0.19045", _TODAY).state == STATE_PAST_END_OF_LIFE
 
 
+@pytest.mark.parametrize("field", ["end_of_support", "end_of_support_home_pro", "ltsc_end_of_support"])
+def test_a_damaged_lifecycle_date_cannot_prove_support(field: str) -> None:
+    release = {"build": 26100, "end_of_support": "2030-01-01", field: "2030-02-30"}
+    table = {"platforms": {"windows": {"releases": [release]}}, "verified_on": "2026-10-21"}
+    damaged = classify("Windows", "10.0.26100", _TODAY, table)
+    assert (damaged.state, damaged.reason) == (STATE_UNKNOWN, REASON_NOT_IN_TABLE)
+    release.pop(field)
+    assert classify("Windows", "10.0.26100", _TODAY, table).state == STATE_SUPPORTED
+
+
+def test_release_lookup_prefers_an_exact_major_then_the_first_eligible_floor() -> None:
+    floor = {"major_below": 12}
+    exact = {"major": 10}
+    table = {"platforms": {"android": {"releases": [None, {"major_below": True}, floor, {"major_below": 11}, exact]}}}
+    assert os_lifecycle.lookup("Android", "10.4", table) == ("android", exact, None)
+    assert os_lifecycle.lookup("Android", "9.1", table) == ("android", floor, None)
+    assert os_lifecycle.lookup("Android", "13", table) == ("android", None, REASON_NOT_IN_TABLE)
+
+
 def test_a_missing_or_damaged_table_makes_every_device_unknown_never_supported() -> None:
     assert classify("Windows", "10.0.19045.1", _TODAY, table={}).state == STATE_UNKNOWN
     broken = {
