@@ -1203,6 +1203,8 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 - On page 2 and later of a cut MCP result, `summary`, `compare_context` and `status_reasons` can be `{"omitted": true,
   "field": NAME, "bytes": N, "page": 1}`, and `result_verdicts` leaves out the values of a field that page 1 shows
   whole.
+- MCP pagination gives a complete result one page even when a later page is requested first. The error retains the
+  run verdict fields. Omitted verdict sizes count compact UTF-8 bytes.
 - `tenant_text_paths` of the comparison tools lists the leaf paths of `drift_summary`, `finding_delta` and
   `risk.top_open_findings` instead of `/**`; Auditex's own values there are no longer fenced. The proof table and the
   handoff gain paths for finding ids and waiver text.
