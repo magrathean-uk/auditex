@@ -128,13 +128,14 @@ def test_a_row_without_an_mfa_answer_does_not_cover_its_user() -> None:
 
 
 def _replay(tmp_path: Path, sample_payload: dict[str, Any], name: str) -> tuple[int, Path]:
+    previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
         path = tmp_path / f"{name}-sample.json"
         path.write_text(json.dumps(sample_payload), encoding="utf-8")
         rc = cli.run_offline(path, tmp_path / "out", "ci", name, as_of=AS_OF)
     finally:
-        logging.disable(logging.NOTSET)
+        logging.disable(previous)
     return rc, tmp_path / "out" / f"ci-{name}"
 
 
@@ -314,6 +315,7 @@ def test_a_sign_in_sample_with_visible_risk_is_judged_and_a_finding_still_fails(
 
 
 def _google_replay(tmp_path: Path, payload: dict[str, Any], name: str) -> tuple[int, Path]:
+    previous = logging.root.manager.disable
     logging.disable(logging.CRITICAL)
     try:
         path = tmp_path / f"{name}.json"
@@ -322,8 +324,37 @@ def _google_replay(tmp_path: Path, payload: dict[str, Any], name: str) -> tuple[
             sample_path=path, out=tmp_path / "out", tenant_name="g", run_name=name, domain="example.com", customer_id=None
         )
     finally:
-        logging.disable(logging.NOTSET)
+        logging.disable(previous)
     return rc, tmp_path / "out" / f"g-{name}"
+
+
+@pytest.mark.parametrize("provider", ["m365", "gws"])
+@pytest.mark.parametrize("level", [logging.NOTSET, logging.WARNING])
+@pytest.mark.parametrize("fails", [False, True])
+def test_replay_helpers_restore_logging_threshold(tmp_path, monkeypatch, provider, level, fails) -> None:
+    def replay(*_args, **_kwargs):
+        assert logging.root.manager.disable == logging.CRITICAL
+        if fails:
+            raise ValueError("synthetic replay failure")
+        return 0
+
+    if provider == "m365":
+        monkeypatch.setattr(cli, "run_offline", replay)
+        helper, tenant = _replay, "ci"
+    else:
+        monkeypatch.setitem(globals(), "run_google_offline", replay)
+        helper, tenant = _google_replay, "g"
+    previous = logging.root.manager.disable
+    logging.disable(level)
+    try:
+        if fails:
+            with pytest.raises(ValueError, match="synthetic replay failure"):
+                helper(tmp_path, {}, "synthetic")
+        else:
+            assert helper(tmp_path, {}, "synthetic") == (0, tmp_path / "out" / f"{tenant}-synthetic")
+        assert logging.root.manager.disable == level
+    finally:
+        logging.disable(previous)
 
 
 def _google_sample() -> dict[str, Any]:

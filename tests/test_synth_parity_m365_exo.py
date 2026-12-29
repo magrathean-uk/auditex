@@ -4,7 +4,9 @@ from __future__ import annotations
 import copy
 import importlib
 import json
+import logging
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -96,23 +98,80 @@ def _lane_b(tmp: Path, sections: dict) -> dict:
     """Replay the sample view offline, assess the run and the export view, and return both per-policy verdicts.
 
     Logging is silenced for the replay only: left disabled, it empties caplog for every later test on the worker."""
-    import logging
-
+    previous = logging.root.manager.disable
+    logging.disable(logging.CRITICAL)
     try:
         return _lane_b_quiet(tmp, sections)
     finally:
-        logging.disable(logging.NOTSET)
+        logging.disable(previous)
+
+
+@pytest.mark.parametrize("level", [logging.NOTSET, logging.WARNING])
+@pytest.mark.parametrize("fails", [False, True])
+def test_lane_b_restores_logging_threshold(tmp_path, monkeypatch, level, fails) -> None:
+    def quiet(*_args):
+        assert logging.root.manager.disable == logging.CRITICAL
+        if fails:
+            raise ValueError("synthetic replay failure")
+        return {}
+
+    monkeypatch.setitem(globals(), "_lane_b_quiet", quiet)
+    previous = logging.root.manager.disable
+    logging.disable(level)
+    try:
+        if fails:
+            with pytest.raises(ValueError, match="synthetic replay failure"):
+                _lane_b(tmp_path, {})
+        else:
+            assert _lane_b(tmp_path, {}) == {}
+        assert logging.root.manager.disable == level
+    finally:
+        logging.disable(previous)
+
+
+def _view_verdicts(document: dict) -> dict:
+    rows = document["policies"]
+    assert Counter(row["policy_id"] for row in rows) == Counter([*POLICIES, MANUAL]), "unexpected parity policy IDs"
+    out = {}
+    for record in rows:
+        claim = next(c for c in record["claims"] if c["id"] == "requirement_met")
+        status = (claim["status"], claim["value"])
+        if record["policy_id"] == MANUAL:
+            assert record["rule_precheck"]["cell"] == "manual_check"
+            assert record["rule_precheck"]["reason_code"] == "data_unavailable_manual_check"
+            assert status == ("unknown", None)
+        else:
+            out[record["policy_id"]] = status
+    return out
+
+
+@pytest.mark.parametrize("change", ["reordered", "missing_manual", "extra", "duplicate_first", "duplicate_last"])
+def test_parity_view_requires_exactly_the_scored_and_manual_rows(change) -> None:
+    scored = [{"policy_id": policy, "claims": [{"id": "requirement_met", "status": "confirmed", "value": True}]}
+              for policy in POLICIES]
+    manual = {"policy_id": MANUAL, "claims": [{"id": "requirement_met", "status": "unknown", "value": None}],
+              "rule_precheck": {"cell": "manual_check", "reason_code": "data_unavailable_manual_check"}}
+    conflict = {**scored[0], "claims": [{"id": "requirement_met", "status": "confirmed", "value": False}]}
+    rows = {
+        "reordered": [manual, *reversed(scored)],
+        "missing_manual": scored,
+        "extra": [*scored, manual, {**scored[0], "policy_id": "MS.EXO.999.9v1"}],
+        "duplicate_first": [conflict, *scored, manual],
+        "duplicate_last": [*scored, manual, conflict],
+    }[change]
+    if change == "reordered":
+        assert _view_verdicts({"policies": rows}) == {policy: ("confirmed", True) for policy in POLICIES}
+    else:
+        with pytest.raises(AssertionError, match="unexpected parity policy IDs"):
+            _view_verdicts({"policies": rows})
 
 
 def _lane_b_quiet(tmp: Path, sections: dict) -> dict:
-    import logging
-
     from auditex import scuba_projection as projection
     from auditex import scubagear_export as export
     from auditex.rule_assessment import assess_run, assess_scubagear_export
     from azure_tenant_audit import cli
 
-    logging.disable(logging.CRITICAL)
     sample = json.loads((REPO / "examples/demo_tenant/demo_tenant.json").read_text(encoding="utf-8"))
     for key, value in m365_exo.merge_views(m365_exo.sample_view(sections), m365_security.sample_view(sections)).items():
         sample.setdefault(key, {}).update(value)
@@ -132,22 +191,9 @@ def _lane_b_quiet(tmp: Path, sections: dict) -> dict:
             p: RULES[p] for p in POLICIES}, redact=False)[0].report["sections"],
     }
 
-    def verdicts(document: dict) -> dict:
-        out = {}
-        for record in document["policies"]:
-            if record["policy_id"] == MANUAL:
-                assert record["rule_precheck"]["cell"] == "manual_check"
-                assert record["rule_precheck"]["reason_code"] == "data_unavailable_manual_check"
-                assert {c["id"]: (c["status"], c["value"]) for c in record["claims"]}["requirement_met"] == (
-                    "unknown", None)
-                continue
-            claim = {c["id"]: c for c in record["claims"]}["requirement_met"]
-            out[record["policy_id"]] = (claim["status"], claim["value"])
-        return out
-
     return {
-        "sample": verdicts(assess_run(run, policies=[*POLICIES, MANUAL])),
-        "export": verdicts(assess_scubagear_export(export_path, tmp / "out", policies=[*POLICIES, MANUAL])),
+        "sample": _view_verdicts(assess_run(run, policies=[*POLICIES, MANUAL])),
+        "export": _view_verdicts(assess_scubagear_export(export_path, tmp / "out", policies=[*POLICIES, MANUAL])),
         "reports": reports,
     }
 
