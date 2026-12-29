@@ -18,6 +18,7 @@ from azure_tenant_audit.collection_gaps import (
     REASON_PAGINATION_FAILED,
     list_truncations,
     sample_only,
+    section_gap_records,
 )
 from azure_tenant_audit.collector_runner import CollectorRunContext, CollectorRunner
 from azure_tenant_audit.collectors.auth_methods import AuthMethodsCollector
@@ -30,7 +31,10 @@ from azure_tenant_audit.collectors.domains_hybrid import (
 from azure_tenant_audit.collectors.identity import IdentityCollector
 from azure_tenant_audit.collectors.security import LOG_SAMPLE_LIMIT, SecurityCollector
 from azure_tenant_audit.config import AuthConfig
-from azure_tenant_audit.contracts import build_validation_report
+from azure_tenant_audit.contracts import (
+    _validate_collection_gaps,
+    build_validation_report,
+)
 from azure_tenant_audit.diagnostics import build_diagnostics
 from azure_tenant_audit.graph import (
     GRAPH_ROOT,
@@ -661,6 +665,58 @@ def test_the_contract_flags_a_cut_list_that_the_manifest_does_not_record(tmp_pat
 
     codes = {issue["code"] for issue in build_validation_report(run_dir=tmp_path, required_artifacts=(), read_only=True)["issues"]}
     assert not ({"truncated_list_reported_ok", "collection_gap_not_recorded"} & codes)
+
+
+@pytest.mark.parametrize("malformed", [7, {"unexpected": []}, None])
+@pytest.mark.parametrize("field", ["coverage_gaps", "section_gaps", "truncated_lists"])
+def test_invalid_manifest_gap_containers_keep_existing_coverage_issues(tmp_path: Path, field: str, malformed: Any) -> None:
+    coverage = [{"collector": "identity", "name": "users", "status": "ok", "item_count": 10,
+                 "collection_truncated": True, "truncation_reason": "operator_limit"},
+                {"collector": "identity", "name": "scoped", "status": "failed", "section_scoped": True}]
+    (tmp_path / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
+    manifest: dict[str, Any] = {"coverage_path": "coverage.json", "overall_status": "ok"}
+    before: list[dict[str, Any]] = []
+    _validate_collection_gaps(tmp_path, manifest, before)
+    assert [issue["code"] for issue in before] == [
+        "section_gap_not_recorded", "truncated_list_reported_ok", "collection_gap_not_recorded",
+    ]
+    if field == "coverage_gaps":
+        manifest[field] = malformed
+        detail = field
+    else:
+        manifest["coverage_gaps"] = [{field: malformed}]
+        detail = f"coverage_gaps[0].{field}"
+
+    after: list[dict[str, Any]] = []
+    _validate_collection_gaps(tmp_path, manifest, after)
+    assert after == [{"code": "invalid_manifest_gap_container", "severity": "error", "path": "run-manifest.json",
+                      "details": detail}, *before]
+
+
+def test_recorded_section_membership_is_read_once_and_warning_details_stay_ordered(tmp_path: Path) -> None:
+    coverage = [{"collector": "identity", "name": f"section-{index:02}", "status": "failed", "section_scoped": True}
+                for index in reversed(range(64))]
+    (tmp_path / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
+    records = section_gap_records(coverage)
+    assert len(records) == 64
+
+    class CountedRows(list):
+        visits = 0
+
+        def __iter__(self):
+            for row in super().__iter__():
+                self.visits += 1
+                yield row
+
+    recorded = CountedRows([*records[32:], *[{"collector": "other", "section": f"ignored-{index}"} for index in range(32)]])
+    manifest = {"coverage_path": "coverage.json", "coverage_gaps": [{"section_gaps": recorded}]}
+    issues: list[dict[str, Any]] = []
+
+    _validate_collection_gaps(tmp_path, manifest, issues)
+
+    assert recorded.visits == 64
+    assert issues == [{"code": "section_gap_not_recorded", "severity": "warning", "path": "run-manifest.json",
+                       "details": records[:25]}]
 
 
 def test_a_cut_list_raises_a_collector_issue_finding_that_names_the_limit() -> None:

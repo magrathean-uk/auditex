@@ -1336,6 +1336,8 @@ Finalization also writes `bundle-hashes.json`, the SHA-256 of each non-excluded 
 
 An evidence file that is there and is not JSON of its shape fails validation with `invalid_json_artifact`: every file under `normalized/` and `ai_safe/`, `findings/findings.json`, and the file that the manifest's `coverage_path` names. When the manifest names a `findings_path` or `coverage_path` that does not exist, the issue is `missing_manifest_artifact`.
 
+The finding register accepts both a list and the historical `{"findings": [...]}` wrapper. A non-object list entry raises `invalid_finding_row` with its index. Malformed findings in `reports/report-pack.json` raise `invalid_report_pack_findings`, including when the proof table is absent. The manifest's `coverage_gaps`, `section_gaps` and `truncated_lists` fields are optional list containers. If a present container has another type, validation reports `invalid_manifest_gap_container` and still checks the coverage evidence for unrecorded gaps.
+
 Current bundles may also stamp `provider_adapter_version` and `api_inventory_recorder_version`. These are internal conformance markers for the shared provider finalization path, not customer-facing contract breaks.
 
 Microsoft 365 and Google Workspace bundles record `run_dir` in the manifest, checkpoint and SQLite index as the name of the run folder. Resume events use that same name. An offline `run.started` event records the sample's filename. Absolute paths in recorded command lines and absolute waiver paths appear as `<local-path>/<file name>`. A relative waiver path is kept as supplied. Offline fixture provenance records the names of the lab seed run and its manifests.

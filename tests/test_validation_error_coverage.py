@@ -64,12 +64,6 @@ def test_validation_flags_duplicate_record_keys_within_section(tmp_path: Path) -
     assert report["valid"] is False
 
 
-def test_validation_clean_bundle_has_no_duplicate_record_key_issue(tmp_path: Path) -> None:
-    run_dir = _bundle(tmp_path)
-    report = build_validation_report(run_dir=run_dir)
-    assert "duplicate_record_key" not in _issue_codes(report)
-
-
 # ----- (b) unknown_finding_collector -----
 
 
@@ -107,16 +101,18 @@ def test_validation_flags_finding_with_unknown_collector(tmp_path: Path) -> None
     run_dir = _bundle(tmp_path)
     _ensure_finding(run_dir, lambda f: f.update({"collector": "no_such_collector_xyz"}))
     report = build_validation_report(run_dir=run_dir)
-    assert "unknown_finding_collector" in _issue_codes(report), report["issues"]
-
-
-def test_validation_clean_bundle_has_no_unknown_collector_issue(tmp_path: Path) -> None:
-    run_dir = _bundle(tmp_path)
-    report = build_validation_report(run_dir=run_dir)
-    assert "unknown_finding_collector" not in _issue_codes(report)
+    _assert_invalid(report, "unknown_finding_collector")
 
 
 # ----- (c) framework_mappings -----
+
+
+_MAPPING_CODES = {"unknown_framework_mapping_key", "invalid_framework_mapping_value"}
+
+
+def _assert_invalid(report: dict, code: str) -> None:
+    assert report["valid"] is False, report["issues"]
+    assert any(issue["code"] == code and issue["severity"] == "error" for issue in report["issues"]), report["issues"]
 
 
 def test_validation_flags_unknown_framework_key(tmp_path: Path) -> None:
@@ -128,7 +124,7 @@ def test_validation_flags_unknown_framework_key(tmp_path: Path) -> None:
         ),
     )
     report = build_validation_report(run_dir=run_dir)
-    assert "unknown_framework_mapping_key" in _issue_codes(report), report["issues"]
+    _assert_invalid(report, "unknown_framework_mapping_key")
 
 
 def test_validation_flags_empty_control_id_in_mapping(tmp_path: Path) -> None:
@@ -138,7 +134,7 @@ def test_validation_flags_empty_control_id_in_mapping(tmp_path: Path) -> None:
         lambda f: f.update({"framework_mappings": {"cis_m365_v3": ["", "  "]}}),
     )
     report = build_validation_report(run_dir=run_dir)
-    assert "invalid_framework_mapping_value" in _issue_codes(report), report["issues"]
+    _assert_invalid(report, "invalid_framework_mapping_value")
 
 
 def test_validation_flags_non_list_framework_value(tmp_path: Path) -> None:
@@ -148,34 +144,64 @@ def test_validation_flags_non_list_framework_value(tmp_path: Path) -> None:
         lambda f: f.update({"framework_mappings": {"cis_m365_v3": "not-a-list"}}),
     )
     report = build_validation_report(run_dir=run_dir)
-    assert "invalid_framework_mapping_value" in _issue_codes(report), report["issues"]
+    _assert_invalid(report, "invalid_framework_mapping_value")
 
 
-def test_validation_accepts_google_workspace_baseline_mapping(tmp_path: Path) -> None:
+@pytest.mark.parametrize("framework, control", [("google_workspace_baseline", "identity.2sv"), ("cis_m365_v3", "1.1")])
+def test_validation_accepts_supported_framework_mapping(tmp_path: Path, framework: str, control: str) -> None:
     run_dir = _bundle(tmp_path)
     _ensure_finding(
         run_dir,
-        lambda f: f.update({"framework_mappings": {"google_workspace_baseline": ["identity.2sv"]}}),
+        lambda f: f.update({"framework_mappings": {framework: [control]}}),
     )
 
     report = build_validation_report(run_dir=run_dir)
 
-    assert "unknown_framework_mapping_key" not in _issue_codes(report), report["issues"]
-
-
-def test_validation_clean_bundle_has_no_framework_mapping_issues(tmp_path: Path) -> None:
-    run_dir = _bundle(tmp_path)
-    report = build_validation_report(run_dir=run_dir)
-    codes = _issue_codes(report)
-    assert "unknown_framework_mapping_key" not in codes
-    assert "invalid_framework_mapping_value" not in codes
+    assert not _MAPPING_CODES.intersection(_issue_codes(report)), report["issues"]
 
 
 def test_clean_bundle_validation_remains_valid(tmp_path: Path) -> None:
     """C3 additions must not regress the clean-bundle case."""
     run_dir = _bundle(tmp_path)
     report = build_validation_report(run_dir=run_dir)
+    codes = _issue_codes(report)
+    assert "duplicate_record_key" not in codes
+    assert "unknown_finding_collector" not in codes
+    assert not _MAPPING_CODES.intersection(codes)
     assert report["valid"] is True, report["issues"]
+
+
+def test_normalized_sections_are_parsed_once_in_original_issue_order(tmp_path: Path, monkeypatch) -> None:
+    from azure_tenant_audit import contracts
+
+    directory = tmp_path / "normalized"
+    directory.mkdir()
+    reads = []
+    read_json = contracts._read_json
+
+    def count_read(path, *args, **kwargs):
+        reads.append(path.name)
+        return read_json(path, *args, **kwargs)
+
+    monkeypatch.setattr(contracts, "_read_json", count_read)
+    malformed = []
+    duplicates = []
+    for index in range(8):
+        name = f"section-{index}.json"
+        path = directory / name
+        path.write_text(json.dumps({"records": [{"id": "same"}, 7, {"id": "same"}]}), encoding="utf-8")
+        malformed.append({"code": "bad_record_keys", "severity": "error", "path": f"normalized/{name}", "details": [1]})
+        duplicates.append({"code": "duplicate_record_key", "severity": "error", "path": f"normalized/{name}",
+                           "details": [{"record_key": f"section-{index}:same", "first": 0, "second": 2}]})
+
+    issues: list[dict] = []
+    contracts._validate_normalized_records(tmp_path, issues)
+
+    assert reads == [f"section-{index}.json" for index in range(8)]
+    assert issues == malformed + duplicates
+    unique_issues: list[dict] = []
+    contracts._validate_record_key_uniqueness(tmp_path, unique_issues)
+    assert unique_issues == duplicates
 
 
 # ----- (d) an evidence file that was cut short -----

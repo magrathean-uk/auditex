@@ -81,18 +81,74 @@ def test_api_inventory_observed_calls_that_are_not_a_list_are_invalid(run: Path,
     assert "invalid_api_inventory_shape" in _codes(run)
 
 
-# ---- contracts.py _validate_report_pack: findings that are not a list beside a proof table -----------------------
+# ---- The finding register and the report pack each validate their findings. -------------------------------------
 
 
-@pytest.mark.parametrize("findings", [7, 2.5, True])
-def test_report_pack_findings_that_are_not_a_list_are_invalid(run: Path, findings: Any) -> None:
+@pytest.mark.parametrize("findings, details", [(7, "findings_not_list"), (2.5, "findings_not_list"),
+                                                (True, "findings_not_list"), ([7], {"row_index": 0})])
+@pytest.mark.parametrize("proof", ["existing", "absent", "null", "empty", "invalid"])
+def test_report_pack_findings_are_validated_independently(run: Path, findings: Any, details: Any, proof: str) -> None:
     path = run / "reports" / "report-pack.json"
     pack = _load(path)
     assert isinstance(pack.get("proof_table"), list)
+    if proof == "absent":
+        del pack["proof_table"]
+    elif proof != "existing":
+        pack["proof_table"] = {"null": None, "empty": [], "invalid": 7}[proof]
     pack["findings"] = findings
     _dump(path, pack)
 
-    assert "invalid_report_pack_findings" in _codes(run)
+    report = build_validation_report(run_dir=run, read_only=True)
+    assert report["valid"] is False
+    assert {"code": "invalid_report_pack_findings", "severity": "error", "path": "reports/report-pack.json",
+            "details": details} in report["issues"]
+    assert any(issue["code"] == "invalid_report_proof_table" for issue in report["issues"]) == (proof == "invalid")
+
+
+def test_report_pack_accepts_legacy_proof_summary(run: Path) -> None:
+    path = run / "reports" / "report-pack.json"
+    pack = _load(path)
+    assert pack["findings"]
+    pack["proof_table"] = [{"finding_id": row["id"], "evidence_count": 1} for row in pack["findings"]]
+    _dump(path, pack)
+
+    report = build_validation_report(run_dir=run, read_only=True)
+    assert report["valid"] is True, report["issues"]
+
+
+def test_wrapped_findings_have_the_same_validation_as_the_list(run: Path) -> None:
+    path = run / "findings" / "findings.json"
+    rows = _load(path)
+    rows[0]["framework_mappings"] = {"cis_m365_v3": 7}
+    rows.append(7)
+    _dump(path, rows)
+    unwrapped = build_validation_report(run_dir=run, read_only=True)
+    _dump(path, {"findings": rows})
+    wrapped = build_validation_report(run_dir=run, read_only=True)
+
+    assert wrapped == unwrapped
+    assert wrapped["valid"] is False
+    assert any(issue["code"] == "invalid_framework_mapping_value" and issue["severity"] == "error"
+               for issue in wrapped["issues"])
+    assert {"code": "invalid_finding_row", "severity": "error", "path": "findings/findings.json",
+            "details": {"row_index": len(rows) - 1}} in wrapped["issues"]
+
+
+@pytest.mark.parametrize("rows", [[], {"findings": []}, None])
+def test_empty_or_absent_finding_register_is_valid(run: Path, rows: Any) -> None:
+    relative = "findings/findings.json"
+    path = run / relative
+    if rows is None:
+        manifest_path = run / "run-manifest.json"
+        manifest = _load(manifest_path)
+        assert manifest.pop("findings_path") == relative
+        _dump(manifest_path, manifest)
+        path.unlink()
+    else:
+        _dump(path, rows)
+
+    report = build_validation_report(run_dir=run, read_only=True)
+    assert report["valid"] is True, report["issues"]
 
 
 # ---- tenant_identity.py reconcile_tenant_identity: a recorded identity status that is not a string ---------------

@@ -10,7 +10,6 @@ from azure_tenant_audit.contracts import (
     ROOT_REQUIRED_ARTIFACTS,
     build_validation_report,
 )
-from azure_tenant_audit.evidence_db import _IN_PLACE_NOTICE
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,23 +69,6 @@ def _bundle_hashes(run_dir: Path) -> dict[str, str]:
     }
 
 
-def _assert_only_producer_notice_added(run_dir: Path, before_files: dict[str, bytes]) -> None:
-    """Every file is byte-identical, except that the producing process may append the one constant notice.
-
-    The in-process ``run_offline`` registered this run as produced here, so E1 lets its own audit-debug.log
-    take exactly one constant line when the index is read in place. Nothing else may change, and no
-    other file may appear or vanish.
-    """
-    after = {str(path.relative_to(run_dir)): path.read_bytes() for path in run_dir.rglob("*") if path.is_file()}
-    assert after.keys() == before_files.keys()
-    for name, data in before_files.items():
-        if name == "audit-debug.log":
-            assert after[name].startswith(data)
-            assert after[name][len(data):] in (b"", _IN_PLACE_NOTICE + b"\n")
-        else:
-            assert after[name] == data, name
-
-
 def _bundle_bytes(run_dir: Path) -> dict[str, bytes]:
     return {str(path.relative_to(run_dir)): path.read_bytes() for path in run_dir.rglob("*") if path.is_file()}
 
@@ -109,8 +91,10 @@ def test_read_only_validation_treats_an_unhashed_committed_wal_as_untrusted_and_
     scratch = tmp_path / "validation-scratch"
     scratch.mkdir()
     monkeypatch.setenv("TMPDIR", str(scratch))
-    expected = build_validation_report(run_dir=run_dir)
+    before_validation = _bundle_bytes(run_dir)
+    expected = build_validation_report(run_dir=run_dir, read_only=True)
     assert expected["valid"] is True
+    assert _bundle_bytes(run_dir) == before_validation
     db_path = run_dir / "index" / "evidence.sqlite"
     writer = sqlite3.connect(db_path)
     try:
@@ -138,7 +122,7 @@ def test_read_only_validation_treats_an_unhashed_committed_wal_as_untrusted_and_
         assert "invalid_evidence_sqlite_schema" not in codes
         assert codes <= {"invalid_evidence_sqlite", "identity_metadata_mismatch", "tenant_identity_conflict"}
         assert db_path.with_name("evidence.sqlite-wal").stat().st_size == wal_size
-        _assert_only_producer_notice_added(run_dir, before)
+        assert _bundle_bytes(run_dir) == before
         assert list(scratch.iterdir()) == []
     finally:
         writer.close()
@@ -160,9 +144,8 @@ def test_read_only_validation_detects_corrupt_database_without_changing_bundle(t
 
     assert report["valid"] is False
     assert "invalid_evidence_sqlite" in {issue["code"] for issue in report["issues"]}
-    # The corrupt database itself is untouched; only the producing run's own log may take the constant notice.
     assert db_path.read_bytes() == b"not a SQLite database"
-    _assert_only_producer_notice_added(run_dir, before)
+    assert _bundle_bytes(run_dir) == before
     assert list(scratch.iterdir()) == []
 
 
