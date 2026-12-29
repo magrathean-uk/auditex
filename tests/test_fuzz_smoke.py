@@ -113,7 +113,7 @@ def test_mcp_read_boundary_flags_a_decoy_read(tmp_path: Path) -> None:
     from fuzz.targets import mcp_inputs
 
     mcp_inputs.setup()
-    with common.sandbox() as root:
+    with common.sandbox() as root, mcp_inputs._as_harness():
         decoy = root / "outside"
         decoy.mkdir()
         secret = decoy / "secret.json"

@@ -9,7 +9,6 @@ non-JSON-serialisable result, a hang, a write or a network attempt is a crash.
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
 from typing import Any
 
 from fuzz import common
@@ -25,7 +24,6 @@ NAME = "google_normalise"
 # GH200 node no worker had finished it after 331 s (smokes 9118943 and 9122440).
 PRELOAD = ("azure_tenant_audit",)
 EXPECTED: tuple[type[BaseException], ...] = ()
-_AS_OF = datetime.fromisoformat(common.AS_OF).replace(tzinfo=UTC)
 _bases: tuple[dict, ...] = ()
 
 
@@ -53,11 +51,13 @@ def TestOneInput(data: bytes) -> None:  # noqa: N802 - the name Atheris and libF
     if sample is None:
         return
     payloads = common.collector_payloads(sample)
+    # A replay names each collector it read. Without the rows no policy read is complete and every date reads as unknown.
+    rows = [{"name": name, "status": "ok"} for name in payloads]
     with common.guarded():
         try:
             snapshot = build_google_normalized_snapshot(
                 tenant_name="synth", run_id="fuzz", collector_payloads=payloads, domain=sample_domain(sample),
-                customer_id="C00000000", as_of=_AS_OF)
+                customer_id="C00000000", result_rows=rows, as_of=common.AS_OF_INSTANT)
             json.dumps(snapshot)
         except EXPECTED:
             return
