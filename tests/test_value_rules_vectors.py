@@ -283,21 +283,25 @@ def test_v39_fixture_manifest_matches_bytes_and_counts(rows_v39):
     assert not any(row["source_kind"].endswith("test") for row in rows)
     assert sum(row.get("gold_response") is not None and row.get("disagreement") is None for row in rows) == 374
     assert len(manifest["by_cell"]) == 201
-    assert sum(manifest["by_cell"].values()) == sum(manifest["by_source"].values()) == manifest["rows"]
+    assert manifest["by_cell"] == dict(Counter(f"{row['policy']}:{row['rule_cell']}" for row in rows))
+    assert manifest["by_source"] == dict(Counter(row["source_kind"] for row in rows))
+    assert manifest["by_verdict"] == dict(Counter(row["rule_verdict"] for row in rows))
 
 
 def test_fixture_manifest_matches_bytes_and_counts(rows_by_policy):
     from hashlib import sha256
     manifest = json.loads((FIXTURE.parent / "manifest.json").read_text())[FIXTURE.name]
     assert sha256(FIXTURE.read_bytes()).hexdigest() == manifest["sha256"]
-    assert sum(map(len, rows_by_policy.values())) == manifest["rows"] == 825
+    rows = [row for group in rows_by_policy.values() for row in group]
+    assert len(rows) == manifest["rows"] == 825
     assert {policy: len(rows) for policy, rows in rows_by_policy.items()} == manifest["by_policy"]
     assert {row["source_kind"] for rows in rows_by_policy.values() for row in rows} == {
         "constructed", "pbi-pack-train", "pbi-pack-validation", "aad-pack-train"}
     assert sum(row.get("gold_response") is not None and row.get("disagreement") is None
                for rows in rows_by_policy.values() for row in rows if row["source_kind"] != "constructed") == 426
-    assert sum(manifest["by_cell"].values()) == manifest["rows"]
-    assert sum(manifest["by_source"].values()) == manifest["rows"]
+    assert manifest["by_cell"] == dict(Counter(f"{row['policy']}:{row['rule_cell']}" for row in rows))
+    assert manifest["by_source"] == dict(Counter(row["source_kind"] for row in rows))
+    assert manifest["by_verdict"] == dict(Counter(row["rule_verdict"] for row in rows))
 
 
 def test_reason_text_never_echoes_unbounded_evidence():
@@ -380,45 +384,47 @@ def test_stage3_rule_output_never_echoes_evidence(policy, sections):
 
 # Gold responses can differ in citations for one D90 and three D94 rows. Four
 # other D94-marked controls match exactly and must still be compared in full.
-FULL_SOURCE_PARITY_EXEMPT = {
-    "D90": "D90: the gold response cites scuba_config, which the rule does not read from v3.6",
-    "D94": "D94: the gold response cites conditional_access_policies or scuba_config, which the rule does not read from v3.7",
-}
 FULL_SOURCE_PARITY_EXEMPT_COUNTS = {"D90": 1, "D94": 3}
 
 
 def _source_response_exemption(row, response, overrides):
     """Compare gold first; permit only the replay's documented citation differences."""
+    from test_value_rules_replay import corrected_gold_citations
+
     gold = row["gold_response"]
     if response == gold:
         return None
-    marker = row.get("parity_exempt") or ""
-    key = marker[:3]
-    assert FULL_SOURCE_PARITY_EXEMPT.get(key) == marker, row["vector_id"]
-    assert row["policy"] == {"D90": "MS.SECURITYSUITE.3.2v1", "D94": "MS.AAD.3.3v2"}[key], row["vector_id"]
+    key, corrected = corrected_gold_citations(row, gold)
     # When A2 is available, its exact override set separates the three D94
     # citation changes from the four controls that must match unmodified gold.
     if key == "D94" and overrides is not None:
         assert row["vector_id"] in overrides, row["vector_id"]
-    assert [(c["id"], c["status"], c["value"]) for c in response["claims"]] == [
-        (c["id"], c["status"], c["value"]) for c in gold["claims"]], row["vector_id"]
-    assert (response["limitations"], response["recommendations"]) == (
-        gold["limitations"], gold["recommendations"]), row["vector_id"]
+    assert response == corrected, row["vector_id"]
     return key
 
 
-def test_full_source_response_guard_checks_controls_and_citation_exceptions():
-    gold = {"claims": [{"id": "requirement_met", "status": "satisfied", "value": True, "evidence_ids": ["e0"]}],
+@pytest.mark.parametrize(("key", "sections", "want"), [
+    ("D90", ["defender_dlp_license", "dlp_compliance_policies", "dlp_compliance_rules", "scuba_config"], ["e0", "e1", "e2", "e3"]),
+    ("D94", ["authentication_method", "conditional_access_policies", "scuba_config"], ["e0", "e1"]),
+])
+def test_full_source_response_guard_checks_controls_and_citation_exceptions(key, sections, want):
+    from test_value_rules_replay import RESPONSE_CITATION_CORRECTIONS
+
+    original = [f"e{i}" for i in range(len(sections) + 1)]
+    gold = {"claims": [{"id": "requirement_met", "status": "confirmed", "value": True, "evidence_ids": original},
+                       {"id": "policy_criticality", "status": "confirmed", "value": "Shall", "evidence_ids": ["e0"]}],
             "limitations": [], "recommendations": []}
-    row = {"vector_id": "constructed:guard", "policy": "MS.AAD.3.3v2",
-           "parity_exempt": FULL_SOURCE_PARITY_EXEMPT["D94"], "gold_response": gold}
+    policy, marker, _ = RESPONSE_CITATION_CORRECTIONS[key]
+    row = {"vector_id": "constructed:guard", "policy": policy, "sections": dict.fromkeys(sections),
+           "parity_exempt": marker, "gold_response": gold}
     assert _source_response_exemption(row, deepcopy(gold), {}) is None
     citation_change = deepcopy(gold)
-    citation_change["claims"][0]["evidence_ids"] = ["e1"]
-    assert _source_response_exemption(row, citation_change, None) == "D94"
-    assert _source_response_exemption(row, citation_change, {row["vector_id"]: {}}) == "D94"
-    with pytest.raises(AssertionError):
-        _source_response_exemption(row, citation_change, {})
+    citation_change["claims"][0]["evidence_ids"] = want
+    assert _source_response_exemption(row, citation_change, None) == key
+    assert _source_response_exemption(row, citation_change, {row["vector_id"]: {}}) == key
+    if key == "D94":
+        with pytest.raises(AssertionError):
+            _source_response_exemption(row, citation_change, {})
     for field, value in (("id", "different"), ("status", "different"), ("value", False)):
         changed = deepcopy(citation_change)
         changed["claims"][0][field] = value
@@ -429,6 +435,11 @@ def test_full_source_response_guard_checks_controls_and_citation_exceptions():
         changed[field] = ["different"]
         with pytest.raises(AssertionError):
             _source_response_exemption(row, changed, {row["vector_id"]: {}})
+    for claim, refs in ((0, []), (0, ["e0", "e99"]), (0, want[::-1]), (1, ["e1"])):
+        changed = deepcopy(citation_change)
+        changed["claims"][claim]["evidence_ids"] = refs
+        with pytest.raises(AssertionError):
+            _source_response_exemption(row, changed, None)
 
 
 def test_optional_full_source_vectors():
@@ -617,7 +628,9 @@ def test_covered_vectors_never_reach_rule_not_implemented(rule_view, monkeypatch
             records = _assess_policies(projection, [policy], items, 'synthetic', baseline={})
             assert records[0]['reason'] == 'rule_precheck', row['vector_id']
             assert records[0]['rule_precheck']['class'] == 'value_rule', row['vector_id']
-            cell = records[0]['rule_precheck']['cell']
+            detail = records[0]['rule_precheck']
+            cell = detail['cell']
+            assert cell is not None and detail['reason_code'] != 'rule_evaluation_failed', row['vector_id']
             reached[policy].add(cell)
             by_cell[f'{policy}:{cell}'] += 1
             by_fixture[path.name] += 1

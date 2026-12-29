@@ -63,12 +63,16 @@ def met_vectors() -> dict[str, list[dict]]:
 
 
 def _switched(sections: dict, section: str, path: tuple[str, ...], field: str, value) -> dict | None:
-    """``sections`` with the switch of every object of the section set to ``value``; None without such an object."""
+    """Set the switch on every object in the section. Return None when this would leave the input unchanged."""
     changed, hit = deepcopy(sections), False
+    missing = object()
     for item in changed.get(section) if isinstance(changed.get(section), list) else ():
         for step in path:
             item = item.get(step) if isinstance(item, dict) else None
-        if isinstance(item, dict):
+        if not isinstance(item, dict):
+            continue
+        previous = item.get(field, missing)
+        if type(previous) is not type(value) or previous != value:
             item[field], hit = value, True
     return changed if hit else None
 
@@ -80,11 +84,26 @@ def test_a_switched_off_object_never_meets_the_policy(section, path, field, off,
     turned = 0
     for sections in met_vectors[policy]:
         changed = _switched(sections, section, path, field, off)
-        if changed is None or assess(policy, changed)["verdict"] == "met":
+        if changed is None or assess(policy, sections)["verdict"] != "met":
+            continue
+        if assess(policy, changed)["verdict"] == "met":
             continue  # another object of the tenant still meets the policy
         turned += 1
-        assert assess(policy, _switched(sections, section, path, field, None))["verdict"] != "met"
+        null_switch = _switched(sections, section, path, field, None)
+        assert null_switch is not None
+        assert assess(policy, null_switch)["verdict"] != "met"
     assert turned
+
+
+def test_switch_guard_rejects_no_change_and_a_rule_that_never_passes(monkeypatch):
+    section, policy = "safe_links_rules", "MS.SECURITYSUITE.7.1v1"
+    already_off = {section: [{"State": "Disabled"}]}
+    enabled = {section: [{"State": "Enabled"}]}
+    assert _switched(already_off, section, (), "State", "Disabled") is None
+    assert _switched(enabled, section, (), "State", "Disabled") == already_off
+    monkeypatch.setitem(globals(), "assess", lambda *_: {"verdict": "not_assessed"})
+    with pytest.raises(AssertionError):
+        test_a_switched_off_object_never_meets_the_policy(section, (), "State", "Disabled", policy, {policy: [enabled]})
 
 
 TOP = "ou:root"
