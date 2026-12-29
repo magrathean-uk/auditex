@@ -93,6 +93,44 @@ def test_maester_preserves_nondecisive_states_and_strips_context(tmp_path: Path)
     assert "do-not-copy" not in encoded and "ScriptBlock" not in encoded and "Account" not in encoded
 
 
+@pytest.mark.parametrize("variant", ["same", "control", "resource"])
+def test_imported_ids_stay_exact_through_external_comparison(tmp_path: Path, variant: str) -> None:
+    from auditex.assessment_review import compare_external_assessments
+
+    paths = []
+    for index in range(2):
+        payload = _maester()
+        row = payload["Tests"][0]
+        row["Title"] = f"Synthetic assessment {index}"
+        check = row["Id"] + (" " if index and variant == "control" else "")
+        resource = " principal-1" if index and variant == "resource" else "principal-1"
+        row["Id"] = check
+        row["ResultDetail"]["RelatedObjects"][0]["Id"] = resource
+        normalized = import_assessment("maester", _write(tmp_path, payload))
+        item, = normalized["checks"]
+        assert (item["id"], item["control_ids"], item["resource_ids"]) == (check, [check], [resource])
+        path = tmp_path / f"imported-{index}.json"
+        path.write_text(json.dumps(normalized), encoding="utf-8")
+        paths.append(path)
+    result = compare_external_assessments(paths)
+    assert result["summary"]["agreement_pair_count"] == (1 if variant == "same" else 0)
+    assert result["summary"]["disagreement_pair_count"] == 0
+    assert bool(result["coverage_gaps"]) is (variant != "same")
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_monkey_assessment_time_uses_the_latest_utc_instant(tmp_path: Path, reverse: bool) -> None:
+    rows = [
+        {**_monkey(), "time": "2026-10-18T10:00:00Z"},
+        {**_monkey(), "time": "2026-10-18T12:00:00.5+02:00"},
+        {**_monkey(), "time": "2026-10-18T09:59:59.999Z"},
+        {**_monkey(), "time": None},
+    ]
+    result = import_assessment("monkey365", _write(tmp_path, rows[::-1] if reverse else rows))
+    assert result["assessed_at"] == "2026-10-18T10:00:00.500000Z"
+    assert import_assessment("monkey365", _write(tmp_path, rows[-1]))["assessed_at"] is None
+
+
 def test_scuba_manual_na_and_omissions_are_unknown_not_pass(tmp_path: Path) -> None:
     payload = _scuba(("Pass", "Fail", "Warning", "N/A", "Omitted", "Error", "-", "Incorrect Result"))
     result = import_assessment("scubagear", _write(tmp_path, payload, encoding="utf-8-sig"))
@@ -254,14 +292,19 @@ def test_strict_validation_rejects_source_version_text() -> None:
     validate_assessment(envelope, strict=True)
 
 
+@pytest.mark.parametrize("version", ["2026-10-18", "2026-12-02"])
 def test_a_legacy_file_with_an_older_version_string_stays_readable_and_mcp_shows_no_text(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) -> None:
+    import jsonschema
+
     from auditex.mcp_server import compare_external_assessment_files
 
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
     legacy = copy.deepcopy(import_assessment("scubagear", _write(tmp_path, _scuba(("Pass",)))))
+    legacy["schema_version"] = version
     legacy["source_version"] = "ScubaGear 1.5.0 (build Met: 138)"  # accepted under schema 2026-10-18 before the grammar
-    validate_assessment(legacy)
+    jsonschema.validate(legacy, _schema(version))
+    assert validate_assessment(legacy) == legacy
     paths = []
     for name, body in (("legacy", legacy), ("current", import_assessment("scubagear", _write(tmp_path, _scuba(("Fail",)))))):
         body["provenance"]["input_sha256"] = hashlib.sha256(name.encode()).hexdigest()
@@ -274,6 +317,7 @@ def test_a_legacy_file_with_an_older_version_string_stays_readable_and_mcp_shows
     result = compare_external_assessment_files(paths)
     assert [item["source_version"] for item in result["assessments"]] == [None, "1.8.0"]
     assert "138" not in json.dumps(result)
+    assert json.loads(Path(paths[0]).read_text(encoding="utf-8")) == legacy
 
 
 def import_assessment_from_dict() -> dict:
