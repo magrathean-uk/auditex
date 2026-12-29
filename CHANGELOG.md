@@ -378,6 +378,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- The organisation's two-step verification status and finding use the highest-ranked enforcement policy per unit and
+  group. Conflicting top ranks remain unknown. Repeated domain rows retain all listed aliases, and an unreadable device
+  date leaves its normalized date unknown without interrupting the rest of the inventory.
 - An active user without an email address counts as an unread Gmail mailbox, so the Gmail settings read is partial. It was
   left out without a word before.
 - A Google list whose continuation cursor comes back a second time stops there and is partial. It could repeat rows or never
