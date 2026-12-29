@@ -203,6 +203,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### DNS and mail records
 
+- A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
+  and no longer reported as having no DMARC.
 - Google Workspace: an `http` or `https` report address without a host, such as `https:reports`, is malformed.
   GWS.GMAIL.4.1v1, 4.3v1 and 4.4v1 no longer pass on a DMARC record that relies on one.
 - A `mailto:` report address without a mailbox or without a host no longer counts as a contact, so
@@ -211,8 +213,6 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   It could read as "no record" before.
 - The parent named beside an inherited DMARC record is the one whose record was selected. It could be a parent that was
   passed over because it publishes two records.
-- A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
-  and no longer reported as having no DMARC.
 - New high finding `dns_posture.dmarc_policy_invalid`: a published DMARC record whose `p=` is missing or misspelt
   enforces nothing. It fails CIS 2.1.10, MS.EXO.4.1v1 and MS.EXO.4.2v1. The Google Workspace DMARC finding covers a
   misspelt policy too.
