@@ -96,11 +96,12 @@ def test_the_breach_sweep_presets_select_the_listed_collectors() -> None:
         available=available, profile_default_collectors=(), preset_name="breach-sweep", presets=presets
     )
     assert sorted(selected) == sorted(M365_PRESET)
-    assert GOOGLE_PRESETS["breach-sweep"] == (
+    expected = (
         "google_directory", "google_gmail_settings", "google_reports", "google_breach_events", "google_token_authorize_events",
     )
+    assert GOOGLE_PRESETS["breach-sweep"] == expected
     google = _selected_collectors(GoogleRunConfig(tenant_name="t", out=Path("."), collector_preset="breach-sweep"))
-    assert {"google_directory", "google_gmail_settings", "google_reports"} <= set(google)
+    assert tuple(google) == expected
 
 
 def test_the_window_is_recorded_on_both_manifests_and_defaults_to_thirty(tmp_path: Path) -> None:
