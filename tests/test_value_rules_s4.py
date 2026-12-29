@@ -159,43 +159,36 @@ def test_prepared_anti_spam_rows_are_enabled_exactly_as_prepared():
 
 @pytest.mark.parametrize("policy", sorted(POLICIES))
 @pytest.mark.parametrize("missing_state", ["absent", "marked", "mixed"])
-def test_every_missing_section_combination_is_catalogued(policy, missing_state, vectors, monkeypatch):
-    import azure_tenant_audit.value_rules.catalogue as loader
+def test_every_missing_section_combination_is_catalogued(policy, missing_state, vectors):
     from azure_tenant_audit.collection_markers import NOT_COLLECTED
 
-    data = deepcopy(catalogue())
-    monkeypatch.setattr(loader, "open_text_resource", lambda _: json.dumps(data))
-    loader.catalogue.cache_clear()
-    try:
-        rule = _rule(policy)
-        missing_sets = [list(subset) for size in range(1, len(rule["sections"]) + 1)
-                        for subset in combinations(rule["sections"], size)]
-        texts = ["Data unavailable: required evidence section(s) not collected: "
-                 + ", ".join(missing) + "." for missing in missing_sets]
-        assert rule["cells"]["section_not_collected"]["reason_texts"] == sorted(texts)
-        base = next(row["sections"] for row in vectors[policy] if row["rule_verdict"] == "met")
-        for missing, text in zip(missing_sets, texts, strict=False):
-            sections = deepcopy(base)
-            for index, name in enumerate(missing):
-                if missing_state == "marked" or missing_state == "mixed" and index % 2:
-                    sections[name] = dict(NOT_COLLECTED)
-                else:
-                    sections.pop(name, None)
-            record = checked(_evaluate(policy, sections))
-            if missing == ["built_in_protection_rules"] and record["cell"] != "section_not_collected":
-                # Review R003 (repair): a late section; a rule that decides without it still answers.
-                assert record == checked(_evaluate(policy, base))
-                continue
-            assert (record["verdict"], record["cell"], record["reason_code"], record["reason_text"],
-                    record["cited_sections"]) == (
-                "not_assessed", "section_not_collected", "required_evidence_section_not_collected", text, missing)
-            if policy in LIVE:
-                detail = precheck_policy(policy, sections, rule["sections"], value_rules=True)
-                assert (detail["class"], detail["cell"], detail["reason_code"], detail["reason_text"],
-                        detail["section"]) == (
-                    "value_rule", "section_not_collected", "required_evidence_section_not_collected", text, missing)
-    finally:
-        loader.catalogue.cache_clear()
+    rule = _rule(policy)
+    missing_sets = [list(subset) for size in range(1, len(rule["sections"]) + 1)
+                    for subset in combinations(rule["sections"], size)]
+    texts = ["Data unavailable: required evidence section(s) not collected: "
+             + ", ".join(missing) + "." for missing in missing_sets]
+    assert rule["cells"]["section_not_collected"]["reason_texts"] == sorted(texts)
+    base = next(row["sections"] for row in vectors[policy] if row["rule_verdict"] == "met")
+    for missing, text in zip(missing_sets, texts, strict=True):
+        sections = deepcopy(base)
+        for index, name in enumerate(missing):
+            if missing_state == "marked" or missing_state == "mixed" and index % 2:
+                sections[name] = dict(NOT_COLLECTED)
+            else:
+                sections.pop(name, None)
+        record = checked(_evaluate(policy, sections))
+        if missing == ["built_in_protection_rules"] and record["cell"] != "section_not_collected":
+            # Review R003 (repair): a late section; a rule that decides without it still answers.
+            assert record == checked(_evaluate(policy, base))
+            continue
+        assert (record["verdict"], record["cell"], record["reason_code"], record["reason_text"],
+                record["cited_sections"]) == (
+            "not_assessed", "section_not_collected", "required_evidence_section_not_collected", text, missing)
+        if policy in LIVE:
+            detail = precheck_policy(policy, sections, rule["sections"], value_rules=True)
+            assert (detail["class"], detail["cell"], detail["reason_code"], detail["reason_text"],
+                    detail["section"]) == (
+                "value_rule", "section_not_collected", "required_evidence_section_not_collected", text, missing)
 
 
 def test_citation_variants_are_closed(vectors, monkeypatch):

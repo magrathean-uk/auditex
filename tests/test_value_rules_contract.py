@@ -37,14 +37,6 @@ TWO_CODES = SOURCE["policies"]["MS.AAD.6.1v1"]["cells"]["orphan_sub_domain"]["re
 
 
 @pytest.fixture
-def contracts():
-    """The shipped catalogue now holds every A1/A2 contract on its own cells; nothing is registered synthetically."""
-    loader.catalogue.cache_clear()
-    yield loader.catalogue()
-    loader.catalogue.cache_clear()
-
-
-@pytest.fixture
 def assessment(tmp_path, monkeypatch):
     monkeypatch.delenv("AUDITEX_DISABLE_VALUE_RULES", raising=False)
     (tmp_path / "run-manifest.json").write_text('{"run_id":"synthetic-contract"}')
@@ -230,7 +222,7 @@ def test_loader_rejects_extra_reason_code_map_on_an_unrelated_cell(monkeypatch):
 
 
 @pytest.mark.parametrize("policy,cell", sorted(VARIANTS))
-def test_each_exact_citation_variant_and_wrong_variant(policy, cell, contracts, assessment):
+def test_each_exact_citation_variant_and_wrong_variant(policy, cell, assessment):
     row = loader.row_for(policy)
     entry = loader.cell_entry(policy, cell, row)
     for cited in VARIANTS[policy, cell]:
@@ -260,7 +252,7 @@ def test_each_exact_citation_variant_and_wrong_variant(policy, cell, contracts, 
 
 
 @pytest.mark.parametrize("code,text", sorted(TWO_CODES.items()))
-def test_two_reason_codes_are_paired_with_their_own_text(code, text, contracts, assessment):
+def test_two_reason_codes_are_paired_with_their_own_text(code, text, assessment):
     record = _rec("MS.AAD.6.1v1", "not_assessed", code, text, "orphan_sub_domain", ["domain_settings"])
     checked(record)
     validate_assessment(assessment_for(assessment, record))

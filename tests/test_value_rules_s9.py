@@ -11,6 +11,7 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 from time import perf_counter
+from types import MappingProxyType
 
 import pytest
 from test_value_rules_oracle import _outcome_v3, pinned  # noqa: F401 - shared pytest fixture
@@ -56,6 +57,11 @@ def _apply_a2_overrides(vectors, overrides):
 @pytest.fixture(scope="module")
 def a2_overrides():
     return [json.loads(line) for line in A2_OVERRIDES.read_text().splitlines()]
+
+
+@pytest.fixture(scope="module")
+def effective_responses(rows, a2_overrides):
+    return MappingProxyType(_apply_a2_overrides(rows, a2_overrides))
 
 
 def test_a2_overlay_manifest_is_exact_and_excludes_held_out(rows, a2_overrides):
@@ -177,10 +183,9 @@ def test_builder_reuses_shared_split_filter(tmp_path, rows):
 
 
 @pytest.mark.parametrize("policy", sorted(STAGE9_POLICIES))
-def test_agreeing_pack_response_parity(policy, rows, a2_overrides):
+def test_agreeing_pack_response_parity(policy, rows, effective_responses):
     agreeing = [v for v in rows if v["policy"] == policy and v["source_kind"].startswith("pack-")
                 and v.get("gold_response") is not None and v.get("disagreement") is None]
-    effective = _apply_a2_overrides(rows, a2_overrides)
     s2_only = set()
     for vector in agreeing:
         sections = vector["sections"]
@@ -189,7 +194,7 @@ def test_agreeing_pack_response_parity(policy, rows, a2_overrides):
             sections = {"authentication_method": deepcopy(sections["authentication_method"])}
         record = assess(policy, sections)
         assert record == assess(policy, vector["sections"])
-        gold = effective[vector["vector_id"]]
+        gold = effective_responses[vector["vector_id"]]
         response = as_pack_response(record, vector["criticality"], list(sections),
                                     legacy=policy != "MS.AAD.3.3v2")
         if response != gold:
