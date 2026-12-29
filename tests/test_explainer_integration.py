@@ -206,6 +206,14 @@ def test_gap_record_holds_the_pre_migration_measure_and_the_live_residual_exactl
 D29_CELLS = {"MS.EXO.3.1v1": ("domain_unusable.dkim_rdata_empty",),
              **{f"MS.EXO.4.{n}v1": ("domain_unusable.rdata_empty",) for n in range(1, 5)}}
 
+DEFENDER_REASON_TEXT_ADDITIONS = {
+    ("MS.SECURITYSUITE.1.3v1", "builtin_rule_unusable"):
+        "Data unusable: built_in_protection_rules holds more than one rule; the policy was not assessed.",
+    **{(f"MS.SECURITYSUITE.7.{n}v1", "rule_priority_tie"):
+       "Data unusable: a partly scoped Safe Links rule shares the covering rule's Priority and could change the outcome. "
+       "The policy was not assessed." for n in range(1, 4)},
+}
+
 
 def test_residual_differences_are_only_the_documented_classes():
     """What the shipped catalogue keeps from product, each consistent with v3.9.1, A1 and A2."""
@@ -238,6 +246,10 @@ def test_residual_differences_are_only_the_documented_classes():
                 elif key == "reason_texts" and cell in D29_CELLS.get(pid, ()):
                     # M08-T10 reverses ruling D29 for DMARC: the one shared empty-answer text gains the reversal note.
                     assert (diff["v391"], diff["product"]) == ([D29_V391_TEXT], [D29_PRODUCT_TEXT]), (pid, cell)
+                elif key == "reason_texts" and (pid, cell) in DEFENDER_REASON_TEXT_ADDITIONS:
+                    added = DEFENDER_REASON_TEXT_ADDITIONS[pid, cell]
+                    assert added not in diff["v391"]
+                    assert set(diff["product"]) == {*diff["v391"], added}, (pid, cell)
                 elif key == "reason_texts":
                     # Closed lists naming any subset hold every text seen. 26 more cells gain a text for a setting that does
                     # not cover everyone, or that a run could not read, beside every text of the pin. Two cells of each of
@@ -249,7 +261,12 @@ def test_residual_differences_are_only_the_documented_classes():
                 else:
                     assert key in {"reason_texts_by_code"}, key
     assert {k: len(v) for k, v in kinds.items()} == {
-        "cited": 102, "reason_texts": 18 + 5 + 26 + 20 + 4, "cited_variants": 6, "reason_texts_by_code": 1}
+        "cited": 102,
+        "reason_texts": 18 + 5 + 26 + 20 + 4 + len(DEFENDER_REASON_TEXT_ADDITIONS),
+        "cited_variants": 6,
+        "reason_texts_by_code": 1,
+    }
+    assert DEFENDER_REASON_TEXT_ADDITIONS.keys() <= set(kinds["reason_texts"])
     assert {pid for pid, _ in kinds["cited_variants"]} == {
         "MS.SECURITYSUITE.1.3v1", "MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1",
         "MS.SECURITYSUITE.7.1v1", "MS.SECURITYSUITE.7.2v1", "MS.SECURITYSUITE.7.3v1"}
