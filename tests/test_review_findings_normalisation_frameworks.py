@@ -226,6 +226,21 @@ def test_r105_inline_records_are_counted_once() -> None:
     assert missing == 1
 
 
+def test_friendly_names_skip_containers_and_keep_real_scalar_labels() -> None:
+    from azure_tenant_audit.friendly_names import build_friendly_name_catalog
+
+    rows = [
+        {"id": f"user-{index}", "displayName": value, "mail": "fallback@example.test"}
+        for index, value in enumerate([None, "   ", [], {}, ["irrelevant"], {"name": "irrelevant"}])
+    ]
+    rows.extend([{"id": "scalar", "displayName": 17, "mail": "unused@example.test"},
+                 {"id": "unlabelled", "displayName": []}, rows[0]])
+    entries, missing = build_friendly_name_catalog({}, collector_payloads={"identity": {"users": {"value": rows}}})
+    shown = {row["object_id"]: row["display_name"] for row in entries}
+    assert shown == {**{f"user-{index}": "fallback@example.test" for index in range(6)}, "scalar": "17"}
+    assert len(entries) == len(shown) and missing == 1
+
+
 # ---- R112: an LTSB device's end-of-life text gives the date that edition ran out -------------------------------------
 
 

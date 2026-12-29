@@ -36,7 +36,7 @@ _KIND_KEYS = ("kind", "object_kind", "type", "@odata.type")
 def _first_string(record: Mapping[str, Any], keys: tuple[str, ...]) -> str | None:
     for key in keys:
         value = record.get(key)
-        if value is None:
+        if value is None or isinstance(value, (Mapping, list, tuple, set, frozenset)):
             continue
         text = str(value).strip()
         if text:

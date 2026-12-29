@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -490,6 +492,27 @@ def test_credentials_on_a_service_principal_are_judged_like_those_of_an_applicat
     finding = findings["app_credentials.secret_long_validity"]
     assert finding["id"] == "app_credentials:service_principal:sp-1:secret_long_validity"
     assert finding["evidence_refs"][0]["artifact_path"] == "normalized/service_principal_credential_objects.json"
+
+
+@pytest.mark.parametrize("section", ["application_credential_objects", "service_principal_credential_objects"])
+def test_guid_letter_case_keeps_one_credential_finding_and_both_references(section: str) -> None:
+    subject = "1abc2def-03ac-4e01-b208-9ec63f082301"
+    credential = {"password_credentials": [{"key_id": "example"}]}
+    records = [
+        {"id": subject.upper(), "key": "a", **credential},
+        {"id": subject, "key": "b", **credential},
+        {"id": "bf40fea8-bf76-4e18-a0a1-2fcf68abd5ef", "key": "c", **credential},
+    ]
+
+    def outputs(rows):
+        return [row for row in build_findings([], normalized_snapshot={section: {"records": rows}})
+                if row["rule_id"] == "app_credentials.secret_long_validity"]
+
+    first, distinct = outputs(records)
+    assert subject.upper() in first["id"] and records[-1]["id"] in distinct["id"]
+    assert [ref["record_key"] for ref in first["evidence_refs"]] == ["a", "b"]
+    backwards = {row["id"]: row for row in outputs(records[::-1])}
+    assert backwards[first["id"]] == first
 
 
 def test_a_saml_signing_certificate_is_one_certificate_and_no_long_lived_secret() -> None:
