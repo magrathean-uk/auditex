@@ -16,7 +16,6 @@ import pytest
 from auditex.google_workspace import client as google_client
 from auditex.google_workspace.client import CollectedRows, GoogleWorkspaceClient
 from auditex.google_workspace.collectors import (
-    COLLECTOR_SECTIONS,
     RAW_SECTION_READS,
     REGISTRY,
     GoogleDirectoryCollector,
@@ -219,12 +218,27 @@ def test_live_fix_6_b1a_every_google_collector_marks_its_raw_sections() -> None:
     }
     assert set(REGISTRY) == set(RAW_SECTION_READS) | self_marking
     assert set(RAW_SECTION_READS) & self_marking == set()
-    for collector, reads in RAW_SECTION_READS.items():
-        planned = set(COLLECTOR_SECTIONS[collector])
-        extra: set[str] = set()
-        if collector == "google_reports":  # every application's stream, not only the two the replay requires
-            extra = {f"{app}Activities" for app in ("admin", "login", "token", "drive", "mobile", "groups", "chrome")}
-        assert set(reads.values()) <= planned | extra, collector
+    assert RAW_SECTION_READS == {
+        "google_directory": {
+            "users": "users", "groups": "groups", "domains": "domains", "orgUnits": "orgUnits", "roles": "roles",
+            "roleAssignments": "roleAssignments", "groupMembers": "groupMembers", "oauthGrants": "oauthGrants",
+            "groupMembersFanout": "groupMembers", "oauthGrantsFanout": "oauthGrants",
+        },
+        "google_reports": {
+            f"{app}Activities": f"{app}Activities" for app in ("admin", "login", "token", "drive", "mobile", "groups", "chrome")
+        },
+        "google_alert_center": {"alerts": "alerts"},
+        "google_gmail_settings": {
+            "users": "mailboxSettings", "mailboxSettingsFanout": "mailboxSettings", "mailboxSettings": "mailboxSettings",
+        },
+        "google_devices": {"mobileDevices": "mobileDevices", "chromeosDevices": "chromeosDevices"},
+        "google_drive_posture": {"driveFiles": "driveFiles", "drivePermissions": "driveFiles", "sharedDrives": "sharedDrives"},
+        "google_groups_settings": {"groups": "groupSettings", "groupSettings": "groupSettings", "groupSettingsFanout": "groupSettings"},
+        "google_calendar_posture": {
+            "calendarResources": "calendarResources", "calendars": "calendars", "calendarAcls": "calendarAcls",
+            "calendarAclsFanout": "calendarAcls",
+        },
+    }
 
 
 def test_live_fix_6_b1a_a_partial_read_written_by_the_collector_reaches_the_section_marker() -> None:
