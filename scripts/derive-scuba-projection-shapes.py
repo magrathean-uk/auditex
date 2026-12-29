@@ -40,6 +40,8 @@ PACK_ENUM_FIELDS = frozenset({
     "DefaultLinkPermission", "DefaultSharingLinkType", "FileAnonymousLinkType", "FolderAnonymousLinkType",
     "SharingDomainRestrictionMode", "M365Environment", "IncludeUserActions", "AllowedCombinations",
 })
+# The derived SharePoint enum names; they are added only when a prompt is assembled, so no shape holds them.
+DERIVED_NAME_KEYS = frozenset(f"{name}_name" for name in ENUM_NAME_KEYS)
 DEFAULT_FILES = ("train.jsonl", "test.jsonl")
 CANONICALISATION = ("whole-section-v1; list cardinality ignored; empty/populated lists distinct; UserN collections preserve all item shapes; "
                     "derived SharePoint enum names removed")
@@ -56,7 +58,7 @@ def derive(pack: Path, filenames: tuple[str, ...] = DEFAULT_FILES) -> dict:
 
     def strip_names(value):
         if isinstance(value, dict):
-            return {k: strip_names(v) for k, v in value.items() if k not in {f"{n}_name" for n in ENUM_NAME_KEYS}}
+            return {k: strip_names(v) for k, v in value.items() if k not in DERIVED_NAME_KEYS}
         if isinstance(value, list):
             return [strip_names(v) for v in value]
         return value

@@ -9,9 +9,11 @@ digits. Run it after adding a family or moving a revision:
 
     python3 scripts/generate-mcp-special-tokens.py [--cache DIR] [--accept-changed-files]
 
-It downloads each file once into ``--cache`` (default: a temporary directory). Every file it reads, downloaded or
-already there, must have the SHA-256 that the generated module records for that revision; otherwise it names the files
-and writes nothing, until ``--accept-changed-files`` records what it read. A new family or revision needs no flag.
+It downloads each file once into ``--cache``, which stays. Without ``--cache`` it uses a temporary directory and removes
+it when the run ends, also when the run fails; pass ``--cache`` to look at a file it refused. Every file it reads,
+downloaded or already there, must have the SHA-256 that the generated module records for that revision; otherwise it
+names the files and writes nothing, until ``--accept-changed-files`` records what it read. A new family or revision
+needs no flag.
 A repository that asks for a sign-in (EuroLLM does) is not downloaded: put its files into ``--cache`` first.
 Offline afterwards: the generated module is the only thing the product reads.
 """
@@ -132,16 +134,7 @@ def _collapse(tokens: set[str]) -> tuple[list[str], list[tuple[str, str]]]:
     return sorted(tokens - folded), numbered
 
 
-def main(argv: list[str] | None = None) -> int:
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-    from azure_tenant_audit.argument_parser import build_argument_parser
-
-    parser = build_argument_parser(prog="generate-mcp-special-tokens", description=__doc__.splitlines()[0])
-    parser.add_argument("--cache", type=Path, default=None)
-    parser.add_argument("--accept-changed-files", action="store_true",
-                        help="Record the SHA-256 of files that differ from the generated module's record.")
-    args = parser.parse_args(argv)
-    cache = args.cache or Path(tempfile.mkdtemp(prefix="mcp-tokens-"))
+def _generate(cache: Path, *, accept_changed_files: bool) -> int:
     records, everything = [], set()
     read: dict[tuple[str, str, str], str | None] = {}
     for family, repo, revision, name in SOURCES:
@@ -160,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
     if unexpected:
         print("files differ from the SHA-256 recorded in the generated module:\n  " + "\n  ".join(unexpected),
               file=sys.stderr)
-        if not args.accept_changed_files:
+        if not accept_changed_files:
             print("nothing was written; check them, then pass --accept-changed-files", file=sys.stderr)
             return 1
     sources = {(repo, revision, name) for _, repo, revision, _, name, _ in records}
@@ -195,6 +188,21 @@ def main(argv: list[str] | None = None) -> int:
     OUTPUT.write_text("\n".join(lines), encoding="utf-8")
     print(f"{OUTPUT.relative_to(ROOT)}: {len(exact)} tokens, {len(numbered)} numbered runs from {len(records)} files")
     return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from azure_tenant_audit.argument_parser import build_argument_parser
+
+    parser = build_argument_parser(prog="generate-mcp-special-tokens", description=__doc__.splitlines()[0])
+    parser.add_argument("--cache", type=Path, default=None)
+    parser.add_argument("--accept-changed-files", action="store_true",
+                        help="Record the SHA-256 of files that differ from the generated module's record.")
+    args = parser.parse_args(argv)
+    if args.cache is not None:
+        return _generate(args.cache, accept_changed_files=args.accept_changed_files)
+    with tempfile.TemporaryDirectory(prefix="mcp-tokens-") as cache:
+        return _generate(Path(cache), accept_changed_files=args.accept_changed_files)
 
 
 if __name__ == "__main__":
