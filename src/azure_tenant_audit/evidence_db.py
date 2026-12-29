@@ -111,12 +111,13 @@ def _normalized_payloads(run_path: Path) -> Iterator[tuple[str, Path, list[dict[
         return
     for path in sorted(normalized_dir.glob("*.json"), key=lambda item: item.name):
         payload = _read_json(path, {})
-        if not isinstance(payload, Mapping):
-            continue
-        section_name = str(payload.get("kind") or path.stem)
-        records = payload.get("records")
-        clean_records = [dict(item) for item in records if isinstance(item, Mapping)] if isinstance(records, list) else []
-        yield section_name, path, clean_records
+        if isinstance(payload, Mapping):
+            section_name = str(payload.get("kind") or path.stem)
+            records = payload.get("records")
+            clean_records = [dict(item) for item in records if isinstance(item, Mapping)] if isinstance(records, list) else []
+            yield section_name, path, clean_records
+            del records, clean_records
+        del payload
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:
@@ -270,6 +271,7 @@ def build_run_evidence_index(
         tenant_name = _scalar(manifest.get("tenant_name"))
         for section_name, path, records in _normalized_payloads(run_path):
             _insert_records(conn, run_path, section_name, path, records, run_id=run_id, tenant_name=tenant_name)
+            del records
         _create_indexes(conn)
 
     return _publish_index(target, fill, _proof_out=_proof_out)

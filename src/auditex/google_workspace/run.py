@@ -1350,6 +1350,8 @@ def run_google_live(config: GoogleRunConfig, *, command_line: list[str] | None =
                 print("Interrupted: no more is collected; what was read is being written as a partial run.", file=sys.stderr)
             outputs.append(output)
             print(f"[{position}/{len(selected)}] {name}: {output.result_row['status']}", file=sys.stderr)
+    # The collector outputs now own the original lists until their masked copies are written.
+    del directory_lists
     directory = next(
         (mark_incomplete_sections(name, output.result.payload, output.coverage_rows)
          for name, output in zip(selected, outputs, strict=True) if name == "google_directory"),

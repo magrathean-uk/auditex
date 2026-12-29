@@ -12,16 +12,20 @@ from .base import (
     CollectorResult,
     _classify_graph_error,
     context_limit,
-    limit_rows,
     record_truncation,
 )
 
 
-def _parse_csv_rows(content: str) -> list[dict[str, str]]:
-    if not content.strip():
-        return []
-    reader = csv.DictReader(StringIO(content))
-    return [dict(row) for row in reader]
+def _sample_csv_rows(content: str, limit: int | None) -> tuple[list[dict[str, str]], bool]:
+    """Read the complete CSV for parser errors while keeping only the selected prefix."""
+    if not content or content.isspace():
+        return [], False
+    rows = []
+    count = 0
+    for count, row in enumerate(csv.DictReader(StringIO(content)), start=1):
+        if limit is None or count <= limit:
+            rows.append(row)
+    return rows, count > len(rows)
 
 
 # Rows kept per usage report when the caller sets no limit at all; a deliberate sample.
@@ -52,7 +56,7 @@ class ReportsUsageCollector(Collector):
             try:
                 content = client.get_content(endpoint)
                 limit = context_limit(context, default=REPORT_SAMPLE_LIMIT)
-                rows, cut = limit_rows(_parse_csv_rows(content), limit)
+                rows, cut = _sample_csv_rows(content, limit)
                 payload[name] = {"value": rows}
                 row = {
                     "collector": self.name,
