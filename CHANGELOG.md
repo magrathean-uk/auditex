@@ -116,6 +116,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- The API inventory preserves repeated request selectors, recorded batch methods, and any non-read-only
+  execution of a repeated command. An explicit empty declaration now reports observed Graph and command calls
+  as outside the declaration (#395).
 - Repeated grants in one directory audit event are assessed together for each service principal so all
   observed permissions contribute to the consent finding's severity (#405).
 - Detection coverage withholds scores and findings for individual signals supported only by unreadable risk

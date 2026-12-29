@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 from test_finalize_idempotent import _prepare_bundle_for_finalize
 
 from azure_tenant_audit.api_inventory import (
@@ -97,32 +98,48 @@ def test_finalize_writes_api_inventory_and_report_evidence_path(tmp_path: Path) 
     assert validation["valid"] is True, validation["issues"]
 
 
-def test_contract_rejects_audit_plane_mutating_api_inventory(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("classification", "details"), [
+    ("clean", []),
+    ("aggregate_write_actions", ["write_actions_in_audit_plane"]),
+    ("aggregate_not_read_only", ["write_actions_in_audit_plane"]),
+    ("method_only", [{"observed_call_index": 0, "method": "PATCH"}]),
+    ("power_platform_read", []),
+    ("other_post", [{"observed_call_index": 0, "method": "POST"}]),
+])
+def test_contract_checks_each_audit_plane_inventory_safety_condition(tmp_path: Path, classification, details) -> None:
     writer, kwargs = _prepare_bundle_for_finalize(tmp_path)
     finalize_bundle_contract(**kwargs)
     run_dir = writer.run_dir
     manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
     inventory_path = run_dir / manifest["api_inventory_path"]
     inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
-    inventory["safety"]["read_only"] = False
-    inventory["safety"]["write_actions"] = True
-    inventory["observed_calls"].append(
-        {
-            "id": "identity:bad:1",
-            "collector": "identity",
-            "name": "bad",
-            "endpoint": "/users",
-            "method": "PATCH",
-            "content_reads": False,
-            "write_actions": True,
-        }
-    )
+    observed_calls = inventory["observed_calls"]
+    added_index = len(observed_calls)
+    if classification == "aggregate_write_actions":
+        inventory["safety"]["write_actions"] = True
+    elif classification == "aggregate_not_read_only":
+        inventory["safety"]["read_only"] = False
+    elif classification == "method_only":
+        observed_calls.append({
+            "id": "identity:users", "collector": "identity", "method": "PATCH", "endpoint": "/users",
+            "access_mode": "read", "write_actions": False,
+        })
+    elif classification in {"power_platform_read", "other_post"}:
+        endpoint = "/providers/Microsoft.BusinessAppPlatform/listTenantSettings" if classification == "power_platform_read" else "/not-listTenantSettings"
+        observed_calls.append({
+            "id": "power_platform:settings", "collector": "power_platform", "method": "POST", "endpoint": endpoint,
+            "access_mode": "read", "write_actions": False,
+        })
     inventory_path.write_text(json.dumps(inventory, indent=2), encoding="utf-8")
 
     report = build_validation_report(run_dir=run_dir)
 
-    assert report["valid"] is False
-    assert "invalid_api_inventory_safety" in {item["code"] for item in report["issues"]}
+    assert report["valid"] is (not details)
+    expected_details = [
+        {**detail, "observed_call_index": added_index} if isinstance(detail, dict) else detail
+        for detail in details
+    ]
+    assert [item["details"] for item in report["issues"] if item["code"] == "invalid_api_inventory_safety"] == expected_details
 
 
 def test_api_inventory_recorder_maps_graph_call_permissions() -> None:
