@@ -85,17 +85,16 @@ def plant_gmail_forwarding_filter(t: Tenant) -> None:
     kind = t.rng.choice(("hidden_filter", "forward_filter", "auto_forward"))
     user = t.rng.choice(t.regular_users())["primaryEmail"]
     target = f"{t.tok.slot(f'relay-{t.tok.tag()}', 'identifier', 'mailboxSettings.forwarding')}@{t.other}"
-    for box in [b for b in t.mailboxes if b["userEmail"] == user]:
-        t.mailboxes.remove(box)  # one row per mailbox: the planted row replaces the clean one
+    # One row per mailbox: the plant goes into the row the mailbox has, beside the filters already there.
+    box = next((b for b in t.mailboxes if b["userEmail"] == user), None) or add_mailbox(t, user)
     if kind != "auto_forward":
         hidden = kind == "hidden_filter"
         filter_id = t.tok.slot(f"filter-{t.tok.tag()}", "system", "mailboxSettings.filters.id")
         action: dict[str, Any] = {"forward": target, **({"removeLabelIds": ["INBOX"]} if hidden else {})}
-        add_mailbox(t, user, forward_filter={"id": filter_id, "criteria": {"from": t.rng.choice(t.emails)}, "action": action})
+        box["filters"].append({"id": filter_id, "criteria": {"from": t.rng.choice(t.emails)}, "action": action})
         rules = ["google.gmail_hidden_forwarding_filter" if hidden else "google.gmail_filter_external_forwarding"]
         objects = [user, filter_id, target]
     else:
-        box = add_mailbox(t, user)
         box["autoForwarding"] = {"enabled": True, "emailAddress": target}
         box["forwardingAddresses"] = [{"forwardingEmail": target, "verificationStatus": "accepted"}]
         rules = ["google.gmail_external_forwarding"]

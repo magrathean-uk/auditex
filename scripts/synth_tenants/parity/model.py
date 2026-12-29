@@ -163,8 +163,11 @@ def focus_sections(spec: ParitySpec, index: int, sections: list[str], clean: boo
     return sorted(chosen)
 
 
-def build_model(spec: ParitySpec, index: int, pools: Pools, registry: Registry = REGISTRY) -> TenantModel:
-    """The tenant for ``(spec.seed, index)``. The same inputs give the same model, byte for byte."""
+def build_model(spec: ParitySpec, index: int, pools: Pools, registry: Registry = REGISTRY,
+                facts: dict[str, Any] | None = None) -> TenantModel:
+    """The tenant for ``(spec.seed, index)``. The same inputs give the same model, byte for byte.
+
+    ``facts`` seeds what the builders share; only the frozen reference archive needs it, to rebuild its older inputs."""
     if not 0 <= index < spec.count:
         raise ValueError(f"index {index} is outside 0..{spec.count - 1}")
     as_of = as_of_instant(spec.as_of)
@@ -173,7 +176,7 @@ def build_model(spec: ParitySpec, index: int, pools: Pools, registry: Registry =
     clean = spec.is_clean(index)
     mix, boosts = spec_mix(spec, clean), spec_boosts(spec, clean)
     calm = spec_mix(spec, True)
-    shared: dict[str, Any] = {}
+    shared: dict[str, Any] = dict(facts or {})
     model = TenantModel(spec.seed, index, spec.provider, iso(as_of), users, pools.digest(), clean)
     entries = registry.entries(spec.provider)
     model.focus = focus_sections(spec, index, [e.section for e in entries], clean)

@@ -56,7 +56,6 @@ def _lane_b(tmp_path: Path, sections: dict) -> tuple[dict, dict, set[str], dict]
     from azure_tenant_audit import cli
     from azure_tenant_audit.scuba_assessment import policy_catalogue
 
-    sections = aad.baseline_roles(sections)
     catalogue = policy_catalogue()["policies"]
     policies = sorted(p for p in catalogue if p.startswith("MS.AAD"))
     sample = json.loads((ROOT / "examples/demo_tenant/demo_tenant.json").read_text(encoding="utf-8"))
@@ -139,6 +138,52 @@ def test_clean_small_spec_tenants_replay_and_every_difference_is_explained(tmp_p
         _, _, _, result = _lane_b(directory, _build(spec, index, m365_pools).sections)
         assert result["valid"] is True
         assert result["unexplained"] == {}, (index, result["unexplained"])
+
+
+def test_ordinary_inputs_define_the_eight_roles_under_consistent_ids() -> None:
+    from scuba_parity import sweep
+
+    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
+
+    # The 24 tenants of the reference archive's spec, built as every new sweep builds them.
+    spec = parse_parity_spec({"family": "parity", "seed": 207391, "provider": "m365", "count": 24, "as_of": "2026-12-15",
+                              "users": [10, 20], "mix": {"pool": 0.4, "default": 0.4, "boundary": 0.2}, "clean_every": 5})
+    render, vectors = sweep.module_renderer("m365"), pools.load_pools("m365")
+    eight = {name: role_id for role_id, name in SCUBA_PRIVILEGED_ROLES.items()}
+    replayed = 0
+    for index in range(spec.count):
+        tenant = model.build_model(spec, index, vectors)
+        view = render(tenant)
+        assert {row["DisplayName"]: row["RoleTemplateId"] for row in view.export["privileged_roles"]} == eight, index
+        if "privileged_users" in tenant.focus:  # its user map takes boundary draws: roles and names of any kind
+            continue
+        users = view.export["privileged_users"]
+        held = {(user["id"], eight[role]) for user in users.values() for role in user["roles"]}
+        assert held == {(a["PrincipalId"], row["RoleTemplateId"]) for row in view.export["privileged_roles"]
+                        for a in row["Assignments"]}, index
+        if "privileged_roles" in view.export_only:
+            continue
+        replayed += 1
+        identity, governance = view.sample["identity"], view.sample["identity_governance"]
+        assert {row["displayName"]: row["id"] for row in identity["roleDefinitions"]["value"]} == eight, index
+        assert {(row["principalId"], row["roleDefinitionId"]) for row in identity["roleAssignments"]["value"]} == held
+        assert {row["roleDefinitionId"] for row in governance["roleManagementPolicyAssignments"]["value"]} == set(eight.values())
+        assert {(row["principalId"], row["roleDefinitionId"])
+                for row in governance["roleAssignmentScheduleInstances"]["value"]} == held
+    assert replayed >= 20
+
+
+def test_default_administrator_policies_name_the_ids_of_the_role_rows(m365_pools) -> None:
+    spec = _spec(mix={"pool": 0.0, "default": 1.0, "boundary": 0.0})
+    named = set()
+    for index in range(20):
+        sections = _build(spec, index, m365_pools).sections
+        ids = {row["DisplayName"]: row["RoleTemplateId"] for row in sections["privileged_roles"]}
+        included = {role for policy in sections["conditional_access_policies"]
+                    for role in policy["Conditions"]["Users"]["IncludeRoles"]}
+        assert included == {ids[role] for user in sections["privileged_users"].values() for role in user["roles"]}, index
+        named |= included
+    assert named == set(aad.BASELINE_ROLE_IDS.values())
 
 
 def test_clean_sections_hold_only_graph_role_rules_users_and_guest_roles() -> None:
