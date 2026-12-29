@@ -255,10 +255,12 @@ _PSEUDONYM_KEEP = rf"(?P<keep>(?<!\w)(?:User|Id|Group|Guid) {_HEX16}(?!\w))"
 _GUID_RE = OUTPUT_GUID_RE
 # The e-mail forms the plain pattern cannot see: the at sign spelled ``%40``, ``@``, ``&#64;`` or full-width.
 # Same start rules and bounds as ``OUTPUT_EMAIL_RE``; the local part may carry percent- and ``\u`` escapes.
+_ENCODED_EMAIL_SEPARATOR = r"%40|\\u0040|&#64;|＠"
+_ENCODED_EMAIL_SEPARATOR_RE = re.compile(_ENCODED_EMAIL_SEPARATOR, re.IGNORECASE)
 _ENCODED_EMAIL_RE = re.compile(
     r"(?:(?<![\w.!#$%*=^`{}~\\-])|(?<=\\[nrtbf])|(?<=%2[07]))"
     r"(?P<local>(?:\\u[0-9a-fA-F]{4}|%[0-9a-fA-F]{2}|[\w.!#$&'*+=?^`{|}~-]){1,64}?)"
-    r"(?P<sep>%40|\\u0040|&#64;|＠)"
+    rf"(?P<sep>{_ENCODED_EMAIL_SEPARATOR})"
     r"(?P<domain>[\w](?:[\w.-]{0,251}[\w])?)",
     re.IGNORECASE,
 )
@@ -487,10 +489,6 @@ def _privileged_keys(keys: Mapping[str, Any]) -> bool:
     if str(keys.get("principaltype", "")).lower() == "user" and ("roles" in keys or "rolenames" in keys or "counted" in keys):
         return True
     return keys.get("isuser") is True and ("roles" in keys or "rolenames" in keys)
-
-
-def _is_group(record: Mapping[Any, Any]) -> bool:
-    return str({_norm(k): v for k, v in record.items()}.get("principaltype", "")).lower() == "group"
 
 
 # D5: what marks a mapping as a directory person, and what is read from one (keys compared as ``_norm``).
@@ -1022,7 +1020,7 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     # under its own key.
                     if norm in _CUSTOMER_ID_KEYS and google_customer_id(member):
                         found.ids.add(member)
-                    if norm in _ROLE_KEYS or (_is_group(item) and norm == "displayname"):
+                    if norm in _ROLE_KEYS or (norm == "displayname" and str(normed.get("principaltype", "")).lower() == "group"):
                         if isinstance(member, str) and member:
                             found.vocabulary.add(member.lower())
                         elif isinstance(member, (list, tuple)):
@@ -1901,20 +1899,26 @@ def _person_keys(
         keep(required, phrase)
         joined(phrase)
         plain(phrase)
-    if given and family and accepted(_phrase(f"{family} {given}")):
-        keep(required, _phrase(f"{family} {given}"))
+    if given and family:
+        phrase = _phrase(f"{family} {given}")
+        if accepted(phrase):
+            keep(required, phrase)
     for swapped in map(_swapped, names):
-        if swapped is not None and accepted(_phrase(swapped)):
-            keep(required, _phrase(swapped))
-            joined(_phrase(swapped))
-            plain(_phrase(swapped))
+        if swapped is not None:
+            phrase = _phrase(swapped)
+            if accepted(phrase):
+                keep(required, phrase)
+                joined(phrase)
+                plain(phrase)
     for value in ids:
         local, at, _domain = value.partition("@")
         local_phrase = _phrase(local)
         if local_phrase.count(" ") >= 1 and accepted(local_phrase):  # ``alice.smith``; one token: addresses only
             keep(optional, local_phrase)
-        if at and accepted(_phrase(value)):
-            keep(optional, _phrase(value))  # ``alice smith contoso com`` (OneDrive segments)
+        if at:
+            phrase = _phrase(value)
+            if accepted(phrase):
+                keep(optional, phrase)  # ``alice smith contoso com`` (OneDrive segments)
     keys = list(dict.fromkeys((*required, *optional)))
     if len(keys) > _D5_MAX_KEYS_PER_PERSON:
         reasons.append("limit")
@@ -2100,9 +2104,10 @@ def _index_people(
             for raw in person[1]:
                 if _only_as_written(raw, vocabulary):
                     index.add_spelling(raw, canonical)
-                    masked = OUTPUT_EMAIL_RE.sub(_Redactor._mask_email, raw)
-                    if masked != raw:  # an address in the name is masked before names are looked for
-                        index.add_spelling(masked, canonical)
+                    if "@" in raw:
+                        masked = OUTPUT_EMAIL_RE.sub(_Redactor._mask_email, raw)
+                        if masked != raw:  # an address in the name is masked before names are looked for
+                            index.add_spelling(masked, canonical)
     # A form without titles or middle initials (``john smith`` of ``John A. Smith``) is added only where no recorded
     # spelling holds the phrase, so it never takes another person's name; between derived forms the smallest wins.
     table = index.table
@@ -2631,8 +2636,10 @@ class _Redactor:
         # A DNS-derived id (``dns_posture:<domain>:...``) names its domain wherever it is quoted (DNS-SHAREABLE).
         value = dns_ref_text(value, self._dns_name)
         value = self._secrets(value, minimal=self.markup)
-        value = OUTPUT_EMAIL_RE.sub(self._mask_email, value)
-        value = _ENCODED_EMAIL_RE.sub(self._mask_encoded_email, value)
+        if "@" in value:
+            value = OUTPUT_EMAIL_RE.sub(self._mask_email, value)
+        if _ENCODED_EMAIL_SEPARATOR_RE.search(value):
+            value = _ENCODED_EMAIL_RE.sub(self._mask_encoded_email, value)
         value = _GUID_RE.sub(self._mask_guid, value)
         if "personal" in value.lower():
             value = _HOSTED_OWNER_RE.sub(self._address_owner, value)
