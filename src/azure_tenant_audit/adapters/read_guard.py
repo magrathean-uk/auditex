@@ -491,9 +491,17 @@ def _language_word_in_place(tokens: list[_Token], index: int) -> bool:
 
 def _after_foreach_in(tokens: list[_Token], index: int) -> bool:
     """Whether ``tokens[index]`` follows ``foreach ($name in``, where PowerShell runs a command as it does after a pipe."""
-    before = [token for token in tokens[:index] if token.text != "\n"][-4:]
-    return (len(before) == 4 and before[3].text.lower() == "in" and before[2].kind == "var" and before[1].text == "("
-            and before[0].text.lower() == "foreach")
+    nearest = []
+    for offset in range(index - 1, -1, -1):
+        token = tokens[offset]
+        if token.text != "\n":
+            nearest.append(token)
+            if len(nearest) == 4:
+                break
+    if len(nearest) != 4:
+        return False
+    in_word, variable, opener, foreach_word = nearest
+    return in_word.text.lower() == "in" and variable.kind == "var" and opener.text == "(" and foreach_word.text.lower() == "foreach"
 
 
 def _command_words(script: str, adapter: str, extra: frozenset[str]) -> list[str]:

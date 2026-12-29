@@ -863,6 +863,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - PowerShell's own usage data and update check are switched off in every PowerShell process that Auditex starts.
 - The PowerShell read guard refuses a method call with white space after the dot, the `foreach` alias after a pipe,
   and three more ways to name message content in a Graph property list.
+- The PowerShell read guard checks only the four preceding significant tokens when recognizing a `foreach` loop (#528).
 - Power Platform DLP policy records count the connector groups that the service calls Confidential and General; they
   always showed zero. A policy whose groups cannot be counted shows no count.
 - The two Power Platform DLP checks use less memory on large exports. They read one policy at a time and stop
