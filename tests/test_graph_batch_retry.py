@@ -9,6 +9,8 @@ from support import GRAPH_TEST_TOKEN, graph_auth, graph_response
 
 from azure_tenant_audit.graph import (
     GRAPH_BATCH_CHUNK_SIZE,
+    GRAPH_ROOT,
+    INCOMPLETE_EVIDENCE,
     THROTTLE_POLICIES,
     GraphClient,
     GraphError,
@@ -219,11 +221,39 @@ def test_a_missing_item_answer_is_not_retried() -> None:
             return graph_response(200, {"responses": []})
 
     client, _, clock, _ = client_for(lambda url, n: ok(url))
-    client.session = Missing(lambda url, n: ok(url))  # type: ignore[assignment]
+    session = Missing(lambda url, n: ok(url))
+    client.session = session  # type: ignore[assignment]
 
     (result,) = client.get_batch(paths(1))
 
-    assert result["error_code"] == "BatchMissingResponse" and clock.waits == []
+    assert (result["status"], result["error_code"], result["body"]) == (502, "BatchMissingResponse", {})
+    assert len(session.posts) == 1 and clock.waits == []
+
+
+@pytest.mark.parametrize("duplicate_ids", [("0", "0"), (0, "0"), (0, "0", "0")])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_response_ids_are_ambiguous_in_either_order(duplicate_ids: tuple[int | str, ...], reverse: bool) -> None:
+    class Duplicate(BatchSession):
+        def request(self, method: str, url: str, **kwargs: Any) -> Any:
+            assert method == "POST" and url.endswith("/$batch")
+            self.posts.append(kwargs["json"]["requests"])
+            replies = [
+                {"id": identifier, "status": status, "body": {"value": []}}
+                for identifier, status in zip(duplicate_ids, (403, 200, 429), strict=False)
+            ]
+            replies += [{"id": "1", **ok("settled sibling")}, {"id": None, **ok("no request ID")}]
+            return graph_response(200, {"responses": replies[::-1] if reverse else replies})
+
+    client, _, clock, _ = client_for(lambda url, n: ok(url))
+    session = Duplicate(lambda url, n: ok(url))
+    client.session = session  # type: ignore[assignment]
+
+    ambiguous, settled, missing = client.get_batch(paths(3))
+
+    assert (ambiguous["status"], ambiguous["error_code"], ambiguous["body"]) == (502, INCOMPLETE_EVIDENCE, {})
+    assert (settled["status"], settled["body"]) == (200, {"value": [{"id": "settled sibling"}]})
+    assert (missing["status"], missing["error_code"], missing["body"]) == (502, "BatchMissingResponse", {})
+    assert len(session.posts) == 1 and not clock.waits
 
 
 def test_one_item_over_the_wait_budget_does_not_hold_back_the_others() -> None:
@@ -299,6 +329,7 @@ def test_a_failed_re_send_keeps_the_settled_answers_and_reads_nothing_twice() ->
     assert "retry_exhausted" not in results[1]
     assert results[2]["retry_exhausted"] is True and "Retry request failed: connection reset" in results[2]["error"]
     assert [name for name, _ in events if name == "graph.batch.retry_failed"] == ["graph.batch.retry_failed"]
+    assert client._held_seconds(paths(3)[2]["path"]) == 0.0
 
     # Through the endpoint reader: no fallback re-read of the chunk, only the two $batch POSTs.
     session.calls.clear()
@@ -377,11 +408,37 @@ def test_the_single_reads_after_an_unreadable_batch_share_one_wait_allowance() -
 
     from azure_tenant_audit.collectors._endpoint_reads import read_endpoints
 
-    client.session = AlwaysThrottled("/p", graph_response(200, {}))  # type: ignore[assignment]
+    session = AlwaysThrottled("/p", graph_response(200, {}))
+    client.session = session  # type: ignore[assignment]
     reads = read_endpoints(client, [item["path"] for item in paths(20)], rows=True)
 
     assert {read.status for read in reads} == {"failed"}
-    assert sum(wait for wait in clock.waits if wait > 1) <= THROTTLE_POLICIES["safe"].max_retry_wait_seconds
+    assert len(session.posts) == 1 and len(session.posts[0]) == GRAPH_BATCH_CHUNK_SIZE
+    assert session.singles == [f"{GRAPH_ROOT}{paths(1)[0]['path']}"] * 3
+    assert [wait for wait in clock.waits if wait > 1] == [50.0, 50.0]
+
+
+@pytest.mark.parametrize("overlapping", [False, True])
+def test_later_chunks_wait_only_until_the_original_retry_deadline(overlapping: bool) -> None:
+    def answer(url: str, attempt: int) -> dict[str, Any]:
+        if url.endswith("p0/rules"):
+            return throttled("150")
+        if overlapping and url.endswith("p1/rules"):
+            return throttled("180")
+        if url.endswith("p2/rules") and attempt == 1:
+            return throttled("100")
+        return ok(url)
+
+    client, session, clock, events = client_for(answer, mode="safe")
+    results = client.get_batch(paths(GRAPH_BATCH_CHUNK_SIZE + 1))
+
+    assert [len(post) for post in session.posts] == [GRAPH_BATCH_CHUNK_SIZE, 1, 1]
+    assert results[0]["retry_exhausted"] is True and results[-1]["status"] == 200
+    assert (results[1]["status"] == 429) is overlapping
+    assert [wait for wait in clock.waits if wait > 1] == [100.0, 80.0 if overlapping else 50.0]
+    assert [details["wait_seconds"] for name, details in events if name == "graph.request.throttle_wait"] == [
+        80.0 if overlapping else 50.0,
+    ]
 
 
 def test_an_item_with_a_long_retry_after_holds_the_later_chunks_of_its_service() -> None:

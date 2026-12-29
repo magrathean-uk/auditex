@@ -76,6 +76,7 @@ _DOWNLOAD_HOST_SUFFIXES = (
 READ_ONLY_METHODS = frozenset({"GET"})
 _BATCH_ENVELOPE_KEYS = frozenset({"requests"})
 _BATCH_INNER_KEYS = frozenset({"id", "method", "url", "headers", "dependsOn"})
+_MISSING_BATCH_ITEM = object()
 _BODY_KWARGS = frozenset({"json", "data", "files"})
 # Headers that make a server treat a GET or POST as another method; a read never needs them.
 _METHOD_OVERRIDE_HEADERS = frozenset({"x-http-method-override", "x-http-method", "x-method-override"})
@@ -448,8 +449,11 @@ class GraphClient:
         """Remember a ``Retry-After`` that is not waited out, so that the next read of the service does not ignore it."""
         seconds = _retry_after_seconds(retry_after)
         if seconds is not None and seconds > 0:
-            service = self._throttle_service(url)
-            self._hold_until[service] = max(self._hold_until.get(service, 0.0), self._monotonic() + seconds)
+            self._remember_throttle_deadline(url, self._monotonic() + seconds)
+
+    def _remember_throttle_deadline(self, url: str, deadline: float) -> None:
+        service = self._throttle_service(url)
+        self._hold_until[service] = max(self._hold_until.get(service, 0.0), deadline)
 
     def _held_seconds(self, url: str) -> float:
         return max(self._hold_until.get(self._throttle_service(url), 0.0) - self._monotonic(), 0.0)
@@ -1053,6 +1057,8 @@ class GraphClient:
         *,
         result_limit: int | None = None,
     ) -> Iterator[dict[str, Any]]:
+        if result_limit is not None and result_limit <= 0:
+            return
         yielded = 0
         for payload in self.iter_pages(path, params=params):
             values = payload.get("value")
@@ -1060,10 +1066,10 @@ class GraphClient:
                 # A page without its list is an unreadable answer, never an empty list.
                 raise GraphError(f"Non-list page payload from {path}", request=path, error_code=INCOMPLETE_EVIDENCE)
             for row in values:
-                if result_limit is not None and yielded >= result_limit:
-                    return
                 yield row
                 yielded += 1
+                if result_limit is not None and yielded >= result_limit:
+                    return
 
     def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         return list(self.iter_items(path, params=params))
@@ -1135,6 +1141,7 @@ class GraphClient:
         if not pending:
             return entries
         attempt = 0
+        throttle_deadlines: dict[int, float] = {}
         while True:
             attempt += 1
             try:
@@ -1159,12 +1166,17 @@ class GraphClient:
                     {"attempt": attempt, "urls": [batch_requests[index]["url"] for index in pending], "error": str(exc)},
                 )
                 break
+            received_at = self._monotonic()
             retry: list[int] = []
             for index in pending:
-                entry = self._batch_entry(chunk[index], responses_by_id.get(str(index)))
+                entry = self._batch_entry(chunk[index], responses_by_id.get(str(index), _MISSING_BATCH_ITEM))
                 if attempt > 1:
                     entry["attempts"] = attempt
                 entries[index] = entry
+                if entry["status"] in BATCH_RETRY_STATUSES:
+                    delay = _retry_after_seconds(_header(entry.get("headers"), "Retry-After"))
+                    if delay is not None and delay > 0:
+                        throttle_deadlines[index] = received_at + delay
                 if self._batch_item_retryable(entry["status"], attempt, policy):
                     retry.append(index)
             # Each item waits its own delay: one whose delay passes the remaining budget is left as a gap and does
@@ -1197,9 +1209,12 @@ class GraphClient:
             index for index, entry in enumerate(entries)
             if entry.get("status") in BATCH_RETRY_STATUSES and entry.get("error_code") != THROTTLE_HOLD
         ]
+        now = self._monotonic()
         for index in exhausted:
             entry = entries[index]
-            self._note_throttle(paths[index], _header(entry.get("headers"), "Retry-After"))
+            deadline = throttle_deadlines.get(index)
+            if deadline is not None and deadline > now:
+                self._remember_throttle_deadline(paths[index], deadline)
             entry["retry_exhausted"] = True
             entry["error"] = (
                 f"Graph batch item still answered HTTP {entry['status']} after {entry.get('attempts', 1)} attempts"
@@ -1245,7 +1260,7 @@ class GraphClient:
 
     def _post_batch(
         self, batch_requests: list[dict[str, Any]], *, wait_budget: _WaitBudget | None = None
-    ) -> dict[str, dict[str, Any]]:
+    ) -> dict[str, dict[str, Any] | None]:
         response = self._request("POST", f"{GRAPH_ROOT}/$batch", wait_budget=wait_budget, json={"requests": batch_requests})
         if response.status_code >= 400:
             payload: Any
@@ -1271,16 +1286,25 @@ class GraphClient:
         if not isinstance(responses, list):
             raise GraphError("Graph batch returned no responses array.", request=response.url)
 
-        responses_by_id: dict[str, dict[str, Any]] = {}
+        responses_by_id: dict[str, dict[str, Any] | None] = {}
         for response_item in responses:
             if isinstance(response_item, dict):
                 response_id = response_item.get("id")
                 if response_id is not None:
-                    responses_by_id[str(response_id)] = response_item
+                    response_id = str(response_id)
+                    responses_by_id[response_id] = None if response_id in responses_by_id else response_item
         return responses_by_id
 
     @staticmethod
     def _batch_entry(request_spec: dict[str, Any], response_item: Any) -> dict[str, Any]:
+        if response_item is None:
+            return {
+                "request": request_spec,
+                "status": 502,
+                "body": {},
+                "error_code": INCOMPLETE_EVIDENCE,
+                "error": "Graph batch returned multiple entries for one request; evidence withheld.",
+            }
         if not isinstance(response_item, dict):
             return {
                 "request": request_spec,
