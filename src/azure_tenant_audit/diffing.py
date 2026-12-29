@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from .citations import build_citation_summary, dedupe_citations
+from .effective_admins import ROUTE_ELIGIBLE
 from .guarded_io import UnsafeRunFileError
 from .run_files import hash_run_file, read_run_file
 from .tenant_identity import canonical_tenant_uuid
@@ -14,8 +15,7 @@ from .waivers import accepted_risk_summary, is_accepted_status
 
 
 class MalformedRunEvidence(ValueError):
-    """A regular, admitted artifact the comparison cannot read: a normalised artifact that is not a JSON object or
-    whose records are not a list, or a report pack that is not a JSON object with a findings list."""
+    """A regular, admitted artifact that the comparison cannot read as evidence."""
 
     def __init__(self, run_dir: Path, relative: str) -> None:
         super().__init__(f"run artifact {relative} is not readable JSON of its shape")
@@ -316,10 +316,10 @@ def _load_records(run_dir: Path, path: Path) -> tuple[str, list[dict[str, Any]]]
         raise MalformedRunEvidence(run_dir, relative.as_posix())
     kind = str(payload.get("kind") or path.stem)
     records = payload.get("records", [])
-    if not isinstance(records, list):
-        # Present but not a list: the rows are unknown, not gone, so they must not read as removed.
+    if not isinstance(records, list) or any(not isinstance(item, dict) for item in records):
+        # Unreadable rows must not be counted as removed.
         raise MalformedRunEvidence(run_dir, relative.as_posix())
-    return kind, [item for item in records if isinstance(item, dict)]
+    return kind, records
 
 
 # A row's comparison key: whether it is positional (the row carries no identity field), then its readable text. Keeping
@@ -531,7 +531,13 @@ class _RowReads:
 
     def _sources(self, kind: str, row: Mapping[str, Any]) -> tuple[str, ...]:
         if kind in _DERIVED_KIND_SOURCES:
-            return _DERIVED_KIND_SOURCES[kind]
+            sources = _DERIVED_KIND_SOURCES[kind]
+            if kind == "effective_admin_set" and (
+                ROUTE_ELIGIBLE in (row.get("routes") or [])
+                or any(isinstance(role, dict) and role.get("group_assignment") == "eligible" for role in row.get("roles") or [])
+            ):
+                return (*sources, "identity_governance.roleEligibilitySchedules")
+            return sources
         name = row.get("source") or row.get("source_section")
         if not isinstance(name, str):
             return ()
@@ -547,12 +553,12 @@ class _RowReads:
     def _source_gap(self, side: str, source: str) -> str | None:
         collector = source.split(".", 1)[0]
         statuses = self._statuses[side]
+        section = self._sections[side].get(source)
         if not statuses or not any(collector in known for known in self._statuses.values()):
-            return None
+            return f"section_failed:{source}" if section and section.get("collection_status") == "failed" else None
         if collector not in statuses:
             return f"collector_not_run:{collector}"
         complete, status = statuses[collector]
-        section = self._sections[side].get(source)
         if complete:
             return f"section_failed:{source}" if section and section.get("collection_status") == "failed" else None
         if section and section.get("complete") is True and section.get("collection_status") == "collected":

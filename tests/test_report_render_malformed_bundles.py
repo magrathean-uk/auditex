@@ -77,13 +77,17 @@ def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_pa
     run = _copy(templates, "gws", tmp_path)
 
     def plant(pack: dict[str, Any]) -> None:
-        pack["breach_sweep"]["signals"][0]["finding_count"] = number
+        signals = {signal["id"]: signal for signal in pack["breach_sweep"]["signals"]}
+        signals["gws.dwd_client"]["finding_count"] = number
+        signals["gws.oauth_scope"]["finding_count"] = 0
 
     _edit(run / "reports" / "report-pack.json", plant)
 
     content = preview_report(run_dir=str(run), format_name="json", profile=profile)["content"]
     assert "Infinity" not in content and "NaN" not in content
-    _strict(content)
+    signals = {signal["id"]: signal for signal in _strict(content)["sections"]["breach_sweep"]["signals"]}
+    assert signals["gws.dwd_client"]["finding_count"] is None
+    assert signals["gws.oauth_scope"]["finding_count"] == 0
 
 
 # ---- reporting.py preview_report: a legacy Google tenant id that is a JSON literal -------------------------------

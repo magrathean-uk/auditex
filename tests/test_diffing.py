@@ -3,8 +3,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
+from auditex.compare import compare_runs
 from auditex.mcp_server import diff_runs
-from azure_tenant_audit.diffing import diff_run_directories
+from azure_tenant_audit.diffing import MalformedRunEvidence, diff_run_directories
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -377,3 +380,67 @@ def test_rows_of_a_collector_the_later_run_could_not_read_are_not_removed(tmp_pa
     diff = diff_run_directories(whole, partial)
     assert diff["changes"]["users"]["removed"] == users[1:]
     assert [row["kind"] for row in diff["not_compared"]] == ["groups"]
+
+
+@pytest.mark.parametrize(
+    ("governance", "section_status", "reason"),
+    [
+        ("blocked_permission", "failed", "collector_blocked_permission:identity_governance"),
+        ("complete", "failed", "section_failed:identity_governance.roleEligibilitySchedules"),
+        ("partial_success", "collected", None),
+    ],
+)
+def test_effective_admin_drift_requires_eligibility_read(
+    tmp_path: Path, governance: str, section_status: str, reason: str | None,
+) -> None:
+    source = "identity_governance.roleEligibilitySchedules"
+    eligible_admins = [
+        {"key": "eligible:alice", "routes": ["pim_eligible"]},
+        {"key": "eligible:bob", "routes": ["via_group"], "roles": [{"group_assignment": "eligible"}]},
+    ]
+    direct_admin = {"key": "active:carol", "routes": ["direct_active"]}
+
+    def write(side: str, status: str, section: str, records: list[dict]) -> Path:
+        run = tmp_path / side
+        _write_json(run / "run-manifest.json", {"tenant_name": "acme", "run_id": side})
+        _write_json(run / "normalized" / "effective_admin_set.json", {"kind": "effective_admin_set", "records": records})
+        _write_json(run / "normalized" / "coverage_ledger.json", {"records": [
+            {"collector": "identity", "coverage_status": "complete"},
+            {"collector": "identity_governance", "coverage_status": status},
+        ]})
+        _write_json(run / "normalized" / "normalization_coverage.json", {"records": [
+            {"key": source, "source": source, "complete": section == "collected", "collection_status": section},
+        ]})
+        return run
+
+    full = write("has-admins", "complete", "collected", [direct_admin, *eligible_admins])
+    no_rows = write("no-admins", governance, section_status, [])
+    for left, right, direction, side in (
+        (full, no_rows, "removed", "current"), (no_rows, full, "added", "baseline"),
+    ):
+        delta = diff_run_directories(left, right)
+        assert delta["changes"]["effective_admin_set"][direction] == ([direct_admin] if reason else [direct_admin, *eligible_admins])
+        assert delta["not_compared"] == ([{
+            "kind": "effective_admin_set", "count": 2, "direction": direction, "run_without_evidence": side, "reason": reason,
+        }] if reason else [])
+
+
+def test_comparison_refuses_unreadable_rows_but_accepts_metadata_only_artifacts(tmp_path: Path) -> None:
+    before, after = tmp_path / "before", tmp_path / "after"
+    for day, run in enumerate((before, after), 1):
+        _write_json(run / "run-manifest.json", {"tenant_name": "acme", "run_id": run.name, "created_utc": f"2026-10-0{day}T00:00:00Z"})
+        _write_json(run / "normalized" / "snapshot.json", {"tenant_name": "acme", "run_id": run.name})
+    record = {"key": "user:alice"}
+    _write_json(before / "normalized" / "users.json", {"records": [record]})
+    current = after / "normalized" / "users.json"
+    _write_json(current, {"records": [None]})
+
+    with pytest.raises(MalformedRunEvidence, match=r"normalized/users\.json"):
+        diff_run_directories(before, after)
+    blocked = compare_runs([before, after])["baseline_diff"]
+    assert (blocked["status"], blocked["reason"], blocked["changes"]) == ("blocked", "run_evidence_malformed:current", {})
+
+    _write_json(current, {"records": []})
+    compared = compare_runs([before, after])["baseline_diff"]
+    assert compared["status"] == "ok"
+    assert compared["changes"]["users"]["removed"] == [record]

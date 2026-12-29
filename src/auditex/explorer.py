@@ -405,10 +405,9 @@ def _organization(run_dir: Path) -> dict[str, Any]:
     return {}
 
 
-def _tenant_meta(run_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
-    from .run_bundle import RunBundle
-
-    metadata = RunBundle(run_dir).metadata()
+def _tenant_meta(bundle: RunBundle, manifest: dict[str, Any]) -> dict[str, Any]:
+    run_dir = bundle.run_dir
+    metadata = bundle.metadata()
     organization = _organization(run_dir)
     domain = ""
     for row in _records(_read_json(run_dir / "normalized" / "domain_hybrid_objects.json", {})):
@@ -485,10 +484,13 @@ def _section_gap_text(gap: dict[str, Any]) -> str:
     return f"{_text(gap.get('section')) or 'section'} ({why}{count})"
 
 
-def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict[str, Any]) -> list[dict[str, Any]]:
+def _collector_rows(
+    run_dir: Path, manifest: dict[str, Any], data_handling: dict[str, Any], *, bundle: RunBundle | None = None,
+) -> list[dict[str, Any]]:
+    bundle = bundle if bundle is not None else RunBundle(run_dir)
     selected = collector_names(manifest.get("selected_collectors")) or collector_names(data_handling.get("collectors"))
     # One that a preflight found blocked, or that an earlier session of a resumed run read, was selected as well.
-    selected = list(dict.fromkeys([*selected, *selected_collectors(RunBundle(run_dir))]))
+    selected = list(dict.fromkeys([*selected, *selected_collectors(bundle)]))
     definitions = collector_definitions()
     preset = _text(manifest.get("collector_preset"))
     # A run that records no selection cannot say what it left out.
@@ -498,14 +500,14 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
     coverage = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))}
     capability = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "capability_matrix.json", {}))}
     offline = _text(manifest.get("mode")) == "offline"
-    _, readiness = RunBundle(run_dir).live_readiness()
+    _, readiness = bundle.live_readiness()
     untrusted_rows = readiness.get("cannot_trust") if isinstance(readiness, dict) else []
     untrusted = {_text(name) for name in untrusted_rows} if isinstance(untrusted_rows, list) else set()
     read_coverage = _read_json(run_dir / "coverage.json", [])
     successful_reads = collectors_with_successful_reads(read_coverage)
     section_gaps = _section_gaps(manifest)
     # A Microsoft 365 probe writes no ledger; its summary says of each surface whether the sample could be read.
-    probed = {_text(row.get("name")): row for row in RunBundle(run_dir).summary().get("collectors") or [] if isinstance(row, dict)}
+    probed = {_text(row.get("name")): row for row in bundle.summary().get("collectors") or [] if isinstance(row, dict)}
     rows = []
     for name in universe:
         definition = definitions.get(name) if isinstance(definitions.get(name), dict) else {}
@@ -834,9 +836,10 @@ def _route_evaluation(
 # --------------------------------------------------------------------------- detection
 
 
-def _detection_detail(signal: dict[str, Any], record: dict[str, Any]) -> str:
-    status = _text(signal.get("status"))
-    reason = _text(signal.get("reason"))
+def _detection_detail(status: str, reason: str, record: dict[str, Any]) -> str:
+    detail = _DETECTION_DETAILS.get(reason, _humanise(reason))
+    if status == "unknown":
+        return f"Not verified: {detail[:1].lower() + detail[1:]}" if detail else "Not verified"
     observed = record.get("observed_value")
     if reason == "bypass_associations_present":
         count = observed if isinstance(observed, int) and not isinstance(observed, bool) else None
@@ -844,11 +847,15 @@ def _detection_detail(signal: dict[str, Any], record: dict[str, Any]) -> str:
     if reason == "enabled_alert_policies" and isinstance(observed, dict):
         return f"{observed.get('enabled_count')} of {observed.get('policy_count')} alert policies enabled"
     if reason == "enabled_risk_policies" and isinstance(observed, dict):
-        names = [str(name) for name in observed.get("policies") or []]
-        return f"{_plural(len(names), 'risk-based policy', 'risk-based policies')} enabled" + (f": {', '.join(names)}" if names else "")
-    detail = _DETECTION_DETAILS.get(reason, _humanise(reason))
-    if status == "unknown":
-        return f"Not verified: {detail[:1].lower() + detail[1:]}" if detail else "Not verified"
+        policies = observed.get("policies")
+        names = [name for name in policies if isinstance(name, str) and name] if isinstance(policies, list) else []
+        count = observed.get("policy_count")
+        if type(count) is not int or count < 0:
+            return "Enabled risk-based policy count not recorded" + (f". Examples: {', '.join(names)}" if names else "")
+        headline = f"{_plural(count, 'risk-based policy', 'risk-based policies')} enabled"
+        if not names or count == 0:
+            return headline
+        return headline + (". Examples: " if count > len(names) else ": ") + ", ".join(names[:count])
     return detail or ("Verified on" if status == "on" else "Verified off")
 
 
@@ -861,14 +868,15 @@ def _detection(coverage: dict[str, Any], run_dir: Path) -> dict[str, Any] | None
     for signal in signals:
         ref = _ref_key(signal.get("evidence_ref"))
         record = records.get(ref[1], {}) if ref else {}
-        status = _text(signal.get("status"))
+        raw_status = signal.get("status")
+        status = raw_status if raw_status in ("on", "off") else "unknown"
         rows.append(
             {
                 "key": _text(signal.get("name")),
                 "title": _text(signal.get("title") or signal.get("name")),
                 "why": _text(signal.get("why_it_matters")),
-                "status": status if status in {"on", "off"} else "unknown",
-                "detail": _detection_detail(signal, record),
+                "status": status,
+                "detail": _detection_detail(status, _text(signal.get("reason")), record),
                 "source": _text((signal.get("evidence_ref") or {}).get("source_name")),
             }
         )
@@ -1219,7 +1227,7 @@ def _verdict(
 ) -> tuple[str, str]:
     """The scoped conclusion and the next action.
 
-    ``paths`` are evaluated routes only: an illustrative sequence of related findings is not a route to admin control.
+    ``paths`` contains evaluated routes and illustrative sequences of related findings. Only routes count towards control.
     ``route_state`` and ``route_count`` come from the evaluation of the privilege graph (``_route_evaluation``).
     ``coverage_gaps`` are the surfaces that counted towards the grade because their evidence could not be read.
     """
@@ -1355,19 +1363,24 @@ def _path_headline(foothold: str, target: str, hop_count: int) -> str:
 @guarded_operation
 def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     """Return the explorer payload for one finalized run directory."""
-    run_dir = Path(run_dir)
-    current_context().bind_run(run_dir)
-    manifest = _read_json(run_dir / "run-manifest.json", {})
-    manifest = manifest if isinstance(manifest, dict) else {}
-    report_pack = _read_json(run_dir / "reports" / "report-pack.json", {})
+    path = Path(run_dir)
+    current_context().bind_run(path)
+    return _build_explorer_data(RunBundle(path))
+
+
+def _build_explorer_data(bundle: RunBundle) -> dict[str, Any]:
+    from .run_bundle import summarize_recomputed_validation
+
+    run_dir = bundle.run_dir
+    manifest = bundle.manifest()
+    pack_path, report_pack = bundle.report_pack()
+    if manifest.get("report_pack_path") and pack_path and bundle.unreadable_finding_source() == pack_path.relative_to(run_dir).as_posix():
+        raise ExplorerCompareError("the declared report pack is unreadable")
     report_pack = report_pack if isinstance(report_pack, dict) else {}
     data_handling = _read_json(run_dir / "data-handling.json", {})
     data_handling = data_handling if isinstance(data_handling, dict) else {}
     validation = _read_json(run_dir / "validation.json", {})
     validation = validation if isinstance(validation, dict) else {}
-    from .run_bundle import RunBundle, summarize_recomputed_validation
-
-    bundle = RunBundle(run_dir)
     # The same sources, in the same order, as the report: the pack's findings, then the legacy findings file.
     raw_findings = bundle.finding_rows()
     findings_source = bundle.finding_source_state()
@@ -1393,7 +1406,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     detection_raw = report_pack.get("detection_coverage") if isinstance(report_pack.get("detection_coverage"), dict) else {}
     detection = _detection(detection_raw, run_dir)
     baselines = _baselines(report_pack.get("baseline_alignment") if isinstance(report_pack.get("baseline_alignment"), dict) else {})
-    collectors = _collector_rows(run_dir, manifest, data_handling)
+    collectors = _collector_rows(run_dir, manifest, data_handling, bundle=bundle)
     # A retired collector of an older run keeps its row; the counts are those of the collectors that can be selected.
     counted = [row for row in collectors if row["collector"] not in RETIRED_COLLECTORS]
     coverage = {
@@ -1418,8 +1431,6 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         for name, gaps in _section_gaps(manifest).items()
         if name in selected_names and any(not is_expected_skip(gap) for gap in gaps)
     )
-    routes = [path for path in paths if path["kind"] == "route"]
-
     refs: list[tuple[str, str]] = []
     for path in paths:
         refs.extend((hop["evidence"]["artifact"], hop["evidence"]["key"]) for hop in path["hops"] if hop["evidence"]["key"])
@@ -1448,7 +1459,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         action = "Restore the findings from the original run folder, or re-run the audit, before relying on this result."
     else:
         verdict, action = _verdict(
-            grade, open_counts, findings, routes, coverage, detection, nv_areas,
+            grade, open_counts, findings, paths, coverage, detection, nv_areas,
             route_state=route_evaluation["state"],
             route_count=route_evaluation["route_count"],
             coverage_gaps=_active_coverage_gaps(
@@ -1482,7 +1493,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "platform_label": {"m365": "Microsoft 365", "google_workspace": "Google Workspace"}.get(platform, _humanise(platform)),
         "plane": _text(manifest.get("plane")),
         "preset": preset,
-        "meta": _tenant_meta(run_dir, manifest),
+        "meta": _tenant_meta(bundle, manifest),
         "synthetic": synthetic,
         "provenance": provenance,
         "contract_valid": bool(validation.get("valid")) and recomputed.get("valid") is not False,
@@ -1552,12 +1563,14 @@ def _identity_guard(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return gate
 
 
-def _classify_pair(before_dir: Path, after_dir: Path) -> dict[str, Any] | None:
+def _classify_pair(before: Path | RunBundle, after: Path | RunBundle) -> dict[str, Any] | None:
     """The comparison's own classification of the two run folders (``auditex compare``), or ``None`` when unavailable."""
     from .compare import _finding_delta_and_drift
 
+    left = before if isinstance(before, RunBundle) else RunBundle(before)
+    right = after if isinstance(after, RunBundle) else RunBundle(after)
     try:
-        delta, _ = _finding_delta_and_drift({"path": str(before_dir)}, {"path": str(after_dir)})
+        delta, _ = _finding_delta_and_drift({"_bundle": left}, {"_bundle": right}, include_rename_matches=True)
     except UnsafeRunFileError:
         raise
     except (OSError, ValueError, KeyError, TypeError):
@@ -1594,7 +1607,9 @@ def _paths_note(before: dict[str, Any], after: dict[str, Any]) -> str:
     )
 
 
-def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict[str, Any] | None = None) -> dict[str, Any]:
+def _compare(
+    before: dict[str, Any], after: dict[str, Any], classification: dict[str, Any] | None = None, *, dated: bool | None = None,
+) -> dict[str, Any]:
     """Before/after of two runs.
 
     ``classification`` is ``auditex compare``'s finding delta for the pair (new, newly assessed, resolved, not reassessed,
@@ -1602,12 +1617,22 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
     not called resolved and one absent from the earlier run is not called new.
     """
     identity_context = _identity_guard([before, after])
+    dates_known = all(run.get("created_instant") for run in (before, after)) if dated is None else dated
+    unavailable = {side: run["findings_source"] for side, run in (("a", before), ("b", after))
+                   if run.get("findings_source") in {"missing", "unreadable"}}
+    verification = (classification or {}).get("verification") or {}
+    blocked = _blocked_pair(verification)
+    if unavailable:
+        classification = None
     old = {row["id"]: row for row in before["findings"]}
     new = {row["id"]: row for row in after["findings"]}
-    absent_later = [row for key, row in old.items() if key not in new]
-    absent_earlier = [row for key, row in new.items() if key not in old]
-    moved = [(old[key], new[key]) for key in old if key in new and old[key]["severity"] != new[key]["severity"]]
-    status_moved = [(old[key], new[key]) for key in old if key in new and old[key]["status"] != new[key]["status"]]
+    pairs = {key: key for key in old if key in new}
+    pairs.update({previous: current for current, previous in ((classification or {}).get("rename_matches") or {}).items()
+                  if previous in old and current in new})
+    paired_after = set(pairs.values())
+    absent_later = [row for key, row in old.items() if key not in pairs] if not unavailable else []
+    absent_earlier = [row for key, row in new.items() if key not in paired_after] if not unavailable else []
+    matched = [(old[previous], new[current]) for previous, current in pairs.items()] if not unavailable else []
 
     def brief(row: dict[str, Any], **extra: Any) -> dict[str, Any]:
         return {"id": row.get("id"), "title": row.get("title"), "object": row.get("object", ""), "severity": row["severity"], **extra}
@@ -1621,7 +1646,6 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
     not_reassessed: list[dict[str, Any]] = []
     added: list[dict[str, Any]] = []
     newly_assessed: list[dict[str, Any]] = []
-    blocked = None
     if classification is not None:
         resolved = [brief(lookup(old, item)) for item in classification.get("resolved") or []]
         not_reassessed = [
@@ -1633,7 +1657,6 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             brief(lookup(new, item), reason=item.get("reason"), reason_text=reason_text(item.get("reason"), side="baseline"))
             for item in classification.get("newly_assessed") or []
         ]
-        blocked = _blocked_pair(classification.get("verification") or {})
     changed = [
         {
             **brief(newer),
@@ -1642,19 +1665,20 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             "status": older["status"],
             "to_status": newer["status"],
         }
-        for older, newer in moved
+        for older, newer in matched
+        if older["severity"] != newer["severity"]
     ]
     status_changes = [
         {**brief(newer), "status": older["status"], "to_status": newer["status"]}
-        for older, newer in status_moved
-        if older["severity"] == newer["severity"]
+        for older, newer in matched
+        if older["severity"] == newer["severity"] and older["status"] != newer["status"]
     ]
 
     def band(items: list[dict[str, Any]], severity: str, key: str = "severity") -> int:
         return sum(1 for row in items if row[key] == severity)
 
     rows = []
-    for severity in _FINDING_SEVERITIES:
+    for severity in (() if unavailable else _FINDING_SEVERITIES):
         if severity == "unknown" and not (before["counts"].get(severity) or after["counts"].get(severity)):
             continue
         row = {
@@ -1667,7 +1691,8 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             "moved_out": band(changed, severity),
             "moved_in": band(changed, severity, "to_severity"),
         }
-        row["reconciles"] = row["before"] - row["absent_later"] - row["moved_out"] + row["absent_earlier"] + row["moved_in"] == row["after"]
+        leaving = row["absent_later"]
+        entering = row["absent_earlier"]
         if classification is not None:
             row.update(
                 resolved=band(resolved, severity),
@@ -1675,10 +1700,18 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
                 added=band(added, severity),
                 newly_assessed=band(newly_assessed, severity),
             )
+            # Several legacy findings can share a single current ID. Only the matched representative can move bands.
+            if other_leaving := leaving - row["resolved"] - row["not_reassessed"]:
+                row["other_absent_later"] = other_leaving
+            if other_entering := entering - row["added"] - row["newly_assessed"]:
+                row["other_absent_earlier"] = other_entering
+            leaving = row["resolved"] + row["not_reassessed"] + row.get("other_absent_later", 0)
+            entering = row["added"] + row["newly_assessed"] + row.get("other_absent_earlier", 0)
+        row["reconciles"] = row["before"] - leaving - row["moved_out"] + entering + row["moved_in"] == row["after"]
         rows.append(row)
 
-    def run_ref(run: dict[str, Any], side: str) -> dict[str, Any]:
-        verification = (classification or {}).get("verification", {}).get(side) or {}
+    def run_ref(run: dict[str, Any], side: str, source_key: str) -> dict[str, Any]:
+        check = verification.get(side) or {}
         return {
             "run_id": run.get("run_id"),
             "run_name": run["run_name"],
@@ -1687,24 +1720,24 @@ def _compare(before: dict[str, Any], after: dict[str, Any], classification: dict
             "as_of": run.get("as_of"),
             "grade": run["risk"]["grade"],
             "score": run["risk"]["score"],
-            "findings": len(run["findings"]),
-            "integrity": verification.get("integrity"),
-            "problem": verification.get("problem"),
-            "verified": bool(verification) and verification.get("problem") is None,
+            "findings": None if source_key in unavailable else len(run["findings"]),
+            "integrity": check.get("integrity"),
+            "problem": check.get("problem"),
+            "verified": check.get("integrity") == "verified" and check.get("problem") is None,
         }
 
     def detection_of(run: dict[str, Any]) -> dict[str, Any] | None:
         return run.get("detection")
 
     before_detection, after_detection = detection_of(before), detection_of(after)
-    dated = bool(before.get("created_instant")) and bool(after.get("created_instant"))
     return {
-        "a": run_ref(before, "baseline"),
-        "b": run_ref(after, "current"),
+        "a": run_ref(before, "baseline", "a"),
+        "b": run_ref(after, "current", "b"),
         "compare_context": identity_context,
         "classified": classification is not None,
-        "dated": dated,
+        "dated": dates_known,
         "blocked": blocked,
+        "findings_unavailable": unavailable,
         "rows": rows,
         "resolved": resolved,
         "not_reassessed": not_reassessed,
@@ -1739,18 +1772,19 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
         raise ExplorerCompareError("at least one run directory is required")
     for path in dirs:
         current_context().bind_run(path)
-    runs = [build_explorer_data(path) for path in dirs]
+    bundles = [RunBundle(path) for path in dirs]
+    runs = [_build_explorer_data(bundle) for bundle in bundles]
     if len(runs) > 1:
         _identity_guard(runs)
     primary = runs[0]
-    instants = [run.get("created_instant") for run in runs]
-    if all(instants):
+    instants = [_instant(run.get("created_utc")) for run in runs]
+    dated = all(instant is not None for instant in instants)
+    if dated:
         order = sorted(range(len(runs)), key=lambda index: (instants[index], runs[index]["run_name"], index))
     else:
         order = list(range(len(runs)))
     ordered = [runs[index] for index in order]
-    ordered_dirs = [dirs[index] for index in order]
-    classification = _classify_pair(ordered_dirs[0], ordered_dirs[-1]) if len(ordered) > 1 else None
+    classification = _classify_pair(bundles[order[0]], bundles[order[-1]]) if len(ordered) > 1 else None
     return {
         "format": "auditex-explorer",
         "format_version": FORMAT_VERSION,
@@ -1758,7 +1792,7 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
         "risk_bands": [{"grade": grade, "from": low, "to": high} for grade, low, high in _RISK_BANDS],
         "runs": ordered,
         "default_run": ordered.index(primary),
-        "compare": _compare(ordered[0], ordered[-1], classification) if len(ordered) > 1 else None,
+        "compare": _compare(ordered[0], ordered[-1], classification, dated=dated) if len(ordered) > 1 else None,
     }
 
 
