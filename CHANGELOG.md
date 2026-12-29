@@ -107,6 +107,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).
 - Unreadable licensing entries no longer establish that an Intune licence is absent (#401).
 - Invalid collector configuration, non-object service-account files, and PowerShell start failures return diagnostics (#386).
+- The first collector checkpoint records its time window. Partial workload notices leave exit status to final validation,
+  and a timeout preserves the output and resume hint even when a multibyte character is cut (#385).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.

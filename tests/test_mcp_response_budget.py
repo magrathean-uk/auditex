@@ -340,7 +340,7 @@ def test_a_cut_command_log_keeps_how_the_run_ended(tmp_path, monkeypatch) -> Non
     from auditex.mcp_registry import TOOL_REGISTRY, serve_handler
 
     monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
-    last = "Partial: purview did not finish; run status partial, exit 0; see diagnostics"
+    last = "Partial: purview did not finish. See diagnostics."
     log = "first line\n" + "Graph throttled the request; waiting 10 s\n" * 4_000 + last + "\n"
     entry = next(item for item in TOOL_REGISTRY if item.name == "auditex_run_offline_validation")
 

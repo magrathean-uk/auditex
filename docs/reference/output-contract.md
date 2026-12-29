@@ -3353,8 +3353,8 @@ historical session failures remain failures.
 After two Exchange Online reads in a row that got no session or timed out (the whole-tenant mailbox counts aside),
 the remaining Exchange Online reads are not started; their rows are `failed` with error class `session_not_connected`
 and `duration_ms` 0. A failed connect has that class as well, with PowerShell's own error in the payload's `stderr`.
-Real Exchange/DNS failures remain partial, with collection exit 0 when these are
-the only failures; partial runs still block coverage gates by default.
+Real Exchange/DNS failures remain partial. Collection exits 0 when these are the only failures and bundle validation
+passes. Partial runs block coverage gates by default.
 
 Explicitly array-wrapped Exchange policy list reads serialise zero rows as `[]`.
 Only lists that can legitimately be empty use this wrapper: transport rules,
