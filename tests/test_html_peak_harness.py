@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import runpy
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -97,6 +99,74 @@ def test_malformed_baseline_exits_2_without_json(shareable_result: dict, tmp_pat
     assert done.returncode == 2
     assert done.stdout == ""
     assert "malformed baseline" in done.stderr
+
+
+@pytest.fixture
+def harness(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The harness in this process, with a render that reports the peak in ``harness.peak``."""
+    spec = importlib.util.spec_from_file_location("html_peak_under_test", HARNESS)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.peak = 1
+
+    def render(run_dir: Path, work_dir: Path, profile: str) -> tuple[int, Path]:
+        report = work_dir / "report.html"
+        report.write_text("<p>report</p>", encoding="utf-8")
+        return module.peak, report
+
+    monkeypatch.setattr(module, "render_child", render)
+    return module
+
+
+WORKLOAD = ("--records", "4", "--profile", "shareable")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [("--baseline", ""), ("--baseline=",), ("--baseline", "missing.json", "--baseline", ""),
+     ("--baseline", "", "--max-ratio", "1.1")],
+)
+def test_empty_baseline_is_refused_before_the_workload_is_built(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...]
+) -> None:
+    monkeypatch.setattr(harness, "build_workload", lambda *_: pytest.fail("the workload was built"))
+    assert harness.run([*WORKLOAD, *extra]) == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "--baseline needs a file name" in err
+
+
+def test_omitted_baseline_makes_no_comparison(harness: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
+    assert harness.run([*WORKLOAD]) == 0
+    out, err = capsys.readouterr()
+    assert json.loads(out)["peak_rss_bytes"] == 1
+    assert "limit" not in err
+
+
+@pytest.mark.parametrize("ratio", [(), ("--max-ratio", "1.15")])
+def test_ratio_limit_is_exact(
+    harness: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str], ratio: tuple[str, ...]
+) -> None:
+    baseline = tmp_path / "baseline.json"
+    assert harness.run([*WORKLOAD]) == 0
+    result = json.loads(capsys.readouterr().out)
+    baseline.write_text(json.dumps({**result, "peak_rss_bytes": 400 * 1024 * 1024}), encoding="utf-8")
+    limit = 482_344_960  # 400 MiB times 1.15; as floats the product is slightly less
+    for peak, code in ((limit - 4096, 0), (limit, 0), (limit + 1, 1), (limit + 4096, 1)):
+        harness.peak = peak
+        assert harness.run([*WORKLOAD, "--baseline", str(baseline), *ratio]) == code, peak
+        assert f"peak {peak} limit {limit} (ratio 1.15)" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("ratio", ["0", "-1.15", "nan", "inf", "-inf", "1e999", "1e-999", "23/20", "", "ratio"])
+def test_invalid_ratio_is_refused(harness: ModuleType, capsys: pytest.CaptureFixture[str], ratio: str) -> None:
+    with pytest.raises(SystemExit) as stop:
+        harness.run([*WORKLOAD, "--baseline", "baseline.json", f"--max-ratio={ratio}"])
+    assert stop.value.code == 2
+    out, err = capsys.readouterr()
+    assert out == ""
+    assert "--max-ratio" in err
 
 
 def test_require_masked_fails_on_local_report() -> None:

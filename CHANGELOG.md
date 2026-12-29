@@ -938,6 +938,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - `scripts/oss-taint-scan.sh` exits 2 when it could not list or read the files, instead of printing `clean`.
 - `scripts/breach-proof.py` leaves a `--work` directory that it refuses as it was. It used to delete the `corpus` and
   `runs` folders in it.
+- `benchmarks/html_peak.py` refuses an empty `--baseline` with exit 2 instead of skipping the comparison, and a peak
+  equal to the baseline times the ratio passes; rounding used to put the limit just below it.
 
 #### Lab kit
 
