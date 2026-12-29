@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from email.message import EmailMessage
 from pathlib import Path
 
 import pytest
@@ -83,6 +84,98 @@ def test_send_notification_builds_dry_run_payload(tmp_path: Path) -> None:
     assert "reports/report-pack.json" in [row["artifact_path"] for row in result["citations"]]
     assert "live-readiness.json" in [row["artifact_path"] for row in result["citations"]]
     assert result["evidence_missing"] == []
+
+
+@pytest.mark.parametrize(("platform", "probe_mode"), [("m365", "app"), ("google_workspace", "service_account"), ("m365", None)])
+def test_notification_previews_and_destinations_identify_access_checks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], platform: str, probe_mode: str | None,
+) -> None:
+    from auditex import notify
+    from auditex.cli import main
+    from auditex.mcp_server import preview_notification
+
+    run = tmp_path / "run"
+    run.mkdir()
+    manifest = {"platform": platform, "tenant_name": "synthetic", "overall_status": "ok", "coverage_gaps": []}
+    if probe_mode:
+        manifest["probe_mode"] = probe_mode
+    (run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    assert main(["notify", "send", str(run), "--sink", "teams"]) == 0
+    cli = json.loads(capsys.readouterr().out)["payload"]
+    mcp = preview_notification(str(run), sink="teams")["payload"]
+    assert cli.get("probe_mode") == mcp.get("probe_mode") == probe_mode
+    assert cli.get("scope_notice") == mcp.get("scope_notice")
+
+    sent = []
+
+    class Response:
+        status_code = 201
+        text = "synthetic"
+
+        def json(self):
+            return {"items": [], "issues": [], "number": 7, "key": "AUD-7"}
+
+    class MailRelay:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            pass
+
+        def ehlo(self):
+            pass
+
+        def has_extn(self, name: str) -> bool:
+            return name == "STARTTLS"
+
+        def starttls(self, *, context):
+            pass
+
+        def send_message(self, message: EmailMessage):
+            sent.append({"subject": message["Subject"], "text": message.get_content()})
+            return {}
+
+    environment = {
+        "AUDITEX_TEAMS_WEBHOOK_URL": "https://hooks.example.test/teams",
+        "AUDITEX_SLACK_WEBHOOK_URL": "https://hooks.example.test/slack",
+        "AUDITEX_SMTP_HOST": "relay.example.test", "AUDITEX_SMTP_PORT": "25", "AUDITEX_SMTP_TO": "test@example.test",
+        "AUDITEX_JIRA_BASE_URL": "https://jira.example.test", "AUDITEX_JIRA_PROJECT_KEY": "AUD",
+        "AUDITEX_JIRA_EMAIL": "bot@example.test", "AUDITEX_JIRA_API_TOKEN": "testing-token",
+        "AUDITEX_GITHUB_TOKEN": "testing-token", "AUDITEX_GITHUB_REPO": "testing/audit",
+    }
+    for key, value in environment.items():
+        monkeypatch.setenv(key, value)
+    for key in ("AUDITEX_GITHUB_API_ROOT", "AUDITEX_SMTP_USER", "AUDITEX_SMTP_PASSWORD"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(notify.requests, "get", lambda *_a, **_k: Response())
+    monkeypatch.setattr(notify.requests, "post", lambda _url, json=None, **_k: sent.append(json) or Response())
+    monkeypatch.setattr(notify.smtplib, "SMTP", lambda *_a, **_k: MailRelay())
+
+    for sink in notify.SINKS:
+        assert send_notification(run_dir=str(run), sink=sink, dry_run=False)["status"] == "sent"
+    assert len(sent) == len(notify.SINKS)
+    if probe_mode:
+        assert cli["scope_notice"].startswith("Access check only, no audit result.")
+        for payload in sent:
+            assert "access check" in str(payload).lower()
+            assert "Access check only, no audit result." in str(payload)
+    else:
+        assert "scope_notice" not in cli
+        assert all("access check" not in str(payload).lower() for payload in sent)
+        assert [payload["subject"] for payload in sent if "subject" in payload] == ["Auditex report for synthetic"]
+        assert any("Auditex audit for" in str(payload) for payload in sent)
+
+
+@pytest.mark.parametrize(("first", "title"), [({}, "n/a"), ({"id": "first"}, "first"), ({"title": "read coverage"}, "read coverage")])
+def test_summary_uses_the_first_action_object_without_looking_past_it(first: dict, title: str) -> None:
+    from auditex.notify import _summary_facts
+
+    def plan():
+        yield "non-object"
+        yield first
+        pytest.fail("summary read past the first action object")
+
+    assert _summary_facts({"action_plan": plan()})["action"] == title
 
 
 def test_send_notification_posts_to_webhook_when_execute_enabled(tmp_path: Path, monkeypatch) -> None:

@@ -757,7 +757,8 @@ class _Scanner(ast.NodeVisitor):
             kind, why = self.namespace.receiver(receiver)
             if kind == "safe":
                 self.proven.append(f"{self.path}:{node.lineno} {ast.unparse(node.func)}")
-            if kind == UNRESOLVED or (kind == VARIABLE and found is None):
+                found = None
+            elif kind == UNRESOLVED or (kind == VARIABLE and found is None):
                 found = kind, _target(node.args[0] if node.args and receiver is not node.args[0] else None)
         elif _rebinds_open(node):
             found, why = (UNRESOLVED, ""), "an object's open method is rebound"
@@ -1124,8 +1125,12 @@ def test_get_calls_and_dict_lookups_are_not_flagged() -> None:
         "    self.request = d.request.url\n"
     )
     scan = scan_source(source, "src/auditex/new_module.py")
-    assert all(site.method == "GET" for site in scan.sites)
-    assert len(scan.sites) == 4
+    assert Counter((site.call, site.method) for site in scan.sites) == Counter({
+        ("requests.get", "GET"): 1,
+        ("self.session.get", "GET"): 1,
+        ("self.session.request", "GET"): 1,
+        ("self._request", "GET"): 1,
+    })
     assert unclassified(scan) == []
 
 
@@ -1209,13 +1214,28 @@ def test_the_graph_dispatch_entry_needs_the_guard_on_the_sent_method() -> None:
 # v3 DEC-009: the two v2 DEC-011 HTTP limits, closed for planted sources, and the fail-closed rule.
 
 
-def _plant(tmp_path: Path, **modules: str) -> Scan:
-    """Write each source as ``src/auditex/<name>.py`` under ``tmp_path`` and scan them as one program."""
+def _scan_planted(**modules: str) -> Scan:
+    return _scan_modules([(f"src/auditex/{name}.py", source) for name, source in sorted(modules.items())])
+
+
+def test_tree_discovery_reads_python_as_utf8_with_relative_paths_in_order(tmp_path: Path) -> None:
+    modules = {
+        "zebra": "import requests\ndef later():\n    return requests.get('https://demo.test/é')\n",
+        "apple": "import requests\ndef earlier():\n    return requests.get('https://demo.test/list')\n",
+    }
+    folder = tmp_path / "src" / "auditex"
+    folder.mkdir(parents=True)
     for name, source in modules.items():
-        file = tmp_path / "src" / "auditex" / f"{name}.py"
-        file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_text(source, encoding="utf-8")
-    return scan_tree(tmp_path / "src", tmp_path)
+        (folder / f"{name}.py").write_text(source, encoding="utf-8")
+    (folder / "ignored.txt").write_text("This is not Python.", encoding="utf-8")
+
+    disk = scan_tree(tmp_path / "src", tmp_path)
+    in_memory = _scan_planted(**modules)
+
+    assert disk.sites == in_memory.sites and disk.proven == in_memory.proven
+    assert [site.path for site in disk.sites] == ["src/auditex/apple.py", "src/auditex/zebra.py"]
+    assert list(disk.functions) == list(in_memory.functions)
+    assert "é" in disk.sites[-1].target
 
 
 def _fails_closed(scan: Scan, method: str) -> None:
@@ -1249,8 +1269,8 @@ _UNTYPED_PARAMETER_OPENERS = [
 
 
 @pytest.mark.parametrize(("source", "method"), _UNTYPED_PARAMETER_OPENERS)
-def test_an_opener_passed_as_an_untyped_parameter_fails(tmp_path: Path, source: str, method: str) -> None:
-    _fails_closed(_plant(tmp_path, planted=source), method)
+def test_an_opener_passed_as_an_untyped_parameter_fails(source: str, method: str) -> None:
+    _fails_closed(_scan_planted(planted=source), method)
 
 
 # Limit 2: an opener held in a container (M01-T03 notes: ``self.openers[0].open``; spelt so that the old
@@ -1280,8 +1300,8 @@ _CONTAINER_OPENERS = [
 
 
 @pytest.mark.parametrize("source", _CONTAINER_OPENERS)
-def test_an_opener_held_in_a_container_fails(tmp_path: Path, source: str) -> None:
-    _fails_closed(_plant(tmp_path, planted=source), UNRESOLVED)
+def test_an_opener_held_in_a_container_fails(source: str) -> None:
+    _fails_closed(_scan_planted(planted=source), UNRESOLVED)
 
 
 # The fail-closed rule: a receiver the scan proves (``os``) stops being proved when any binding of its
@@ -1319,24 +1339,24 @@ _REBINDINGS = [
 ]
 
 
-def test_the_proven_receiver_is_proved_before_any_rebinding(tmp_path: Path) -> None:
-    scan = _plant(tmp_path, planted=_PROVEN_READ.format(rebind=""))
+def test_the_proven_receiver_is_proved_before_any_rebinding() -> None:
+    scan = _scan_planted(planted=_PROVEN_READ.format(rebind=""))
     assert scan.sites == [] and unclassified(scan) == []
     assert scan.proven == ["src/auditex/planted.py:4 os.open"]
 
 
 @pytest.mark.parametrize("rebind", _REBINDINGS)
-def test_a_binding_the_scan_cannot_prove_leaves_the_receiver_unresolved(tmp_path: Path, rebind: str) -> None:
-    _fails_closed(_plant(tmp_path, planted=_PROVEN_READ.format(rebind=rebind)), UNRESOLVED)
+def test_a_binding_the_scan_cannot_prove_leaves_the_receiver_unresolved(rebind: str) -> None:
+    _fails_closed(_scan_planted(planted=_PROVEN_READ.format(rebind=rebind)), UNRESOLVED)
 
 
 @pytest.mark.skipif(sys.version_info < (3, 12), reason="type parameters and aliases need Python 3.12")
 @pytest.mark.parametrize("rebind", ["type os = int\n", "def other[os](value: os) -> os:\n    return value\n"])
-def test_a_type_parameter_or_alias_leaves_the_receiver_unresolved(tmp_path: Path, rebind: str) -> None:
-    _fails_closed(_plant(tmp_path, planted=_PROVEN_READ.format(rebind=rebind)), UNRESOLVED)
+def test_a_type_parameter_or_alias_leaves_the_receiver_unresolved(rebind: str) -> None:
+    _fails_closed(_scan_planted(planted=_PROVEN_READ.format(rebind=rebind)), UNRESOLVED)
 
 
-def test_a_nonlocal_rebinding_joins_the_binding_union(tmp_path: Path) -> None:
+def test_a_nonlocal_rebinding_joins_the_binding_union() -> None:
     template = (
         "import os as system\n"
         "def read(path, client):\n"
@@ -1347,22 +1367,22 @@ def test_a_nonlocal_rebinding_joins_the_binding_union(tmp_path: Path) -> None:
         "    swap()\n"
         "    return os.open(path, 0)\n"
     )
-    proved = _plant(tmp_path / "proved", planted=template.format(swap="        pass\n"))
+    proved = _scan_planted(planted=template.format(swap="        pass\n"))
     assert proved.sites == [] and len(proved.proven) == 1
-    _fails_closed(_plant(tmp_path / "swapped", planted=template.format(swap="        os = client\n")), UNRESOLVED)
+    _fails_closed(_scan_planted(planted=template.format(swap="        os = client\n")), UNRESOLVED)
 
 
-def test_a_global_rebinding_to_an_opener_makes_a_variable_site(tmp_path: Path) -> None:
+def test_a_global_rebinding_to_an_opener_makes_a_variable_site() -> None:
     rebind = "from urllib.request import build_opener\ndef setup():\n    global os\n    os = build_opener()\n"
-    _fails_closed(_plant(tmp_path, planted=_PROVEN_READ.format(rebind=rebind)), VARIABLE)
+    _fails_closed(_scan_planted(planted=_PROVEN_READ.format(rebind=rebind)), VARIABLE)
 
 
-def test_a_module_global_rebound_from_another_module_joins_the_union(tmp_path: Path) -> None:
+def test_a_module_global_rebound_from_another_module_joins_the_union() -> None:
     other = "from urllib.request import build_opener\nfrom auditex import planted\nplanted.os = build_opener()\n"
-    _fails_closed(_plant(tmp_path, planted=_PROVEN_READ.format(rebind=""), other=other), VARIABLE)
+    _fails_closed(_scan_planted(planted=_PROVEN_READ.format(rebind=""), other=other), VARIABLE)
 
 
-def test_an_attribute_set_from_another_module_joins_the_union(tmp_path: Path) -> None:
+def test_an_attribute_set_from_another_module_joins_the_union() -> None:
     reader = (
         "import os\n"
         "class Reader:\n"
@@ -1371,11 +1391,11 @@ def test_an_attribute_set_from_another_module_joins_the_union(tmp_path: Path) ->
         "    def read(self, path):\n"
         "        return self.system.open(path, 0)\n"
     )
-    assert _plant(tmp_path / "alone", planted=reader).sites == []
+    assert _scan_planted(planted=reader).sites == []
     other = "def wire(reader, client):\n    reader.system = client\n"
-    _fails_closed(_plant(tmp_path / "wired", planted=reader, other=other), UNRESOLVED)
+    _fails_closed(_scan_planted(planted=reader, other=other), UNRESOLVED)
     computed = "def wire(reader, name, client):\n    setattr(reader, name, client)\n"
-    _fails_closed(_plant(tmp_path / "computed", planted=reader, other=computed), UNRESOLVED)
+    _fails_closed(_scan_planted(planted=reader, other=computed), UNRESOLVED)
 
 
 @pytest.mark.parametrize(
@@ -1392,9 +1412,20 @@ def test_an_attribute_set_from_another_module_joins_the_union(tmp_path: Path) ->
         "import pathlib\ndef read(name):\n    return pathlib.Path(name).open()\n",
     ],
 )
-def test_a_receiver_proved_not_to_be_an_opener_is_not_a_site(tmp_path: Path, source: str) -> None:
-    scan = _plant(tmp_path, planted=source)
+def test_a_receiver_proved_not_to_be_an_opener_is_not_a_site(source: str) -> None:
+    scan = _scan_planted(planted=source)
     assert scan.sites == [] and unclassified(scan) == []
+
+
+@pytest.mark.parametrize("parameter", ["path", "opener_path"])
+def test_proven_local_file_classification_is_independent_of_the_receiver_name(parameter: str) -> None:
+    source = (
+        f"from pathlib import Path\ndef read({parameter}: Path):\n"
+        f"    with {parameter}.open() as handle:\n        return handle.read()\n"
+    )
+    scan = _scan_planted(planted=source)
+    assert scan.sites == [] and unclassified(scan) == []
+    assert scan.proven == [f"src/auditex/planted.py:3 {parameter}.open"]
 
 
 # v3 DEC-009 limit (REV-M04-T01): a dotted import origin is trusted only when no scanned module stores an
@@ -1421,35 +1452,35 @@ _PATH_STORES = {
 
 
 @pytest.mark.parametrize("reader", sorted(_PATH_READERS))
-def test_a_dotted_origin_is_proved_when_no_module_stores_on_its_path(tmp_path: Path, reader: str) -> None:
+def test_a_dotted_origin_is_proved_when_no_module_stores_on_its_path(reader: str) -> None:
     other = "class Box:\n    def __init__(self, label):\n        self.label = label\n"  # another name: no effect
-    scan = _plant(tmp_path, planted=_PATH_READERS[reader], other=other)
+    scan = _scan_planted(planted=_PATH_READERS[reader], other=other)
     assert scan.sites == [] and unclassified(scan) == []
 
 
 @pytest.mark.parametrize("store", sorted(_PATH_STORES))
 @pytest.mark.parametrize("reader", sorted(_PATH_READERS))
-def test_an_attribute_store_on_a_dotted_origin_leaves_it_unresolved(tmp_path: Path, reader: str, store: str) -> None:
-    scan = _plant(tmp_path, planted=_PATH_READERS[reader], other=_PATH_STORES[store])
+def test_an_attribute_store_on_a_dotted_origin_leaves_it_unresolved(reader: str, store: str) -> None:
+    scan = _scan_planted(planted=_PATH_READERS[reader], other=_PATH_STORES[store])
     _fails_closed(scan, UNRESOLVED)
     assert [site.method for site in scan.sites] == [UNRESOLVED]
 
 
-def test_a_dotted_origin_stored_in_its_own_module_is_unresolved(tmp_path: Path) -> None:
+def test_a_dotted_origin_stored_in_its_own_module_is_unresolved() -> None:
     source = _PATH_STORES["assignment"] + "def read(name):\n    return pathlib.Path(name).open('https://x.test')\n"
-    _fails_closed(_plant(tmp_path, planted=source), UNRESOLVED)
+    _fails_closed(_scan_planted(planted=source), UNRESOLVED)
 
 
-def test_a_store_on_any_segment_after_the_root_leaves_the_origin_unresolved(tmp_path: Path) -> None:
+def test_a_store_on_any_segment_after_the_root_leaves_the_origin_unresolved() -> None:
     source = (
         "import urllib.request\n"
         "def send(url):\n"
         "    director = urllib.request.OpenerDirector\n"
         "    return director().open(url, data=b'x')\n"
     )
-    assert [site.method for site in _plant(tmp_path / "alone", planted=source).sites] == [VARIABLE]
+    assert [site.method for site in _scan_planted(planted=source).sites] == [VARIABLE]
     other = "import urllib\nurllib.request = None\n"
-    _fails_closed(_plant(tmp_path / "stored", planted=source, other=other), UNRESOLVED)
+    _fails_closed(_scan_planted(planted=source, other=other), UNRESOLVED)
 
 
 # The fail-closed rule for request values: a urllib method the scan cannot prove is not GET.
@@ -1467,8 +1498,8 @@ _UNPROVED_REQUEST_VALUES = [
 
 
 @pytest.mark.parametrize(("source", "method"), _UNPROVED_REQUEST_VALUES)
-def test_a_request_value_the_scan_cannot_prove_is_not_get(tmp_path: Path, source: str, method: str) -> None:
-    _fails_closed(_plant(tmp_path, planted=source), method)
+def test_a_request_value_the_scan_cannot_prove_is_not_get(source: str, method: str) -> None:
+    _fails_closed(_scan_planted(planted=source), method)
 
 
 def test_an_unresolved_site_cannot_be_allow_listed(monkeypatch: pytest.MonkeyPatch) -> None:
