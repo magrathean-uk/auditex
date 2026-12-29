@@ -92,6 +92,7 @@ _SURFACE_LABELS = {
     "security": "Security",
 }
 _FRAMEWORK_LABELS = {
+    "cis_m365_v8": "CIS M365 v8",
     "cis_m365_v7": "CIS M365 v7",
     "cisa_scuba": "CISA SCuBA",
     "ms_secure_score": "Secure Score",

@@ -83,6 +83,24 @@ def _signal(name: str, status: str, reason: str = "test") -> dict[str, Any]:
 # ---- pass needs evaluation, not just an absent finding -------------------------------------------------
 
 
+def test_cis_versions_keep_findings_and_controls_separate() -> None:
+    findings = [
+        {"id": "new-version", "rule_id": "synthetic.new_control", "status": "open"},
+        {"id": "old-version", "rule_id": "synthetic.old_control", "status": "open"},
+    ]
+    alignment = build_baseline_alignment(findings, mappings={
+        "synthetic.new_control": {"cis_m365_v8": ["T.1"]},
+        "synthetic.old_control": {"cis_m365_v7": ["T.1"]},
+    })
+    frameworks = alignment["frameworks"]
+    assert list(frameworks)[:2] == ["cis_m365_v8", "cis_m365_v7"]
+    for framework, finding in zip(("cis_m365_v8", "cis_m365_v7"), findings, strict=True):
+        [control] = frameworks[framework]["controls"]
+        assert control["control_id"] == "T.1" and control["status"] == "fail"
+        assert control["rule_ids"] == [finding["rule_id"]]
+        assert control["finding_ids"] == [finding["id"]]
+
+
 def test_a_rule_with_a_completed_collector_and_no_finding_passes_and_says_it_was_evaluated() -> None:
     alignment = _alignment("identity.stale_enabled_account", ledger=_ledger("identity"), snapshot=_signed_in_users())
 

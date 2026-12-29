@@ -317,13 +317,22 @@ def test_finding_schema_includes_framework_mappings() -> None:
 
 
 def test_finding_schema_framework_mappings_match_contract_keys() -> None:
-    from azure_tenant_audit.contracts import _KNOWN_FRAMEWORK_KEYS
+    import jsonschema
+
+    from azure_tenant_audit.contracts import (
+        _KNOWN_FRAMEWORK_KEYS,
+        _validate_finding_framework_mappings,
+    )
 
     schema = json.loads(Path("schemas/finding.schema.json").read_text(encoding="utf-8"))
     mapping_schema = schema["properties"]["framework_mappings"]
     assert set(mapping_schema["properties"]) == _KNOWN_FRAMEWORK_KEYS
     assert mapping_schema["additionalProperties"] is False
-    assert "cis_m365_v3" in mapping_schema["properties"]
+    mappings = {"cis_m365_v8": ["test-v8"], "cis_m365_v7": ["test-v7"], "cis_m365_v3": ["test-legacy"]}
+    jsonschema.validate(mappings, mapping_schema)
+    issues = []
+    _validate_finding_framework_mappings([{"id": "example", "framework_mappings": mappings}], issues)
+    assert issues == []
 
 
 def test_build_report_pack_excludes_accepted_findings_from_action_plan() -> None:

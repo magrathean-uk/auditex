@@ -113,10 +113,11 @@ _OPTIONAL_MANIFEST_ARTIFACT_FIELDS = (
 # time.
 #
 # ``cis_m365_v3`` is a deprecated legacy key: still accepted so older bundles
-# and operator overrides validate, but shipped mappings emit ``cis_m365_v7``.
+# and operator overrides validate. New CIS mappings use the version they were verified against.
 # configs/framework-catalog.json must list the same keys (tested).
 _KNOWN_FRAMEWORK_KEYS = frozenset(
     {
+        "cis_m365_v8",
         "cis_m365_v7",
         "cis_m365_v3",
         "cisa_scuba",
