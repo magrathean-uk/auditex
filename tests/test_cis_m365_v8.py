@@ -106,4 +106,3 @@ def test_saved_consent_evidence_does_not_reopen_a_waived_finding():
 
     control, = [row for row in frameworks["cis_m365_v8"]["controls"] if row["control_id"] == "5.1.5.2"]
     assert control["status"] == "accepted_risk"
-
