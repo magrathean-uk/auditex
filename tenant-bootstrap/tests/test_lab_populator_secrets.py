@@ -1,32 +1,21 @@
 """Lab populator app scripts: named-tenant check, credential handling and secret file modes."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import shutil
 import stat
-import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from lab_test_support import load_lab_script as load_module
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB_TENANT = "11111111-1111-1111-1111-111111111111"
 OTHER_TENANT = "99999999-9999-9999-9999-999999999999"
 APP_ID = "33333333-3333-3333-3333-333333333333"
 SECRET_VALUE = "lab-secret-value-for-tests"
-
-
-def load_module(name: str):
-    path = ROOT / "scripts" / name
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 @pytest.fixture(autouse=True)
@@ -315,7 +304,15 @@ def test_create_app_refuses_an_unproven_tenant_before_any_directory_write(popula
     assert not (populator_config.parent.parent / ".secrets" / "lab-populator-app-secret.json").exists()
 
 
-def test_create_app_appends_secret_and_stores_it_owner_only(populator_config, directory):
+def test_create_app_appends_secret_and_stores_it_owner_only(populator_config, directory, monkeypatch):
+    now = datetime(2026, 12, 28, 10, 0, tzinfo=UTC)
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.replace(tzinfo=None) if tz is None else now.astimezone(tz)
+
+    monkeypatch.setattr(directory["module"], "datetime", FixedClock)
     result = directory["module"].main([
         "--config", str(populator_config), "--tenant-id", LAB_TENANT, "--create-secret",
     ])
@@ -323,7 +320,7 @@ def test_create_app_appends_secret_and_stores_it_owner_only(populator_config, di
     add = [c for c in directory["graph_writes"]() if c["url"].endswith("/addPassword")]
     assert add and add[0]["tid"] == LAB_TENANT
     expires = datetime.fromisoformat(add[0]["json"]["passwordCredential"]["endDateTime"])
-    assert expires - datetime.now(UTC) < timedelta(days=31)
+    assert expires == now + timedelta(days=14)
     assert not any(c["method"] == "POST" and "removePassword" in c["url"] for c in directory["graph"])
     secrets_dir = populator_config.parent.parent / ".secrets"
     secret_file = secrets_dir / "lab-populator-app-secret.json"

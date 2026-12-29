@@ -2,29 +2,19 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
 import json
 import shutil
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import requests
+from lab_test_support import load_lab_script as load_module
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB_TENANT = "11111111-1111-1111-1111-111111111111"
 OTHER_TENANT = "99999999-9999-9999-9999-999999999999"
 ZERO_TENANT = "00000000-0000-0000-0000-000000000000"
-
-
-def load_module(path: Path):
-    spec = importlib.util.spec_from_file_location(path.stem.replace("-", "_"), path)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def fake_jwt(tid: str) -> str:
