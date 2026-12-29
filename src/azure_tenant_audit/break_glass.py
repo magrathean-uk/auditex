@@ -374,8 +374,6 @@ def resolve_accounts(
         held = {key: roles_by_principal.get(key, set()) for key in label_of if key in user_ids}
         return held, any(key not in user_ids for key in label_of)
 
-    active_held = {key: set(value) for key, value in active_by_principal.items()}
-
     label_of: dict[str, str] = {}
     if configured:
         unresolved: list[str] = []
@@ -424,7 +422,7 @@ def resolve_accounts(
             group_members=group_members,
             group_names=group_names,
             read_groups=read_groups,
-            active_roles_held=active_held,
+            active_roles_held=active_by_principal,
         )
 
     for user in users:
@@ -459,7 +457,7 @@ def resolve_accounts(
         group_members=group_members,
         group_names=group_names,
         read_groups=read_groups,
-        active_roles_held=active_held,
+        active_roles_held=active_by_principal,
     )
 
 
