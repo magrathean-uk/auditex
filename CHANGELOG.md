@@ -775,6 +775,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   reads only five.
 - Microsoft 365 lists of users are read in pages of 500 rows unless `--page-size` is given; before, the commands
   always asked for 100, or 50 in the guided run. The registration details and all other lists ask for 100.
+- Microsoft Graph collection copies only rows going into the inline sample when it writes a page to a chunk file (#448).
 - When Microsoft Graph asks for a long wait, Auditex no longer keeps sending requests to that service. The reads in
   that time wait, or are recorded as throttled gaps.
 - A throttled or failed batch request no longer discards the answers already read, nor sends up to 100 single requests

@@ -371,9 +371,9 @@ def run_graph_endpoints(
                                 limited_values,
                                 {"endpoint": endpoint, "page_number": page_number},
                             )
-                            accumulator.add_page(limited_values, chunk_file=chunk_path)
+                            accumulator.record_page(limited_values, chunk_file=chunk_path)
                         else:
-                            accumulator.add_page(limited_values)
+                            accumulator.record_page(limited_values)
                         if stop:
                             collection_truncated = cut
                             truncation_reason = reason
