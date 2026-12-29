@@ -1679,16 +1679,17 @@ def test_google_gmail_send_as_visibility_gap_emits_collector_issue() -> None:
         },
     )
 
-    findings = [
+    findings = build_google_findings(normalized)
+    issues = [
         item
-        for item in build_google_findings(normalized)
+        for item in findings
         if item["rule_id"] == "google.collector_issue" and item["collector"] == "google_gmail_settings"
     ]
-    imap = next(item for item in build_google_findings(normalized) if item["rule_id"] == "google.gmail_imap_enabled")
+    (imap,) = [item for item in findings if item["rule_id"] == "google.gmail_imap_enabled"]
 
-    assert len(findings) == 1
-    assert findings[0]["severity"] == "high"
-    assert findings[0]["returned_value"] == {
+    (issue,) = issues
+    assert issue["severity"] == "high"
+    assert issue["returned_value"] == {
         "surface": "send-as",
         "object_count": 1,
         "objects": ["alice@example.com"],
@@ -1696,7 +1697,7 @@ def test_google_gmail_send_as_visibility_gap_emits_collector_issue() -> None:
         "error_classes": {"insufficient_permissions": 1},
         "errors": [{"error_class": "insufficient_permissions", "error": "sendAs scope missing", "count": 1}],
     }
-    assert findings[0]["evidence_refs"][0]["artifact_path"] == "normalized/google_mailbox_settings.json"
+    assert issue["evidence_refs"][0]["artifact_path"] == "normalized/google_mailbox_settings.json"
     assert imap["returned_value"] == {"enabled": True}
 
 
@@ -2118,11 +2119,13 @@ def test_google_stale_admin_login_finding() -> None:
     from auditex.google_workspace.findings import build_google_findings
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
+    evaluation_time = datetime(2026, 12, 1, 12, tzinfo=UTC)
     normalized = build_google_normalized_snapshot(
         tenant_name="Example",
         run_id="run1",
         domain="example.com",
         customer_id="C123",
+        as_of=evaluation_time,
         collector_payloads={
             "google_directory": {
                 "users": {
@@ -2147,7 +2150,7 @@ def test_google_stale_admin_login_finding() -> None:
         },
     )
 
-    finding = next(item for item in build_google_findings(normalized) if item["rule_id"] == "google.admin_stale_login")
+    (finding,) = [item for item in build_google_findings(normalized, now=evaluation_time) if item["rule_id"] == "google.admin_stale_login"]
 
     assert finding["severity"] == "medium"
     assert finding["affected_objects"] == ["admin1@example.com"]
