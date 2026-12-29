@@ -594,6 +594,35 @@ def test_derivation_never_reads_rule_projection_or_missing_context():
     assert derive_explainer(row) is None
 
 
+def test_derivation_reuses_the_policy_catalogue_only_inside_an_operation(tmp_path, monkeypatch):
+    from azure_tenant_audit import scuba_assessment
+
+    rows = [explained("not_met"), explained("not_applicable"), explained("met")]
+    expected = [row["explainer"] for row in rows]
+    resource = "configs/scuba-policy-sections.json"
+    reads = []
+    read = scuba_assessment.open_text_resource
+
+    def record_resource(path):
+        if path == resource:
+            reads.append(path)
+        return read(path)
+
+    monkeypatch.setattr(scuba_assessment, "open_text_resource", record_resource)
+    with scuba_assessment.explainer_operation():
+        assert [scuba_assessment.derive_explainer(row) for row in reversed(rows)] == expected[::-1]
+        assert [scuba_assessment.derive_explainer(row) for row in rows] == expected
+    assert reads == [resource]
+
+    changed = tmp_path / resource
+    changed.parent.mkdir()
+    changed.write_text('{"policies": {}, "manual": {}}', encoding="utf-8")
+    monkeypatch.setenv("AUDITEX_RESOURCE_ROOT", str(tmp_path))
+    with scuba_assessment.explainer_operation():
+        assert [scuba_assessment.derive_explainer(row) for row in rows] == [None, None, None]
+    assert reads == [resource, resource]
+
+
 def test_memory_and_recursion_errors_in_explainer(monkeypatch):
     def broken(*args, **kwargs):
         raise MemoryError()

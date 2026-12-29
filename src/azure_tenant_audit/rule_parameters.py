@@ -148,13 +148,30 @@ def rule_only_in(rule_id: str, having: Mapping[str, Any] | None, lacking: Mappin
     The rule list of ``lacking`` decides. A rule that the list of ``having`` does not name either is not one of the
     listed rules, so its absence says nothing.
     """
-    listed, other = _rule_ids(lacking), _rule_ids(having)
-    return listed is not None and rule_id not in listed and (other is None or rule_id in other)
+    return _only_in(rule_id, _rule_ids(having), _rule_ids(lacking))
 
 
 def _rule_ids(manifest: Mapping[str, Any] | None) -> frozenset[str] | None:
     value = manifest.get(RULE_IDS_KEY) if isinstance(manifest, Mapping) else None
     return frozenset(str(item) for item in value) if isinstance(value, list) and value else None
+
+
+def _only_in(rule_id: str, having: frozenset[str] | None, lacking: frozenset[str] | None) -> bool:
+    return lacking is not None and rule_id not in lacking and (having is None or rule_id in having)
+
+
+class RulePresence:
+    """The recorded rule memberships of a single pair of runs."""
+
+    def __init__(self, baseline: Mapping[str, Any] | None, current: Mapping[str, Any] | None) -> None:
+        self._baseline = _rule_ids(baseline)
+        self._current = _rule_ids(current)
+
+    def only_in_baseline(self, rule_id: str) -> bool:
+        return _only_in(rule_id, self._baseline, self._current)
+
+    def only_in_current(self, rule_id: str) -> bool:
+        return _only_in(rule_id, self._current, self._baseline)
 
 
 def _days(parameters: Mapping[str, Any] | None, name: str) -> int | None:

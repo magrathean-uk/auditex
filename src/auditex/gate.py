@@ -58,7 +58,6 @@ from azure_tenant_audit.guarded_io import (
 from azure_tenant_audit.rule_parameters import (
     changed_rule_parameters,
     recorded_rule_parameters,
-    rule_only_in,
 )
 from azure_tenant_audit.run_files import read_run_file
 from azure_tenant_audit.waivers import (
@@ -822,13 +821,14 @@ def gate_drift(
         )
     current_index = _index(current_rows)
     baseline_index = match_renamed_findings(_index(baseline_rows), current_index)
+    later = LaterRun(baseline_manifest, current_bundle, current_rows)
 
     # The baseline's release did not have the rule, so its finding is no regression of the tenant.
     newly_assessed_keys: list[str] = []
     new_keys: list[str] = []
     for key, row in current_index.items():
         if key not in baseline_index:
-            target = newly_assessed_keys if rule_only_in(str(row.get("rule_id") or ""), current_manifest, baseline_manifest) else new_keys
+            target = newly_assessed_keys if later.is_new_rule(str(row.get("rule_id") or "")) else new_keys
             target.append(key)
     # A finding that the baseline withheld, because it could not read the policy plans, is not one the tenant gained since.
     baseline_sections = NormalizedSections(baseline_bundle)
@@ -849,7 +849,6 @@ def gate_drift(
     persisting_keys = [key for key in current_index if key in baseline_index]
     resolved_keys: list[str] = []
     not_reassessed: list[dict[str, object]] = []
-    later = LaterRun(baseline_manifest, current_bundle, current_rows)
     for key in baseline_index:
         if key in current_index:
             continue
