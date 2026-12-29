@@ -2491,7 +2491,8 @@ An unreadable grant or credential diff has state `unparsable`. Raw targets carry
 `consent_grant`, `federated_credential_diff` or `key_credential_diff` object. The raw and normalised evidence retain no actor
 details or original modified property values for these activities.
 
-`breach.consent_granted_recent` raises high when the event's permissions include a High or Critical
+`breach.consent_granted_recent` combines all readable grants for the same service principal within an
+audit event. It raises high when those permissions include a High or Critical
 delegated permission from `configs/risky-delegated-permissions.json`, `Mail.Send`, `full_access_as_user`
 or `EWS.AccessAsUser.All`. Other successful in-window consents raise medium. `breach.federated_credential_added`
 compares old and new credential IDs on a successful in-window change. Each new ID raises high when the

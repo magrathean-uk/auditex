@@ -32,10 +32,10 @@ def event(activity, target, props, *, time="2026-11-27T00:00:00Z", result="succe
     }
 
 
-def grant(scope, *, previous="User.Read"):  # noqa: ANN001, ANN202
+def grant(scope, *, previous="User.Read", principal=PRINCIPAL):  # noqa: ANN001, ANN202
     def entry(value):  # noqa: ANN001, ANN202
         return (
-            f"[[Id: opaque-grant-id, ClientId: {PRINCIPAL}, PrincipalId: omit-this-id, ResourceId: omit-this-id, "
+            f"[[Id: opaque-grant-id, ClientId: {principal}, PrincipalId: omit-this-id, ResourceId: omit-this-id, "
             f"ConsentType: Principal, Scope: {value}, CreatedDateTime: , LastModifiedDateTime ]]"
         )
 
@@ -105,6 +105,31 @@ def test_recent_consent_uses_granted_scopes(permission_names, severity, risky): 
     assert hit["returned_value"]["high_risk_scopes"] == risky
     assert hit["returned_value"]["app_id"] == APP_ID
     assert "raw actor name" not in json.dumps(hit)
+
+
+@pytest.mark.parametrize("scope_order", [("Mail.Send", "User.Read"), ("User.Read", "Mail.Send")])
+def test_recent_consent_rates_the_union_of_grants_per_event_and_principal(scope_order) -> None:
+    row = event("Consent to application", PRINCIPAL, [grant(scope_order[0])])
+    row["targetResources"].extend([
+        {"id": PRINCIPAL, "modifiedProperties": [grant(scope_order[1])]},
+        {"id": PRINCIPAL, "modifiedProperties": [grant("User.Read")]},
+        {"id": APP_OBJECT, "modifiedProperties": [grant("profile", principal=APP_OBJECT)]},
+    ])
+    snap = snapshot(row)
+    observed = findings(snap, CONSENT)
+    assert len(observed) == 2
+    by_principal = {item["returned_value"]["service_principal_id"]: item for item in observed}
+    assert set(by_principal) == {PRINCIPAL, APP_OBJECT}
+    high = by_principal[PRINCIPAL]
+    assert high["id"] == f"breach:consent_granted_recent:{row['id']}:{PRINCIPAL}"
+    assert high["severity"] == "high" and high["affected_objects"] == [PRINCIPAL]
+    assert high["returned_value"] == {
+        "state": "read", "service_principal_id": PRINCIPAL, "app_id": APP_ID,
+        "permission_names": ["Mail.Send", "User.Read"], "high_risk_scopes": ["Mail.Send"],
+    }
+    other = by_principal[APP_OBJECT]
+    assert other["severity"] == "medium" and other["returned_value"]["permission_names"] == ["profile"]
+    assert high["evidence_refs"] == other["evidence_refs"]
 
 
 @pytest.mark.parametrize(("types", "expected_type"), [

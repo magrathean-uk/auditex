@@ -110,6 +110,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Repeated grants in one directory audit event are assessed together for each service principal so all
+  observed permissions contribute to the consent finding's severity (#405).
 - eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
   distinct case once within the fan-out limit (#410).
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).
