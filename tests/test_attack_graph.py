@@ -320,10 +320,13 @@ def test_an_empty_input_is_not_replaced_by_the_default_fixture() -> None:
 ])
 def test_identity_records_come_before_credential_records(sections: tuple[str, str], kind: str, prefix: str) -> None:
     first, second = sections
+    # The credential rows repeat "one" with another key, and the last of them is the one that is kept.
     snapshot = {
         first: {"records": [{"id": "one", "key": "i1", "display_name": "First", "app_id": "a1"}, "text", None, {"display_name": "No id"},
                             {"id": "one", "key": "i2", "display_name": "Repeat", "app_id": "a9"}]},
-        second: {"records": [{"id": "two", "key": "c2", "display_name": "Only here"}, {"id": "one", "key": "c1", "display_name": "Later", "app_id": "a8"}]},
+        second: {"records": [
+            {"id": "one", "key": "c0", "display_name": "Earlier", "app_id": "a7"}, {"id": "two", "key": "c2", "display_name": "Only here"},
+            {"id": "one", "key": "c1", "display_name": "Later", "app_id": "a8"}, {"id": "one", "key": "c3", "display_name": "Last"}]},
     }
 
     nodes = build_attack_graph(snapshot).nodes
@@ -331,7 +334,7 @@ def test_identity_records_come_before_credential_records(sections: tuple[str, st
     assert list(nodes) == [f"{prefix}:one", f"{prefix}:two"] and {node["type"] for node in nodes.values()} == {kind}
     assert (nodes[f"{prefix}:one"]["label"], nodes[f"{prefix}:one"]["app_id"]) == ("First", "a1")
     assert [nodes[f"{prefix}:{name}"]["credential_record"][:2] for name in ("one", "two")] == [
-        (second, snapshot[second]["records"][1]), (second, snapshot[second]["records"][0])]
+        (second, snapshot[second]["records"][3]), (second, snapshot[second]["records"][1])]
     if kind == "application":
         assert [nodes[f"app:{name}"]["record"][1]["key"] for name in ("one", "two")] == ["i1", "c2"]
     for broken in ({}, {first: None, second: []}, {first: {"records": {}}, second: {"records": None}}):
