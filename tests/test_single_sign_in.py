@@ -14,6 +14,7 @@ import re
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ from azure_tenant_audit import cli as tenant_cli
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.collectors.base import CollectorResult
 from azure_tenant_audit.collectors.exchange_policy import (
+    COMPLIANCE_SCOPE,
     EXCHANGE_ONLINE_SCOPE,
     _exchange_session,
 )
@@ -36,7 +38,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 UPN = "auditor@constructed.onmicrosoft.com"
 TEAMS_SCOPE = "48ac35b8-9aa8-4d74-927d-1f4a14a0b239/.default"
-SERVICE_SCOPES = (EXCHANGE_ONLINE_SCOPE, POWERBI_SCOPE, BAP_SCOPE, TEAMS_SCOPE)
+SERVICE_SCOPES = (EXCHANGE_ONLINE_SCOPE, COMPLIANCE_SCOPE, POWERBI_SCOPE, BAP_SCOPE, TEAMS_SCOPE)
 
 
 # The network edge -------------------------------------------------------------------------------
@@ -143,7 +145,7 @@ def _no_sign_in_subprocess(monkeypatch) -> list[list[str]]:  # noqa: ANN001
         words = [str(part) for part in (argv if isinstance(argv, (list, tuple)) else [argv])]
         text = " ".join(words)
         calls.append(words)
-        if words[:2] in (["az", "login"], ["m365", "login"]) or re.search(r"Connect-\w+(?![^;]*-AccessToken)", text):
+        if words[:2] in (["az", "login"], ["m365", "login"]) or _tokenless_connects(text):
             pytest.fail(f"interactive sign-in subprocess on the run path: {words[:2]}")
         return real(argv, *args, **kwargs)
 
@@ -187,7 +189,14 @@ def test_app_only_certificate_run_never_signs_in_interactively(edge, tmp_path, c
     assert edge.msal.interactive_count == 0
     assert edge.msal.public_clients == []
     assert edge.session.token_posts == []  # every app token from the one certificate client
-    assert set(edge.confidential.scopes) >= set(SERVICE_SCOPES)
+    assert edge.seen["app"] == {
+        EXCHANGE_ONLINE_SCOPE: f"certificate:{EXCHANGE_ONLINE_SCOPE}",
+        COMPLIANCE_SCOPE: f"certificate:{COMPLIANCE_SCOPE}",
+        POWERBI_SCOPE: f"certificate:{POWERBI_SCOPE}",
+        BAP_SCOPE: f"certificate:{BAP_SCOPE}",
+        TEAMS_SCOPE: f"certificate:{TEAMS_SCOPE}",
+    }
+    assert set(edge.seen["app"]) <= set(edge.confidential.scopes)
     assert edge.seen["exchange_session"]["access_token"] == f"certificate:{EXCHANGE_ONLINE_SCOPE}"
 
 
@@ -227,10 +236,24 @@ def _string_parts(tree: ast.AST) -> list[tuple[int, str]]:
             if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip]
 
 
-def connect_without_token(source: str) -> list[int]:
-    """Lines of string literals that call a Connect-* cmdlet without -AccessToken in the same literal."""
-    return [line for line, text in _string_parts(ast.parse(source))
-            for match in re.finditer(r"Connect-[A-Za-z]+", text) if "-AccessToken" not in text[match.start():]]
+_CONNECT = re.compile(r"\bConnect-[A-Za-z][A-Za-z0-9-]*")
+_ACCESS_TOKEN = re.compile(r"\s-AccessToken(?=\s|:|$)", re.IGNORECASE)
+
+
+def _tokenless_connects(text: str) -> list[str]:
+    missing = []
+    for segment in re.split(r"[;\r\n|]", text):
+        cmdlets = list(_CONNECT.finditer(segment))
+        for index, cmdlet in enumerate(cmdlets):
+            end = cmdlets[index + 1].start() if index + 1 < len(cmdlets) else len(segment)
+            if not _ACCESS_TOKEN.search(segment[cmdlet.end():end]):
+                missing.append(cmdlet[0])
+    return missing
+
+
+def connect_without_token(tree: ast.AST) -> list[int]:
+    """Lines of string literals that call a Connect-* cmdlet without -AccessToken in that command."""
+    return [line for line, text in _string_parts(tree) for _cmdlet in _tokenless_connects(text)]
 
 
 def _is_az_login(node: ast.AST) -> bool:
@@ -242,9 +265,8 @@ def _is_az_login(node: ast.AST) -> bool:
     )
 
 
-def az_login_sites(source: str) -> list[str]:
+def az_login_sites(tree: ast.Module) -> list[str]:
     """Functions (or <module>) holding an az login invocation: an argv literal starting az, login, or a command string."""
-    tree = ast.parse(source)
     sites = {function.name for function in ast.walk(tree) if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
              and any(_is_az_login(node) for node in ast.walk(function))}
     top = [statement for statement in tree.body if not isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
@@ -253,25 +275,8 @@ def az_login_sites(source: str) -> list[str]:
     return sorted(sites)
 
 
-def _sources() -> dict[str, str]:
-    return {str(path.relative_to(ROOT)): path.read_text(encoding="utf-8") for path in sorted(SRC.rglob("*.py"))}
-
-
-def test_no_connect_cmdlet_without_an_access_token_in_src() -> None:
-    offenders = {path: lines for path, text in _sources().items() if (lines := connect_without_token(text))}
-    assert offenders == {}
-
-
-def test_no_az_login_anywhere_in_src() -> None:
-    """DEC-107: the guided GA app setup, the last az login, is gone; no sign-in CLI is started anywhere in src."""
-    sites = {path: found for path, text in _sources().items() if (found := az_login_sites(text))}
-    assert sites == {}
-    assert {path for path, text in _sources().items() if m365_sign_in_lines(text)} == set()
-
-
-def m365_sign_in_lines(source: str) -> list[int]:
+def m365_sign_in_lines(tree: ast.AST) -> list[int]:
     """Lines starting a CLI for Microsoft 365 sign-in or setup: a command string, or an argv literal m365, login|setup."""
-    tree = ast.parse(source)
     lines = {line for line, text in _string_parts(tree) if re.match(r"\s*m365\s+(login|setup)\b", text)}
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -289,9 +294,8 @@ _INTERACTIVE_CALL = re.compile(
 )
 
 
-def interactive_call_sites(source: str) -> list[int]:
+def interactive_call_sites(tree: ast.AST) -> list[int]:
     """Lines outside docstrings and comments that name an interactive or delegated token call."""
-    tree = ast.parse(source)
     docstrings = _docstring_nodes(tree)
     lines = set()
     for node in ast.walk(tree):
@@ -308,8 +312,19 @@ def interactive_call_sites(source: str) -> list[int]:
     return sorted(lines)
 
 
-def test_no_interactive_token_call_anywhere_in_src() -> None:
-    offenders = {path: lines for path, text in _sources().items() if (lines := interactive_call_sites(text))}
+def _source_trees() -> Iterator[tuple[str, ast.Module]]:
+    for path in sorted(SRC.rglob("*.py")):
+        name = str(path.relative_to(ROOT))
+        yield name, ast.parse(path.read_text(encoding="utf-8"), filename=name)
+
+
+def test_no_interactive_sign_in_anywhere_in_src() -> None:
+    checks = (connect_without_token, az_login_sites, m365_sign_in_lines, interactive_call_sites)
+    offenders: dict[str, dict[str, list[int] | list[str]]] = {}
+    for path, tree in _source_trees():
+        for check in checks:
+            if found := check(tree):
+                offenders.setdefault(check.__name__, {})[path] = found
     assert offenders == {}
 
 
@@ -322,8 +337,9 @@ def test_static_checks_catch_a_planted_sign_in() -> None:
         "IPPS = 'Connect-IPPSSession -AccessToken $t'\n"
         "ARGV = ('az', 'login')\n"
     )
-    assert az_login_sites(planted) == ["<module>", "login", "shell"]
-    assert connect_without_token(planted) == [6]
+    tree = ast.parse(planted)
+    assert az_login_sites(tree) == ["<module>", "login", "shell"]
+    assert connect_without_token(tree) == [6]
     interactive = (
         '"""Docstrings may say acquire_token_interactive."""\n'
         "import msal\n"
@@ -332,7 +348,7 @@ def test_static_checks_catch_a_planted_sign_in() -> None:
         "ARGV = ['az', 'account', 'get-access-token']\n"
         "def delegated_token_for(scope):\n    return None\n"
     )
-    assert interactive_call_sites(interactive) == [3, 4, 5, 6]
+    assert interactive_call_sites(ast.parse(interactive)) == [3, 4, 5, 6]
     m365 = (
         "import subprocess\n"
         "subprocess.run(['m365', 'login', '--authType', 'browser'])\n"
@@ -340,7 +356,32 @@ def test_static_checks_catch_a_planted_sign_in() -> None:
         "LOGIN = 'm365 login --authType secret'\n"
         "READ = 'm365 purview hold list --output json'\n"
     )
-    assert m365_sign_in_lines(m365) == [2, 3, 4]
+    assert m365_sign_in_lines(ast.parse(m365)) == [2, 3, 4]
+
+
+@pytest.mark.parametrize("separator", ["; ", "\n"], ids=["semicolon", "newline"])
+@pytest.mark.parametrize("order", [("ExchangeOnline", "IPPSSession"), ("IPPSSession", "ExchangeOnline")])
+def test_static_connect_check_requires_a_token_in_each_command(separator, order) -> None:  # noqa: ANN001
+    first, second = (f"Connect-{cmdlet}" for cmdlet in order)
+    for missing, text in (
+        (first, f"{first}{separator}{second} -AccessToken $token"),
+        (second, f"{first} -AccessToken $token{separator}{second}"),
+    ):
+        assert _tokenless_connects(text) == [missing]
+        assert connect_without_token(ast.parse(f"SCRIPT = {text!r}")) == [1]
+    complete = f"{first} -AccessToken $first{separator}{second} -AccessToken $second"
+    assert connect_without_token(ast.parse(f"SCRIPT = {complete!r}")) == []
+
+
+def test_static_checks_ignore_commands_in_docstrings() -> None:
+    tree = ast.parse('''"""m365 login; Connect-ExchangeOnline; acquire_token_interactive; az login"""
+def sample():
+    """m365 setup; Connect-IPPSSession; initiate_device_flow"""
+''')
+    assert connect_without_token(tree) == []
+    assert az_login_sites(tree) == []
+    assert m365_sign_in_lines(tree) == []
+    assert interactive_call_sites(tree) == []
 
 
 # The opt-in SharePoint admin read (M08-T12) -----------------------------------------------------------------
