@@ -17,6 +17,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Verdicts that change
 
+- Power BI requires a complete group GUID. Power Platform DLP coverage requires non-blank environment identifiers.
+  Google service states must use ASCII. Malformed values in these checks yield `not_assessed` when they leave the
+  rules without enough evidence to decide (#446).
 - **SCuBA evidence.** Teams federation with malformed partner domains or conflicting allow-list aliases stays unknown.
   Google group coverage cannot prove administrator sign-in when a member read failed. Duplicate Microsoft 365 settings
   must agree on JSON types. Malformed cloud discovery withholds only the SCuBA answers that depend on the cloud.

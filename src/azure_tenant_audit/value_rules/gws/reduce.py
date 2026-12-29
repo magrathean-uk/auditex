@@ -413,9 +413,12 @@ def _state(units: Units, unit: str, section: str) -> str | None:
     if value is MISSING:
         return None
     state = value.get("serviceState") if isinstance(value, dict) else None
-    if not isinstance(state, str) or state.upper() not in {"ENABLED", "DISABLED"}:
+    if not isinstance(state, str) or not state.isascii():
         return UNKNOWN
-    return ON if state.upper() == "ENABLED" else OFF
+    state = state.upper()
+    if state == "ENABLED":
+        return ON
+    return OFF if state == "DISABLED" else UNKNOWN
 
 
 def service_on(units: Units, unit: str, service: str) -> str:

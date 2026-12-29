@@ -60,8 +60,12 @@ def pp_isolation(policy_id: str, row: dict, sections: dict) -> dict:
     return _answer(policy_id, row, "all_clear")
 
 
+def _environment_name(value: object) -> bool:
+    return type(value) is str and bool(value.strip())
+
+
 def _dlp_scope(policy: object) -> tuple[str, set[str]] | None:
-    """AllEnvironments may omit its list. When supplied, every environment must have a string name."""
+    """AllEnvironments may omit its list. Every supplied environment must have a non-blank name."""
     if not isinstance(policy, dict):
         return None
     kind = policy.get("environmentType")
@@ -75,7 +79,7 @@ def _dlp_scope(policy: object) -> tuple[str, set[str]] | None:
         return None
     names = set()
     for item in environments:
-        if not isinstance(item, dict) or type(item.get("name")) is not str:
+        if not isinstance(item, dict) or not _environment_name(item.get("name")):
             return None
         names.add(item["name"])
     return kind, names
@@ -140,7 +144,7 @@ def pp_dlp(policy_id: str, row: dict, sections: dict) -> dict:
     record, environments = _list_state(policy_id, sections, "environment_list")
     if record:
         return record
-    if any(type(item.get("EnvironmentName")) is not str or type(item.get("IsDefault")) is not bool
+    if any(not _environment_name(item.get("EnvironmentName")) or type(item.get("IsDefault")) is not bool
            for item in environments):
         return _answer(policy_id, row, "environment_list_unusable", ["environment_list"])
     nondefault = {item["EnvironmentName"] for item in environments if item["IsDefault"] is False}
