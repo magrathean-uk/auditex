@@ -397,13 +397,40 @@ def test_a_record_section_that_is_not_a_mapping_is_unusable_without_a_mapping_si
         ({"kind": "dns_posture", "domain": "legacy-probe.test", "source": {"x": 1}, "dmarc_present": True},
          {"kind": "dns_posture", "domain": "Id <legacy-probe.test>", "source": "unusable", "dmarc_present": True}),
         ({"kind": "dns_posture", "domain": ["legacy-probe.test"], "dmarc_policy": "reject", "id": 7},
-         {"kind": "dns_posture", "domain": "unusable", "dmarc_policy": "reject", "id": "unusable"}),
+         {"kind": "dns_posture", "domain": "unusable", "dmarc_policy": "reject", "id": "unusable",
+          "record_text": "withheld"}),
     ],
 )
 def test_wrong_typed_posture_metadata_is_unusable_never_an_exception(record: dict, expected: dict) -> None:
     assert shareable_dns_record(record, _name) == expected
     text = json.dumps(redact_output({"records": [record]}))
     assert "legacy-probe" not in text and "DMARC1" not in text
+
+
+@pytest.mark.parametrize("posture", [
+    {"kind": "google_domain_posture", "dmarc": {"query_name": []}},
+    {"kind": "google_domain_posture", "dmarc": []},
+    {"kind": "dns_posture", "dmarc_present": True},
+])
+def test_an_unusable_dns_state_survives_reprojecting_a_serialised_posture(posture: dict) -> None:
+    context = RedactionContext(key=bytes(range(32)))
+    raw = {**posture, "domain": {}, "id": 4, "key": [], "resolver_error": {"message": "private.test"}}
+    first = redact_output(raw, context=context)
+    assert {first[key] for key in ("domain", "id", "key", "resolver_error")} == {"unusable"}
+    if isinstance(posture.get("dmarc"), dict):
+        assert first["dmarc"]["query_domain"] == "unusable"
+    assert "private.test" not in json.dumps(first)
+    assert redact_output(json.loads(json.dumps(first)), context=context) == first
+
+
+def test_a_raw_dns_name_that_matches_the_unusable_marker_still_gets_pseudonymised() -> None:
+    raw = {"kind": "google_domain_posture", "domain": "unusable", "id": "unusable",
+           "resolver_error": "unusable", "dmarc": {"query_name": "unusable"}}
+    first = shareable_dns_record(raw, _name)
+    assert first["domain"] == first["id"] == first["dmarc"]["query_domain"] == "Id <unusable>"
+    assert first["resolver_error"] is True
+    disguised = {**first, "domain": "unusable-private.test"}
+    assert shareable_dns_record(disguised, _name)["domain"] == "Id <unusable-private.test>"
 
 
 def test_older_bundle_posture_without_record_text_still_renders() -> None:
@@ -733,6 +760,57 @@ def test_idna_and_unicode_spellings_of_a_host_share_one_pseudonym() -> None:
     assert PSEUDONYM.fullmatch(first["affected_objects"][0])
 
 
+def test_a_host_with_a_numeric_port_keeps_its_own_name_and_finding_id() -> None:
+    rule = "spf_missing"
+    context = RedactionContext(key=bytes(range(32)))
+
+    def shared(host: str) -> dict:
+        return redact_output({
+            "id": f"dns_posture:{host}:{rule}",
+            "rule_id": f"dns_posture.{rule}",
+            "affected_objects": [host],
+        }, context=context)
+
+    expected = shared("büro.test")
+    for form in ("BÜRO.TEST.", "büro.test:8443", "BÜRO.TEST.:8443/path", "https://xn--bro-hoa.test:8443/path"):
+        assert shared(form) == expected
+    other = shared("different.test:8443")
+    for finding in (expected, other):
+        [name] = finding["affected_objects"]
+        assert PSEUDONYM.fullmatch(name)
+        assert finding["id"] == f"dns_posture:{name}:{rule}"
+    assert other["id"] != expected["id"]
+
+
+@pytest.mark.parametrize(("addresses", "count", "listed"), [
+    ([], 0, False),
+    ([f"mailto:{MAILBOX}", f"mailto:{MAILBOX}"], 2, False),
+    (["mailto:reports@dmarc.cyber.dhs.gov"], 1, True),
+    ([None], "unusable", "unusable"),
+    (None, None, None),
+])
+def test_flat_dns_source_lists_take_precedence_regardless_of_field_order(
+    addresses: list | None, count: int | str | None, listed: bool | str | None,
+) -> None:
+    record = {
+        "kind": "dns_posture", "domain": "example.com",
+        "dmarc_aggregate_addresses": addresses, "dmarc_rua_count": 7, "dmarc_cisa_rua_present": True,
+        "dmarc_aggregate_invalid": [], "dmarc_rua_invalid_count": 6,
+        "spf_mechanisms": [], "spf_mechanism_count": 5,
+        "tls_rpt_rua": [""], "tls_rpt_rua_count": 4,
+        "mta_sts_id": "", "mta_sts_id_present": True,
+    }
+    expected = {
+        "kind": "dns_posture", "domain": "Id <example.com>",
+        "dmarc_rua_count": count, "dmarc_cisa_rua_present": listed, "dmarc_rua_invalid_count": 0,
+        "spf_mechanism_count": 0, "tls_rpt_rua_count": "unusable", "mta_sts_id_present": False,
+    }
+    for ordered in (record, dict(reversed(record.items())), dict(sorted(record.items()))):
+        assert shareable_dns_record(ordered, _name) == expected
+    assert MAILBOX not in json.dumps(expected)
+    assert shareable_dns_record(expected, _name) == expected
+
+
 def test_the_shareable_pct_predicate_of_a_flat_record_needs_a_readable_affirmative_flag() -> None:
     flat = {"kind": "dns_posture", "source": "dns_posture.domainPosture", "domain": "example.com"}
 
@@ -807,17 +885,27 @@ def test_a_shared_record_claims_no_more_than_the_run_read() -> None:
     from azure_tenant_audit.normalize import build_normalized_snapshot
 
     dmarc = _summarize_dmarc(["v=DMARC1; p=reject; rua=mailto:a@x.test; rua=mailto:reports@dmarc.cyber.dhs.gov; ruf=mailto:a@x.test; ruf=mailto:b@x.test"])
-    snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"dns_posture": {"domainPosture": {"value": [
-        {"domain": "x.test", "managed_by_microsoft": False, "dmarc": dmarc}]}}})
-    (local,) = snapshot["dns_posture_objects"]["records"]
-    shared = redact_output(local)
-    nested = redact_output({"domain": "x.test", "managed_by_microsoft": False, "dmarc": dmarc})["dmarc"]
+    def project(section: dict) -> tuple[dict, dict, dict]:
+        record = {"domain": "x.test", "managed_by_microsoft": False, "dmarc": section}
+        payload = {"dns_posture": {"domainPosture": {"value": [record]}}}
+        snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads=payload)
+        (local,) = snapshot["dns_posture_objects"]["records"]
+        return local, redact_output(local), redact_output(record)["dmarc"]
 
+    local, shared, nested = project(dmarc)
     assert local["dmarc_duplicate_tags"] == ["rua", "ruf"]
-    for key in ("dmarc_rua_count", "dmarc_ruf_count", "dmarc_rua_invalid_count", "dmarc_cisa_rua_present"):
-        assert not shared.get(key), key
-    for key in ("rua_count", "ruf_count", "rua_invalid_count", "ruf_invalid_count", "cisa_rua_present"):
-        assert not nested.get(key), key
+    flat_fields = ("dmarc_rua_count", "dmarc_rua_own_count", "dmarc_ruf_count",
+                   "dmarc_rua_invalid_count", "dmarc_cisa_rua_present")
+    nested_fields = ("rua_count", "ruf_count", "rua_invalid_count", "ruf_invalid_count", "cisa_rua_present")
+    assert shared.keys().isdisjoint(flat_fields)
+    assert {key: nested[key] for key in nested_fields} == dict.fromkeys(nested_fields)
+
+    _local, shared, nested = project(_summarize_dmarc(["v=DMARC1; p=reject"]))
+    for key in flat_fields[:3]:
+        assert type(shared[key]) is int and shared[key] == 0
+    for key in nested_fields[:4]:
+        assert type(nested[key]) is int and nested[key] == 0
+    assert nested["cisa_rua_present"] is False
 
 
 # ---- Google Workspace: a rule that could not judge a domain says so, and its finding is not called resolved ------
