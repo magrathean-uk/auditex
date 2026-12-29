@@ -312,6 +312,11 @@ def good_domain(name: str = "example.com", **change) -> dict:
                                                                                   "GWS.GMAIL.4.2v1": "not_met",
                                                                                   "GWS.GMAIL.4.3v1": "met"}),
     ("v=DMARC1; p=reject; p=none", {"GWS.GMAIL.4.1v1": "not_met"}),
+    # An https URI without a host is no address: it saves no unusable policy, and it spoils the list it stands in.
+    ("v=DMARC1; p=bogus; rua=https:reports", {"GWS.GMAIL.4.1v1": "not_met"}),
+    ("v=DMARC1; p=bogus; rua=https://reports.example.org", {"GWS.GMAIL.4.1v1": "met"}),
+    ("v=DMARC1; p=reject; rua=mailto:reports@dmarc.cyber.dhs.gov,mailto:a@example.com,https:/reports; ruf=mailto:b@example.com",
+     {"GWS.GMAIL.4.1v1": "met", "GWS.GMAIL.4.3v1": "not_met", "GWS.GMAIL.4.4v1": "not_met"}),
 ])
 def test_dmarc_contacts_leave_the_bundle_and_the_dns_answers_stay(bundle: Path, record, expected) -> None:
     dns_only(bundle, good_domain(dmarc={"query_name": "_dmarc.example.com", "inherited": False, "records": [record]}))

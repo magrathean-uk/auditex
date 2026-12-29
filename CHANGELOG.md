@@ -203,6 +203,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### DNS and mail records
 
+- Google Workspace: an `http` or `https` report address without a host, such as `https:reports`, is malformed.
+  GWS.GMAIL.4.1v1, 4.3v1 and 4.4v1 no longer pass on a DMARC record that relies on one.
+- A `mailto:` report address without a mailbox or without a host no longer counts as a contact, so
+  `dns_posture.dmarc_rua_missing` and `dns_posture.dmarc_ruf_missing` name such a domain.
+- A DNS-over-HTTPS answer whose status is not a whole number, or whose truncation flag is not a yes or no, is unknown.
+  It could read as "no record" before.
+- The parent named beside an inherited DMARC record is the one whose record was selected. It could be a parent that was
+  passed over because it publishes two records.
 - A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
   and no longer reported as having no DMARC.
 - New high finding `dns_posture.dmarc_policy_invalid`: a published DMARC record whose `p=` is missing or misspelt

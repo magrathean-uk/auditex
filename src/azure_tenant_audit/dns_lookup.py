@@ -288,16 +288,19 @@ class DohClient:
             _DOH_REQUEST_ACTIVE.reset(quiet)
         if not isinstance(payload, dict):
             raise DohError(f"DoH response from {self._origin()} was not an object for {record_type} {name}")
-        # A response with no ``Status`` (or one that is not a number) is not a statement about the record: only an
+        # A response with no ``Status`` (or one that is not a whole number) is not a statement about the record: only an
         # explicit NOERROR or NXDOMAIN says "absent".
         status = payload.get("Status")
         try:
-            if status is None or isinstance(status, bool):
+            if status is None or isinstance(status, bool) or (isinstance(status, float) and not status.is_integer()):
                 raise ValueError("no status")
             rcode = int(status)
         except (TypeError, ValueError):
             raise DohError(f"DoH response from {self._origin()} carried no usable status for {record_type} {name}") from None
-        if payload.get("TC") is True:
+        truncated = payload.get("TC")
+        if truncated is not None and not isinstance(truncated, bool):
+            raise DohError(f"DoH response from {self._origin()} carried no usable truncation flag for {record_type} {name}")
+        if truncated:
             # The resolver cut the answer short: records may be missing from it, so nothing can be called absent.
             raise DohError(f"DoH response from {self._origin()} was truncated (TC) for {record_type} {name}")
         if rcode not in _ABSENT_RCODES:
@@ -463,13 +466,14 @@ def _valid_dmarc(records: list[str]) -> list[str]:
     return [r for r in records if re.match(r"^v=DMARC1", r, re.IGNORECASE)]
 
 
-def _dmarc_walk(domain: str, resolver: DnsResolver, log: list[dict[str, Any]]) -> list[str]:
-    """SG-P:698-765: RFC 9989 parent walk after the author query, at most eight total."""
+def _dmarc_walk(domain: str, resolver: DnsResolver, log: list[dict[str, Any]]) -> tuple[list[str], str | None]:
+    """SG-P:698-765: RFC 9989 parent walk after the author query, at most eight total. Returns the selected record, if
+    any, and the name whose answer it came from."""
     author = [label for label in domain.split(".") if label]
     labels = author[:]
     queries = 1
     selected: list[str] = []
-    policy_domain = None
+    source = policy_domain = None
     while len(labels) > 1 and queries < 8:
         # SG-P:707-716: long names jump to seven labels, otherwise remove one.
         labels = labels[-7:] if len(labels) >= 8 else labels[1:]
@@ -486,12 +490,12 @@ def _dmarc_walk(domain: str, resolver: DnsResolver, log: list[dict[str, Any]]) -
             # SG-P:739-755: prefer the policy exactly one label below the PSD.
             start = len(author) - len(labels) - 1
             organisational = ".".join(author[start:]) if start >= 0 else None
-            return selected if policy_domain == organisational else valid
-        selected, policy_domain = valid, parent
+            return (selected, source) if policy_domain == organisational else (valid, name)
+        selected, source, policy_domain = valid, name, parent
         # SG-P:758-764: psd=n declares the organisational boundary itself.
         if re.search(r"psd=n\b", valid[0], re.IGNORECASE):
             break
-    return selected
+    return selected, source
 
 
 def scuba_dmarc_record(domain: str, resolver: DnsResolver) -> dict[str, Any] | None:
@@ -503,7 +507,7 @@ def scuba_dmarc_record(domain: str, resolver: DnsResolver) -> dict[str, Any] | N
     log = [_dmarc_log(name, answer)]
     valid = _valid_dmarc(answer.records)
     # SG-P:674-696: only one author policy wins; other TXT does not block parents.
-    records = valid if len(valid) == 1 else _dmarc_walk(domain, resolver, log)
+    records = valid if len(valid) == 1 else _dmarc_walk(domain, resolver, log)[0]
     return {"domain": domain, "rdata": records, "log": log}
 
 
@@ -788,12 +792,10 @@ def _dmarc_or_inherited(domain: str, records: list[str], resolver: DnsResolver) 
     own = _summarize_dmarc(records)
     if own["present"] or own.get("multiple_records") or own.get("record_invalid") or is_coexistence_domain(domain):
         return own
-    log: list[dict[str, Any]] = []
-    selected = _dmarc_walk(domain, resolver, log)
+    selected, source = _dmarc_walk(domain, resolver, [])
     parent = _summarize_dmarc(selected)
     if not parent["present"]:
         return own
-    source = next(step["query_name"] for step in log if selected[0] in step["query_answers"])
     return {**parent, "inherited": True, "query_name": source}
 
 
@@ -893,6 +895,15 @@ FALLBACK_DKIM_SELECTORS = ("s1", "s2", "google", "default", "k1", "mail")
 CISA_RUA = "reports@dmarc.cyber.dhs.gov"
 
 
+def _names_a_mailbox(uri: str) -> bool:
+    """Whether a ``mailto:`` URI has text on both sides of the ``@`` of its address."""
+    scheme, _, rest = uri.strip().partition(":")
+    address = rest.split("!", 1)[0]
+    # An address may stand in a ``to`` header field instead (RFC 6068 section 2).
+    mailbox, _, host = (address.split("?", 1)[0] or address).rpartition("@")
+    return scheme.lower() == "mailto" and bool(mailbox.strip()) and bool(host.strip())
+
+
 def own_report_addresses(addresses: Any) -> list[str] | None:
     """The entries of a DMARC address list at which the organisation itself can get reports, or ``None``.
 
@@ -901,7 +912,7 @@ def own_report_addresses(addresses: Any) -> list[str] | None:
     """
     if not isinstance(addresses, list):
         return None
-    usable = [entry for entry in addresses if isinstance(entry, str) and entry.strip().lower().startswith("mailto:") and _is_valid_dmarc_uri(entry)]
+    usable = [entry for entry in addresses if isinstance(entry, str) and _names_a_mailbox(entry)]
     return [entry for entry in usable if entry.strip().lower().split("!", 1)[0] != f"mailto:{CISA_RUA}"]
 
 
@@ -1051,7 +1062,7 @@ def _summarize_tls_rpt(records: list[str]) -> dict[str, Any]:
 
 
 def _summarize_bimi(records: list[str]) -> dict[str, Any]:
-    parsed = next((parse_bimi(rec) for rec in records if parse_bimi(rec)), None)
+    parsed = next((parsed for rec in records if (parsed := parse_bimi(rec)) is not None), None)
     if parsed is None:
         return _absent("bimi")
     return {
