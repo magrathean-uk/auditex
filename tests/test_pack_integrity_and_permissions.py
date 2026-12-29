@@ -775,8 +775,10 @@ def test_api_calls_markdown_renders_the_transport_ledger_beside_the_declared_row
     assert "| GET | /devices | v1.0 | 1 |" in text and "| GET | /users | v1.0 | 1 | 200: 1 |" in text
     assert "| m365_cli | purview hold list | 1 | ok: 1 | True |" in text
     assert "| graph | DELETE /users/x | not a read |" in text
-    assert "### Calls outside the declared set" in text and "| graph | GET /devices |" in text
-    assert "- Observed calls outside the declared set: 1" in text
+    outside = text.split("### Calls outside the declared set", 1)[1]
+    asserted_rows = [line for line in outside.splitlines() if line.startswith(("| graph |", "| command |"))]
+    assert asserted_rows == ["| graph | GET /devices |", "| command | m365_cli purview hold list |"]
+    assert "- Observed calls outside the declared set: 2" in text
     # The log shows a refused call, so the run is not read-only, and the page says it was observed.
     assert "- Read-only: False (observed in the transport audit log)" in text
 
