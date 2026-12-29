@@ -3,9 +3,11 @@
   "external_scubagear": {
    "fields": {
     "Results.AAD.*.Controls.*.Control ID": {
+     "auditex_compare_external_assessments": "plain:raw @ /coverage_gaps/*/assessments/*/check_ids/* (+3)",
      "auditex_normalize_external_assessment": "plain:raw @ /checks/*/control_ids/* (+1)"
     },
     "Results.AAD.*.Controls.*.Requirement": {
+     "auditex_compare_external_assessments": "plain:raw bidi:escaped tag:escaped token:escaped @ /controls/*/assessments/*/checks/*/title",
      "auditex_normalize_external_assessment": "plain:raw bidi:escaped tag:escaped token:escaped @ /checks/*/title"
     }
    },
@@ -326,9 +328,11 @@
   "slots": {
    "external_scubagear": {
     "Results.AAD.*.Controls.*.Control ID": [
+     "auditex_compare_external_assessments",
      "auditex_normalize_external_assessment"
     ],
     "Results.AAD.*.Controls.*.Requirement": [
+     "auditex_compare_external_assessments",
      "auditex_normalize_external_assessment"
     ]
    },
@@ -619,6 +623,7 @@
   "tools_by_form": {
    "escaped": {
     "bidi": [
+     "auditex_compare_external_assessments",
      "auditex_compare_runs",
      "auditex_diff_runs",
      "auditex_enterprise_handoff",
@@ -635,6 +640,7 @@
     ],
     "plain": [],
     "tag": [
+     "auditex_compare_external_assessments",
      "auditex_compare_runs",
      "auditex_diff_runs",
      "auditex_enterprise_handoff",
@@ -650,6 +656,7 @@
      "auditex_summarize_run"
     ],
     "token": [
+     "auditex_compare_external_assessments",
      "auditex_compare_runs",
      "auditex_diff_runs",
      "auditex_enterprise_handoff",
@@ -668,6 +675,7 @@
    "raw": {
     "bidi": [],
     "plain": [
+     "auditex_compare_external_assessments",
      "auditex_compare_runs",
      "auditex_diff_runs",
      "auditex_enterprise_handoff",
@@ -693,6 +701,7 @@
    }
   },
   "tools_reached": [
+   "auditex_compare_external_assessments",
    "auditex_compare_runs",
    "auditex_diff_runs",
    "auditex_enterprise_handoff",

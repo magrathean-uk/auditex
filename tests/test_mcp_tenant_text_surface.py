@@ -239,7 +239,8 @@ def _strings(value: Any, tokens: tuple[Any, ...] = ()):
 
 def _form(text: str, start: int, core: str, variant: str) -> str:
     decorated = VARIANTS[variant](core)
-    if decorated in text:
+    decorated_start = start - decorated.index(core)
+    if decorated_start >= 0 and text.startswith(decorated, decorated_start):
         return "raw"
     window = text[max(0, start - 12):start + len(decorated) + 24]
     if variant == "plain":
@@ -247,14 +248,14 @@ def _form(text: str, start: int, core: str, variant: str) -> str:
     return "escaped" if re.search(r"<U\+[0-9A-F]{4,6}>|\\u[0-9a-fA-F]{4}|&lt;|&#|\\x", window) else "stripped"
 
 
-def trace(result: Any, markers: dict[str, dict[str, Any]], variant: str) -> dict[str, dict[str, str]]:
-    """``{core: {pointer: form}}`` for every marker the result carries (a pointer inside a key ends in ``#key``)."""
-    found: dict[str, dict[str, str]] = defaultdict(dict)
+def trace(result: Any, markers: dict[str, dict[str, Any]], variant: str) -> dict[str, dict[str, set[str]]]:
+    """Every observed form of each marker at each pointer, with ``#key`` for mapping keys."""
+    found: dict[str, dict[str, set[str]]] = defaultdict(dict)
     for tokens, text, is_key in _strings(result):
         for hit in CORE.finditer(text):
             if hit.group(0) in markers:
                 pointer = _pointer(tokens) + ("#key" if is_key else "")
-                found[hit.group(0)].setdefault(pointer, _form(text, hit.start(), hit.group(0), variant))
+                found[hit.group(0)].setdefault(pointer, set()).add(_form(text, hit.start(), hit.group(0), variant))
     return found
 
 
@@ -282,7 +283,7 @@ def _handlers():
     return served_handlers(mcp_server.tool_handlers(), include_response=False)
 
 
-def unmarked(label: str, result: Any, found: dict[str, dict[str, str]]) -> list[str]:
+def unmarked(label: str, result: Any, found: dict[str, dict[str, set[str]]]) -> list[str]:
     """Pointers a marker reaches that the result's own ``tenant_text_paths`` do not cover."""
     from auditex.mcp_text import pointer_matches
 
@@ -337,9 +338,9 @@ def _external_cases(tmp: Path) -> list[tuple[str, str, Path, str]]:
     return cases
 
 
-def _record(table: dict, key: str, variant: str, tool: str, pointers: dict[str, str]) -> None:
-    for pointer, form in pointers.items():
-        table[key].setdefault(tool, {}).setdefault(pointer, {})[variant] = form
+def _record(table: dict, key: str, variant: str, tool: str, pointers: dict[str, set[str]]) -> None:
+    for pointer, forms in pointers.items():
+        table[key].setdefault(tool, {}).setdefault(pointer, {}).setdefault(variant, set()).update(forms)
 
 
 def build_surface(tmp: Path) -> dict[str, Any]:
@@ -371,8 +372,7 @@ def build_surface(tmp: Path) -> dict[str, Any]:
                 for core, pointers in found.items():
                     _record(reached, core, variant, label, pointers)
                 for core, pointers in masked_pointers(control_calls[label], result, markers).items():
-                    for pointer in pointers:
-                        masked[core].setdefault(label, {}).setdefault(pointer, {})[variant] = "masked"
+                    _record(masked, core, variant, label, {pointer: {"masked"} for pointer in pointers})
         surface["sources"][provider] = _fold(markers, reached, masked)
     surface["sources"]["external_scubagear"] = _external_surface(handlers, tmp / "external", missed)
     surface["summary"] = _summary(surface["sources"])
@@ -381,12 +381,12 @@ def build_surface(tmp: Path) -> dict[str, Any]:
     return surface
 
 
-def _entry(pointers: dict[str, dict[str, str]]) -> str:
+def _entry(pointers: dict[str, dict[str, set[str]]]) -> str:
     """One line per (field, tool): the form per variant over all its pointers, the pointer count and the first pointer."""
     forms: dict[str, set[str]] = defaultdict(set)
     for by_variant in pointers.values():
-        for variant, form in by_variant.items():
-            forms[variant].add(form)
+        for variant, observed in by_variant.items():
+            forms[variant].update(observed)
     parts = {variant: "|".join(sorted(forms[variant])) for variant in VARIANTS if variant in forms}
     shown = "all:" + next(iter(parts.values())) if len(parts) == len(VARIANTS) and len(set(parts.values())) == 1 else \
         " ".join(f"{variant}:{form}" for variant, form in parts.items())
@@ -408,40 +408,53 @@ def _fold(markers: dict[str, dict[str, Any]], reached: dict, masked: dict) -> di
     fields: dict[str, dict[str, Any]] = {}
     unreached: set[str] = set()
     for core, info in markers.items():
-        paths = {tool: dict(pointers) for tool, pointers in reached.get(core, {}).items()}
-        for tool, pointers in masked.get(core, {}).items():
-            for pointer, forms in pointers.items():
-                paths.setdefault(tool, {}).setdefault(pointer, {}).update(forms)
+        observations = (reached.get(core, {}), masked.get(core, {}))
         for field in info["fields"]:
-            if not paths:
+            if not any(observations):
                 unreached.add(field)
                 continue
             fields.setdefault(field, {})
-            for tool, pointers in paths.items():
-                fields[field].setdefault(tool, {}).update(pointers)
+            for tools in observations:
+                for tool, pointers in tools.items():
+                    for pointer, variants in pointers.items():
+                        for variant, forms in variants.items():
+                            _record(fields, field, variant, tool, {pointer: forms})
     only = {field for field in unreached if field not in fields}
     return {"fields": dict(sorted(fields.items())), "not_returned": sorted(only)}
 
 
 def _external_surface(handlers: dict[str, Any], tmp: Path, missed: set[str]) -> dict[str, Any]:
+    from auditex.external_assessments import import_assessment
+    from auditex.mcp_text import pointer_matches
+
     tmp.mkdir(parents=True, exist_ok=True)
+    control = tmp / "control.json"
+    export = FIXTURES / "external-scubagear.json"
+    control.write_text(json.dumps(import_assessment("scubagear", export)), encoding="utf-8")
+    normalize = "auditex_normalize_external_assessment"
+    compare = "auditex_compare_external_assessments"
+    title = "/controls/*/assessments/*/checks/*/title"
     reached: dict[str, dict] = defaultdict(dict)
     seen: set[str] = set()
     for field, variant, path, core in _external_cases(tmp):
         seen.add(field)
         markers = {core: {"original": "", "fields": [field]}}
-        calls: dict[str, Any] = {}
-        for tool, args in (
-            ("auditex_normalize_external_assessment", {"source": "scubagear", "input_path": str(path)}),
-            ("auditex_compare_external_assessments", {"assessment_paths": [str(path)]}),
-        ):
-            try:
-                calls[tool] = handlers[tool](**args)
-            except Exception as exc:  # a refusal is a result: the planted field is rejected, nothing returns it
-                calls[tool] = {"refused": type(exc).__name__}
+        if field == "MetaData.Tool":
+            with pytest.raises(ValueError, match="is not a ScubaGear consolidated export"):
+                handlers[normalize](source="scubagear", input_path=str(path))
+            continue
+        normalized = handlers[normalize](source="scubagear", input_path=str(path))
+        canonical = path.with_name(path.stem + "-canonical.json")
+        canonical.write_text(json.dumps(import_assessment("scubagear", path)), encoding="utf-8")
+        compared = handlers[compare](assessment_paths=[str(control), str(canonical)])
+        assert normalized["checks"] and compared["controls"]
+        calls = {normalize: normalized, compare: compared}
         for tool, result in calls.items():
             traced = trace(result, markers, variant)
             missed.update(unmarked(tool, result, traced))
+            if tool == compare and field.endswith(".Requirement"):
+                assert title in result["tenant_text_paths"]
+                assert any(pointer_matches(pointer, title) for pointer in traced.get(core, {})), (field, variant)
             for found, pointers in traced.items():
                 _record(reached, field, variant, tool, pointers)
                 assert found == core
@@ -459,15 +472,15 @@ def _summary(sources: dict[str, Any]) -> dict[str, Any]:
         for field, by_tool in body["fields"].items():
             reachable = sorted(
                 tool for tool, pointers in by_tool.items()
-                if any(form != "masked" for forms in pointers.values() for form in forms.values())
+                if any(observed - {"masked"} for variants in pointers.values() for observed in variants.values())
             )
             if reachable:
                 entries[field] = reachable
                 tools.update(reachable)
             for tool, pointers in by_tool.items():
-                for forms in pointers.values():
-                    for variant, form in forms.items():
-                        if form in by_form:
+                for variants in pointers.values():
+                    for variant, observed in variants.items():
+                        for form in observed & by_form.keys():
                             by_form[form][variant].add(tool)
         slots[source] = dict(sorted(entries.items()))
     return {
@@ -480,6 +493,49 @@ def _summary(sources: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------------------------------ tests
+
+
+def test_surface_keeps_all_marker_forms_when_rows_and_markers_are_reversed() -> None:
+    tool = "auditex_compare_external_assessments"
+    variant = "token"
+    field = "Results.AAD.*.Controls.*.Requirement"
+    markers = {core: {"fields": [field]} for core in ("ZQ001", "ZQ002")}
+    rows = [
+        {"title": VARIANTS[variant]("ZQ001") + " then " + "ZQ001"},
+        {"title": "ZQ002<U+003C>", "ZQ001": "plain label"},
+        {"title": "ZQ002"},
+    ]
+
+    def summarize(items, selected):
+        found = trace({"rows": items}, selected, variant)
+        reached: dict[str, dict] = defaultdict(dict)
+        for core, pointers in found.items():
+            _record(reached, core, variant, tool, pointers)
+        folded = _fold(selected, reached, {})
+        return folded, _summary({"external_scubagear": folded}), _compact(folded)
+
+    expected = summarize(rows, markers)
+    assert summarize(list(reversed(rows)), dict(reversed(markers.items()))) == expected
+    folded, summary, _ = expected
+    assert folded["fields"][field][tool] == {
+        "/rows/*/title": {"token": {"raw", "escaped", "stripped"}},
+        "/rows/*/ZQ001#key": {"token": {"stripped"}},
+    }
+    assert summary["tools_by_form"]["raw"]["token"] == [tool]
+
+
+def test_the_external_surface_does_not_accept_a_failed_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
+    handlers = _handlers()
+
+    def fail(**_arguments):
+        raise RuntimeError("comparison unavailable")
+
+    handlers["auditex_compare_external_assessments"] = fail
+    with pytest.raises(RuntimeError, match="comparison unavailable"):
+        _external_surface(handlers, tmp_path / "external", set())
 
 
 @pytest.fixture(scope="module")
