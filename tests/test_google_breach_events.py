@@ -203,6 +203,33 @@ def _admin(uid, created, email=None, **extra):
     return row
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("tied", [False, True])
+def test_super_admin_finding_cites_its_latest_grant_by_actual_time(tmp_path, reverse, tied) -> None:
+    user_email = "granted@example.com"
+    latest = "2026-11-27T08:00:00-03:00"
+    runner_up = "2026-11-27T11:00:00Z" if tied else "2026-11-27T10:00:00Z"
+    events = [
+        _activity("GRANT_ADMIN_PRIVILEGE", ("USER_EMAIL", user_email), time="2026-11-27T14:30:00+05:00"),
+        _activity("ASSIGN_ROLE", ("USER_EMAIL", user_email), ("ROLE_NAME", "_SEED_ADMIN_ROLE"), time=runner_up),
+        _activity("GRANT_ADMIN_PRIVILEGE", ("USER_EMAIL", user_email), time=latest),
+        _activity("GRANT_ADMIN_PRIVILEGE", ("USER_EMAIL", user_email), time="2026-11-29T13:00:00Z"),
+    ]
+    run_dir, (finding,) = _findings(tmp_path, _sample(
+        list(reversed(events)) if reverse else events, users=[_admin("u1", "2020-01-01T00:00:00Z", email=user_email)],
+        end="2026-11-29T18:00:00Z",
+    ))
+    assert finding["returned_value"]["granted_at"] == latest
+    stored = json.loads((run_dir / "normalized" / "google_breach_events.json").read_text())["records"]
+    by_key = {row["key"]: row for row in stored}
+    refs = finding["evidence_refs"]
+    assert len(refs) == 3 and refs[0]["source_name"] == "google_users"
+    assert [ref["source_name"] for ref in refs[1:]] == ["google_breach_events", "google_breach_events"]
+    assert [(by_key[ref["record_key"]]["event_time"], by_key[ref["record_key"]]["event"]) for ref in refs[1:]] == [
+        (latest, "GRANT_ADMIN_PRIVILEGE"), (runner_up, "ASSIGN_ROLE"),
+    ]
+
+
 _ABSENT = object()
 
 

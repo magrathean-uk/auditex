@@ -70,7 +70,8 @@ class OneDrivePostureCollector(Collector):
         for site in sites:
             if not isinstance(site, dict):
                 continue
-            enriched_site = dict(site)
+            # The chunk reader decoded a new dictionary. Inline rows can be owned by the caller.
+            enriched_site = site if chunked else dict(site)
             enriched_site["siteKind"] = _site_kind_from_web_url(enriched_site.get("webUrl"))
             # /sites carries no sharing setting of its own, so a site gets the tenant value and says so:
             # a copied value is the tenant's single setting, not evidence about the site. A value a site

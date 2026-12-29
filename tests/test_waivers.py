@@ -288,6 +288,52 @@ def test_a_live_run_refuses_an_invalid_waiver_file_before_any_tenant_call(
     assert "needs finding_id or rule_id" in caplog.text
 
 
+@pytest.mark.parametrize("content", [
+    '[{"rule_id":"r", "finding_id":"f", "finding_id":""}]',
+    '[{"rule_id":"r", "finding_id":"", "finding_id":"f"}]',
+    '{"waivers": [], "waivers": [{"rule_id":"r"}]}',
+    '{"waivers": [{"rule_id":"r"}], "waivers": []}',
+])
+def test_duplicate_waiver_members_are_invalid_before_collection(tmp_path: Path, caplog: pytest.LogCaptureFixture, content: str) -> None:
+    from azure_tenant_audit.cli import run_live
+
+    path = _write(tmp_path, content)
+    args = argparse.Namespace(waiver_file=str(path), tenant_name="t", run_name=None, since=None, until=None)
+
+    with pytest.raises(WaiverFileError, match="not valid JSON"):
+        load_waivers(path)
+    assert run_live(args) == 2
+    assert "not valid JSON" in caplog.text
+
+
+@pytest.mark.parametrize("invalid", [False, 0, [], {}, 20301231, None])
+@pytest.mark.parametrize("field, other", [("expires_on", "expires"), ("expires", "expires_on")])
+def test_invalid_expiry_types_are_refused_before_selecting_a_date(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, invalid: object, field: str, other: str,
+) -> None:
+    from azure_tenant_audit.cli import run_live
+
+    path = _write(tmp_path, [{"rule_id": "r1", field: invalid, other: FUTURE}])
+    args = argparse.Namespace(waiver_file=str(path), tenant_name="t", run_name=None, since=None, until=None)
+
+    assert run_live(args) == 2
+    assert f"{field} must be a string" in caplog.text
+
+
+def test_absent_or_blank_expiry_warns_and_a_legacy_date_can_fill_a_blank_primary(tmp_path: Path, capsys) -> None:
+    row = {"owner": "test-owner", "reason": "test approval", "rule_id": "r1"}
+    rows = [row, {**row, "expires_on": " "}, {**row, "expires": ""}, {**row, "expires_on": "", "expires": PAST}]
+    path = _write(tmp_path, {"waivers": rows})
+
+    assert load_waivers(path) == rows
+    assert capsys.readouterr().err.splitlines() == [
+        "warning: waiver #1 (rule_id=r1) has no expires_on",
+        "warning: waiver #2 (rule_id=r1) has no expires_on",
+        "warning: waiver #3 (rule_id=r1) has no expires_on",
+        f"warning: waiver #4 (rule_id=r1) expired on {PAST} and will not match any finding",
+    ]
+
+
 def test_a_live_run_reads_the_waiver_file_once_and_applies_those_rows(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

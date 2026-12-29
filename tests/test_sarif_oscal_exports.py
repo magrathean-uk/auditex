@@ -93,9 +93,11 @@ def test_sarif_rule_index_aligns_results_to_rules() -> None:
     rules = document["runs"][0]["tool"]["driver"]["rules"]
     rule_ids = [rule["id"] for rule in rules]
     assert rule_ids == ["rule.alpha", "rule.beta"]
-    indexes = {result["ruleId"]: result["ruleIndex"] for result in document["runs"][0]["results"]}
-    assert indexes["rule.alpha"] == 0
-    assert indexes["rule.beta"] == 1
+    results = document["runs"][0]["results"]
+    assert [(row["ruleId"], row["ruleIndex"], row["message"]["text"]) for row in results] == [
+        ("rule.alpha", 0, "Alpha"), ("rule.beta", 1, "Beta"), ("rule.alpha", 0, "Alpha 2"),
+    ]
+    assert all(rules[row["ruleIndex"]]["id"] == row["ruleId"] for row in results)
 
 
 def test_sarif_includes_framework_mappings_in_properties() -> None:
@@ -557,7 +559,8 @@ def test_oscal_findings_include_related_observations() -> None:
             "category": "x",
             "framework_mappings": {"nist_800_53": ["AC-3", "AC-6"]},
             "remediation": "Do the thing",
-        }
+        },
+        {"id": "f2", "rule_id": "rule.beta", "severity": "medium", "title": "Beta"},
     ]
     document = render_oscal(
         findings=findings,
@@ -565,9 +568,12 @@ def test_oscal_findings_include_related_observations() -> None:
         manifest={"run_id": "run-1", "schema_contract_version": "2026-04-21"},
     )
     result = document["assessment-results"]["results"][0]
-    assert result["findings"][0]["title"] == "Alpha"
-    related = result["findings"][0]["related-observations"]
-    assert related and related[0]["observation-uuid"]
+    assert [finding["title"] for finding in result["findings"]] == ["Alpha", "Beta"]
+    assert [observation["title"] for observation in result["observations"]] == ["Alpha", "Beta"]
+    observations = {observation["title"]: observation["uuid"] for observation in result["observations"]}
+    assert len(set(observations.values())) == 2
+    for finding in result["findings"]:
+        assert finding["related-observations"] == [{"observation-uuid": observations[finding["title"]]}]
     # The mapped controls are ``framework-control`` properties, classed by framework.
     controls = {
         (prop["class"], prop["value"])
@@ -803,6 +809,29 @@ def test_oscal_end_is_start_plus_run_duration() -> None:
 
     result = document["assessment-results"]["results"][0]
     assert (result["start"], result["end"]) == ("2026-10-22T09:00:00Z", "2026-10-22T09:01:30Z")
+
+
+@pytest.mark.parametrize("profile", ["local", "shareable"])
+@pytest.mark.parametrize("sections", [None, ["findings"]])
+@pytest.mark.parametrize("resume, expected_end", [
+    ({"resumed_utc": "2026-10-24T11:00:00.340Z"}, "2026-10-24T11:01:30Z"),
+    ({}, "2026-10-22T09:01:30Z"),
+    ({"resumed_utc": ""}, "2026-10-22T09:01:30Z"),
+    ({"resumed_utc": "invalid"}, "2026-10-22T09:01:30Z"),
+])
+def test_public_oscal_export_preserves_the_original_start_and_resumed_end(tmp_path: Path, profile, sections, resume, expected_end) -> None:
+    from support import RunBundleBuilder
+
+    run_dir = (RunBundleBuilder(tmp_path)
+               .manifest(platform="m365", created_utc="2026-10-22T09:00:00Z", duration_seconds=90, **resume)
+               .findings([{"id": "f", "rule_id": "identity.global_admin_singleton", "severity": "high", "status": "open"}])
+               .build())
+    preview = preview_report(run_dir=str(run_dir), format_name="oscal", profile=profile, include_sections=sections)
+    (result,) = json.loads(preview["content"])["assessment-results"]["results"]
+
+    assert (result["start"], result["end"]) == ("2026-10-22T09:00:00Z", expected_end)
+    assert {record["collected"] for record in result["observations"]} == {result["start"]}
+    assert len(result["findings"]) == 1
 
 
 def test_sarif_export_of_the_demo_bundle_is_valid_sarif(sarif_validator, demo_bundle: Path) -> None:

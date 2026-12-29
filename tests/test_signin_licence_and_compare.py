@@ -65,21 +65,46 @@ def test_identity_collects_signin_activity_with_capped_page_size() -> None:
     assert result.payload["userSignInActivity"]["value"][0]["id"] == "u1"
 
 
-def test_identity_records_coverage_gap_when_signin_activity_is_unlicensed() -> None:
-    client = _IdentityClient(GraphError("Tenant does not have a premium license", status=403, request="/users"))
+@pytest.mark.parametrize(("error", "error_class", "gated"), [
+    (GraphError("Tenant does not have a premium license", status=403, request="/users"), "license_required", True),
+    (GraphError("Service unavailable after retries", status=503, request="/users"), "graph_transient", False),
+])
+def test_identity_carries_the_same_signin_gap_in_payload_and_coverage(error, error_class, gated) -> None:
+    client = _IdentityClient(error)
     result = IdentityCollector().run({"client": client, "top": 100})
 
     assert result.status == "partial"
     assert result.payload["users"]["value"][0]["id"] == "u1"
     row = next(item for item in result.coverage or [] if item["name"] == "userSignInActivity")
-    assert row["error_class"] == "license_required"
-    assert row["capability_gated"] is True
+    section = result.payload["userSignInActivity"]
+    assert row["error_class"] == section["error_class"] == error_class
+    assert row["status"] == "failed"
+    assert row["capability_gated"] is section["capability_gated"] is gated
     assert "sign-in activity unavailable" in result.message
     snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"identity": result.payload})
     user = snapshot["users"]["records"][0]
     assert "signin_data_available" not in user
     findings = build_findings([], normalized_snapshot=snapshot)
     assert not [item for item in findings if "stale" in str(item.get("rule_id"))]
+
+
+def test_a_truncated_signin_list_preserves_its_gap_without_gating_or_guessing() -> None:
+    client = _IdentityClient([
+        {"id": "different-user", "signInActivity": {"lastSuccessfulSignInDateTime": _iso(5)}},
+        {"id": "u1", "signInActivity": {"lastSuccessfulSignInDateTime": _iso(150)}},
+    ])
+    result = IdentityCollector().run({"client": client, "top": 1})
+    row = next(item for item in result.coverage if item["name"] == "userSignInActivity")
+    section = result.payload["userSignInActivity"]
+    assert result.status == row["status"] == "partial"
+    assert row["error_class"] == "collection_limit"
+    assert row["collection_truncated"] is section["collection_truncated"] is True
+    assert [item["id"] for item in section["value"]] == ["different-user"]
+    assert not row.get("capability_gated") and not section.get("capability_gated")
+    snapshot = build_normalized_snapshot(tenant_name="t", run_id="r", collector_payloads={"identity": result.payload})
+    (user,) = snapshot["users"]["records"]
+    assert user["id"] == "u1" and user["signin_data_available"] is False
+    assert _stale_findings(result.payload) == []
 
 
 def _identity_payload(users: list[dict[str, Any]], signin: list[dict[str, Any]] | None) -> dict[str, Any]:

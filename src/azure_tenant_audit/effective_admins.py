@@ -68,19 +68,20 @@ GLOBAL_ADMINISTRATOR_NAME = "global administrator"
 # Privileged built-in roles whose name does not say administrator, by role template id (a built-in role's
 # definition id is its template id). Partner Tier2 Support can reset any administrator's credentials, which the
 # attack graph treats as tier 0; Partner Tier1 Support and Directory Writers are the same kind of role.
-PRIVILEGED_ROLE_TEMPLATE_IDS = frozenset(
-    {
-        "4ba39ca4-527c-499a-b93d-d9b492c50246",  # Partner Tier1 Support
-        "e00e864a-17c5-4a4b-9c06-f5b95a8d5bd8",  # Partner Tier2 Support
-        "9360feb5-f418-4baa-8175-e2a00bac4301",  # Directory Writers
-    }
-)
+_PRIVILEGED_ROLE_TEMPLATE_NAMES = {
+    GLOBAL_ADMINISTRATOR_TEMPLATE_ID: "Global Administrator",
+    "4ba39ca4-527c-499a-b93d-d9b492c50246": "Partner Tier1 Support",
+    "e00e864a-17c5-4a4b-9c06-f5b95a8d5bd8": "Partner Tier2 Support",
+    "9360feb5-f418-4baa-8175-e2a00bac4301": "Directory Writers",
+}
 
 SCHEDULE_KIND_ACTIVE = "role_assignment_schedule"
 SCHEDULE_KIND_ELIGIBLE = "role_eligibility_schedule"
 
 # Error class a PIM schedule read returns when the tenant has no Microsoft Entra ID P2 licence.
 _LICENCE_ERROR_CLASS = "license_required"
+# Most principals have a handful of role entries. Index only dense lists, keeping insertion order for evidence.
+_ROLE_ENTRY_INDEX_THRESHOLD = 16
 
 SOURCE_ROLE_DEFINITIONS = "role_definitions"
 SOURCE_ROLE_ASSIGNMENTS = "role_assignments"
@@ -197,7 +198,7 @@ def _privileged_roles(role_definitions: Iterable[Mapping[str, Any]]) -> dict[str
 
     A role is privileged when its name says administrator, the convention the privileged MFA and
     stale-account rules already use, when it is the Global Administrator template, or when it is one of
-    the privileged roles that do not say administrator (``PRIVILEGED_ROLE_TEMPLATE_IDS``).
+    the privileged roles that do not say administrator.
     """
     roles: dict[str, tuple[str, bool]] = {}
     for item in role_definitions:
@@ -209,8 +210,8 @@ def _privileged_roles(role_definitions: Iterable[Mapping[str, Any]]) -> dict[str
         if role_id in roles and roles[role_id][1] and not is_global:
             # Conflicting rows of one role id: a row naming Global Administrator is never hidden by a sibling.
             continue
-        if is_global or "administrator" in name.lower() or role_id in PRIVILEGED_ROLE_TEMPLATE_IDS:
-            roles[role_id] = (name or "Global Administrator", is_global)
+        if is_global or "administrator" in name.lower() or role_id in _PRIVILEGED_ROLE_TEMPLATE_NAMES:
+            roles[role_id] = (name or _PRIVILEGED_ROLE_TEMPLATE_NAMES[role_id], is_global)
     return roles
 
 
@@ -336,25 +337,26 @@ def _plan_name(value: Any) -> str:
     return name
 
 
-def _licence_class(
-    sku: Mapping[str, Any] | None,
-    disabled_plans: set[str],
-) -> tuple[bool, bool] | None:
+def _licence_class(sku: Mapping[str, Any], disabled_plans: set[str]) -> tuple[bool, bool] | None:
     """(mailbox, productivity) for one assigned SKU, or ``None`` when the SKU cannot be classified."""
-    if not isinstance(sku, Mapping):
-        return None
     plans = sku.get("servicePlans")
-    if isinstance(plans, list) and plans:
+    if "servicePlans" in sku and not isinstance(plans, list):
+        return None
+    if plans:
         enabled: set[str] = set()
         for plan in plans:
             if not isinstance(plan, Mapping):
-                continue
-            plan_id = _key(plan.get("servicePlanId"))
+                return None
+            raw_plan_id = plan.get("servicePlanId")
+            plan_id = _key(raw_plan_id) if isinstance(raw_plan_id, str) else ""
             if plan_id in disabled_plans or _key(plan.get("provisioningStatus")) == "disabled":
                 continue
-            name = _plan_name(plan.get("servicePlanName"))
-            if name:
-                enabled.add(name)
+            name = plan.get("servicePlanName")
+            if not isinstance(name, str) or not name.strip():
+                return None
+            if disabled_plans and not plan_id:
+                return None
+            enabled.add(_plan_name(name))
         return bool(enabled & MAILBOX_SERVICE_PLANS), bool(enabled & PRODUCTIVITY_SERVICE_PLANS)
     part_number = _text(sku.get("skuPartNumber")).upper()
     mailbox, productivity = part_number in _MAILBOX_SKU_PART_NUMBERS, part_number in _PRODUCTIVITY_SKU_PART_NUMBERS
@@ -364,29 +366,36 @@ def _licence_class(
 def _licence_fields(
     user_id: str,
     *,
-    skus: Mapping[str, Mapping[str, Any]],
+    skus: Mapping[str, Sequence[Mapping[str, Any]]],
     licensed: Mapping[str, Mapping[str, Any]],
     evidence_reasons: Sequence[str],
 ) -> dict[str, Any]:
     """Licence flags for one principal, or ``licence_state: unknown`` with the reason."""
     if evidence_reasons:
         return {"licence_state": STATE_UNKNOWN, "licence_reason": ",".join(evidence_reasons)}
-    assigned = licensed.get(user_id.lower(), {}).get("assignedLicenses")
-    assigned = [item for item in assigned if isinstance(item, Mapping)] if isinstance(assigned, list) else []
+    licensed_user = licensed.get(user_id.lower())
+    # Older complete exports list licensed users only. A row they do carry must have readable assignments.
+    assigned = [] if licensed_user is None else licensed_user.get("assignedLicenses")
+    if not isinstance(assigned, list) or any(not isinstance(item, Mapping) for item in assigned):
+        return {"licence_state": STATE_UNKNOWN, "licence_reason": "assigned_licences_unreadable"}
     mailbox = productivity = False
     part_numbers: list[str] = []
     for item in assigned:
-        sku_id = _key(item.get("skuId"))
-        sku = skus.get(sku_id)
-        raw_disabled = item.get("disabledPlans")
-        if raw_disabled is not None and not isinstance(raw_disabled, list):
+        raw_sku_id = item.get("skuId")
+        sku_id = _key(raw_sku_id) if isinstance(raw_sku_id, str) else ""
+        variants = skus.get(sku_id, ())
+        raw_disabled = item.get("disabledPlans", [])
+        if not isinstance(raw_disabled, list) or any(not isinstance(plan, str) or not plan.strip() for plan in raw_disabled):
             # Which plans are off cannot be read (M18-T03c), so neither can the licence.
             return {"licence_state": STATE_UNKNOWN, "licence_reason": "disabled_plans_unreadable"}
-        disabled = {_key(plan) for plan in raw_disabled or [] if plan}
-        classified = _licence_class(sku, disabled)
-        if classified is None:
+        disabled = {_key(plan) for plan in raw_disabled}
+        classifications = {_licence_class(sku, disabled) for sku in variants}
+        if not classifications or None in classifications:
             return {"licence_state": STATE_UNKNOWN, "licence_reason": "sku_not_classifiable"}
-        part_numbers.append(_text((sku or {}).get("skuPartNumber")) or sku_id)
+        if len(classifications) != 1:
+            return {"licence_state": STATE_UNKNOWN, "licence_reason": "sku_classification_conflict"}
+        (classified,) = classifications
+        part_numbers.extend(_text(sku.get("skuPartNumber")) or sku_id for sku in variants)
         mailbox = mailbox or classified[0]
         productivity = productivity or classified[1]
     return {
@@ -419,6 +428,11 @@ def _user_view(user_rows: Sequence[Mapping[str, Any]]) -> tuple[str, Any]:
     return guest or next((value for value in types if value), ""), (
         next(iter(enabled)) if len(enabled) == 1 else None
     )
+
+
+def _role_entry_identity(item: Mapping[str, Any]) -> tuple[Any, ...]:
+    # One role can be held for the whole tenant and for an administrative unit.
+    return (item["role_definition_id"].lower(), item["route"], item.get("group_id", ""), item.get("scope"))
 
 
 def build_effective_admin_set(
@@ -462,18 +476,25 @@ def build_effective_admin_set(
         record = users_by_id.get(principal) or groups_by_id.get(principal) or sps_by_id.get(principal) or {}
         return _text(record.get("id")) or display_ids.get(principal) or principal
     held: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    held_indexes: dict[str, set[tuple[Any, ...]]] = {}
 
     def add_entry(principal_id: str, entry: dict[str, Any]) -> None:
         principal = _key(principal_id)
         display_ids.setdefault(principal, _text(principal_id))
 
-        def identity(item: Mapping[str, Any]) -> tuple[Any, ...]:
-            # The scope is part of it: one role can be held for the whole tenant and for an administrative unit.
-            return (item["role_definition_id"].lower(), item["route"], item.get("group_id", ""), item.get("scope"))
-
-        if any(identity(existing) == identity(entry) for existing in held[principal]):
-            return
-        held[principal].append(entry)
+        entries = held[principal]
+        identity = _role_entry_identity(entry)
+        if len(entries) < _ROLE_ENTRY_INDEX_THRESHOLD:
+            if any(_role_entry_identity(existing) == identity for existing in entries):
+                return
+        else:
+            if principal not in held_indexes:
+                held_indexes[principal] = {_role_entry_identity(existing) for existing in entries}
+            index = held_indexes[principal]
+            if identity in index:
+                return
+            index.add(identity)
+        entries.append(entry)
 
     def role_entry(role_id: Any, route: str, section: str, row: Mapping[str, Any]) -> dict[str, Any] | None:
         role = privileged.get(_key(role_id))
@@ -602,7 +623,11 @@ def build_effective_admin_set(
     state = STATE_COMPLETE if not reasons else STATE_UNKNOWN
 
     licence_reasons = _licence_reasons(evidence)
-    skus = {_key(item.get("skuId") or item.get("id")): item for item in evidence.licence_skus.rows}
+    skus: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for item in evidence.licence_skus.rows:
+        sku_id = item.get("skuId") or item.get("id")
+        if isinstance(sku_id, str) and sku_id.strip():
+            skus[_key(sku_id)].append(item)
     licensed = {_key(item.get("id")): item for item in evidence.licensed_users.rows if item.get("id")}
 
     rows: list[dict[str, Any]] = []

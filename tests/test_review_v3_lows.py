@@ -198,10 +198,25 @@ def _risky(level: str, state: str, count: int) -> list[dict[str, Any]]:
     return [{"id": f"r{level}{index}", "riskLevel": level, "riskState": state} for index in range(count)]
 
 
+def _read_risky_users(client: Any, *, status: str, error_class: str | None):
+    events = []
+    result = IdentityProtectionCollector().run({
+        "client": client, "audit_logger": lambda event, _message, details: events.append((event, details)),
+    })
+    ((event, details),) = events
+    (row,) = result.coverage
+    assert event == "collector.endpoint.finished" and details["endpoint_name"] == row["name"] == "riskyUserSummary"
+    assert details["status"] == row["status"] == status
+    assert details["error_class"] == row["error_class"] == error_class
+    assert details["item_count"] == row["item_count"] == 1
+    assert details["duration_ms"] == row["duration_ms"]
+    return result
+
+
 def test_risky_users_are_paged_to_the_last_row() -> None:
     client = _RiskyUsers(_risky("low", "atRisk", 2), _risky("high", "confirmedCompromised", 3))
 
-    result = IdentityProtectionCollector().run({"client": client, "audit_logger": None})
+    result = _read_risky_users(client, status="ok", error_class=None)
 
     assert client.followed == ["https://graph.microsoft.com/v1.0/next"]
     (summary,) = result.payload["riskyUserSummary"]["value"]
@@ -215,7 +230,7 @@ def test_a_risky_users_page_that_cannot_be_read_leaves_a_marked_cut_summary() ->
 
     client = _RiskyUsers(_risky("low", "atRisk", 2), GraphError("Service unavailable", status=503, request="/next"))
 
-    result = IdentityProtectionCollector().run({"client": client, "audit_logger": None})
+    result = _read_risky_users(client, status="failed", error_class="graph_transient")
 
     row = result.coverage[0]
     assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("failed", True, "pagination_failed")
@@ -228,7 +243,7 @@ def test_a_risky_users_link_that_cannot_be_followed_is_recorded_as_not_followed(
         def get_json(self, path: str, params: Any = None) -> dict[str, Any]:
             return {"value": _risky("low", "none", 1), "@odata.nextLink": "https://graph.microsoft.com/v1.0/next"}
 
-    result = IdentityProtectionCollector().run({"client": _NoPaging(), "audit_logger": None})
+    result = _read_risky_users(_NoPaging(), status="partial", error_class="collection_limit")
 
     row = result.coverage[0]
     assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("partial", True, "pagination_not_followed")

@@ -79,23 +79,30 @@ def _integer(value: Any) -> int | None:
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, str) and value.strip().lstrip("-").isdigit():
-        return int(value.strip())
-    return None
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    digits = text[1:] if text.startswith(("+", "-")) else text
+    if not digits.isdecimal():
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
 
 
 def parse_timestamp(value: Any) -> datetime | None:
     """A timezone-aware UTC datetime from an ISO 8601 string, or ``None``."""
-    if not isinstance(value, str) or not value.strip():
+    if not isinstance(value, str):
         return None
     text = value.strip()
     if text.endswith(("Z", "z")):
         text = text[:-1] + "+00:00"
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError:
+        return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    return parsed.replace(tzinfo=UTC) if parsed.tzinfo is None else parsed.astimezone(UTC)
 
 
 def stale_sync_days(days: int | str | None = None) -> int:
@@ -337,29 +344,41 @@ def compliance_settings(item: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def assignment_summary(assignments: Iterable[Any]) -> dict[str, Any]:
-    """What an assignment list targets: all devices, all users, groups, and exclusions. Group ids are not kept."""
-    rows = [row for row in assignments if isinstance(row, Mapping)]
+    """Count readable targets without keeping group ids. An unreadable list may leave assignment unknown."""
     all_devices = all_users = False
-    groups = exclusions = 0
-    for row in rows:
-        target = row.get("target") if isinstance(row.get("target"), Mapping) else {}
-        kind = _type_name(target.get("@odata.type"))
+    groups = exclusions = assignment_count = 0
+    unreadable = False
+    for row in assignments:
+        if not isinstance(row, Mapping):
+            unreadable = True
+            continue
+        assignment_count += 1
+        target = row.get("target")
+        if not isinstance(target, Mapping):
+            unreadable = True
+            continue
+        raw_type = target.get("@odata.type")
+        kind = _type_name(raw_type) if isinstance(raw_type, str) else ""
+        group_id = target.get("groupId")
+        has_group = isinstance(group_id, str) and bool(group_id.strip())
         if kind == "alldevicesassignmenttarget":
             all_devices = True
         elif kind == "alllicensedusersassignmenttarget":
             all_users = True
-        elif kind == "exclusiongroupassignmenttarget":
+        elif has_group and kind == "exclusiongroupassignmenttarget":
             exclusions += 1
-        elif kind == "groupassignmenttarget" or target.get("groupId"):
+        elif has_group and (kind == "groupassignmenttarget" or raw_type is None or raw_type == ""):
             groups += 1
+        else:
+            unreadable = True
+    assigned = all_devices or all_users or groups > 0
     return {
-        "assignment_count": len(rows),
+        "assignment_count": assignment_count,
         "assigned_to_all_devices": all_devices,
         "assigned_to_all_users": all_users,
         "group_target_count": groups,
         "exclusion_count": exclusions,
-        # An exclusion on its own assigns the policy to nobody.
-        "assigned": (len(rows) - exclusions) > 0,
+        "assigned": None if unreadable and not assigned else assigned,
     }
 
 

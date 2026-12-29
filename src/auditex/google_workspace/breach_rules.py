@@ -219,15 +219,21 @@ def _super_admin_grant(event: dict[str, Any]) -> bool:
     return event.get("event") == "ASSIGN_ROLE" and str(event.get("role_name") or "").strip().lower() in _SUPER_ADMIN_ROLE_NAMES
 
 
-def _super_admins(snapshot: dict[str, Any], now: datetime, window_days: int) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
+_TimedGrant = tuple[datetime, dict[str, Any]]
+
+
+def _super_admins(snapshot: dict[str, Any], now: datetime, window_days: int) -> list[tuple[dict[str, Any], list[_TimedGrant]]]:
     """Each current super admin with the in-window super admin grant events for the same address."""
     admins = [user for user in _records(snapshot, "google_users") if user.get("is_admin") is True]
     by_email = {str(user["primary_email"]).lower(): user for user in admins if user.get("primary_email")}
-    grants: dict[str, list[dict[str, Any]]] = {}
+    grants: dict[str, list[_TimedGrant]] = {}
+    cutoff = now - timedelta(days=window_days)
     for event in _records(snapshot, "google_breach_events"):
         email = str(event.get("user_email") or "").lower()
-        if email in by_email and _super_admin_grant(event) and _within(event.get("event_time"), now, window_days):
-            grants.setdefault(email, []).append(event)
+        if email in by_email and _super_admin_grant(event):
+            when = _parse_time(event.get("event_time"))
+            if when is not None and cutoff <= when <= now:
+                grants.setdefault(email, []).append((when, event))
     return [(user, grants.get(str(user.get("primary_email") or "").lower(), [])) for user in admins]
 
 
@@ -245,6 +251,10 @@ def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: 
         created = _within(user.get("creation_time"), now, window_days)
         if not (created or events):
             continue
+        # The normalised record key is based on stream order. Use event content to break equal-time ties.
+        events.sort(key=lambda grant: (grant[0], grant[1]["event"], grant[1]["event_time"], str(grant[1].get("role_name") or "")),
+                    reverse=True)
+        recent = [event for _, event in events[:2]]
         reasons = (["account_created"] if created else []) + (["super_admin_granted"] if events else [])
         out.append(gws._finding(
             rule_id="google.breach_super_admin_recent",
@@ -263,11 +273,11 @@ def super_admin_recent(snapshot: dict[str, Any], *, now: datetime, window_days: 
                 "user": user.get("primary_email"),
                 "reasons": reasons,
                 "created": user.get("creation_time") if created else None,
-                "granted_at": events[-1].get("event_time") if events else None,
+                "granted_at": recent[0]["event_time"] if recent else None,
                 "window_days": window_days,
             },
             finding_id=f"google.breach_super_admin_recent:{user.get('id') or email}",
-            extra_refs=[("google_breach_events", "google_breach_events", event) for event in events[:2]],
+            extra_refs=[("google_breach_events", "google_breach_events", event) for event in recent],
         ))
     return out
 

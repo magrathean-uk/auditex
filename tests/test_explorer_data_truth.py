@@ -193,6 +193,44 @@ def test_detection_shows_the_known_denominator_and_is_not_weighted(tmp_path: Pat
     assert "eighted" not in json.dumps(detection)
 
 
+@pytest.mark.parametrize(("count", "names", "expected"), [
+    (0, [], "0 risk-based policies enabled"),
+    (1, ["Risk check"], "1 risk-based policy enabled: Risk check"),
+    (10, [f"Policy {i}" for i in range(10)], "10 risk-based policies enabled: Policy 0"),
+    (11, [f"Policy {i}" for i in range(10)], "11 risk-based policies enabled. Examples: Policy 0"),
+    (27, ["Same name"] * 10, "27 risk-based policies enabled. Examples: Same name, Same name"),
+    (2, ["Same name", "Same name"], "2 risk-based policies enabled: Same name, Same name"),
+    (None, ["Legacy policy"], "Enabled risk-based policy count not recorded. Examples: Legacy policy"),
+])
+def test_risk_policy_detail_uses_the_recorded_count(tmp_path: Path, count: int | None, names: list[str], expected: str) -> None:
+    artifact = "normalized/detection_signal_objects.json"
+    (tmp_path / "normalized").mkdir()
+    observed = {"policies": names}
+    if count is not None:
+        observed["policy_count"] = count
+    (tmp_path / artifact).write_text(json.dumps({"records": [{"key": "risk", "observed_value": observed}]}), encoding="utf-8")
+    detection = _detection({"score": 100, "signals": [{
+        "name": "risk", "status": "on", "reason": "enabled_risk_policies",
+        "evidence_ref": {"artifact_path": artifact, "record_key": "risk"},
+    }]}, tmp_path)
+
+    assert detection is not None and detection["signals"][0]["detail"].startswith(expected)
+
+
+def test_detection_text_and_denominator_use_the_same_status(tmp_path: Path) -> None:
+    signals = [{"name": "missing"}, {"name": "empty", "status": ""}, {"name": "other", "status": "unread"},
+               {"name": "on", "status": "on"}, {"name": "off", "status": "off"}]
+
+    detection = _detection({"score": 50, "signals": signals}, tmp_path)
+
+    assert detection is not None
+    assert [(row["status"], row["detail"]) for row in detection["signals"]] == [
+        ("unknown", "Not verified"), ("unknown", "Not verified"), ("unknown", "Not verified"),
+        ("on", "Verified on"), ("off", "Verified off"),
+    ]
+    assert detection["summary"] == "1 of 2 known signals enabled; 3 of 5 not verified and not counted"
+
+
 def test_the_verdict_never_claims_general_detection_capability() -> None:
     detection = {"score": 100, "summary": "1 of 1 known signals enabled; 4 of 5 not verified and not counted"}
     verdict, _ = _verdict("low", {k: 0 for k in ("critical", "high", "medium", "low", "info")}, [], [], _coverage(20, 20, 20), detection, [])
@@ -395,6 +433,192 @@ def test_undated_comparison_says_the_order_is_not_chronological(three_runs: dict
 
     assert "Order not dated" in text and "not a recorded chronology" in text
     assert "First listed run" in text and "Earlier run" not in text
+
+
+def _comparison_run(root: Path, name: str, timestamp: str | None, findings: list[dict[str, Any]] | None = None) -> Path:
+    run = root / name
+    run.mkdir()
+    (run / "run-manifest.json").write_text(json.dumps({
+        "tenant_name": "Synthetic Tenant", "run_id": name, "created_utc": timestamp,
+    }), encoding="utf-8")
+    if findings is not None:
+        (run / "reports").mkdir()
+        (run / "reports" / "report-pack.json").write_text(json.dumps({"findings": findings}), encoding="utf-8")
+    return run
+
+
+@needs_node
+def test_comparison_marks_each_legacy_run_without_hashes_unverified(tmp_path: Path) -> None:
+    first = _comparison_run(tmp_path, "first", "2026-10-01T00:00:00Z", [])
+    second = _comparison_run(tmp_path, "second", "2026-10-02T00:00:00Z", [])
+
+    bundle = build_explorer_bundle([first, second])
+
+    assert bundle["compare"]["classified"] is True
+    for key in ("a", "b"):
+        side = bundle["compare"][key]
+        assert side["integrity"] == "absent" and side["verified"] is False and side["problem"] is None
+    text = _render(tmp_path, bundle, "compare")["view-compare"]
+    assert text.count("Bundle unverified (hash manifest absent)") == 2
+    assert "Bundle check passed" not in text
+
+
+def test_explorer_reuses_the_same_bundle_for_each_runs_projection_and_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from auditex import explorer
+    from auditex.run_bundle import RunBundle
+
+    first = _comparison_run(tmp_path, "first", "2026-10-01T00:00:00Z", [])
+    second = _comparison_run(tmp_path, "second", "2026-10-02T00:00:00Z", [])
+    created = []
+
+    class MeasuredBundle(RunBundle):
+        def __init__(self, run_dir: Path) -> None:
+            super().__init__(run_dir)
+            created.append(run_dir)
+
+    monkeypatch.setattr(explorer, "RunBundle", MeasuredBundle)
+
+    bundle = explorer.build_explorer_bundle([first, second])
+
+    assert created == [first, second]
+    assert (bundle["compare"]["a"]["run_id"], bundle["compare"]["b"]["run_id"]) == ("first", "second")
+
+
+@needs_node
+@pytest.mark.parametrize("location", ["default", "relocated", "conflicting-default"])
+def test_complete_explorer_reads_insights_and_illustrative_sequences_from_the_admitted_pack(tmp_path: Path, location: str) -> None:
+    run = _comparison_run(tmp_path, "pack", "2026-10-01T00:00:00Z")
+    default = run / "reports" / "report-pack.json"
+    destination = default if location == "default" else run / "custom" / "audit-pack.json"
+    manifest_path = run / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if location != "default":
+        manifest["report_pack_path"] = destination.relative_to(run).as_posix()
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    if location == "conflicting-default":
+        default.parent.mkdir()
+        default.write_text(json.dumps({"summary": {"risk": {"grade": "clean", "score": 0}}, "findings": []}), encoding="utf-8")
+    destination.parent.mkdir(exist_ok=True)
+    pack = {
+        "summary": {"risk": {"grade": "critical", "score": 97}},
+        "findings": [{"id": "synthetic:critical", "title": "Critical synthetic finding", "severity": "critical"}],
+        "detection_coverage": {"score": 100, "signals": [{"title": "Selected detection", "status": "on"}]},
+        "baseline_alignment": {"frameworks": {"sample": {"title": "Selected framework", "controls": []}}},
+        "attack_paths": [{"id": "synthetic:sequence", "severity": "critical", "chain": ["test_signal"]}],
+    }
+    destination.write_text(json.dumps(pack), encoding="utf-8")
+
+    bundle = build_explorer_bundle(run)
+    data = bundle["runs"][0]
+    overview = _render(tmp_path, bundle, "overview")["view-overview"]
+
+    assert data["risk"] == {"grade": "critical", "score": 97} and data["findings"][0]["id"] == "synthetic:critical"
+    assert data["detection"]["signals"][0]["title"] == "Selected detection"
+    assert data["baselines"]["frameworks"][0]["label"] == "Selected framework"
+    assert [(path["id"], path["kind"]) for path in data["attack_paths"]] == [("synthetic:sequence", "sequence")]
+    assert data["route_evaluation"]["route_count"] == 0
+    assert "The related findings are not an evaluated route to admin control." in overview
+    assert "The evaluated graph shows" not in overview
+
+
+def test_explorer_refuses_an_unreadable_declared_report_pack(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from auditex.cli import main
+
+    run = _comparison_run(tmp_path, "pack", "2026-10-01T00:00:00Z", [])
+    manifest_path = run / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["report_pack_path"] = "reports/custom.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (run / "reports" / "custom.json").write_text("{", encoding="utf-8")
+    output = tmp_path / "explorer.html"
+
+    assert main(["report", "explorer", str(run), "--output", str(output)]) == 2
+    assert "the declared report pack is unreadable" in capsys.readouterr().err
+    assert not output.exists()
+
+
+@needs_node
+def test_an_undated_middle_run_keeps_the_given_order_and_labels(tmp_path: Path) -> None:
+    earliest = _comparison_run(tmp_path, "earliest", "2026-10-01T00:00:00Z")
+    middle = _comparison_run(tmp_path, "middle", None)
+    latest = _comparison_run(tmp_path, "latest", "2026-10-02T00:00:00Z")
+
+    bundle = build_explorer_bundle([latest, middle, earliest])
+
+    assert [run["run_id"] for run in bundle["runs"]] == ["latest", "middle", "earliest"]
+    assert bundle["compare"]["dated"] is False
+    text = _render(tmp_path, bundle, "compare")["view-compare"]
+    assert "First listed run" in text and "Last listed run" in text and "not a recorded chronology" in text
+    assert "Earlier run" not in text and "Later run" not in text
+
+
+@pytest.mark.parametrize("renamed", [True, False])
+def test_severity_movement_reconciles_for_matched_findings(tmp_path: Path, renamed: bool) -> None:
+    current_id = "onedrive_posture:tenant:external_sharing_enabled"
+    legacy_id = "onedrive_posture:legacy_site:external_sharing_enabled" if renamed else current_id
+    finding = {"rule_id": "onedrive.external_sharing_enabled", "title": "OneDrive external sharing", "status": "open"}
+    before = _comparison_run(tmp_path, "before", "2026-10-01T00:00:00Z", [{**finding, "id": legacy_id, "severity": "high"}])
+    after = _comparison_run(tmp_path, "after", "2026-10-02T00:00:00Z", [{**finding, "id": current_id, "severity": "medium"}])
+
+    comparison = build_explorer_bundle([before, after])["compare"]
+
+    assert [(row["id"], row["severity"], row["to_severity"]) for row in comparison["changed"]] == [(current_id, "high", "medium")]
+    assert comparison["absent_later"] == comparison["absent_earlier"] == []
+    assert comparison["resolved"] == comparison["added"] == []
+    rows = {row["severity"]: row for row in comparison["rows"]}
+    assert (rows["high"]["before"], rows["high"]["moved_out"], rows["high"]["after"]) == (1, 1, 0)
+    assert (rows["medium"]["before"], rows["medium"]["moved_in"], rows["medium"]["after"]) == (0, 1, 1)
+    for row in rows.values():
+        assert row["before"] - row["resolved"] - row["not_reassessed"] - row["moved_out"] + row["added"] + row["newly_assessed"] + row["moved_in"] == row["after"]
+        assert row["reconciles"] is True
+
+
+@needs_node
+def test_a_consolidated_finding_keeps_the_unmatched_legacy_row_in_the_totals(tmp_path: Path) -> None:
+    finding = {"rule_id": "onedrive.external_sharing_enabled", "title": "OneDrive external sharing"}
+    before = _comparison_run(tmp_path, "before", "2026-10-01T00:00:00Z", [
+        {**finding, "id": "onedrive_posture:legacy_a:external_sharing_enabled", "severity": "high"},
+        {**finding, "id": "onedrive_posture:legacy_b:external_sharing_enabled", "severity": "low"},
+    ])
+    after = _comparison_run(tmp_path, "after", "2026-10-02T00:00:00Z", [
+        {**finding, "id": "onedrive_posture:tenant:external_sharing_enabled", "severity": "medium"},
+    ])
+
+    bundle = build_explorer_bundle([before, after])
+    comparison = bundle["compare"]
+
+    assert [(row["severity"], row["to_severity"]) for row in comparison["changed"]] == [("high", "medium")]
+    low = next(row for row in comparison["rows"] if row["severity"] == "low")
+    assert (low["before"], low["other_absent_later"], low["resolved"], low["after"]) == (1, 1, 0, 0)
+    assert "Other absent later" in _render(tmp_path, bundle, "compare")["view-compare"]
+
+
+@needs_node
+@pytest.mark.parametrize("source", ["empty", "missing", "unreadable"])
+def test_comparison_distinguishes_an_empty_finding_register_from_missing_data(tmp_path: Path, source: str) -> None:
+    finding = {"id": "synthetic:before", "title": "Before finding", "severity": "high"}
+    before = _comparison_run(tmp_path, "before", "2026-10-01T00:00:00Z", [finding])
+    after = _comparison_run(tmp_path, "after", "2026-10-02T00:00:00Z", [] if source == "empty" else None)
+    if source == "unreadable":
+        (after / "findings").mkdir()
+        (after / "findings" / "findings.json").write_text("{", encoding="utf-8")
+
+    bundle = build_explorer_bundle([before, after])
+    comparison = bundle["compare"]
+    text = _render(tmp_path, bundle, "compare")["view-compare"]
+
+    assert bundle["runs"][1]["findings_source"] == source
+    assert comparison["a"]["findings"] == 1
+    if source == "empty":
+        assert comparison["b"]["findings"] == 0 and comparison["rows"]
+        assert "0 findings" in text and "Findings comparison unavailable" not in text
+    else:
+        assert comparison["b"]["findings"] is None and comparison["rows"] == []
+        assert comparison["absent_later"] == comparison["resolved"] == []
+        assert "Findings comparison unavailable" in text and f"the later run ({source})" in text
+        assert "0 findings" not in text and "By severity" not in text
 
 
 def test_a_lower_route_count_never_promises_a_closed_route() -> None:
@@ -698,6 +922,17 @@ def test_bundle_orders_runs_by_instant_not_by_text(three_runs: dict[str, Path], 
     # By text "…-12:00" sorts before "…+14:00"; by instant 2026-10-02T20:00Z precedes 2026-10-03T12:00Z.
     assert [run["run_name"] for run in bundle["runs"]] == ["halcyon-early", "halcyon-late"]
     assert bundle["runs"][0]["created_instant"] == "2026-10-02T20:00:00Z"
+
+
+def test_bundle_sorts_subsecond_instants_in_both_input_orders(tmp_path: Path) -> None:
+    first = _comparison_run(tmp_path, "z-first", "2026-10-03T09:00:00+01:00")
+    second = _comparison_run(tmp_path, "a-second", "2026-10-03T08:00:00.5Z")
+
+    for order in ([first, second], [second, first]):
+        bundle = build_explorer_bundle(order)
+        assert [run["run_id"] for run in bundle["runs"]] == ["z-first", "a-second"]
+        assert bundle["runs"][bundle["default_run"]]["run_id"] == order[0].name
+        assert bundle["compare"]["dated"] is True
 
 
 @needs_node

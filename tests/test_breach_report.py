@@ -495,6 +495,28 @@ def test_the_capped_mcp_summary_keeps_a_small_breach_block() -> None:
     assert "report_pack" in capped["omitted_sections"]
 
 
+def test_breach_markdown_shows_deciding_counts_and_labels_listed_support() -> None:
+    rows = [
+        {"id": "mixed", "status": "found", "finding_count": 2, "finding_ids": ["a", "b"],
+         "supporting_finding_ids": ["c"]},
+        {"id": "capped", "status": "found", "finding_count": 42, "finding_ids": [f"d{i}" for i in range(10)],
+         "supporting_finding_ids": [f"s{i}" for i in range(10)], "accepted_finding_count": 3},
+        {"id": "scoped", "status": "not_assessed", "reason": "subject_scoped", "finding_count": 0,
+         "supporting_finding_ids": ["single-mailbox"]},
+    ]
+    block = {"window_days": 30, "signals": rows}
+    before = json.dumps(block)
+
+    lines = breach_report.render_markdown_lines(block, inline=str)
+
+    assert [line for line in lines if line.startswith("- ")] == [
+        "- mixed: found (2 finding(s), 1 supporting finding(s) listed)",
+        "- capped: found (42 finding(s), 10 supporting finding(s) listed); 3 waived finding(s)",
+        "- scoped: not_assessed (subject_scoped, 1 supporting finding(s) listed)",
+    ]
+    assert json.dumps(block) == before
+
+
 def test_an_open_external_forwarding_finding_means_the_mail_signal_is_never_clear() -> None:
     def mail(*findings: dict) -> dict:
         block = build_breach_sweep(provider="m365", findings=list(findings), normalized_snapshot=M365_SNAPSHOT,

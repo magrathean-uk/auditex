@@ -298,7 +298,18 @@ def build_auditor_score(
 
     ``completed_collectors`` (when the caller knows it): 0 means no collector finished, which is graded blocked.
     """
-    rows = enrich_findings_for_autopilot(findings)
+    return _build_auditor_score(
+        enrich_findings_for_autopilot(findings), overall_status, evidence_paths, coverage_gaps, completed_collectors,
+    )
+
+
+def _build_auditor_score(
+    rows: list[dict[str, Any]],
+    overall_status: str,
+    evidence_paths: list[str],
+    coverage_gaps: list[dict[str, Any]] | None,
+    completed_collectors: int | None,
+) -> dict[str, Any]:
     # A finding that records a failed read always cites its own diagnostic, so it is no sign of good evidence.
     judged = [item for item in rows if not is_evidence_gap(item)]
     total = len(judged)
@@ -442,7 +453,10 @@ def _has_supported_ref(finding: Mapping[str, Any]) -> bool:
 
 
 def build_report_qa(findings: list[dict[str, Any]], coverage_gaps: list[dict[str, Any]] | None = None) -> dict[str, Any]:
-    rows = enrich_findings_for_autopilot(findings)
+    return _build_report_qa(enrich_findings_for_autopilot(findings), coverage_gaps)
+
+
+def _build_report_qa(rows: list[dict[str, Any]], coverage_gaps: list[dict[str, Any]] | None) -> dict[str, Any]:
     unsupported = [str(item.get("id")) for item in rows if not _has_supported_ref(item)]
     low_confidence = [str(item.get("id")) for item in rows if item.get("confidence") != "high"]
     gaps = _rows(coverage_gaps)
@@ -470,8 +484,12 @@ def build_report_qa(findings: list[dict[str, Any]], coverage_gaps: list[dict[str
 
 
 def build_proof_table(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return _build_proof_table(enrich_findings_for_autopilot(findings))
+
+
+def _build_proof_table(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
-    for item in enrich_findings_for_autopilot(findings):
+    for item in findings:
         refs = _rows(item.get("evidence_refs"))
         artifacts = (item.get("proof") or {}).get("artifacts", [])
         common = {
@@ -484,7 +502,7 @@ def build_proof_table(findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "blast_radius": item.get("blast_radius"),
             "affected_objects": item.get("affected_objects") or [],
             "evidence_count": len(refs),
-            "artifacts": artifacts if isinstance(artifacts, list) else [],
+            "artifacts": list(artifacts) if isinstance(artifacts, list) else [],
         }
         if not refs:
             rows.append({**common, "proof_status": "missing_evidence"})
@@ -635,7 +653,23 @@ def build_basic_license_intelligence(
     coverage_gaps: list[dict[str, Any]] | None = None,
     completed_collectors: int | None = None,
 ) -> dict[str, Any]:
-    enriched = enrich_findings_for_autopilot(findings)
+    return _build_basic_license_intelligence(
+        tenant_name=tenant_name, platform=platform, overall_status=overall_status,
+        enriched=enrich_findings_for_autopilot(findings), evidence_paths=evidence_paths,
+        coverage_gaps=coverage_gaps, completed_collectors=completed_collectors,
+    )
+
+
+def _build_basic_license_intelligence(
+    *,
+    tenant_name: str,
+    platform: str,
+    overall_status: str,
+    enriched: list[dict[str, Any]],
+    evidence_paths: list[str],
+    coverage_gaps: list[dict[str, Any]] | None,
+    completed_collectors: int | None,
+) -> dict[str, Any]:
     return {
         "tenant_name": tenant_name,
         "platform": platform or "m365",
@@ -647,16 +681,10 @@ def build_basic_license_intelligence(
             "supports_synthetic_evidence": True,
             "production_writes": False,
         },
-        "auditor_score": build_auditor_score(
-            findings=enriched,
-            overall_status=overall_status,
-            evidence_paths=evidence_paths,
-            coverage_gaps=coverage_gaps,
-            completed_collectors=completed_collectors,
-        ),
+        "auditor_score": _build_auditor_score(enriched, overall_status, evidence_paths, coverage_gaps, completed_collectors),
         "attack_paths": build_attack_paths(enriched),
         "control_simulator": build_control_simulator(enriched),
-        "report_qa": build_report_qa(enriched, coverage_gaps=coverage_gaps),
+        "report_qa": _build_report_qa(enriched, coverage_gaps),
         "replay_context": {
             "requires_live_tenant": False,
             "requires_premium_license": False,
@@ -687,7 +715,7 @@ def build_board_report_sections(
     gaps = _rows(coverage_gaps)
     quality = "complete" if overall_status == "ok" and not blocker_count and not gaps else "partial"
     top_findings = sorted(open_findings, key=lambda item: _SEVERITY_RANK.get(str(item.get("severity") or ""), -1), reverse=True)[:5]
-    proof_table = build_proof_table(rows)
+    proof_table = _build_proof_table(rows)
     next_actions = [
         {
             "id": item.get("id"),
@@ -709,11 +737,11 @@ def build_board_report_sections(
         }
         for gap in gaps
     ]
-    intelligence = build_basic_license_intelligence(
+    intelligence = _build_basic_license_intelligence(
         tenant_name=tenant_name,
         platform=platform or _infer_platform(rows),
         overall_status=overall_status,
-        findings=rows,
+        enriched=rows,
         evidence_paths=evidence_paths,
         coverage_gaps=gaps,
         completed_collectors=completed_collectors,

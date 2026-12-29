@@ -9,6 +9,7 @@ import json
 import math
 import re
 from collections import Counter
+from collections.abc import Iterator
 from copy import deepcopy
 from dataclasses import dataclass
 from hashlib import sha256
@@ -71,7 +72,6 @@ VERDICT_MAP = {"Pass": "pass", "Fail": "fail", "Warning": "fail", "N/A": "not_as
 UNMAPPABLE_REGO_POLICIES = (
     "MS.AAD.2.2v1", "MS.AAD.4.1v1", "MS.AAD.8.3v1", "MS.POWERPLATFORM.3.2v1",
     "MS.POWERPLATFORM.4.1v1", "MS.SECURITYSUITE.3.5v1", "MS.SECURITYSUITE.4.2v1",
-    "MS.SECURITYSUITE.5.2v1",
 )
 
 _PROVIDER_SECTIONS = {
@@ -128,6 +128,8 @@ class LoadedExport:
     module_version: str | None
     report_uuid: str | None
     whole_digest: str
+    repaired_config: bool
+    tenant_ids: frozenset[str]
 
 
 class LoadedResults(NamedTuple):
@@ -155,13 +157,21 @@ def _canonical_export(value: Any) -> str:
 
 
 def _repair_locations(value: Any, marker: str, root: str | None = None) -> set[str]:
-    if value == marker:
-        return {root or "unrecognisedField"}
-    if isinstance(value, dict):
-        return set().union(*(_repair_locations(child, marker, root or key) for key, child in value.items()))
-    if isinstance(value, list):
-        return set().union(*(_repair_locations(child, marker, root) for child in value))
-    return set()
+    locations: set[str] = set()
+
+    def collect(item: Any, section: str | None) -> None:
+        if item == marker:
+            locations.add(section or "unrecognisedField")
+        elif isinstance(item, dict):
+            for key, children in _occurrences(item):
+                for child in children:
+                    collect(child, section or key)
+        elif isinstance(item, list):
+            for child in item:
+                collect(child, section)
+
+    collect(value, root)
+    return locations
 
 
 def _matches_inside_strings(text: str, matches: list[re.Match[str]]) -> bool:
@@ -194,17 +204,25 @@ def _finite_float(value: str) -> float:
     return number
 
 
-def _shallow_and_clean(value: Any) -> None:
+def _occurrences(node: dict) -> Iterator[tuple[str, list[Any] | tuple[Any, ...]]]:
+    duplicates = node.duplicates if isinstance(node, _Pairs) else {}
+    for key, child in node.items():
+        yield key, duplicates.get(key, (child,))
+
+
+def _shallow_and_clean(value: Any, *, reject_duplicates: bool = False) -> None:
     stack = [(value, 0)]
     while stack:
         item, depth = stack.pop()
         if depth > 64:
             raise ValueError(_INVALID)
         if isinstance(item, dict):
-            for key, child in item.items():
+            if reject_duplicates and isinstance(item, _Pairs) and item.duplicates:
+                raise ValueError(_INVALID)
+            for key, children in _occurrences(item):
                 if any(0xD800 <= ord(c) <= 0xDFFF for c in key):
                     raise ValueError(_INVALID)
-                stack.append((child, depth + 1))
+                stack.extend((child, depth + 1) for child in children)
         elif isinstance(item, list):
             stack.extend((child, depth + 1) for child in item)
         elif isinstance(item, str) and any(0xD800 <= ord(c) <= 0xDFFF for c in item):
@@ -295,11 +313,17 @@ def _load_payload(payload: bytes) -> LoadedExport:
                     duplicate_names.append(name)
                     if len({_json(v) for v in values}) != 1:
                         differing = True
-                stack.extend((child, item is document and child is raw) for child in item.values())
+                stack.extend((child, item is document and child is raw)
+                             for _, children in _occurrences(item) for child in children)
             elif isinstance(item, list):
                 stack.extend((child, False) for child in item)
         metadata = document.get("MetaData") if kind == "scubaresults" else document
         metadata = metadata if isinstance(metadata, dict) else {}
+        details = raw.get("tenant_details")
+        tenant_ids = frozenset(tenant for candidate in (
+            raw.get("tenant_id"), details.get("TenantId") if isinstance(details, dict) else None,
+            metadata.get("TenantId"), metadata.get("tenant_id"),
+        ) if (tenant := canonical_tenant_uuid(candidate)))
         version = metadata.get("ToolVersion", metadata.get("module_version"))
         report_uuid = metadata.get("ReportUUID", metadata.get("report_uuid"))
         return LoadedExport(raw=raw, results=results, kind=kind, sha256=sha256(payload).hexdigest(),
@@ -310,7 +334,8 @@ def _load_payload(payload: bytes) -> LoadedExport:
                             differing_accepted_domains=differing,
                             module_version=version if isinstance(version, str) and _VERSION.fullmatch(version) else None,
                             report_uuid=_canonical_uuid(report_uuid),
-                            whole_digest=sha256(_canonical_export(raw).encode()).hexdigest())
+                            whole_digest=sha256(_canonical_export(raw).encode()).hexdigest(),
+                            repaired_config="scuba_config" in repaired_sections, tenant_ids=tenant_ids)
     except (UnicodeError, json.JSONDecodeError, RecursionError, KeyError, TypeError, OverflowError, ValueError):
         raise ValueError(_INVALID) from None
 
@@ -360,7 +385,7 @@ def load_results(path: str | Path) -> LoadedResults:
         if len(payload) > _MAX_EXPORT_BYTES:
             raise ValueError(_INVALID)
         node = _parse(payload.decode("utf-8-sig"))
-        _shallow_and_clean(node)
+        _shallow_and_clean(node, reject_duplicates=True)
         digest = sha256(payload).hexdigest()
         if isinstance(node, list):
             return LoadedResults(node, "testresults", digest)
@@ -379,16 +404,15 @@ def load_results(path: str | Path) -> LoadedResults:
 def results_binding(loaded: LoadedExport, results: LoadedResults) -> str:
     """How far the results file is shown to belong to the export: ``report`` (the same run), ``tenant`` (the same
     tenant, run unknown) or ``not_bound`` (nothing to compare). A tenant or run that differs is refused."""
-    details = loaded.raw.get("tenant_details")
-    tenant = canonical_tenant_uuid(loaded.raw.get("tenant_id")) or canonical_tenant_uuid(
-        details.get("TenantId") if isinstance(details, dict) else None)
-    binding = "not_bound"
-    for name, ours, theirs in (("tenant", tenant, results.tenant_id), ("report", loaded.report_uuid, results.report_uuid)):
-        if ours and theirs:
-            if ours != theirs:
-                raise ValueError("The ScubaGear results file is from another tenant or run than the export")
-            binding = name
-    return binding
+    compare_tenants = bool(results.tenant_id and loaded.tenant_ids)
+    compare_reports = bool(loaded.report_uuid and results.report_uuid)
+    if (compare_tenants and results.tenant_id not in loaded.tenant_ids) or (compare_reports and loaded.report_uuid != results.report_uuid):
+        raise ValueError("The ScubaGear results file is from another tenant or run than the export")
+    if len(loaded.tenant_ids) > 1:
+        return "not_bound"
+    if compare_reports:
+        return "report"
+    return "tenant" if compare_tenants else "not_bound"
 
 
 def redaction_key(users: Any, object_ids: list[str] | None = None, whole_digest: str | None = None) -> bytes:
@@ -424,6 +448,13 @@ def canonicalise_privileged_users(value: Any, whole_digest: str | None = None) -
     key = redaction_key({str(index): entry for index, entry in enumerate(entries)}, object_ids, whole_digest)
     entries.sort(key=lambda entry: hmac.digest(key, _json(entry).encode(), "sha256"))
     return {f"User{index}": entry for index, entry in enumerate(entries, 1)}, True, object_ids
+
+
+def _numbered_privileged_users(value: Any) -> bool:
+    if not isinstance(value, dict) or any(not re.fullmatch(r"User[1-9]\d*", key) for key in value):
+        return False
+    claims = [canonical_tenant_uuid(entry["id"]) for entry in value.values() if isinstance(entry, dict) and "id" in entry]
+    return None not in claims and len(claims) == len(set(claims))
 
 
 CA_RESTRICTION_NAMES = {"locations", "devices", "platforms", "sessionControls", "includeGroups",
@@ -770,6 +801,8 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                 ) or section == "accepted_domains" and loaded.differing_accepted_domains:
                     raise Unavailable()
                 if section == "scuba_config":
+                    if loaded.repaired_config:
+                        raise Unavailable()
                     value, views, synthesis = _config_view(raw[section], catalogue, max_items, max_chars)
                     rule_value, rule_views, rule_synthesis = _config_view(
                         raw[section], catalogue, max_items, max_chars, rule_view=True)
@@ -799,9 +832,7 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                         raise Unavailable(field="teams_successful_commands", kind="missing_field")
                     if section == "tenant_id":
                         value = canonical_tenant_uuid(value)
-                        other = raw.get("tenant_details")
-                        other = canonical_tenant_uuid(other.get("TenantId")) if isinstance(other, dict) else None
-                        if value is None or other is not None and other != value:
+                        if value is None or len(loaded.tenant_ids) > 1:
                             raise Unavailable()
                     if section == "privileged_users":
                         value, applied, object_ids = canonicalise_privileged_users(value, loaded.whole_digest)
@@ -825,6 +856,8 @@ def project_export(loaded: LoadedExport, catalogue: dict[str, Any], *, redact: b
                             _user_entries(value)
                         except Unavailable:
                             users_ok = False
+                        else:
+                            users_ok = applied or _numbered_privileged_users(value)
                     # A provider export is literal evidence, never a producer of run-bound membership proofs.
                     # Ignore reserved run-only keys without mutating the loaded source rows.
                     if section == "anti_phish_policies" and isinstance(value, list):
@@ -954,12 +987,14 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
     _valid_map(verdict_map)
     if kind == "scubaresults" and not scubaresults_layout_ok(rows):
         return {}, {}, []
-    baseline, reasons, unmappable = {}, {}, set()
+    baseline, reasons, unmappable, conflicts = {}, {}, set(), set()
     def put(pid: Any, status: str, reason: str | None) -> None:
         if not isinstance(pid, str) or not _POLICY.fullmatch(pid):
             return
         if catalogue_ids is not None and pid not in catalogue_ids:
             unmappable.add(pid)
+            return
+        if pid in conflicts:
             return
         prefix = _product_prefix(pid)
         if prefix and (prefix + "_successful_commands" in repaired_keys or
@@ -967,6 +1002,9 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
                        not isinstance(raw.get(prefix + "_successful_commands"), list) or
                        not all(isinstance(item, str) for item in raw.get(prefix + "_successful_commands", []))):
             status, reason = "not_assessed", "ledger_unavailable"
+        if pid in baseline and (status, reason) != (baseline[pid], reasons.get(pid)):
+            conflicts.add(pid)
+            status, reason = "not_assessed", "conflicting_results"
         baseline[pid] = status
         if status == "not_assessed" and reason:
             reasons[pid] = reason
@@ -1004,11 +1042,13 @@ def build_baseline(rows: Any, raw: dict[str, Any], *, kind: str,
                 put(pid, "not_assessed", "error")
                 continue
             if row.get("RequirementMet") is True:
-                put(pid, "pass", None)
+                status = verdict_map["Pass"]
+                put(pid, status, "other" if status == "not_assessed" else None)
             elif row.get("RequirementMet") is False:
                 criticality = row.get("Criticality")
                 if criticality == "Shall":
-                    put(pid, "fail", None)
+                    status = verdict_map["Fail"]
+                    put(pid, status, "other" if status == "not_assessed" else None)
                 elif criticality == "Should":
                     status = verdict_map["Warning"]
                     put(pid, status, "warning" if status == "not_assessed" else None)
@@ -1086,13 +1126,13 @@ def build_sidecar(loaded: LoadedExport, projection: Projection, extras: dict[str
                   "masked_repaired_keys": loaded.repaired_masked_count,
                   "duplicate_keys": loaded.duplicate_keys},
         "ledger": ledger,
-        "configuration": {"forwarding_allow_list": "configured" if forwarding_allow_list_configured(
-            loaded.raw.get("scuba_config")) else "default"},
+        "configuration": {"forwarding_allow_list": "unreadable" if loaded.repaired_config else "configured"
+                          if forwarding_allow_list_configured(loaded.raw.get("scuba_config")) else "default"},
         "verdicts": {"source": verdict_source, "state": verdict_state, "results_file": results_file,
                      "counts": dict(Counter(baseline.values())), "map": dict(verdict_map), "not_assessed_reasons": reasons},
         "canonicalised": extras["canonicalised"], "pruning": pruning_block,
         "disposition": disposition, "ceiling": ceiling,
-        "unmappable": {"ids": sorted(set(UNMAPPABLE_REGO_POLICIES) | set(unmappable)),
+        "unmappable": {"ids": sorted((set(UNMAPPABLE_REGO_POLICIES) | set(unmappable)) - catalogue.keys()),
                        "note": "not in the shipped catalogue (no model row, no trained shape)"},
         "pinned_reference": {"scubagear_revision": PINNED_REVISION, "module_version": "2.0.0"},
         "notes": ["not a validated run bundle", "auditex validate does not apply",

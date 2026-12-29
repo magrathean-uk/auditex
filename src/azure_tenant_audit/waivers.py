@@ -7,11 +7,14 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from .strict_json import strict_pairs
+
 _MATCH_FIELDS = ("finding_id", "rule_id", "collector", "category")
 # A waiver must name a specific finding or rule. collector and category only narrow it.
 _IDENTIFYING_FIELDS = ("finding_id", "rule_id")
 _SPECIFICITY = {"finding_id": 8, "rule_id": 4, "collector": 2, "category": 1}
 _ACCOUNTABILITY_FIELDS = ("owner", "reason", "expires_on")
+_EXPIRY_FIELDS = ("expires_on", "expires")
 # Every key a waiver row may carry. ``comment`` and ``expires`` are the older names of reason and expires_on; ``notes``
 # is free text. Any other key is refused: a misspelt narrowing field would waive more than the operator meant.
 _ROW_FIELDS = (*_MATCH_FIELDS, *_ACCOUNTABILITY_FIELDS, "comment", "expires", "notes")
@@ -85,12 +88,19 @@ def validate_waiver_rows(rows: list[Any]) -> list[str]:
             errors.append(
                 f"waiver #{index}: needs finding_id or rule_id (collector and category alone never match)"
             )
-        raw_expiry = _row_value(row, "expires_on")
-        if raw_expiry:
+        for field in _EXPIRY_FIELDS:
+            if field not in row:
+                continue
+            value = row[field]
+            if not isinstance(value, str):
+                errors.append(f"waiver #{index}: {field} must be a string")
+                continue
+            if not value.strip():
+                continue
             try:
-                date.fromisoformat(str(raw_expiry))
+                date.fromisoformat(value)
             except ValueError:
-                errors.append(f"waiver #{index}: expires_on {str(raw_expiry)!r} is not an ISO date (YYYY-MM-DD)")
+                errors.append(f"waiver #{index}: {field} {value!r} is not an ISO date (YYYY-MM-DD)")
     return errors
 
 
@@ -121,7 +131,7 @@ def load_waivers(path: Path | None, *, warn: bool = True) -> list[dict[str, Any]
     from .guarded_io import UnsafeRunFileError, read_guarded_bytes
     missing = invalid = False
     try:
-        payload = json.loads(read_guarded_bytes(path, field="waiver-file").decode("utf-8"))
+        payload = json.loads(read_guarded_bytes(path, field="waiver-file").decode("utf-8"), object_pairs_hook=strict_pairs)
     except UnsafeRunFileError:
         raise
     except FileNotFoundError:
@@ -152,13 +162,14 @@ def _expired(row: Mapping[str, Any]) -> bool:
 
 
 def _parse_expiry_date(row: Mapping[str, Any]) -> date | None:
-    raw_value = row.get("expires_on") or row.get("expires")
-    if not raw_value:
-        return None
-    try:
-        return date.fromisoformat(str(raw_value))
-    except ValueError:
-        return None
+    for field in _EXPIRY_FIELDS:
+        value = row.get(field)
+        if isinstance(value, str) and value.strip():
+            try:
+                return date.fromisoformat(value)
+            except ValueError:
+                return None
+    return None
 
 
 def is_accepted_status(status: Any) -> bool:

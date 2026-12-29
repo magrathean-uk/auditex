@@ -509,9 +509,7 @@ def _step_remediation(
     after_pack = _load_json(after_dir / "reports" / "report-pack.json")
     risk = (report_pack.get("summary") or {}).get("risk") or {}
     after_risk = (after_pack.get("summary") or {}).get("risk") or {}
-    before_ids = {item.get("id") for item in findings}
-    after_ids = {item.get("id") for item in after}
-    # The comparison's own answer, as the explorer shows it: a finding the re-audit could not judge is not resolved.
+    # Use the same finding classifications as the Explorer and the comparison command.
     from .compare import build_finding_delta
 
     delta = build_finding_delta({"path": str(before_dir)}, {"path": str(after_dir)})
@@ -524,9 +522,11 @@ def _step_remediation(
         f"{count} {severity}"
         for severity, count in sorted(by_severity.items(), key=lambda kv: SEVERITY_ORDER.index(kv[0]) if kv[0] in SEVERITY_ORDER else 9)
     )
+    newly_assessed = len(delta["newly_assessed"])
     console.wrapped(
         f"Findings: {len(findings)} → {len(after)}   resolved {len(resolved)}{f' ({by_text})' if by_text else ''}"
-        f"   not reassessed {len(delta['not_reassessed'])}   new {len(after_ids - before_ids)}", hang=4)
+        f"   not reassessed {len(delta['not_reassessed'])}   new {len(delta['new'])}"
+        f"{f'   newly assessed {newly_assessed}' if newly_assessed else ''}", hang=4)
     console.wrapped(f"Risk: {risk.get('grade')} {risk.get('score')}/100  →  {after_risk.get('grade')} {after_risk.get('score')}/100", hang=4)
     # A finding that is gone from the re-audit is only "resolved" when that run assessed the same ground.
     before_gaps = _report_gap_count(report_pack)

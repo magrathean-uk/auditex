@@ -120,14 +120,15 @@ class IdentityCollector(Collector):
         # A sign-in list that was read and then cut short is a coverage gap, not a gated capability.
         if signin_row is not None and signin_row.get("status") == "failed" and not signin_row.get("collection_truncated"):
             error_class = str(signin_row.get("error_class") or "")
-            signin_row["capability_gated"] = True
-            signin_row["coverage_note"] = (
-                "User sign-in activity is unavailable; stale-account findings are not evaluated. "
-                "signInActivity requires AuditLog.Read.All and Microsoft Entra ID P1 or P2."
-            )
+            gated = error_class in SIGNIN_ACTIVITY_GATED_ERRORS
+            signin_row["capability_gated"] = gated
+            note = "User sign-in activity is unavailable; stale-account findings are not evaluated."
+            if gated:
+                note += " signInActivity requires AuditLog.Read.All and Microsoft Entra ID P1 or P2."
+            signin_row["coverage_note"] = note
             section = payload.get(SIGNIN_ACTIVITY_SECTION)
             if isinstance(section, dict):
-                section["capability_gated"] = error_class in SIGNIN_ACTIVITY_GATED_ERRORS
+                section["capability_gated"] = gated
             if not core_failed:
                 message = f"Identity collected; user sign-in activity unavailable ({error_class or 'error'})"
         return CollectorResult(

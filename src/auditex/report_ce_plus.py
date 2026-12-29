@@ -159,6 +159,16 @@ def _ce_plus_tables(payload: Mapping[str, Any]) -> dict[str, Any]:
     themes: dict[str, list[dict[str, Any]]] = {}
     for row in _dict_rows(payload.get("requirements")):
         observed = _mapping(row.get("evidence_observed"))
+        finding_ids = [str(item) for item in observed.get("finding_ids") or []]
+        finding_count = observed.get("open_finding_count")
+        if finding_ids:
+            findings = ", ".join(finding_ids)
+            if _is_count(finding_count) and finding_count > len(finding_ids):
+                findings += f" ({len(finding_ids)} of {finding_count} shown)"
+        elif _is_count(finding_count):
+            findings = f"{finding_count} (identifiers unavailable)" if finding_count else "none"
+        else:
+            findings = "not established"
         themes.setdefault(_text(row.get("theme"), "other"), []).append(
             {
                 "requirement": f"{_text(row.get('title'), '')} ({_text(row.get('requirement_id'), '')})",
@@ -170,8 +180,7 @@ def _ce_plus_tables(payload: Mapping[str, Any]) -> dict[str, Any]:
                     f"{observed.get('rules_evaluated')} of {observed.get('rules_mapped')} evaluated, "
                     f"{observed.get('rules_with_gap')} with a gap"
                 ),
-                "findings": ", ".join(str(item) for item in observed.get("finding_ids") or [])
-                or ("none" if _is_count(observed.get("open_finding_count")) else "not established"),
+                "findings": findings,
                 "proof": ", ".join(str(item) for item in row.get("proof_still_needed") or []) or "none",
                 "limits": row.get("evidence_limits"),
             }

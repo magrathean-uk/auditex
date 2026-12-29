@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -266,7 +267,7 @@ def test_basic_license_intelligence_builds_score_paths_simulator_and_qa() -> Non
         "supports_synthetic_evidence": True,
         "production_writes": False,
     }
-    assert pack["auditor_score"]["grade"] in {"usable", "strong"}
+    assert (pack["auditor_score"]["score"], pack["auditor_score"]["grade"]) == (74, "usable")
     assert pack["auditor_score"]["components"]["license_fit"] == 100
     assert pack["attack_paths"][0]["chain"] == ["identity", "app_access", "mail_exfiltration"]
     assert pack["control_simulator"]["actions"][0]["requires_write_access"] is False
@@ -274,6 +275,41 @@ def test_basic_license_intelligence_builds_score_paths_simulator_and_qa() -> Non
     assert pack["report_qa"]["status"] == "fail"
     assert pack["report_qa"]["unsupported_claims"] == ["weak-claim"]
     assert pack["replay_context"]["requires_live_tenant"] is False
+
+
+def test_board_report_enriches_findings_once_and_keeps_independent_proof_artifacts(monkeypatch) -> None:
+    from azure_tenant_audit import autopilot
+
+    findings = [
+        {"id": "counted-finding", "severity": "high", "rule_id": "identity.global_admin_singleton", "status": "open",
+         "evidence_refs": [{"artifact_path": "normalized/admins.json", "record_key": "admin:one", "resolved": True},
+                           {"artifact_path": "normalized/roles.json", "record_key": "role:two", "resolved": False}]},
+        {"id": "no-proof", "severity": "medium", "status": "open", "evidence_refs": []},
+    ]
+    before = copy.deepcopy(findings)
+    paths = ["normalized/admins.json", "normalized/roles.json"]
+    gaps = [{"surface": "identity", "status": "partial"}]
+    args = {"overall_status": "partial", "evidence_paths": paths, "coverage_gaps": gaps}
+    expected_score = autopilot.build_auditor_score(findings=findings, **args)
+    expected_qa = autopilot.build_report_qa(findings, gaps)
+    expected_table = autopilot.build_proof_table(findings)
+    enrich = autopilot.enrich_findings_for_autopilot
+    calls = []
+
+    def count_enrichment(rows):
+        calls.append(rows)
+        return enrich(rows)
+
+    monkeypatch.setattr(autopilot, "enrich_findings_for_autopilot", count_enrichment)
+
+    report = autopilot.build_board_report_sections(tenant_name="synthetic", blocker_count=1, findings=findings, **args)
+
+    assert calls == [before] and findings == before
+    assert (report["auditor_score"], report["report_qa"], report["proof_table"]) == (expected_score, expected_qa, expected_table)
+    artifacts = report["findings"][0]["proof"]["artifacts"]
+    proof_artifacts = report["proof_table"][0]["artifacts"]
+    assert artifacts == proof_artifacts == paths
+    assert artifacts is not proof_artifacts
 
 
 def test_report_pack_includes_basic_license_intelligence() -> None:

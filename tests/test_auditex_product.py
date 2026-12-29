@@ -1272,13 +1272,14 @@ def test_report_customer_pack_writes_complete_handoff_folder(tmp_path: Path, cap
     assert verify_customer_pack(str(output_dir))["valid"] is True
 
 
-def test_report_verify_pack_accepts_relative_output_dir_paths(tmp_path: Path, monkeypatch, capsys) -> None:
+@pytest.mark.parametrize("name", ["customer-pack", "source-artifacts", "handoff.md", "absolute"])
+def test_report_verify_pack_preserves_checksum_paths_after_relocation(tmp_path: Path, monkeypatch, capsys, name: str) -> None:
     run_dir = _build_customer_pack_run(tmp_path)
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     monkeypatch.chdir(workspace)
 
-    output_dir = Path("customer-pack")
+    output_dir = workspace / name if name == "absolute" else Path(name)
     assert auditex_cli.main(["report", "customer-pack", str(run_dir), "--output-dir", str(output_dir)]) == 0
     capsys.readouterr()
 
@@ -1288,6 +1289,11 @@ def test_report_verify_pack_accepts_relative_output_dir_paths(tmp_path: Path, mo
     assert manifest["generated_files"][0]["path"] == "handoff.md"
     assert manifest["pack_manifest_path"] == "pack-manifest.json"
     assert manifest["run_dir"] == run_dir.name
+    checksum_paths = [line.split("  ", 1)[1] for line in (output_dir / "checksums.sha256").read_text().splitlines()]
+    checked_rows = [*manifest["generated_files"], *[row for row in manifest["source_artifacts"] if row["present"]]]
+    expected_paths = sorted(row["path"] for row in checked_rows if row["path"] != "checksums.sha256")
+    assert sorted(checksum_paths) == expected_paths
+    assert {"handoff.md", "source-artifacts/summary.json"} <= set(checksum_paths)
 
     assert auditex_cli.main(["report", "verify-pack", str(output_dir)]) == 0
     verification = json.loads(capsys.readouterr().out)
@@ -1296,7 +1302,7 @@ def test_report_verify_pack_accepts_relative_output_dir_paths(tmp_path: Path, mo
 
     # A pack that was moved elsewhere still verifies.
     moved = tmp_path / "elsewhere" / "received-pack"
-    shutil.copytree(workspace / output_dir, moved)
+    shutil.copytree(output_dir, moved)
     assert auditex_cli.main(["report", "verify-pack", str(moved)]) == 0
     assert json.loads(capsys.readouterr().out)["valid"] is True
 
@@ -1314,7 +1320,36 @@ def test_report_verify_pack_detects_tampered_file(tmp_path: Path, capsys) -> Non
     verification = json.loads(capsys.readouterr().out)
 
     assert verification["valid"] is False
-    assert any(issue["code"] == "checksum_mismatch" for issue in verification["issues"])
+    (mismatch,) = [issue for issue in verification["issues"] if issue["code"] == "checksum_mismatch"]
+    assert mismatch["path"] == "handoff.md"
+    lines = (output_dir / "checksums.sha256").read_text(encoding="utf-8").splitlines()
+    (line_number,) = [index for index, line in enumerate(lines, 1) if line.split("  ", 1)[1] == "handoff.md"]
+    assert set(mismatch["sources"]) == {"manifest.generated:handoff.md", f"checksums.sha256:{line_number}"}
+
+
+def test_report_verify_pack_keeps_three_manifest_mismatches_separate(tmp_path: Path) -> None:
+    from auditex.report_pack import write_enterprise_handoff_pack
+    from auditex.report_pack_verify import verify_enterprise_handoff_pack
+
+    run_dir = _build_customer_pack_run(tmp_path)
+    output_dir = tmp_path / "customer-pack"
+    write_enterprise_handoff_pack(run_dir, output_dir)
+    assert verify_enterprise_handoff_pack(output_dir)["valid"] is True
+    path = output_dir / "pack-manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["source"].update(tenant={"tenant_name": "A different tenant"}, counts={"findings": 789})
+    manifest["source"]["permissions"]["counts"] = {"collectors": 123}
+    write_json(path, manifest)
+
+    result = verify_enterprise_handoff_pack(output_dir)
+
+    rows = [issue for issue in result["issues"] if issue["code"] == "manifest_source_mismatch"]
+    assert result["valid"] is False
+    assert [(row["path"], row["field"], row["helper"]) for row in rows] == [
+        ("pack-manifest.json", "tenant", "handoff.json"),
+        ("pack-manifest.json", "counts", "handoff.json"),
+        ("pack-manifest.json", "counts", "permissions.json"),
+    ]
 
 
 def test_report_verify_pack_fails_for_missing_manifest_validation_summary(tmp_path: Path, capsys) -> None:

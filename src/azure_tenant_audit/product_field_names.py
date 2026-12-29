@@ -146,6 +146,7 @@ alllocationscovered
 allow
 allowaccess
 allowallinternalapps
+allowallknowndomains
 allowanonymoususerstostartmeeting
 allowcloudrecording
 allowcontentmanagerstosharefolders
@@ -1727,6 +1728,8 @@ findingsavailable
 findingscount
 findingspath
 findingssource
+findingsunavailable
+findingswithoutproofrows
 fingerprint
 fingerprints
 finishreason
@@ -2052,6 +2055,7 @@ healthoverviews
 help
 helpdesk
 helpuri
+hidden
 hiddencoveringrule
 hidefromuser
 hidefromuserstate
@@ -3012,6 +3016,8 @@ osversion
 osversionmissing
 osversionunparsable
 other
+otherabsentearlier
+otherabsentlater
 otheractivationalert
 otherexternaluser
 otherroleids
@@ -3537,6 +3543,7 @@ remotedomains
 removalstreamcomplete
 removeapiclientaccess
 removed
+renamematches
 renderreport
 repaired
 repairedkeys
@@ -3748,6 +3755,7 @@ rowcount
 rowindex
 rows
 rowscollected
+rowsources
 rtype
 ruaabsent
 ruacount

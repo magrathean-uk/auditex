@@ -117,22 +117,27 @@ def test_a_rule_in_an_unknown_namespace_is_not_assessed() -> None:
     assert row["status"] == "not_assessed" and row["reason"] == "no_collector_mapping"
 
 
-def test_a_control_passes_only_when_every_mapped_rule_was_evaluated() -> None:
+@pytest.mark.parametrize("intune_collected", [False, True])
+def test_a_control_passes_only_when_every_mapped_rule_was_evaluated(intune_collected: bool) -> None:
+    identity_rule = "identity.stale_enabled_account"
+    intune_rule = "intune_depth.policies_without_assignments"
     mappings = {
-        "identity.stale_enabled_account": {FRAMEWORK: ["T.1"]},
-        "intune.policy_without_assignment": {FRAMEWORK: ["T.1"]},
+        identity_rule: {FRAMEWORK: ["T.1"]},
+        intune_rule: {FRAMEWORK: ["T.1"]},
     }
+    snapshot = _signed_in_users()
+    coverage = _ledger("identity")
+    expected = {"rule_id": intune_rule, "status": "not_assessed", "evaluated": False, "reason": "collector_not_complete:intune_depth"}
+    if intune_collected:
+        coverage += _ledger("intune_depth")
+        snapshot.update(_read_in_full("intune_depth.deviceConfigurations", "intune_depth.deviceConfigurationAssignments"))
+        expected = {"rule_id": intune_rule, "status": "pass", "evaluated": True}
 
-    alignment = build_baseline_alignment(
-        [], normalized_snapshot=_signed_in_users(), coverage_ledger=_ledger("identity"), mappings=mappings
-    )
+    alignment = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=coverage, mappings=mappings)
 
-    (control,) = alignment["frameworks"][FRAMEWORK]["controls"]
-    assert control["status"] == "not_assessed"
-    assert {row["rule_id"]: row["status"] for row in control["rule_statuses"]} == {
-        "identity.stale_enabled_account": "pass",
-        "intune.policy_without_assignment": "not_assessed",
-    }
+    assert _control_status(alignment) == ("pass" if intune_collected else "not_assessed")
+    assert _rule(alignment, identity_rule) == {"rule_id": identity_rule, "status": "pass", "evaluated": True}
+    assert _rule(alignment, intune_rule) == expected
 
 
 def test_findings_decide_fail_and_accepted_risk_and_count_as_evaluated() -> None:
@@ -266,11 +271,9 @@ def test_the_attack_path_mfa_rule_needs_identity_and_auth_methods() -> None:
     assert _rule(_alignment(rule, ledger=_ledger("identity", "auth_methods"), snapshot=_admin_set()), rule)["status"] == "pass"
 
 
-def test_rule_evidence_collector_keeps_returning_the_first_collector() -> None:
-    assert rule_evidence_collectors("identity.user_mfa_not_registered")[0] == "auth_methods"
-    assert rule_evidence_collectors("attack_path.no_mfa_to_tier0")[0] == "identity"
-    assert rule_evidence_collectors("dns_posture.spf_missing")[0] == "dns_posture"
-    assert not rule_evidence_collectors("unknown.rule")
+@pytest.mark.parametrize(("rule", "expected"), [("dns_posture.spf_missing", {"dns_posture"}), ("unknown.rule", set())])
+def test_rule_evidence_collectors_resolves_dns_and_unknown_namespaces(rule: str, expected: set[str]) -> None:
+    assert set(rule_evidence_collectors(rule)) == expected
 
 
 # ---- DNS and public-footprint rules need their inputs --------------------------------------------------
@@ -533,8 +536,16 @@ def test_a_verdict_rule_is_evaluated_for_a_negative_verdict_too(rule, controls, 
             "reason": "superseded_by:ca.admin_mfa_not_enforced",
         }
     else:
-        raised = any(finding["rule_id"] == rule for finding in findings)
-        assert row == {"rule_id": rule, "status": "fail" if raised else "pass", "evaluated": True}
+        expected = {
+            "ca.mfa_not_enforced": "fail",
+            "ca.admin_mfa_not_enforced": "fail",
+            "ca.legacy_auth_not_blocked": "fail",
+            "ca.enforcement_unverified": "pass",
+            "consent_policy.user_consent_unrestricted": "fail",
+            "consent_policy.user_consent_limited": "pass",
+            "consent_policy.user_consent_unverified": "pass",
+        }
+        assert row == {"rule_id": rule, "status": expected[rule], "evaluated": True}
 
 
 @pytest.mark.parametrize(

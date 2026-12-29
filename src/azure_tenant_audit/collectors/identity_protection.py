@@ -92,6 +92,7 @@ class IdentityProtectionCollector(Collector):
                 row.update(status="failed", error_class=error_class, error=error)
             record_truncation(row, list_name="riskyUserSummary", rows=len(rows), limit=None, reason=cut_reason)
             payload["riskyUserSummary"].update({"collection_truncated": True, "truncation_reason": cut_reason})
+        final_row = coverage[0]
         if log_event:
             log_event(
                 "collector.endpoint.finished",
@@ -99,18 +100,18 @@ class IdentityProtectionCollector(Collector):
                 {
                     "collector": self.name,
                     "endpoint_name": "riskyUserSummary",
-                    "status": status,
-                    "item_count": coverage[0]["item_count"],
-                    "duration_ms": duration_ms,
-                    "error_class": error_class,
+                    "status": final_row["status"],
+                    "item_count": final_row["item_count"],
+                    "duration_ms": final_row["duration_ms"],
+                    "error_class": final_row["error_class"],
                 },
             )
         return CollectorResult(
             name=self.name,
-            status="ok" if coverage[0]["status"] == "ok" else "partial",
+            status="ok" if final_row["status"] == "ok" else "partial",
             payload=payload,
-            item_count=coverage[0]["item_count"],
-            message="" if coverage[0]["status"] == "ok" else "Identity Protection not readable in full; check licensing and permission",
+            item_count=final_row["item_count"],
+            message="" if final_row["status"] == "ok" else "Identity Protection not readable in full; check licensing and permission",
             coverage=coverage,
         )
 

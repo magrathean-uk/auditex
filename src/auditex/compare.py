@@ -483,6 +483,8 @@ class NormalizedSections(Mapping[str, Any]):
     def __init__(self, bundle: RunBundle) -> None:
         self._bundle = bundle
         self._cache: dict[str, Any] = {}
+        self._first_inbox_lookup: tuple[tuple[str, str], list[dict[str, Any]]] | None = None
+        self._inbox_by_key: dict[tuple[str, str], list[dict[str, Any]]] | None = None
 
     def __getitem__(self, name: str) -> Any:
         if name not in self._cache:
@@ -503,6 +505,23 @@ class NormalizedSections(Mapping[str, Any]):
 
     def __len__(self) -> int:
         return sum(1 for _ in self)
+
+    def inbox_rules(self, rows: list[Any], wanted: tuple[str, str]) -> list[dict[str, Any]]:
+        if self._inbox_by_key is None:
+            first = self._first_inbox_lookup
+            if first is None:
+                matches = [row for row in rows if isinstance(row, dict) and _inbox_rule_key(row) == wanted]
+                self._first_inbox_lookup = (wanted, matches)
+                return matches
+            if first[0] == wanted:
+                return first[1]
+            # A single requested rule needs no index. Repeated lookups of different rules share one index for this run.
+            self._inbox_by_key = {}
+            for row in rows:
+                if isinstance(row, dict):
+                    self._inbox_by_key.setdefault(_inbox_rule_key(row), []).append(row)
+            self._first_inbox_lookup = None
+        return self._inbox_by_key.get(wanted, [])
 
 
 # Google Workspace rules whose verdict also needs collectors beyond the finding's own, and the snapshot
@@ -577,7 +596,39 @@ def unevaluated_rules(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
 
     An accepted or closed one counts too: accepting that a field is missing does not bring the evidence back.
     """
-    return _findings_unevaluated_rules([{**row, "status": "open"} for row in rows])
+    return _findings_unevaluated_rules(rows)
+
+
+def _chromeos_baseline_gap(
+    finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None, baseline_rows: list[dict[str, Any]],
+) -> str | None:
+    rule = "google.chromeos_device_past_aue"
+    if finding.get("rule_id") != rule:
+        return None
+    from .google_workspace.findings import _parse_google_time
+
+    reason = "rule_inputs:evidence_not_returned:chromeos_auto_update_expiration"
+    device = str(finding.get("id") or "").removeprefix(f"{rule}:")
+    section = snapshot.get("google_chromeos_devices") if snapshot is not None else None
+    devices = section.get("records") if isinstance(section, Mapping) else None
+    if device and isinstance(devices, list):
+        for row in devices:
+            if isinstance(row, dict) and device == str(row.get("id") or row.get("key") or ""):
+                inactive = str(row.get("status") or "").strip().lower() in {"deprovisioned", "disabled", "inactive"}
+                return reason if not inactive and _parse_google_time(row.get("auto_update_expiration")) is None else None
+    # A legacy run may only name the devices with missing expiry evidence in its coverage finding.
+    objects = finding.get("affected_objects")
+    if not isinstance(objects, list) or not any(isinstance(item, str) for item in objects):
+        return None
+    wanted = {item for item in objects if isinstance(item, str)}
+    for row in baseline_rows:
+        facts = row.get("returned_value")
+        affected = row.get("affected_objects")
+        if (row.get("rule_id") == "google.evidence_unknown" and isinstance(facts, Mapping)
+                and facts.get("check") == "chromeos_auto_update_expiration" and isinstance(affected, list)
+                and any(isinstance(item, str) and item in wanted for item in affected)):
+            return reason
+    return None
 
 
 def rule_coverage(bundle: RunBundle) -> dict[str, dict[str, Any]]:
@@ -747,6 +798,10 @@ _INBOX_RULE_CHECKS = frozenset({
 })
 
 
+def _inbox_rule_key(row: Mapping[str, Any]) -> tuple[str, str]:
+    return str(row.get("user_id")).casefold(), str(row.get("rule_id"))
+
+
 def _own_inbox_rule_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """The run's sections with only the inbox rule that a finding is about, or with none when the run does not hold it.
 
@@ -758,7 +813,12 @@ def _own_inbox_rule_only(finding: Mapping[str, Any], snapshot: Mapping[str, Any]
     payload, user, _, rest = snapshot.get(mail.SECTION), *str(finding.get("id") or "").partition(":")[2].partition(":")
     wanted = (user.casefold(), rest.rpartition(":")[0])
     rows = payload.get("records") if isinstance(payload, Mapping) else None
-    own = [row for row in rows if isinstance(row, dict) and (str(row.get("user_id")).casefold(), str(row.get("rule_id"))) == wanted] if isinstance(rows, list) else []
+    own = []
+    if isinstance(rows, list):
+        if isinstance(snapshot, NormalizedSections):
+            own = snapshot.inbox_rules(rows, wanted)
+        else:
+            own = [row for row in rows if isinstance(row, dict) and _inbox_rule_key(row) == wanted]
     return ChainMap({mail.SECTION: {**(payload if isinstance(payload, Mapping) else {}), "records": own}}, snapshot)  # type: ignore[arg-type, dict-item]
 
 
@@ -984,11 +1044,13 @@ def match_renamed_findings(
     matched = dict(baseline)
     for rule_id, ids in _TENANT_FINDING_IDS.items():
         now = next((key for key in ids if key in current and key not in baseline), None)
+        if now is None:
+            continue
         old = [
             key for key, row in baseline.items()
             if row.get("rule_id") == rule_id and key not in current and not _own_finding(row)
         ]
-        if now is None or not old:
+        if not old:
             continue
         matched[now] = min((baseline[key] for key in old), key=lambda row: _SEVERITY_ORDER.index(_severity(row)))
         for key in old:
@@ -1050,7 +1112,9 @@ def build_finding_delta(left_run: dict[str, Any], right_run: dict[str, Any]) -> 
     return _finding_delta_and_drift(left_run, right_run)[0]
 
 
-def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _finding_delta_and_drift(
+    left_run: dict[str, Any], right_run: dict[str, Any], *, include_rename_matches: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The finding delta, and the drift of the findings both runs raised, from one reading of the findings.
 
     A finding that is absent from the later run is ``resolved`` only if its collector
@@ -1109,7 +1173,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
             gap = reassessment_gap(
                 right[key], left_coverage, left_sections, parameters=(parameters[1], parameters[0]), raised=True,
             )
-            gap = (gap or baseline_mailboxes.gap(right[key])
+            gap = (gap or baseline_mailboxes.gap(right[key]) or _chromeos_baseline_gap(right[key], left_sections, left_rows)
                    or _unread_audit_gap(right[key], left_manifest, left_sections) or _section_gap(right[key], left_manifest))
             if gap in _GAPS_OF_THE_PASS_ONLY:
                 gap = None
@@ -1151,6 +1215,8 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         "risk_before": _risk_snapshot(left_run, left_rows),
         "risk_after": _risk_snapshot(right_run, right_rows),
     }
+    if include_rename_matches:
+        delta["rename_matches"] = {key: _finding_key(row) for key, row in left.items() if key != _finding_key(row)}
     return delta, shared
 
 
@@ -1269,10 +1335,9 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     before, after = runs[0], runs[-1]
     pairs = [row for row in result.get("adjacent_diffs") or [] if isinstance(row, dict)]
     blocked_pairs = [row for row in pairs if row.get("status") == "blocked"] if len(runs) > 2 else []
-    compared = {
-        str((pair.get(side) or {}).get("path"))
-        for pair in [*pairs, baseline] if pair.get("status") == "ok" for side in ("left_run", "right_run")
-    }
+    compared = {position for index, pair in enumerate(pairs) if pair.get("status") == "ok" for position in (index, index + 1)}
+    if baseline.get("status") == "ok":
+        compared.update((0, len(runs) - 1))
     if baseline.get("status") == "blocked":
         # The recorded reason comes first: a blocked pair is not a comparison that found nothing.
         code = f" [{_md(baseline.get('code'))}]" if baseline.get("code") else ""
@@ -1281,7 +1346,8 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
         f"- Tenant: {_md(context.get('tenant_key') or before.get('tenant_name') or before.get('tenant_id'))}",
         f"- Before: {_md(before.get('run_id') or before.get('path'))} ({_run_date(before)})",
         f"- After: {_md(after.get('run_id') or after.get('path'))} ({_run_date(after)})",
-        f"- Runs compared: {len(compared)} of {len(runs)}" if blocked_pairs else f"- Runs compared: {len(runs)}",
+        f"- Runs supplied: {len(runs)}",
+        f"- Runs compared: {len(compared)}" + (f" of {len(runs)}" if len(compared) < len(runs) else ""),
         *(
             f"- Not compared: {_md((pair.get('left_run') or {}).get('run_id') or (pair.get('left_run') or {}).get('path'))} and "
             f"{_md((pair.get('right_run') or {}).get('run_id') or (pair.get('right_run') or {}).get('path'))} "
@@ -1303,8 +1369,10 @@ def render_compare_markdown(result: dict[str, Any]) -> str:
     summary = baseline.get("summary") if isinstance(baseline.get("summary"), dict) else {}
     versions = delta.get("product_versions") or {}
     not_compared = [row for row in baseline.get("not_compared") or [] if isinstance(row, dict)]
-    if not not_compared and not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed")) and not any(
-        summary.get(key) for key in ("added", "removed", "changed")
+    if (
+        grade_before == grade_after and risk_before.get("score") == risk_after.get("score")
+        and not not_compared and not any(delta[key] for key in ("new", "resolved", "newly_assessed", "not_reassessed", "changed"))
+        and not any(summary.get(key) for key in ("added", "removed", "changed"))
     ):
         compared_status = "compared; no differences found"
     lines += [

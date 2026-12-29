@@ -361,7 +361,7 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
                      temporary_key: bool = False, sampled: Iterable[str] = (), unjudged: str = "",
                      states: Iterable[dict[str, Any]] = (), dispositions: list[str] | None = None,
                      integrity_warning: str = "", citations: Iterable[Mapping[str, Any]] = (),
-                     scope: RunScope | None = None) -> str:
+                     scope: RunScope | None = None, resolved_priority_rows: frozenset[int] | None = None) -> str:
     summary = _mapping(selected_sections.get("summary"))
     findings = _dict_rows(selected_sections.get("findings"))
     proof_rows = _dict_rows(selected_sections.get("proof_table"))
@@ -379,7 +379,8 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
         "## Read this first",
         "",
         *([f"- Integrity: {_markdown_cell(integrity_warning)}"] if integrity_warning else []),
-        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(selected_sections, "md", findings_available, profile, temporary_key, sampled, unjudged, states, scope)),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(
+            selected_sections, "md", findings_available, profile, temporary_key, sampled, unjudged, states, scope, resolved_priority_rows)),
         "",
     ]
     lines.pop()

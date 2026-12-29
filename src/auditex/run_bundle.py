@@ -98,6 +98,10 @@ def _mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _valid_object_rows(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, Mapping) for item in value)
+
+
 def _dict_rows(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, list):
         return [dict(item) for item in value if isinstance(item, Mapping)]
@@ -399,12 +403,19 @@ class RunBundle:
         return {**fallback, **pack_summary} if pack_summary else fallback
 
     def finding_rows(self) -> list[dict[str, Any]]:
-        _, report_pack = self.report_pack()
-        rows = _dict_rows(_mapping(report_pack).get("findings"))
+        return self.finding_rows_with_source()[0]
+
+    def finding_rows_with_source(self) -> tuple[list[dict[str, Any]], Path | None]:
+        pack_path, report_pack = self.report_pack()
+        packed = _mapping(report_pack).get("findings")
+        rows = _dict_rows(packed)
         if rows:
-            return rows
-        _, payload = self.findings()
-        return _dict_rows(payload)
+            return rows, pack_path
+        path, payload = self.findings()
+        rows = _dict_rows(payload)
+        if rows or isinstance(payload, list) or (isinstance(payload, Mapping) and isinstance(payload.get("findings"), list)):
+            return rows, path
+        return rows, pack_path if isinstance(packed, list) else None
 
     def unreadable_finding_source(self) -> str | None:
         """The finding artifact ``finding_rows`` would read that is present but not JSON of its shape, else ``None``.
@@ -416,18 +427,20 @@ class RunBundle:
         pack_path = self._artifact_path("report_pack_path", "reports/report-pack.json")
         if _present(pack_path):
             pack = self._kept_json(pack_path, unreadable, field="report_pack_path")
-            if not isinstance(pack, Mapping) or not isinstance(pack.get("findings", []), list):
+            if not isinstance(pack, Mapping) or not _valid_object_rows(pack.get("findings", [])):
                 return _relative_to_run(self.run_dir, pack_path).as_posix()
-            if _dict_rows(pack.get("findings")):
+            if pack.get("findings"):
                 return None
         findings_path = self._artifact_path("findings_path", "findings/findings.json")
         if _present(findings_path):
             payload = self._kept_json(findings_path, unreadable, field="findings_path")
-            readable = isinstance(payload, list) or (
-                isinstance(payload, Mapping) and isinstance(payload.get("findings", []), list)
-            )
-            if not readable:
+            findings = payload.get("findings", []) if isinstance(payload, Mapping) else payload
+            if not _valid_object_rows(findings):
                 return _relative_to_run(self.run_dir, findings_path).as_posix()
+            if isinstance(payload, Mapping) and not findings:
+                fallback = payload.get("blockers") or payload.get("items") or payload.get("actions") or []
+                if not _valid_object_rows(fallback):
+                    return _relative_to_run(self.run_dir, findings_path).as_posix()
         return None
 
     def unreadable(self, path: Path | None, *shapes: type) -> str | None:
@@ -461,12 +474,19 @@ class RunBundle:
         return "missing"
 
     def action_plan_rows(self) -> list[dict[str, Any]]:
-        _, report_pack = self.report_pack()
-        rows = _action_rows(_mapping(report_pack).get("action_plan"))
+        return self.action_plan_rows_with_source()[0]
+
+    def action_plan_rows_with_source(self) -> tuple[list[dict[str, Any]], Path | None]:
+        pack_path, report_pack = self.report_pack()
+        packed = _mapping(report_pack).get("action_plan")
+        rows = _action_rows(packed)
         if rows:
-            return rows
-        _, payload = self.action_plan()
-        return _action_rows(payload)
+            return rows, pack_path
+        path, payload = self.action_plan()
+        rows = _action_rows(payload)
+        if rows or (path is not None and self.unreadable(path, list, dict) is None):
+            return rows, path
+        return rows, pack_path if isinstance(packed, (list, Mapping)) else None
 
     def proof_table_rows(self) -> list[dict[str, Any]]:
         _, report_pack = self.report_pack()

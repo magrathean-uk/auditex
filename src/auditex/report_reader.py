@@ -93,17 +93,17 @@ def _shown_data(value: Any, *, included: bool = True, count: bool = False) -> st
 
 
 def _findings_count(selected_sections: Mapping[str, Any], findings_available: bool = True) -> int | None:
-    """The recorded finding count, else the rows of an included, readable findings source, else None.
+    """Use the recorded count and let included, readable findings overrule a recorded zero.
 
     None means the count is unknown: the findings section is excluded, or its source is missing or unreadable, so an
     empty list in the selection is a fallback and not a measurement.
     """
     count = _mapping(selected_sections.get("summary")).get("finding_count")
-    if _is_count(count):
+    if _is_count(count) and count > 0:
         return count
     if findings_available and "findings" in selected_sections:
         return len(_dict_rows(selected_sections.get("findings")))
-    return None
+    return count if _is_count(count) else None
 
 
 def _first_reader_coverage_rows(selected_sections: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
@@ -240,24 +240,37 @@ def _first_reader_priority_lines(selected_sections: Mapping[str, Any]) -> list[t
     return lines
 
 
-def _first_reader_evidence_line(selected_sections: Mapping[str, Any]) -> tuple[str, str]:
+def _priority_proof_rows(selected_sections: Mapping[str, Any]) -> tuple[str, list[tuple[int, dict[str, Any]]]]:
+    actions, _ = _first_reader_actions(selected_sections)
+    finding_id = _text(actions[0].get("id")) if actions else ""
+    owners = [row for row in _dict_rows(selected_sections.get("findings")) if _text(row.get("id")) == finding_id]
+    if not finding_id.strip() or len(owners) != 1:
+        return finding_id, []
+    return finding_id, [
+        (index, row) for index, row in enumerate(_dict_rows(selected_sections.get("proof_table")))
+        if row.get("proof_status") == "supported" and _text(row.get("artifact_path")).strip()
+        and _text(row.get("finding_id") or row.get("id")) == finding_id
+    ]
+
+
+def _first_reader_evidence_line(
+    selected_sections: Mapping[str, Any], resolved_priority_rows: frozenset[int] | None = None,
+) -> tuple[str, str]:
     """The opening evidence pointer, and what it is evidence for.
 
     A pointer is tied to the first priority action only when a proof row names that action's finding, and that
     finding is the only one with the id; any other pointer is labelled general coverage evidence, so a reader is
     never led to think an unrelated record proves the action.
     """
-    actions, _ = _first_reader_actions(selected_sections)
-    finding_id = _text(actions[0].get("id")).strip() if actions else ""
-    owners = [row for row in _dict_rows(selected_sections.get("findings")) if _text(row.get("id")).strip() == finding_id]
-    if finding_id and len(owners) <= 1:
-        for row in _dict_rows(selected_sections.get("proof_table")):
-            artifact = _text(row.get("artifact_path")).strip()
-            if artifact and _text(row.get("finding_id") or row.get("id")).strip() == finding_id:
-                record = _text(row.get("record_key")).strip()
-                pointer = f"{artifact}, record {record}" if record else artifact
-                return "Evidence", f"supports priority action 1 ({finding_id}): {pointer}"
+    finding_id, candidates = _priority_proof_rows(selected_sections)
+    supporting = [(_text(row.get("artifact_path")).strip(), _text(row.get("record_key")).strip())
+                  for index, row in candidates if resolved_priority_rows is None or index in resolved_priority_rows]
+    if supporting:
+        artifact, record = min(supporting)
+        pointer = f"{artifact}, record {record}" if record else artifact
+        return "Evidence", f"supports priority action 1 ({finding_id.strip()}): {pointer}"
     pointer = _first_reader_evidence(selected_sections)
+    actions, _ = _first_reader_actions(selected_sections)
     if actions:
         return "Evidence", f"general coverage evidence, not tied to priority action 1: {pointer}"
     return "Evidence", f"general coverage evidence: {pointer}"
@@ -296,7 +309,8 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
                         findings_available: bool = True, profile: str | None = None,
                         temporary_key: bool = False, sampled: Iterable[str] = (), unjudged: str = "",
                         states: Iterable[dict[str, Any]] = (),
-                        covers: RunScope | None = None) -> list[tuple[str, str]]:
+                        covers: RunScope | None = None,
+                        resolved_priority_rows: frozenset[int] | None = None) -> list[tuple[str, str]]:
     """The first-reader summary as (label, text) pairs, the same wording in every presentation format (W13).
 
     Status, scope, date, coverage and one evidence pointer come before any action text; a partial run names each
@@ -455,7 +469,7 @@ def _first_reader_lines(selected_sections: Mapping[str, Any], format_name: str =
     # states its evidence basis instead.
     priority = _first_reader_priority_lines(selected_sections)
     lines.extend(priority)
-    label, text = _first_reader_evidence_line(selected_sections)
+    label, text = _first_reader_evidence_line(selected_sections, resolved_priority_rows)
     if priority or unavailable or not complete:
         lines.append((label, text))
     else:

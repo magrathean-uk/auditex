@@ -168,6 +168,86 @@ def test_loading_a_thousand_results_in_steps_builds_each_card_once(single: dict[
 
 
 @needs_node
+def test_sorted_batches_reuse_the_order_and_print_restores_it(single: dict[str, Any], tmp_path: Path) -> None:
+    big = _inflate(single, 1000)
+    rows = big["runs"][0]["findings"]
+    for i, row in enumerate(rows):
+        row["object"] = "" if i % 79 == 0 else f"Cacheprobe-{i % 127:03d}"
+    out = _run_js(tmp_path, big, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const ids = () => root.querySelectorAll('.ax-card').map((b) => b.getAttribute('data-fid'));
+        const sort = a.button(root, 'Object');
+        const more = () => { let btn; while ((btn = a.button(root, 'Show '))) a.click(btn); };
+        const lower = String.prototype.toLowerCase;
+        let objectComparisons = 0;
+        String.prototype.toLowerCase = function () {
+          if (this.startsWith('Cacheprobe-')) objectComparisons++;
+          return lower.call(this);
+        };
+        try {
+          a.click(sort);
+          const initialComparisons = objectComparisons;
+          more();
+          const ascending = ids(), pageComparisons = objectComparisons - initialComparisons;
+          a.click(sort); more();
+          const descending = ids();
+          a.click(a.get('ax-print'));
+          const paper = ids();
+          a.win.listeners.afterprint.forEach((f) => f());
+          return { initialComparisons, pageComparisons, ascending, descending, paper, restored: ids() };
+        } finally { String.prototype.toLowerCase = lower; }
+    """)
+
+    with_objects = [row for row in rows if row["object"]]
+    empty = [row["id"] for row in rows if not row["object"]]
+    assert out["initialComparisons"] > 0 and out["pageComparisons"] == 0
+    assert out["ascending"] == [row["id"] for row in sorted(with_objects, key=lambda row: row["object"].lower())] + empty
+    assert out["descending"] == [row["id"] for row in sorted(with_objects, key=lambda row: row["object"].lower(), reverse=True)] + empty
+    assert out["paper"] == [row["id"] for row in rows]
+    assert out["restored"] == out["descending"]
+
+
+@needs_node
+@pytest.mark.parametrize("view", ["overview", "paths", "findings"])
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_full_redraw_releases_the_print_findings(single: dict[str, Any], tmp_path: Path, view: str, cancelled: bool) -> None:
+    out = _run_js(tmp_path, _inflate(single, 1000), f"""
+        const fs = require('fs');
+        const source = fs.readFileSync(script, 'utf8');
+        const marker = '  // Resize bursts';
+        if (!source.includes(marker)) throw Error('missing probe location');
+        const instrumented = 'instrumented.js';
+        fs.writeFileSync(instrumented, source.replace(marker,
+          'window.findingReferences = () => [Object.keys(CARDS).length, !!findingsHook, !!findingsLayout];\\n' + marker));
+        const view = {json.dumps(view)}, cancelled = {json.dumps(cancelled)};
+        const a = boot({{ bundle, script: instrumented, view }});
+        const root = a.get('view-' + view);
+        a.click(a.get('ax-theme'));
+        if (view === 'findings') {{
+          a.input(root.querySelector('input'), 'Synthetic finding 000');
+          a.runTimers();
+          a.click(root.querySelector('.ax-card-btn'));
+        }}
+        const before = [a.text(root), a.win.findingReferences(), a.cards()];
+        let printing;
+        a.win.print = () => {{
+          printing = [a.win.findingReferences(), a.cards(), document.documentElement.getAttribute('data-theme')];
+          if (cancelled) throw Error('cancelled');
+        }};
+        a.click(a.get('ax-print'));
+        if (!cancelled) a.win.listeners.afterprint.forEach((f) => f());
+        return {{ before, printing, after: [a.text(root), a.win.findingReferences(), a.cards()],
+                  theme: document.documentElement.getAttribute('data-theme') }};
+    """)
+
+    assert out["printing"] == [[1000, True, True], 1000, "light"]
+    assert out["after"] == out["before"] and out["theme"] == "dark"
+    expected = [10, True, True] if view == "findings" else [0, False, False]
+    assert out["after"][1] == expected
+
+
+@needs_node
 def test_rapid_typing_rebuilds_once_and_clear_filters_restores_the_list(single: dict[str, Any], tmp_path: Path) -> None:
     out = _run_js(tmp_path, _inflate(single, 1000), """
         const a = boot({ bundle, script, view: 'findings' });

@@ -20,6 +20,7 @@ from azure_tenant_audit.autopilot import (
     completed_collector_count,
 )
 from azure_tenant_audit.citations import build_citation_summary, relative_source
+from azure_tenant_audit.evidence_refs import EvidenceIndex
 from azure_tenant_audit.output_redaction import (
     PROFILE_LOCAL,
     PROFILE_SHAREABLE,
@@ -70,6 +71,7 @@ from .report_reader import (
     _collector_states,
     _export_disposition,
     _integrity_warning,
+    _priority_proof_rows,
     _sampled_lists,
     _sampled_rows,
 )
@@ -152,6 +154,7 @@ def _preview_section_citations(
     run_path: Path,
     bundle: RunBundle,
     selected_sections: Mapping[str, Any],
+    row_sources: Mapping[str, str],
 ) -> tuple[list[dict[str, Any]], list[str]]:
     citations: list[dict[str, Any]] = []
     missing: list[str] = []
@@ -170,7 +173,7 @@ def _preview_section_citations(
         else:
             missing.append("summary.json")
 
-    report_pack_path, report_pack_payload = bundle.report_pack()
+    report_pack_path, _ = bundle.report_pack()
     report_pack_sections = {
         "executive_summary",
         "technical_appendix",
@@ -200,19 +203,16 @@ def _preview_section_citations(
     if "local_answer" in selected_sections:
         citations.append(_citation("local_answer.json", reason="Local answer re-checked against the run's rule assessment."))
 
-    findings_path, _ = bundle.findings()
-    if "findings" in selected_sections:
-        if findings_path is not None:
-            citations.append(_citation(relative_source(findings_path, run_path), reason="Finding register used in this preview."))
-        elif report_pack_path is None:
-            missing.append("findings/findings.json")
-
-    action_plan_path, _ = bundle.action_plan()
-    if "action_plan" in selected_sections:
-        if action_plan_path is not None:
-            citations.append(_citation(relative_source(action_plan_path, run_path), reason="Action-plan rows used in this preview."))
-        elif report_pack_path is None:
-            missing.append("reports/action-plan.json")
+    for section, reason, default in (
+        ("findings", "Finding register used in this preview.", "findings/findings.json"),
+        ("action_plan", "Action-plan rows used in this preview.", "reports/action-plan.json"),
+    ):
+        if section in selected_sections:
+            path = row_sources.get(section)
+            if path is None:
+                missing.append(default)
+            else:
+                citations.append(_citation(path, reason=reason))
 
     api_inventory_path, _ = bundle.api_inventory()
     if "api_inventory" in selected_sections:
@@ -260,11 +260,13 @@ def load_report_bundle(run_dir: str | Path, *, shareable: bool = False, evidence
 
     _, report_pack = bundle.report_pack()
     report_pack = _mapping(report_pack)
+    finding_rows, findings_path = bundle.finding_rows_with_source()
+    action_plan_rows, action_plan_path = bundle.action_plan_rows_with_source()
     sections = {
         "summary": summary,
-        "findings": bundle.finding_rows(),
+        "findings": finding_rows,
         "proof_table": bundle.proof_table_rows(),
-        "action_plan": bundle.action_plan_rows(),
+        "action_plan": action_plan_rows,
         "api_inventory": _mapping(bundle.api_inventory()[1]),
         "normalized": normalized,
         "blockers": bundle.blocker_rows(),
@@ -303,7 +305,11 @@ def load_report_bundle(run_dir: str | Path, *, shareable: bool = False, evidence
     local_answer = _load_local_answer(run_path)
     if local_answer:
         sections["local_answer"] = local_answer
+    row_sources = {name: relative_source(path, run_path) for name, path in (
+        ("findings", findings_path), ("action_plan", action_plan_path),
+    ) if path is not None}
     bundle = {"run_dir": str(run_path), "manifest": manifest, "summary_json": fallback_summary, "sections": sections,
+              "row_sources": row_sources,
               "unjudged_policies": unjudged, "unreadable_normalized": unreadable,
               "integrity": _pack_safe({key: integrity[key] for key in ("status", "summary")}, run_path)}
     if heading is not None:
@@ -577,20 +583,22 @@ def preview_report(
     notes = _export_notes(bundle, sampled, unjudged)
     run_facts = _run_facts(bundle, sampled, scope)
     run_path = Path(run_dir)
+    reader = RunBundle(run_path)
     citations, evidence_missing = _preview_section_citations(
         run_path=run_path,
-        bundle=RunBundle(run_path),
+        bundle=reader,
         selected_sections=selected,
+        row_sources=bundle["row_sources"],
     )
-    _, pack_data = RunBundle(run_path).report_pack()
-    _, finding_data = RunBundle(run_path).findings()
-    pack_findings = _mapping(pack_data).get("findings")
+    pack_path, pack_data = reader.report_pack()
+    findings_path = bundle["row_sources"].get("findings")
+    from_pack = pack_path is not None and relative_source(pack_path, run_path) == findings_path
+    finding_data = _mapping(pack_data).get("findings") if from_pack else reader.findings()[1]
     if isinstance(finding_data, Mapping):
         finding_data = finding_data.get("findings")
-    findings_available = (isinstance(pack_findings, list) and all(isinstance(row, Mapping) for row in pack_findings)) or (
-        isinstance(finding_data, list) and all(isinstance(row, Mapping) for row in finding_data)
-    )
-    unreadable = RunBundle(run_path).unreadable_finding_source()
+    findings_available = findings_path is not None and isinstance(finding_data, list) and all(
+        isinstance(row, Mapping) for row in finding_data)
+    unreadable = reader.unreadable_finding_source()
     findings_available = findings_available and unreadable is None
     if "findings" in selected and not findings_available:
         evidence_missing = sorted({*evidence_missing, unreadable or "findings/findings.json"})
@@ -607,17 +615,24 @@ def preview_report(
     integrity_warning = _integrity_warning(integrity)
     manifest = RunBundle(run_path).manifest()
     ids = legacy_google_customer_ids(manifest)
+    resolved_priority_rows: frozenset[int] = frozenset()
+    if format_name in {"md", "html"} and findings_available:
+        _, candidates = _priority_proof_rows(selected)
+        evidence_index = EvidenceIndex(run_path)
+        evidence_index.prime(row for _, row in candidates)
+        resolved_priority_rows = frozenset(index for index, row in candidates if evidence_index.resolve(row).resolved)
     renderers = {
         "json": functools.partial(_render_json, limits=_report_limits(
             findings_available, sampled_rows, bundle["unjudged_policies"], heading, integrity, scope)),
         "md": functools.partial(_render_markdown, policy_heading=heading, findings_available=findings_available,
                                 profile=profile, sampled=sampled, unjudged=unjudged, states=states,
-                                dispositions=dispositions, integrity_warning=integrity_warning, scope=scope),
+                                dispositions=dispositions, integrity_warning=integrity_warning, scope=scope,
+                                resolved_priority_rows=resolved_priority_rows),
         "csv": functools.partial(_render_csv, notes=[*notes, *([scope.note] if scope.probe else [])], dispositions=dispositions),
         "html": functools.partial(_render_html, policy_heading=heading, findings_available=findings_available,
                                   links=links, profile=profile, sampled=sampled, unjudged=unjudged, states=states,
                                   dispositions=dispositions, integrity_warning=integrity_warning,
-                                  scope=scope),
+                                  scope=scope, resolved_priority_rows=resolved_priority_rows),
         "sarif": functools.partial(_render_sarif, notes=notes, run=ids.scrub_legacy_output(run_facts)),
         "oscal": functools.partial(_render_oscal, notes=notes, run=ids.scrub_legacy_output(run_facts),
                                    tenant_scope=export_tenant_scope(manifest)),

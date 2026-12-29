@@ -129,7 +129,40 @@ def test_accepting_the_missing_evidence_does_not_make_the_finding_resolved() -> 
 
     row = {"rule_id": "google.evidence_unknown", "status": "accepted_risk",
            "returned_value": {"check": "user_login_time", "rules_not_evaluated": ["google.stale_user"]}}
-    assert unevaluated_rules([row]) == {"google.stale_user": "evidence_not_returned:user_login_time"}
+    repeated = {**row, "status": "closed", "returned_value": {
+        "check": "account_age", "rules_not_evaluated": ["google.stale_user", "google.never_logged_in_user"],
+    }}
+    assert unevaluated_rules(iter(())) == {}
+    assert unevaluated_rules(iter([row, repeated])) == {
+        "google.stale_user": "evidence_not_returned:user_login_time",
+        "google.never_logged_in_user": "evidence_not_returned:account_age",
+    }
+
+
+def test_rename_matching_only_scans_for_possible_renames_and_copies_the_index() -> None:
+    from auditex.compare import match_renamed_findings
+
+    class ObservedFindings(dict):
+        scans = 0
+
+        def items(self):
+            self.scans += 1
+            return super().items()
+
+    rule_id = "teams.external_federation_open"
+    alias = "teams_policy:tenantFederationConfiguration:Global:external_federation_open"
+    old = ObservedFindings({
+        "first": {"id": "first", "rule_id": rule_id, "severity": "low"},
+        "unchanged": {"id": "unchanged", "rule_id": "other", "severity": "high"},
+        "stronger": {"id": "stronger", "rule_id": rule_id, "severity": "high"},
+    })
+
+    assert match_renamed_findings(old, {}) == old and old.scans == 0
+    matched = match_renamed_findings(old, {alias: {"id": alias, "rule_id": rule_id}})
+    assert old.scans == 1
+    assert list(matched) == ["unchanged", alias] and matched[alias] == old["stronger"]
+    assert list(old) == ["first", "unchanged", "stronger"]
+    assert matched.pop("unchanged") == old["unchanged"] and "unchanged" in old
 
 
 def test_the_drift_gate_fails_when_a_finding_in_both_runs_rises_to_the_threshold(tmp_path: Path) -> None:

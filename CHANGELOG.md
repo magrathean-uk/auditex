@@ -25,6 +25,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **Identity verdicts.** Conditional Access policies that share guest exclusions no longer establish complete MFA or
   legacy authentication coverage. Conflicting authentication strengths and empty combinations withhold MFA evidence,
   and repeating a single factor does not establish MFA. Unreadable consent assignments cannot establish restricted consent.
+- **ScubaGear reference results.** Conflicting verdict rows are recorded as `not_assessed`. Results files with duplicate
+  fields are unreadable, and both export formats apply the configured verdict map consistently. The manual control is
+  listed under the shipped catalogue.
+- **ScubaGear export evidence.** Ambiguous privileged-user identities and repaired configuration are withheld. Every copy
+  of a repeated accepted-domain section is validated. Conflicting tenant identifiers prevent results binding.
 - **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
   neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
@@ -59,7 +64,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   secret was valid for more than two years, with or without a cap. It now follows the app management policies: a tenant
   without an enforced cap of 180 days or less fails it, with a new medium finding.
 - **Breach sweep.** Excluding a Global Administrator who is not an emergency access account, or guests, from a policy is
-  reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear.
+  reported. A cut audit log keeps the changes that were read, and old evidence no longer reads as clear. The Google
+  Workspace super administrator finding reports and cites the most recent grant within its review window.
 - **Framework tables.** A rule whose input is missing is `not_assessed`, not a pass, also when the finding that says so
   was waived.
 - **Attack routes.** A role limited to one unit or one application is no longer tenant-wide control.
@@ -110,6 +116,15 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Detection coverage withholds scores and findings for individual signals supported only by unreadable risk
+  conditions, contradictory mailbox audit bypass counts, or failed sign-in log reads (#409).
+- Teams federation distinguishes the full allow-all marker from domain text in an allow list.
+  SharePoint sharing reuses enum mappings and reads legacy OneDrive settings in a single pass (#423).
+- Safe Attachments fallback requires one Built-In Protection rule with readable exclusions. Safe Links leaves
+  precedence unresolved when a partly scoped rule ties the covering rule and could change the verdict (#408).
+- Google group posting requires an explicit moderation value before reporting unmoderated posting. Malformed
+  2-step verification flags produce the same evidence diagnostic as missing flags. Gmail and external-sharing
+  checks reuse finding metadata and prepared internal domains (#429).
 - eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
   distinct case once within the fan-out limit (#410).
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).
@@ -118,6 +133,16 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - The first collector checkpoint records its time window. Partial workload notices leave exit status to final validation,
   and a timeout preserves the output and resume hint even when a multibyte character is cut (#385).
 - Bundle validation diagnoses malformed gap containers, legacy findings and report-pack findings (#522).
+- Intune reads saved configuration pages once and shares completed update-ring assignment reads within a run.
+  OneDrive enriches freshly decoded site rows in place and preserves the source site list (#379).
+- Successful PowerShell reads decode JSON once, preserving the stderr checks and sensitive-output handling (#378).
+- Identity Protection endpoint events report the final pagination outcome. Sign-in activity payload and coverage
+  agree on whether an unreadable list was gated by a capability (#430).
+- Intune treats unreadable assignment targets, settings and out-of-range sync times as unknown.
+  A readable all-devices, all-users or group target still establishes assignment (#415).
+- Administrator licence checks withhold verdicts on unreadable assignments and materially conflicting SKU rows.
+  ID-only privileged roles keep their canonical names, and relationship replay retains readable evidence from
+  repeated rows and reports incomplete relationship counts (#414).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.

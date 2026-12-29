@@ -6,6 +6,7 @@ The explainer test set, pairs and mutants are not stored: they are generated fro
 tests/explainer_checks (see its README) and pinned by a small manifest.
 """
 import hashlib
+import json
 from pathlib import Path
 
 import pytest
@@ -77,6 +78,30 @@ def test_sha256sums_cover_every_file():
 ])
 def test_scanner_rejects_planted_violations(name, data, expected):
     assert expected in rules.violations(name, data)
+
+
+@pytest.mark.parametrize("suffix", ["json", "jsonl"])
+@pytest.mark.parametrize(
+    ("vector_id", "declared", "expected"),
+    [
+        ("constructed:plain-row", {"source_kind": "constructed"}, []),
+        ("legacy-id", {"source_kind": "constructed"}, []),
+        ("a2-constructed:plain-row", {"source_kind": "constructed"}, []),
+        ("pack-train:plain-row", {"source_kind": "packlic-train"}, []),
+        ("pbi-pack-validation:plain-row", {}, []),
+        ("pack-validation:plain-row", {"source_kind": "pack-train"},
+         ["vector id kind 'pack-validation' disagrees with source kind 'pack-train'"]),
+        ("constructed:plain-row", {"source_kind": "pilot"}, ["source kind 'pilot'"]),
+        ("constructed:plain-row", {"source_kind": []}, ["source kind []"]),
+        ("pack-test:plain-row", {"source_kind": "constructed"}, ["vector id with kind 'pack-test'"]),
+        ("pilot:plain-row", {"source_kind": "constructed"}, ["vector id with kind 'pilot'"]),
+        ("pilot:plain-row", {}, ["source kind 'pilot'", "vector id with kind 'pilot'"]),
+    ],
+)
+def test_scanner_checks_vector_prefix_and_declared_source_kind_independently(suffix, vector_id, declared, expected):
+    row = {"vector_id": vector_id, **declared}
+    data = json.dumps([row] if suffix == "json" else row).encode("utf-8")
+    assert rules.violations(f"rows.{suffix}", data) == expected
 
 
 def test_scanner_decompresses_and_accepts_allowed_rows():

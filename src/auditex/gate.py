@@ -72,6 +72,7 @@ from azure_tenant_audit.waivers import (
 from .compare import (
     LaterRun,
     NormalizedSections,
+    _evaluated_at,
     _parse_utc,
     compare_customer_ids,
     last_session_started,
@@ -117,13 +118,17 @@ def _blocked(error: GateInputError, **context: Any) -> dict[str, Any]:
     }
 
 
+def _finding_text(row: Mapping[str, Any], field: str) -> str:
+    return str(row.get(field) or "").strip().lower()
+
+
 def _severity(row: Mapping[str, Any]) -> str:
-    return str(row.get("severity") or "medium").lower()
+    return _finding_text(row, "severity") or "medium"
 
 
 def _claimed_class(row: Mapping[str, Any]) -> str:
     """The class a finding's status claims: ``accepted``, ``closed`` or ``open`` (anything unrecognised)."""
-    status = str(row.get("status") or "open").strip().lower()
+    status = _finding_text(row, "status")
     if is_accepted_status(status):
         return "accepted"
     if status in _CLOSED_STATUSES:
@@ -131,7 +136,7 @@ def _claimed_class(row: Mapping[str, Any]) -> str:
     return "open"
 
 
-def _status_class(row: Mapping[str, Any]) -> str:
+def _status_class(row: Mapping[str, Any], *, today: date | None = None) -> str:
     """``accepted``, ``closed`` or ``open``. Anything unrecognised stays open (fail closed).
 
     An accepted or closed status counts only when a matching waiver stands behind it and that waiver has not
@@ -141,7 +146,7 @@ def _status_class(row: Mapping[str, Any]) -> str:
     value says.
     """
     claimed = _claimed_class(row)
-    if claimed != "open" and (not has_matching_waiver(row) or has_expired_waiver(row)):
+    if claimed != "open" and (not has_matching_waiver(row) or has_expired_waiver(row, today=today)):
         return "open"
     return claimed
 
@@ -151,14 +156,14 @@ def _unbacked_status_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [row for row in rows if _claimed_class(row) != "open" and not has_matching_waiver(row)]
 
 
-def _is_expired_claim(row: Mapping[str, Any]) -> bool:
+def _is_expired_claim(row: Mapping[str, Any], *, today: date | None = None) -> bool:
     """Whether a finding claims an accepted or closed status on a matching waiver that has expired."""
-    return _claimed_class(row) != "open" and has_matching_waiver(row) and has_expired_waiver(row)
+    return _claimed_class(row) != "open" and has_matching_waiver(row) and has_expired_waiver(row, today=today)
 
 
-def _expired_status_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _expired_status_rows(rows: list[dict[str, Any]], *, today: date | None = None) -> list[dict[str, Any]]:
     """Findings that claim an accepted or closed status on a waiver that has expired (counted as open)."""
-    return [row for row in rows if _is_expired_claim(row)]
+    return [row for row in rows if _is_expired_claim(row, today=today)]
 
 
 def _expiry_text(row: Mapping[str, Any]) -> str | None:
@@ -183,8 +188,8 @@ def _unbacked_status_warning(label: str, rows: list[dict[str, Any]]) -> str | No
     )
 
 
-def _expired_status_warning(label: str, rows: list[dict[str, Any]]) -> str | None:
-    expired = _expired_status_rows(rows)
+def _expired_status_warning(label: str, rows: list[dict[str, Any]], *, today: date | None = None) -> str | None:
+    expired = _expired_status_rows(rows, today=today)
     if not expired:
         return None
     ids = ", ".join(str(row.get("id")) for row in expired[:5])
@@ -207,7 +212,7 @@ def _brief(row: Mapping[str, Any], **extra: Any) -> dict[str, Any]:
 
 
 def _summary_fields(row: Mapping[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in row.items() if key in {"severity", "title", "rule_id", "collector"}}
+    return {key: _severity(row) if key == "severity" else value for key, value in row.items() if key in {"severity", "title", "rule_id", "collector"}}
 
 
 def _open_run(run_dir: str | Path, label: str) -> RunBundle:
@@ -386,8 +391,8 @@ def _finding_ids(rows: list[dict[str, Any]]) -> set[str]:
     return {str(row.get("id")) for row in rows}
 
 
-# What the findings file and the report pack must agree on for a finding: the gate counts the pack's rows.
-_FINDING_COMPARED_FIELDS = ("status", "severity", "rule_id")
+def _comparison_fields(row: Mapping[str, Any]) -> tuple[str, str, str]:
+    return _finding_text(row, "status"), _severity(row), _finding_text(row, "rule_id")
 
 
 def _disagreeing_findings(file_rows: list[dict[str, Any]], pack_rows: list[dict[str, Any]]) -> list[str]:
@@ -397,7 +402,7 @@ def _disagreeing_findings(file_rows: list[dict[str, Any]], pack_rows: list[dict[
         other = by_id.get(str(row.get("id")))
         if other is None:
             continue
-        if any(str(row.get(field) or "").strip().lower() != str(other.get(field) or "").strip().lower() for field in _FINDING_COMPARED_FIELDS):
+        if _comparison_fields(row) != _comparison_fields(other):
             differing.append(str(row.get("id")))
     return sorted(differing)
 
@@ -441,6 +446,8 @@ def _verify_findings(bundle: RunBundle, label: str) -> list[dict[str, Any]]:
     for source, rows in (("report pack", pack_rows), (relative, file_rows or [])):
         if any(not str(row.get("id") or "").strip() for row in rows):
             raise GateInputError("unreadable_findings", f"{label} {source} contains a finding without an id")
+        if len(_finding_ids(rows)) != len(rows):
+            raise GateInputError("findings_inconsistent", f"{label} {source} must have unique finding IDs")
     if file_rows is None:
         if pack_rows:
             raise GateInputError(
@@ -768,13 +775,16 @@ def gate_drift(
             current_run_dir, "current run", bundle=current_bundle, expect_manifest_sha256=expect_current_manifest_sha256
         )
         _verify_run_order(baseline_bundle, current_bundle)
+        baseline_time = _evaluated_at(baseline_manifest)
+        baseline_day = baseline_time.date() if baseline_time else None
         warnings = [
             *baseline_warnings,
             *current_warnings,
+            *_require_coverage(baseline_coverage, "baseline run", allow_partial=allow_partial),
             *_require_coverage(current_coverage, "current run", allow_partial=allow_partial),
         ]
-        for label, rows in (("baseline run", baseline_rows), ("current run", current_rows)):
-            for status_warning in (_unbacked_status_warning(label, rows), _expired_status_warning(label, rows)):
+        for label, rows, on_day in (("baseline run", baseline_rows, baseline_day), ("current run", current_rows, None)):
+            for status_warning in (_unbacked_status_warning(label, rows), _expired_status_warning(label, rows, today=on_day)):
                 if status_warning:
                     warnings.append(status_warning)
         baseline_done = set(baseline_coverage["completed_collectors"])
@@ -813,13 +823,13 @@ def gate_drift(
     current_index = _index(current_rows)
     baseline_index = match_renamed_findings(_index(baseline_rows), current_index)
 
-    added_keys = [key for key in current_index if key not in baseline_index]
     # The baseline's release did not have the rule, so its finding is no regression of the tenant.
-    newly_assessed_keys = [
-        key for key in added_keys
-        if rule_only_in(str(current_index[key].get("rule_id") or ""), current_manifest, baseline_manifest)
-    ]
-    new_keys = [key for key in added_keys if key not in newly_assessed_keys]
+    newly_assessed_keys: list[str] = []
+    new_keys: list[str] = []
+    for key, row in current_index.items():
+        if key not in baseline_index:
+            target = newly_assessed_keys if rule_only_in(str(row.get("rule_id") or ""), current_manifest, baseline_manifest) else new_keys
+            target.append(key)
     # A finding that the baseline withheld, because it could not read the policy plans, is not one the tenant gained since.
     baseline_sections = NormalizedSections(baseline_bundle)
     hidden = {key: hidden_by_plans(baseline_sections, current_index[key]) for key in new_keys}
@@ -866,14 +876,14 @@ def gate_drift(
     for key in persisting_keys:
         baseline_row = baseline_index[key]
         current_row = current_index[key]
-        from_status = str(baseline_row.get("status") or "open").lower()
-        to_status = str(current_row.get("status") or "open").lower()
+        from_status = _finding_text(baseline_row, "status") or "open"
+        to_status = _finding_text(current_row, "status") or "open"
         if from_status != to_status:
             state_transitions.append(
                 {
                     "id": current_row.get("id") or baseline_row.get("id") or key,
                     "rule_id": current_row.get("rule_id") or baseline_row.get("rule_id"),
-                    "severity": str(current_row.get("severity") or baseline_row.get("severity") or "medium").lower(),
+                    "severity": _severity(current_row if current_row.get("severity") else baseline_row),
                     "title": current_row.get("title") or baseline_row.get("title"),
                     "collector": current_row.get("collector") or baseline_row.get("collector"),
                     "from_status": from_status,
@@ -881,23 +891,17 @@ def gate_drift(
                 }
             )
         before, after = _severity(baseline_row), _severity(current_row)
-        if _status_class(current_row) == "open" and SEVERITY_RANKS.get(after, 0) >= max(
-            threshold_rank, SEVERITY_RANKS.get(before, 0) + 1
-        ):
-            worsened_above_threshold.append(
-                {**_brief(current_row), "id": current_row.get("id") or key, "severity_before": before}
-            )
-        if _status_class(baseline_row) == "accepted" and _status_class(current_row) != "accepted":
-            # A waiver that lapsed is reported below with the other stale acceptances, not as a reactivation.
-            if SEVERITY_RANKS.get(_severity(current_row), 0) >= threshold_rank and not _is_expired_claim(current_row):
-                reactivated_above_threshold.append(
-                    {
-                        **_brief(current_row),
-                        "id": current_row.get("id") or key,
-                        "from_status": from_status,
-                        "to_status": to_status,
-                    }
-                )
+        after_rank = SEVERITY_RANKS.get(after, 0)
+        # A current finding with an expired waiver is reported in the stale-acceptance section.
+        if after_rank < threshold_rank or _is_expired_claim(current_row):
+            continue
+        current_status = _status_class(current_row)
+        if _status_class(baseline_row, today=baseline_day) == "accepted" and current_status != "accepted":
+            reactivated_above_threshold.append({
+                **_brief(current_row), "id": current_row.get("id") or key, "from_status": from_status, "to_status": to_status,
+            })
+        elif current_status == "open" and after_rank > SEVERITY_RANKS.get(before, 0):
+            worsened_above_threshold.append({**_brief(current_row), "id": current_row.get("id") or key, "severity_before": before})
 
     if worsened_above_threshold:
         warnings.append(
@@ -927,7 +931,7 @@ def gate_drift(
         item for item in _withheld_at_threshold(current_bundle, threshold_rank)
         if not any(
             str(row.get("rule_id")) == item.rule_id and severity_rank(_severity(row)) >= severity_rank(item.severity)
-            for row in baseline_rows if _status_class(row) == "open" and not _is_expired_claim(row)
+            for row in baseline_rows if _status_class(row, today=baseline_day) == "open" and not _is_expired_claim(row, today=baseline_day)
         )
     ] if passed else []
     if withheld:

@@ -1021,6 +1021,24 @@ def test_google_group_domain_posting_findings() -> None:
     }
 
 
+@pytest.mark.parametrize("posting", ["ANYONE_CAN_POST", "ALL_IN_DOMAIN_CAN_POST"])
+@pytest.mark.parametrize("moderation", [{}, {"messageModerationLevel": ""}, {"messageModerationLevel": "UNKNOWN"},
+                                        {"messageModerationLevel": "MODERATE_NEW_MEMBERS"}, {"messageModerationLevel": False}])
+def test_google_reports_broad_posting_without_claiming_unobserved_unmoderated_posting(posting, moderation) -> None:
+    from auditex.google_workspace.findings import build_google_findings
+    from auditex.google_workspace.normalize import build_google_normalized_snapshot
+
+    normalized = build_google_normalized_snapshot(
+        tenant_name="Example", run_id="run1", domain="example.com", customer_id="C123",
+        collector_payloads={"google_groups_settings": {"groupSettings": {"value": [
+            {"email": "all@example.com", "whoCanPostMessage": posting, **moderation},
+        ]}}},
+    )
+    rule_ids = {item["rule_id"] for item in build_google_findings(normalized)}
+    rule = "google.group_anyone_can_post" if posting == "ANYONE_CAN_POST" else "google.group_domain_can_post"
+    assert rule in rule_ids and f"{rule}_unmoderated" not in rule_ids
+
+
 def test_google_drive_external_permission_finding() -> None:
     from auditex.google_workspace.findings import build_google_findings
     from auditex.google_workspace.normalize import build_google_normalized_snapshot

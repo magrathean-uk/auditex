@@ -7,6 +7,7 @@ from auditex.command_builders import (
     GoogleRunCommandSpec,
     ProbeCommandSpec,
     ResponseCommandSpec,
+    _csv,
     build_audit_run_command,
     build_google_run_command,
     build_probe_command,
@@ -172,3 +173,45 @@ def test_google_run_command_builds_domain_delegation_path() -> None:
     assert command[command.index("--service-account-key") + 1] == "/creds/key.json"
     assert command[command.index("--collectors") + 1] == "google_directory,google_reports"
     assert command[command.index("--top") + 1] == "500"
+
+
+@pytest.mark.parametrize("options, direct_options", [
+    ({}, []),
+    ({"collector_preset": None}, []),
+    ({"collectors": ["google_reports", "google_directory"]}, ["--collectors", "google_reports,google_directory"]),
+    ({"collector_preset": "full", "exclude": ["google_reports"]}, ["--collector-preset", "full", "--exclude", "google_reports"]),
+])
+def test_google_doctor_builder_preserves_direct_cli_selection(options: dict, direct_options: list[str]) -> None:
+    from auditex.cli import _build_google_parser
+
+    command = build_google_run_command(GoogleRunCommandSpec(
+        tenant_name="synthetic", out_dir="outputs/unused", google_command="doctor", json_output=True,
+        run_name="run-only", offline=True, sample_path="unused.json", **options,
+    ))
+
+    parser = _build_google_parser()
+    assert parser.parse_args(command[5:]) == parser.parse_args(["doctor", "--json", *direct_options])
+    assert {"--out", "--run-name", "--tenant-name", "--offline", "--sample"}.isdisjoint(command)
+
+
+def test_google_probe_builder_refuses_offline() -> None:
+    with pytest.raises(ValueError, match="Google probes require a live audit connection"):
+        build_google_run_command(GoogleRunCommandSpec(tenant_name="synthetic", out_dir="outputs/unused",
+                                                      google_command="probe", offline=True))
+
+
+def test_csv_sequence_converts_each_item_once_keeps_order_and_accepts_a_raw_string() -> None:
+    calls = []
+
+    class Counted(str):
+        def __str__(self) -> str:
+            value = super().__str__()
+            calls.append(value)
+            return value
+
+    values = [" two ", "", "one", "two", "   ", "a"]
+    assert _csv([Counted(value) for value in values]) == "two,one,two,a"
+    assert calls == values
+    assert _csv(" two, one ") == " two, one "
+    assert _csv(["", " "]) is None
+    assert _csv("") is None

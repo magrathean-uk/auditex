@@ -4,6 +4,7 @@ import csv
 import io
 import json
 import re
+from html import escape
 from pathlib import Path
 
 import pytest
@@ -36,10 +37,6 @@ def _write_run(run_dir: Path) -> None:
                 "api_inventory_path": "api-inventory.json",
             }
         ),
-        encoding="utf-8",
-    )
-    (run_dir / "summary.json").write_text(
-        json.dumps({"collectors": [], "assurance": {"grade": "usable", "score": 75}}),
         encoding="utf-8",
     )
     (run_dir / "reports").mkdir(exist_ok=True)
@@ -156,7 +153,7 @@ def _write_run(run_dir: Path) -> None:
         ),
         encoding="utf-8",
     )
-    summary_payload = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    summary_payload = {"collectors": [], "assurance": {"grade": "usable", "score": 75}}
     summary_payload["surface_coverage"] = [
         {"surface": "identity", "status": "complete"},
         {"surface": "mail", "status": "partial"},
@@ -943,6 +940,72 @@ def test_measured_zero_findings_still_reads_zero(tmp_path: Path) -> None:
     assert "No findings in the selected report sections." in md
 
 
+@pytest.mark.parametrize("profile", ["local", "shareable"])
+@pytest.mark.parametrize("format_name", ["md", "html"])
+def test_a_readable_finding_prevents_a_stale_zero_from_claiming_a_clear_run(tmp_path: Path, profile: str, format_name: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    findings = [{"id": "finding-visible", "rule_id": "identity.global_admin_singleton",
+                 "title": "Only one global administrator", "severity": "high", "status": "open"}]
+    (run_dir / "findings/findings.json").write_text(json.dumps(findings), encoding="utf-8")
+
+    document = preview_report(run_dir=str(run_dir), format_name=format_name, profile=profile)["content"]
+
+    assert "complete, no findings" not in document
+    assert "complete. Every surface was read in full; the findings below come from complete data." in document
+    assert "identity.global_admin_singleton" in document
+
+
+@pytest.mark.parametrize("choice", ["pack-only", "both", "standalone", "absent"])
+def test_preview_cites_the_artifact_that_supplied_findings_and_actions(tmp_path: Path, choice: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_clear_run(run_dir)
+    (run_dir / "reports").mkdir()
+    standalone = [
+        ("findings/findings.json", {"id": "standalone-finding"}),
+        ("reports/action-plan.json", {"id": "standalone-action"}),
+    ]
+    for relative, row in standalone:
+        path = run_dir / relative
+        if choice in {"both", "standalone"}:
+            path.write_text(json.dumps([row]), encoding="utf-8")
+        else:
+            path.unlink(missing_ok=True)
+    _set_manifest(run_dir, report_pack_path="reports/relocated.json")
+    packed = ({"findings": [{"id": "pack-finding"}], "action_plan": [{"id": "pack-action"}]}
+              if choice in {"pack-only", "both"} else {"summary": {"overall_status": "ok"}})
+    (run_dir / "reports/relocated.json").write_text(json.dumps(packed), encoding="utf-8")
+
+    preview = preview_report(run_dir=str(run_dir), format_name="json", profile="local",
+                             include_sections=["findings", "action_plan"])
+    selected = json.loads(preview["content"])["sections"]
+    citations = {row["artifact_path"] for row in preview["citations"]}
+    assert selected["findings"] == ([{"id": "pack-finding"}] if choice in {"pack-only", "both"}
+                                    else [standalone[0][1]] if choice == "standalone" else [])
+    assert selected["action_plan"] == ([{"id": "pack-action"}] if choice in {"pack-only", "both"}
+                                       else [standalone[1][1]] if choice == "standalone" else [])
+    standalone_paths = {item[0] for item in standalone}
+    if choice == "absent":
+        assert not citations and set(preview["evidence_missing"]) == standalone_paths
+    else:
+        assert citations == ({"reports/relocated.json"} if choice in {"pack-only", "both"} else standalone_paths)
+        assert preview["evidence_missing"] == []
+
+
+@pytest.mark.parametrize("recorded", [0, 1, None])
+@pytest.mark.parametrize("source", ["findings", "empty", "unavailable", "excluded"])
+def test_finding_count_reconciles_only_selected_readable_evidence(recorded: int | None, source: str) -> None:
+    from auditex.report_reader import _findings_count
+
+    sections = {"summary": {"finding_count": recorded} if recorded is not None else {}}
+    if source != "excluded":
+        sections["findings"] = [{"id": "finding-one"}, {"id": "finding-two"}] if source == "findings" else []
+    fallback_counts = {"findings": 2, "empty": 0, "unavailable": recorded, "excluded": recorded}
+    expected = 1 if recorded == 1 else fallback_counts[source]
+
+    assert _findings_count(sections, findings_available=source != "unavailable") == expected
+
+
 def test_action_plan_only_selection_shows_actions_without_findings_provider_scores_or_totals(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     _write_run(run_dir)
@@ -1063,7 +1126,8 @@ def test_permission_ledger_without_permission_evidence_is_not_zero_missing() -> 
 def _proof_payload(**overrides: object) -> dict:
     payload: dict = {
         "run_dir": "r", "report_pack_path": "reports/report-pack.json", "findings_source": "recorded",
-        "counts": {"findings": 3, "proof_rows": 4, "supported": 1, "missing_evidence": 1, "unsupported": 2},
+        "counts": {"findings": 3, "findings_without_proof_rows": 1, "proof_rows": 4, "supported": 1,
+                   "missing_evidence": 1, "unsupported": 2},
         "unsupported_claims": ["f1", "f2"],
         "proof_rows_by_rule": [{"rule_id": "R-1", "rows": 4, "max_severity": "high"}],
         "proof_table": [
@@ -1292,7 +1356,7 @@ def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as
     grouped = _markdown_value([{"surface": "mail", "n": 1}, {"surface": "id", "n": 2}])
     assert grouped == "n: 1; surface: mail<br>n: 2; surface: id"
     assert _markdown_value({"x": [1, 2], "y": {"k": "v"}}) == "x: 1, 2<br>y: k: v"
-    assert _markdown_value([]) == "\\[\\]" or _markdown_value([]) == "[]" or "[" in _markdown_value([])
+    assert _markdown_value([]) == r"\[\]"
     assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
 
 
@@ -1385,7 +1449,8 @@ def test_complete_empty_run_has_no_action_region_and_states_scope_and_evidence_b
 def test_first_evidence_pointer_supports_the_priority_action_or_is_labelled_general() -> None:
     sections = _gap_sections(1)
     sections["proof_table"] = [{"finding_id": "other", "artifact_path": "normalized/other.json", "record_key": "o"},
-                               {"finding_id": "f1", "artifact_path": "normalized/f1.json", "record_key": "r1"}]
+                               {"finding_id": "f1", "artifact_path": "normalized/f1.json", "record_key": "r1",
+                                "proof_status": "supported"}]
     evidence = dict(_first_reader_lines(sections, "md"))["Evidence"]
     assert evidence == "supports priority action 1 (f1): normalized/f1.json, record r1"
 
@@ -1394,8 +1459,35 @@ def test_first_evidence_pointer_supports_the_priority_action_or_is_labelled_gene
     assert evidence == "general coverage evidence, not tied to priority action 1: normalized/other.json"
 
     sections["findings"] = [{"id": "f1"}, {"id": "f1"}]  # an id two findings share names no single finding
-    sections["proof_table"] = [{"finding_id": "f1", "artifact_path": "normalized/f1.json"}]
+    sections["proof_table"] = [{"finding_id": "f1", "artifact_path": "normalized/f1.json", "proof_status": "supported"}]
     assert dict(_first_reader_lines(sections, "md"))["Evidence"].startswith("general coverage evidence")
+
+
+@pytest.mark.parametrize("format_name", ["md", "html"])
+@pytest.mark.parametrize("case", ["unsupported", "stale", "mixed", "reversed", "missing_finding"])
+def test_preview_attributes_the_priority_only_to_resolved_support(tmp_path: Path, format_name: str, case: str) -> None:
+    run_dir = tmp_path / "run"
+    _write_run(run_dir)
+    path = run_dir / "reports/report-pack.json"
+    pack = json.loads(path.read_text(encoding="utf-8"))
+    (support,) = pack["proof_table"]
+    unsupported = {**support, "proof_status": "unsupported", "artifact_path": "summary.json"}
+    stale = {**support, "json_pointer": "/records/9999"}
+    if case == "missing_finding":
+        pack["findings"] = [pack["findings"][1]]
+    pack["proof_table"] = {
+        "unsupported": [unsupported], "stale": [stale], "mixed": [unsupported, stale, support],
+        "reversed": [support, stale, unsupported], "missing_finding": [support],
+    }[case]
+    path.write_text(json.dumps(pack), encoding="utf-8")
+
+    preview = preview_report(run_dir=str(run_dir), format_name=format_name, profile="local")["content"]
+
+    if case in {"mixed", "reversed"}:
+        assert "supports priority action 1 (finding-1): normalized/users.json, record user:alice" in preview
+    else:
+        assert "supports priority action 1" not in preview
+        assert "general coverage evidence, not tied to priority action 1" in preview
 
 
 def test_priority_actions_keep_the_supplied_order_and_the_disclaimer_and_sections_stay_in_both_formats(tmp_path: Path) -> None:
@@ -1411,7 +1503,9 @@ def test_priority_actions_keep_the_supplied_order_and_the_disclaimer_and_section
     md = _md(run_dir)
     page = preview_report(run_dir=str(run_dir), format_name="html", profile="local")["content"]
     from auditex.reporting import REPORT_DISCLAIMER
-    assert REPORT_DISCLAIMER in md and REPORT_DISCLAIMER.replace("'", "&#x27;") in page or REPORT_DISCLAIMER in page
+
+    assert REPORT_DISCLAIMER in md
+    assert escape(REPORT_DISCLAIMER) in page
     for heading in ("Executive Summary", "Technical Appendix", "Reviewer Index"):
         assert f"## {heading}" in md and f"<h2>{heading}</h2>" in page
 
@@ -1608,5 +1702,13 @@ def test_only_the_json_report_loads_the_normalized_records(
     for fmt in ("json", "md", "html", "csv", "sarif", "oscal"):
         content = preview_report(run_dir=str(run_dir), format_name=fmt, profile=profile)["content"]
         assert "signIns" in content.replace("\\", ""), fmt  # the list cut at its row limit is still named
+        if fmt == "json":
+            users = json.loads(content)["sections"]["normalized"]["users"]
+            assert users["kind"] == "users"
+            if profile == "local":
+                assert users["records"] == [{"key": "user:1", "display_name": "Alice"}]
+            else:
+                (user,) = users["records"]
+                assert user["key"] == "user:1" and isinstance(user["display_name"], str) and user["display_name"]
     assert loaded.pop("json") == {"users", "bounded_samples"}
     assert set(map(frozenset, loaded.values())) == {frozenset({"bounded_samples"})}

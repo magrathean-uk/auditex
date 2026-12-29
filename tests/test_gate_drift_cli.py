@@ -3,11 +3,13 @@ from __future__ import annotations
 import io
 import json
 from contextlib import redirect_stdout
+from datetime import date
 from pathlib import Path
 
 import pytest
 from gate_support import (
     SAMPLE_COLLECTORS,
+    _update_manifest,
     finding,
     offline_run,
     read_json,
@@ -133,6 +135,44 @@ def test_gate_drift_fails_when_current_accepted_risk_is_stale(baseline_and_curre
     assert payload["accepted_risk_summary"]["stale_count"] == 1
 
 
+@pytest.mark.parametrize(("expires", "current_waiver", "severity", "reactivated", "stale"), [
+    ("2025-12-31", None, "high", 0, 0),
+    ("2026-01-01", None, "high", 1, 0),
+    ("2026-01-02", None, "critical", 1, 0),
+    ("2026-01-02", "2026-01-02", "critical", 0, 1),
+    ("2026-01-02", "2026-01-03", "high", 0, 0),
+])
+def test_drift_gate_counts_an_expiry_once_using_the_baseline_evidence_day(
+    baseline_and_current: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+    expires: str, current_waiver: str | None, severity: str, reactivated: int, stale: int,
+) -> None:
+    from auditex import gate
+    from azure_tenant_audit import waivers
+
+    class FixedDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return cls(2026, 1, 3)
+
+    monkeypatch.setattr(gate, "date", FixedDate)
+    monkeypatch.setattr(waivers, "date", FixedDate)
+    baseline, current = baseline_and_current
+    _update_manifest(baseline, as_of="2026-01-01T00:00:00Z")
+    _update_manifest(current, as_of="2026-01-03T00:00:00Z")
+    waiver = {"owner": "ciso", "reason": "temporary", "expires_on": expires}
+    write_findings(baseline, [finding("f1", "high", status="accepted_risk", waiver=waiver)])
+    current_finding = (finding("f1", severity, status="accepted_risk", waiver={**waiver, "expires_on": current_waiver})
+                       if current_waiver else finding("f1", severity))
+    write_findings(current, [current_finding])
+
+    rc, payload = _drift(baseline, current)
+
+    assert (rc, payload["status"]) == ((2, "fail") if reactivated or stale else (0, "pass"))
+    assert payload["reactivated_count_at_or_above_threshold"] == reactivated
+    assert payload["stale_accepted_risk_count_at_or_above_threshold"] == stale
+    assert payload["new_count_at_or_above_threshold"] == payload["worsened_count_at_or_above_threshold"] == 0
+
+
 def test_gate_drift_reports_a_new_accepted_finding_without_failing(baseline_and_current: tuple[Path, Path]) -> None:
     baseline, current = baseline_and_current
     waiver = {"owner": "ciso", "reason": "approved", "expires_on": "2999-01-01"}
@@ -248,16 +288,31 @@ def test_gate_drift_does_not_resolve_a_finding_whose_collector_is_unknown(
     assert payload["not_reassessed"][0]["reason"] == "collector_unknown"
 
 
-def test_gate_drift_still_blocks_when_no_current_collector_completed(
-    baseline_and_current: tuple[Path, Path],
+@pytest.mark.parametrize("side", ["baseline", "current"])
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_gate_drift_still_blocks_when_no_collector_completed_on_either_side(
+    baseline_and_current: tuple[Path, Path], side: str, allow_partial: bool,
 ) -> None:
     baseline, current = baseline_and_current
-    set_coverage(current, {name: "failed_runtime" for name in SAMPLE_COLLECTORS}, overall_status="partial")
+    target = baseline if side == "baseline" else current
+    set_coverage(target, {name: "failed_runtime" for name in SAMPLE_COLLECTORS}, overall_status="partial")
 
-    rc, payload = _drift(baseline, current, "--allow-partial")
+    rc, payload = _drift(baseline, current, *(("--allow-partial",) if allow_partial else ()))
 
-    assert rc == 2
-    assert payload["code"] == "no_completed_collectors"
+    assert (rc, payload["status"], payload["code"]) == (2, "blocked", "no_completed_collectors")
+    assert side in payload["reason"] and payload["coverage"]["completed_collectors"] == []
+
+
+def test_gate_drift_needs_allow_partial_for_incomplete_baseline(baseline_and_current: tuple[Path, Path]) -> None:
+    baseline, current = baseline_and_current
+    set_coverage(baseline, _complete_except(teams="blocked_permission"), overall_status="partial")
+
+    rc, blocked = _drift(baseline, current)
+    assert (rc, blocked["status"], blocked["code"]) == (2, "blocked", "incomplete_coverage")
+    assert "baseline" in blocked["reason"]
+    rc, allowed = _drift(baseline, current, "--allow-partial")
+    assert (rc, allowed["status"]) == (0, "pass")
+    assert any("baseline run is partial" in warning for warning in allowed["warnings"])
 
 
 def test_gate_drift_passes_new_collectors_without_flagging_parity(baseline_and_current: tuple[Path, Path]) -> None:
@@ -476,3 +531,34 @@ def test_gate_drift_does_not_fail_on_a_rule_the_baseline_release_did_not_have(
     assert [(row["id"], row["reason"]) for row in payload["newly_assessed"]] == [("f1", "rule_not_in_baseline")]
     assert any("different Auditex versions" in text for text in payload["warnings"])
     assert any("newly_assessed" in text for text in payload["warnings"])
+
+
+@pytest.mark.parametrize(("catalogue", "withheld", "new", "assessed"), [
+    (("a", "b", "c", "d"), (), ("a", "b", "c", "d"), ()),
+    (("a", "c"), (), ("a", "c"), ("b", "d")),
+    (("legacy",), (), (), ("a", "b", "c", "d")),
+    (("a", "c"), ("a",), ("c",), ("b", "d", "a")),
+])
+def test_drift_gate_keeps_order_and_counts_when_partitioning_newly_assessed_findings(
+    baseline_and_current: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch,
+    catalogue: tuple[str, ...], withheld: tuple[str, ...], new: tuple[str, ...], assessed: tuple[str, ...],
+) -> None:
+    from auditex import gate
+
+    baseline, current = baseline_and_current
+    all_keys = ("a", "b", "c", "d")
+    _update_manifest(baseline, rule_ids=[f"rule.{key}" for key in catalogue])
+    _update_manifest(current, rule_ids=[f"rule.{key}" for key in all_keys])
+    write_findings(current, [finding(key, "high") for key in all_keys])
+    monkeypatch.setattr(gate, "hidden_by_plans", lambda _sections, row: "policy_plans_not_cached" if row["id"] in withheld else None)
+
+    rc, payload = _drift(baseline, current)
+
+    assert (rc, payload["status"]) == ((2, "fail") if new else (0, "pass"))
+    assert (payload["new_count"], payload["newly_assessed_count"]) == (len(new), len(assessed))
+    assert [row["id"] for row in payload["new"]] == list(new)
+    assert [(row["id"], row["reason"]) for row in payload["newly_assessed"]] == [
+        (key, "rule_inputs:policy_plans_not_cached" if key in withheld else "rule_not_in_baseline") for key in assessed
+    ]
+    assert any("were withheld in the baseline" in warning for warning in payload["warnings"]) is bool(withheld)
+    assert any("come from rules the baseline" in warning for warning in payload["warnings"]) is bool(set(assessed) - set(withheld))

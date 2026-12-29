@@ -625,6 +625,34 @@ def test_a_matching_finding_rule_and_severity_win_over_the_saved_row(flood_pair,
     assert result["counts"]["proof_rows_unrecognised_rule"] == 1
 
 
+def test_ambiguous_proof_owners_remain_unattributed_in_either_finding_order(flood_pair, monkeypatch) -> None:
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    first_rule, second_rule = sorted(json.loads(_CATALOGUE.read_text(encoding="utf-8")))[:2]
+    rows = [{"finding_id": "duplicate", "rule_id": first_rule, "severity": "critical"}, {"finding_id": "unique"}]
+    findings = [
+        {"id": "duplicate", "rule_id": first_rule, "severity": "critical"},
+        {"id": "duplicate", "rule_id": second_rule, "severity": "high"},
+        {"id": "unique", "rule_id": second_rule, "severity": "low"},
+    ]
+    for ordered in (findings, list(reversed(findings))):
+        table = _proof_table_of(monkeypatch, control, rows, ordered)
+        assert table["proof_rows_by_rule"] == [{"rule_id": second_rule, "rows": 1, "max_severity": "low"}]
+        assert table["counts"]["proof_rows"] == 2 and table["counts"]["proof_rows_unattributed"] == 1
+
+
+@pytest.mark.parametrize("proof_ids, missing", [(["f1", "f1", "other"], 1), (["f1", "f2", "other"], 0), (["other"], 2)])
+def test_proof_headline_matches_ids_against_the_finding_register(flood_pair, monkeypatch, proof_ids, missing: int) -> None:
+    from auditex.reporting import render_proof_table_markdown
+
+    root, control, _flood = flood_pair
+    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(root))
+    result = _proof_table_of(monkeypatch, control, [{"finding_id": key} for key in proof_ids], [{"id": "f1"}, {"id": "f2"}])
+    assert result["counts"]["proof_rows"] == len(proof_ids)
+    assert result["counts"]["findings_without_proof_rows"] == missing
+    assert f"- Findings with no proof row: {missing}\n" in render_proof_table_markdown(result)
+
+
 @pytest.mark.parametrize(
     "status",
     ["rules_with_proof_rows", "proof_rows_unattributed", "proof_rows_unrecognised_rule", "proof_rows", "findings"],
