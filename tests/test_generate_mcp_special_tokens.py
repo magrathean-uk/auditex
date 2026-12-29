@@ -5,8 +5,11 @@ Constructed files in a local cache; nothing is downloaded.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import runpy
+import tempfile
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -59,6 +62,52 @@ def test_a_cached_file_that_differs_from_its_record_stops_the_run(generator, cap
     assert module.main([*argv, "--accept-changed-files"]) == 0
     assert "<call>" not in runpy.run_path(str(module.OUTPUT))["TOKENS"]
     assert module.main(argv) == 0
+
+
+@pytest.mark.parametrize("outcome", ["success", "refused", "failed-download", "broken-file"])
+def test_only_the_implicit_cache_is_removed_after_the_run(generator, tmp_path, monkeypatch, capsys, outcome) -> None:
+    module, folder, argv = generator
+    assert module.main(argv) == 0
+    expected = module.OUTPUT.read_text()
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    served, held = [], []
+
+    def serve(url, **kwargs):
+        held.append(len(list(scratch.iterdir())))
+        name = url.rsplit("/", 1)[1]
+        served.append(name)
+        if name == "chat_template.jinja" and outcome == "failed-download":
+            raise urllib.error.HTTPError(url, 500, "Constructed failure", None, None)
+        data = (folder / name).read_bytes()
+        if name == "tokenizer_config.json" and outcome == "broken-file":
+            data = b"{"
+        elif name == "chat_template.jinja" and outcome == "refused":
+            data += b" "
+        return io.BytesIO(data)
+
+    monkeypatch.setattr(module.urllib.request, "urlopen", serve)
+    failure = {"failed-download": urllib.error.HTTPError, "broken-file": json.JSONDecodeError}.get(outcome)
+
+    def run(arguments):
+        if failure:
+            with pytest.raises(failure):
+                module.main(arguments)
+        else:
+            assert module.main(arguments) == (1 if outcome == "refused" else 0)
+        assert module.OUTPUT.read_text() == expected
+        assert list(scratch.iterdir()) == []
+
+    capsys.readouterr()
+    run([])
+    # The files are gone, so the refusal says how to keep the ones to check.
+    assert ("run with --cache DIR" in capsys.readouterr().err) == (outcome == "refused")
+    assert served == ["tokenizer_config.json", "chat_template.jinja"] and held == [1, 1]
+    # A cache that the caller names stays, whether the run succeeds or fails.
+    named = tmp_path / "named"
+    run(["--cache", str(named)])
+    assert (named / "example_model" / REVISION / "tokenizer_config.json").is_file()
 
 
 def test_every_source_revision_has_its_template_file_recorded() -> None:
