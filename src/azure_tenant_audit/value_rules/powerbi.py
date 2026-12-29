@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import islice
 
 from .catalogue import row_for
 from .record import _not_collected, _rec
@@ -49,7 +50,7 @@ def powerbi(policy_id, sections):
         return _rec(policy_id, "not_assessed", "data_unusable_settings_not_a_list",
                     "Data unusable: powerbi_tenant_settings is not a list of tenant-setting objects; the policy was not assessed.",
                     "settings_not_a_list", cite)
-    entries = [e for e in settings if isinstance(e, dict) and e.get("settingName") == name]
+    entries = list(islice((entry for entry in settings if isinstance(entry, dict) and entry.get("settingName") == name), 3))
     if not entries:
         cell = "settings_empty" if not settings else "setting_entry_missing"
         return _rec(policy_id, "not_assessed", "data_unavailable_setting_not_found",

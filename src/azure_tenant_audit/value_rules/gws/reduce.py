@@ -318,6 +318,10 @@ def _reduce(section: str, group: list[_Placed]) -> Any:
     if any(entry.value is UNUSABLE for entry in group):
         return UNUSABLE
     try:
+        if reducer == "max":
+            highest = max(entry.rank for entry in group)
+            tiers = _tiers([entry for entry in group if entry.rank == highest])
+            return _withhold(_max(tiers), tiers, semantics["fields"])
         tiers = _tiers(group)
         if reducer == "merge":
             return _withhold(_merge(tiers), tiers, semantics["fields"])
@@ -325,7 +329,7 @@ def _reduce(section: str, group: list[_Placed]) -> Any:
             return _list(tiers)
         if reducer == "max_map":
             return _max_map(tiers, next(iter(semantics["fields"])), semantics["key"])
-        return _withhold(_max(tiers), tiers[:1], semantics["fields"])
+        raise ValueError(f"Unknown reducer: {reducer}")
     except _Tie:
         return UNUSABLE
 

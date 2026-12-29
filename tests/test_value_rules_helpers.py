@@ -108,6 +108,19 @@ def test_scan_bad_wins_texts_name_only_parameters():
     assert "shows a flagged result but" in seen["reason_text"]
 
 
+def test_decisive_labelled_violation_stops_evaluation():
+    early = {"Identity": "example", "f": True}
+    checked = []
+
+    def evaluate(item):
+        checked.append(item)
+        return _flag(item, "f", True)
+
+    record = _scan_bad_wins(P, SCAN, {"s": [early, {}, {"f": False}]}, evaluate, lambda item: "Identity" in item)
+    assert record == _bad_wins([early])
+    assert checked == [early]
+
+
 GOOD = {"section": "s", "field": "f", "label": "Identity", "what": "y is enabled"}
 
 

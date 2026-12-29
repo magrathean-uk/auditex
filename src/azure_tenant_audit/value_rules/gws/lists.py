@@ -31,6 +31,8 @@ domain_entry_count}``, so the rule works on list ids and counts and never sees a
 from __future__ import annotations
 
 import ipaddress
+from collections.abc import Callable
+from functools import cache
 from typing import Any
 
 from ..record import _rec
@@ -131,29 +133,64 @@ def _rule_state(units: Units, unit: str, rule_id: Any) -> bool | None:
         return None
     value = units.values.get(unit, {}).get("gmail_rule_states", MISSING)
     found = _matches(value.get("ruleStates") if isinstance(value, dict) else None, "ruleId", rule_id)
+    return _enabled(found)
+
+
+def _enabled(found: list[dict] | None) -> bool | None:
     states = [item.get("enabled") for item in found or ()]
     if not states or any(not isinstance(state, bool) for state in states) or len(set(states)) != 1:
         return None
     return states[0]
 
 
-def _list_has_domains(units: Units, list_id: Any) -> bool | None:
-    """Whether one top-level address list is on and holds a domain-shaped entry (``_gmail_address_lists`` and
-    ``_gmail_domain_addr``); None when the list, its counts or its state cannot be read, or the counts are
-    impossible: more domain entries than entries, or a domain count with no readable total (review B2). The list's
-    state is read even when it holds no domain entry: an unreadable state never confirms met (review round 2)."""
-    if not _id(list_id):
+def _id_index(value: Any, rows_key: str, id_key: str) -> dict[str, list[dict]] | None:
+    rows = value.get(rows_key) if isinstance(value, dict) else None
+    if not isinstance(rows, list):
         return None
-    value = units.values[units.top].get("gmail_email_address_lists", MISSING)
-    found = _matches(value.get("emailAddressList") if isinstance(value, dict) else None, "id", list_id)
-    counts = {(_count(item.get("entry_count")), _count(item.get("domain_entry_count"))) for item in found or ()}
-    if len(counts) != 1:
+    index: dict[str, list[dict]] = {}
+    for row in rows:
+        if not isinstance(row, dict) or not _id(row.get(id_key)):
+            return None
+        index.setdefault(str(row[id_key]).strip(), []).append(row)
+    return index
+
+
+def _from_index(index: dict[str, list[dict]] | None, field: str, wanted: Any) -> list[dict] | None:
+    if index is None:
         return None
-    total, domains = counts.pop()
-    if total is None or domains is None or domains > total:
+    found = index.get(str(wanted).strip(), [])
+    if any(type(item[field]) is not type(wanted) or item[field] != wanted for item in found):
         return None
-    state = _rule_state(units, units.top, list_id)
-    return None if state is None else state and domains > 0
+    return found
+
+
+def _domain_list_lookup(units: Units) -> Callable[[Any], bool | None]:
+    """Index top-level address lists and states only if this scan needs to resolve a list reference."""
+    top = units.values[units.top]
+
+    @cache
+    def address_lists() -> dict[str, list[dict]] | None:
+        return _id_index(top.get("gmail_email_address_lists"), "emailAddressList", "id")
+
+    @cache
+    def rule_states() -> dict[str, list[dict]] | None:
+        return _id_index(top.get("gmail_rule_states"), "ruleStates", "ruleId")
+
+    def contains_domains(list_id: Any) -> bool | None:
+        if not _id(list_id):
+            return None
+        found = _from_index(address_lists(), "id", list_id)
+        counts = {(_count(item.get("entry_count")), _count(item.get("domain_entry_count"))) for item in found or ()}
+        if len(counts) != 1:
+            return None
+        total, domains = counts.pop()
+        if total is None or domains is None or domains > total:
+            return None
+        # Even an empty list requires a readable state.
+        state = _enabled(_from_index(rule_states(), "ruleId", list_id))
+        return None if state is None else state and domains > 0
+
+    return contains_domains
 
 
 def _override_fields(check: str) -> tuple[str, str | None]:
@@ -166,7 +203,7 @@ def _override_fields(check: str) -> tuple[str, str | None]:
     return "hideWarningBannerFromSelectedSenders", "hideWarningBannerSenderAllowlist"
 
 
-def _override(units: Units, unit: str, override: Any, check: str) -> bool | None:
+def _override(units: Units, unit: str, override: Any, check: str, domains: Callable[[Any], bool | None]) -> bool | None:
     """Whether one spam override violates the check. Every field the check reads must be readable whatever the
     others say: the primary key (a blank or wrong-typed ``ruleId`` is unknown even with the flag false, review round
     2 B4), the enable flag, the address-list field and the override's rule state. A list is looked up only when the
@@ -182,18 +219,20 @@ def _override(units: Units, unit: str, override: Any, check: str) -> bool | None
         return None
     if not state or not on or allow is None:
         return state and on
-    found = [_list_has_domains(units, list_id) for list_id in override.get(allow, [])]
+    found = [domains(list_id) for list_id in override.get(allow, [])]
     if True in found:
         return True
     return None if None in found else False
 
 
-def _overrides(check: str):
-    def judge(units: Units, unit: str, value: Any) -> bool | None:
+def _overrides(check: str, units: Units):
+    domains = _domain_list_lookup(units)
+
+    def judge(inputs: Units, unit: str, value: Any) -> bool | None:
         overrides = value.get("spamOverride") if isinstance(value, dict) else None
         if not isinstance(overrides, list):
             return None
-        found = [_override(units, unit, override, check) for override in overrides]
+        found = [_override(inputs, unit, override, check, domains) for override in overrides]
         if True in found:
             return True
         return None if None in found else False
@@ -222,23 +261,28 @@ def _scan(units: Units, section: str, service: str, judge) -> str:
     an inherited setting applies to the unit even with the service off where it is set (review B1). One
     violation wins over unusable values and unknown service states elsewhere. Reached only on a complete read, so the
     topology is unbroken and every unit inherits up to the top unit."""
-    gate = _gate(units, service, sorted(units.values))
+    scope = sorted(units.values)
+    gate = _gate(units, service, scope)
     if gate:
         return gate
     # Design 8.2 step 6 and 8.4: no top-level value and no pinned default is unknown, even with the service off at
     # the top unit and a child holding its own value (review round 2 B2).
     absent = units.values[units.top].get(section, MISSING) is MISSING
     unusable = unknown_service = False
-    for unit in sorted(units.values):
+    outcomes: dict[str, bool | None] = {}
+
+    def assess(source: str, value: Any) -> bool | None:
+        if source not in outcomes:
+            outcomes[source] = None if value is MISSING or value is UNUSABLE else judge(units, source, value)
+        return outcomes[source]
+
+    for unit in scope:
         state = service_on(units, unit, service)
         if state == OFF:
             continue
         source = next((above for above in lineage(units, unit) if section in units.values.get(above, {})), units.top)
         value = units.values[source].get(section, MISSING)
-        if value is MISSING:
-            outcome = None
-        else:
-            outcome = None if value is UNUSABLE else judge(units, source, value)
+        outcome = assess(source, value)
         if state == UNKNOWN:
             unknown_service = unknown_service or outcome is not False
         elif outcome is True:
@@ -248,7 +292,7 @@ def _scan(units: Units, section: str, service: str, judge) -> str:
     # The top unit's own record must be readable even where its service is off: a record the evaluator cannot read
     # (``{}``, a null field) is no root value, so a readable child never makes the whole policy met (review round 3 M1).
     top = units.values[units.top].get(section, MISSING)
-    if top is not MISSING and (top is UNUSABLE or judge(units, units.top, top) is None):
+    if top is not MISSING and assess(units.top, top) is None:
         unusable = True
     if unusable:
         return "setting_value_unusable"
@@ -379,10 +423,10 @@ def _plan(check: Any) -> tuple[tuple[str, ...], Any]:
     if check == "gmail_hide_warning_all":
         # Reads the override flag and its rule state only, so address-list evidence never changes it (review M1).
         return (*gmail, "gmail_spam_override_lists"), lambda units, _: _scan(
-            units, "gmail_spam_override_lists", "gmail", _overrides(check))
+            units, "gmail_spam_override_lists", "gmail", _overrides(check, units))
     if check in {"gmail_bypass_domains", "gmail_warning_domains"}:
         return (*gmail, "gmail_spam_override_lists", "gmail_email_address_lists"), lambda units, _: _scan(
-            units, "gmail_spam_override_lists", "gmail", _overrides(check))
+            units, "gmail_spam_override_lists", "gmail", _overrides(check, units))
     if check == "api_services_restricted":
         return ("api_controls_google_services",), _restricted
     if check == "api_no_high_risk":
