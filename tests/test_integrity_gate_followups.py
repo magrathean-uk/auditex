@@ -148,7 +148,6 @@ def _rewrite_the_copied_report_pack(pack: Path) -> None:
     for row in document.get("findings") or []:
         row["severity"] = "low"
     _write_json(target, document)
-    _rehash_pack(pack, "source-artifacts/reports/report-pack.json")
     # A derivative that keeps its "transformed" row is bound by checksums.sha256 only; a row that claims the file is the
     # run's own (no ``transformed``) must match ``bundle-hashes.json`` and is what these tests exercise.
     manifest_path = pack / "pack-manifest.json"
@@ -477,7 +476,7 @@ def test_the_emergency_access_parameter_decides_the_rules_that_read_it(baseline:
 # ---- d. an offline replay says it was replayed ------------------------------------------------------------------
 
 
-def test_a_replay_records_what_it_was_replayed_from(bundle: Path, demo_bundle: Path) -> None:
+def test_a_replay_records_what_it_was_replayed_from(demo_bundle: Path) -> None:
     manifest = read_json(demo_bundle / "run-manifest.json")
     inventory = read_json(demo_bundle / "api-inventory.json")
 

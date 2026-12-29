@@ -263,12 +263,6 @@ class _Request:
         return self.outcome
 
 
-class _HttpError(Exception):
-    def __init__(self, status: int) -> None:
-        super().__init__(f"HTTP {status}")
-        self.resp = type("Resp", (), {"status": status})()
-
-
 def _drive_client(calls: list[str], *, tenant_domain_read: bool) -> GoogleWorkspaceClient:
     files = [
         {"id": "f1", "name": "Theirs", "owners": [{"emailAddress": "a@example.org"}]},
