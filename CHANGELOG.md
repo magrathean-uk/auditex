@@ -110,6 +110,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Safe Attachments fallback requires one Built-In Protection rule with readable exclusions. Safe Links leaves
+  precedence unresolved when a partly scoped rule ties the covering rule and could change the verdict (#408).
 - eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
   distinct case once within the fan-out limit (#410).
 - Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).

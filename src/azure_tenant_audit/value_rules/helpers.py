@@ -283,6 +283,19 @@ def _empty3(item: dict, key: str) -> bool | None:
 EXCEPT_KEYS = ("ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs")
 
 
+def _builtin_state(rule: Any) -> str:
+    """'q' excludes no one, 'x' excludes someone, 'u' has an absent or malformed exclusion list."""
+    if not isinstance(rule, dict):
+        return "u"
+    has_exclusions = False
+    for key in EXCEPT_KEYS:
+        empty = _empty3(rule, key)
+        if empty is None or (empty is False and any(type(value) is not str or not value.strip() for value in rule[key])):
+            return "u"
+        has_exclusions |= not empty
+    return "x" if has_exclusions else "q"
+
+
 def _cover(item: dict, accepted: set[str] | None, trace: dict, excl: str = "unknown") -> str:
     """H3: 'q' the rule covers all recipients, 'x' it does not, 'u' unknown. A non-empty SentTo or SentToMemberOf
     narrows ('x'); RecipientDomainIs alone covers only when it includes every accepted domain (fewer: 'x'; accepted

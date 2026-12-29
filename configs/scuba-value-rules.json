@@ -11889,6 +11889,7 @@
           ],
           "reason_code": "data_unusable_builtin_rule",
           "reason_texts": [
+            "Data unusable: built_in_protection_rules holds more than one rule; the policy was not assessed.",
             "Data unusable: built_in_protection_rules holds no rule with readable exclusions; the policy was not assessed."
           ],
           "recommendations": [
@@ -17062,6 +17063,7 @@
           ],
           "reason_code": "data_unusable_rule_priority_tie",
           "reason_texts": [
+            "Data unusable: a partly scoped Safe Links rule shares the covering rule's Priority and could change the outcome. The policy was not assessed.",
             "Data unusable: two covering Safe Links rules share the lowest Priority; the policy was not assessed."
           ],
           "recommendations": [
@@ -17498,6 +17500,7 @@
           ],
           "reason_code": "data_unusable_rule_priority_tie",
           "reason_texts": [
+            "Data unusable: a partly scoped Safe Links rule shares the covering rule's Priority and could change the outcome. The policy was not assessed.",
             "Data unusable: two covering Safe Links rules share the lowest Priority; the policy was not assessed."
           ],
           "recommendations": [
@@ -17932,6 +17935,7 @@
           ],
           "reason_code": "data_unusable_rule_priority_tie",
           "reason_texts": [
+            "Data unusable: a partly scoped Safe Links rule shares the covering rule's Priority and could change the outcome. The policy was not assessed.",
             "Data unusable: two covering Safe Links rules share the lowest Priority; the policy was not assessed."
           ],
           "recommendations": [

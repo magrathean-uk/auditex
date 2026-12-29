@@ -7,11 +7,12 @@ owned by the dispatch boundary.
 from __future__ import annotations
 
 from .helpers import (
+    EXCEPT_KEYS,
     PRESET_RE,
     _accepted,
+    _builtin_state,
     _cite,
     _cover,
-    _empty3,
     _licence_cell,
     _preset_pair,
     _shape,
@@ -56,9 +57,6 @@ CASCADE_NOT_MET = {"Strict": ("preset_noncompliant", "applied_preset_noncomplian
                    "custom": ("custom_noncompliant", "applied_custom_policy_noncompliant"),
                    "default": ("default_noncompliant", "applied_default_policy_noncompliant"),
                    "builtin": ("builtin_noncompliant", "applied_built_in_protection_policy_noncompliant")}
-
-
-EXCEPT_KEYS = ("ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs")
 
 
 def _cover_custom(item, accepted, trace):
@@ -108,7 +106,7 @@ def _cascade(policy_id, sp, sections):
         out = _licence_cell(policy_id, sections, "defender_license")
         if out:
             return out
-    out = _shape(policy_id, sections, [AD, POL, CR, PP] + ([BI] if BI else []), [POL, CR, PP] + ([BI] if BI else []), sp["sections"])
+    out = _shape(policy_id, sections, [AD, POL, CR, PP], [POL, CR, PP], sp["sections"])
     if out:
         return out
     pols, rules, pres = sections[POL], sections[CR], sections[PP]
@@ -227,17 +225,24 @@ def _cascade(policy_id, sp, sections):
                 return A("data_unavailable_applied_policy_not_exported", f"Data unavailable: the applied policy ({c['fallback']}) is not in {POL}; the policy was not assessed.",
                          "policy_not_in_export", [POL])
         else:
-            st3 = []
-            for e in sections[BI]:
-                ex = [_empty3(e, k) for k in ("ExceptIfSentTo", "ExceptIfSentToMemberOf", "ExceptIfRecipientDomainIs")]
-                st3.append("q" if all(x is True for x in ex) else ("x" if any(x is False for x in ex) else "u"))
-            if "q" in st3:
+            out = _shape(policy_id, sections, [BI], [], sp["sections"])
+            if out:
+                return out
+            builtin = sections[BI]
+            if len(builtin) > 1:
+                return A("data_unusable_builtin_rule", "Data unusable: built_in_protection_rules holds more than one rule; the policy was not assessed.",
+                         "builtin_rule_unusable", [BI])
+            out = _shape(policy_id, sections, [], [BI], sp["sections"])
+            if out:
+                return out
+            builtin_state = _builtin_state(builtin[0]) if builtin else "u"
+            if builtin_state == "q":
                 tgt = [p for p in pols if p["Identity"] == c["fallback"]]
                 if not tgt:
                     return A("data_unavailable_applied_policy_not_exported", f"Data unavailable: the applied policy ({c['fallback']}) is not in {POL}; the policy was not assessed.",
                              "policy_not_in_export", [POL])
                 selected = ("builtin", tgt[0])
-            elif not st3 or "u" in st3:
+            elif builtin_state == "u":
                 return A("data_unusable_builtin_rule", f"Data unusable: {BI} holds no rule with readable exclusions; the policy was not assessed.",
                          "builtin_rule_unusable", [BI])
             elif side:
