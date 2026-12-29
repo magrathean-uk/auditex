@@ -67,7 +67,7 @@ from .resources import resolve_resource_path
 from .waivers import has_matching_waiver, is_accepted_status
 
 BASELINE_ALIGNMENT_SCHEMA_VERSION = "2026-10-20"
-BASELINE_FRAMEWORK_KEYS = ("cis_m365_v7", "cisa_scuba", "ms_secure_score", "ms_zero_trust", "mcsb", CE_FRAMEWORK_KEY)
+BASELINE_FRAMEWORK_KEYS = ("cis_m365_v8", "cis_m365_v7", "cisa_scuba", "ms_secure_score", "ms_zero_trust", "mcsb", CE_FRAMEWORK_KEY)
 SECURE_SCORE_LOW_THRESHOLD_PERCENT = 50.0
 
 _FRAMEWORK_CATALOG_PATH = Path("configs/framework-catalog.json")

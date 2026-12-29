@@ -328,7 +328,8 @@ def _step_summary(console: _Console, report_pack: dict[str, Any], findings: list
         mappings = finding.get("framework_mappings") or {}
         tags = ", ".join(
             f"{label} {mappings[key][0]}"
-            for key, label in (("cis_m365_v7", "CIS"), ("cis_m365_v3", "CIS v3"), ("mitre_attack", "ATT&CK"))
+            for key, label in (("cis_m365_v8", "CIS v8"), ("cis_m365_v7", "CIS v7"), ("cis_m365_v3", "CIS v3"),
+                               ("mitre_attack", "ATT&CK"))
             if mappings.get(key)
         )
         title_lines = textwrap.wrap(
@@ -446,6 +447,7 @@ def _step_attack_path(console: _Console, report_pack: dict[str, Any]) -> None:
 
 
 _FRAMEWORK_LABELS = {
+    "cis_m365_v8": "CIS M365 v8",
     "cis_m365_v7": "CIS M365 v7",
     "cisa_scuba": "CISA SCuBA v1.8",
     "ms_secure_score": "Microsoft Secure Score",

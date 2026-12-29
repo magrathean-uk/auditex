@@ -621,6 +621,31 @@ def test_demo_baselines_name_unassessed_controls() -> None:
     assert "2 fail" in stream.getvalue() and "7 not assessed" in stream.getvalue()
 
 
+def test_demo_and_explorer_label_cis_versions_independently() -> None:
+    from auditex.demo import _step_detection_and_baselines, _step_summary
+    from auditex.explorer import _baselines
+
+    alignment = {"frameworks": {
+        "cis_m365_v8": {"status_counts": {"fail": 1}},
+        "cis_m365_v7": {"status_counts": {"pass": 1}},
+    }}
+    pack = {"baseline_alignment": alignment}
+    findings = [{"id": "synthetic", "title": "Example finding", "severity": "high",
+                 "framework_mappings": {"cis_m365_v7": ["old"], "cis_m365_v8": ["new"], "cis_m365_v3": ["legacy"]}}]
+    stream = io.StringIO()
+    console = _console(100, stream)
+    _step_summary(console, pack, findings)
+    _step_detection_and_baselines(console, pack)
+
+    output = stream.getvalue()
+    assert "CIS v8 new, CIS v7 old, CIS v3 legacy" in output
+    assert re.search(r"CIS M365 v8\s+1 fail", output)
+    assert re.search(r"CIS M365 v7\s+0 fail\s+1 pass", output)
+    assert [(card["key"], card["short"]) for card in _baselines(alignment)["frameworks"]] == [
+        ("cis_m365_v8", "CIS M365 v8"), ("cis_m365_v7", "CIS M365 v7"),
+    ]
+
+
 def test_demo_edit_and_restore_steps_show_the_returned_verdict_including_an_unexpected_one(tmp_path: Path, monkeypatch) -> None:
     import auditex.reporting as reporting
     from auditex.demo import _step_handoff

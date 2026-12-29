@@ -149,6 +149,12 @@
     "framework_mappings": {
       "type": "object",
       "properties": {
+        "cis_m365_v8": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "cis_m365_v7": {
           "type": "array",
           "items": {
