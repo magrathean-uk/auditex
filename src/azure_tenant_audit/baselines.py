@@ -28,6 +28,7 @@ from . import break_glass, endpoint_posture, exchange_protection, sms_voice_reti
 from .app_password_lifetime import NOT_READ as APP_POLICY_NOT_READ
 from .attack_graph import GRAPH_APP_ROLE_IDS, TIER0_ROLE_TEMPLATES, analyze_attack_graph
 from .breach import DEFAULT_WINDOW_DAYS, coverage_checks
+from .cis_authentication_strength import FINDING_RULES as _CIS_V8_STRENGTH_RULES
 from .collection_gaps import bounded_sample_gap
 from .conditional_access_plans import clear_reason
 from .cyber_essentials import CE_FRAMEWORK_KEY, build_cyber_essentials_section
@@ -41,6 +42,11 @@ from .dns_lookup import (
     unresolved_sections,
 )
 from .effective_admins import (
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
+    cis_v8_global_admin_count_outside_range,
+    cis_v8_global_admin_users,
+)
+from .effective_admins import (
     SECTION as _ADMIN_SET_SECTION,
 )
 from .effective_admins import (
@@ -50,7 +56,14 @@ from .effective_admins import (
     SUMMARY_KIND as _ADMIN_SUMMARY_KIND,
 )
 from .exposure_lookup import mta_sts_policy_answered
-from .external_sharing import FEDERATION_UNKNOWN, SETTING_RULES, setting_inputs_gap
+from .external_sharing import (
+    CIS_V8_SHARING_RULES,
+    EXTERNAL_SHARING_RULE,
+    FEDERATION_UNKNOWN,
+    SETTING_RULES,
+    cis_v8_sharing_verdict,
+    setting_inputs_gap,
+)
 from .identity_controls import (
     CONTROL_ADMIN_MFA,
     CONTROL_EFFECTIVE_MFA,
@@ -67,7 +80,7 @@ from .resources import resolve_resource_path
 from .waivers import has_matching_waiver, is_accepted_status
 
 BASELINE_ALIGNMENT_SCHEMA_VERSION = "2026-10-20"
-BASELINE_FRAMEWORK_KEYS = ("cis_m365_v7", "cisa_scuba", "ms_secure_score", "ms_zero_trust", "mcsb", CE_FRAMEWORK_KEY)
+BASELINE_FRAMEWORK_KEYS = ("cis_m365_v8", "cis_m365_v7", "cisa_scuba", "ms_secure_score", "ms_zero_trust", "mcsb", CE_FRAMEWORK_KEY)
 SECURE_SCORE_LOW_THRESHOLD_PERCENT = 50.0
 
 _FRAMEWORK_CATALOG_PATH = Path("configs/framework-catalog.json")
@@ -161,6 +174,7 @@ _RULE_COLLECTORS = {
 # A collector that was blocked, partial, failed or never ran is still a gap.
 _RULE_COLLECTORS_NOT_APPLICABLE_OK = {
     # PIM-eligible administrators come from identity governance.
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE: ("identity_governance",),
     "identity.privileged_mfa_not_registered": ("identity_governance",),
     # The attack-path graph reads PIM-eligible assignments from identity governance too.
     "attack_path.app_owner_to_tier0": ("identity_governance",),
@@ -205,6 +219,7 @@ _DETECTION_RULE_SIGNALS = {
 # diagnostic an ``unknown`` MFA or legacy-authentication verdict raises, so it is clean only when
 # both verdicts are known. Mirrors ``_UNVERIFIED_CONTROL_RULES`` in findings.py (a test keeps them in step).
 _RULE_VERDICT_CONTROLS = {
+    **{rule: (control,) for control, rule in _CIS_V8_STRENGTH_RULES.items()},
     "ca.mfa_not_enforced": (CONTROL_EFFECTIVE_MFA,),
     "ca.mfa_split_across_policies": (CONTROL_EFFECTIVE_MFA,),
     "ca.admin_mfa_not_enforced": (CONTROL_ADMIN_MFA,),
@@ -225,6 +240,10 @@ _RULE_VERDICT_FIELDS = {
     ),
     "ca.admin_mfa_role_set_incomplete": ("role_catalog_verdict",),
 }
+_USER_CONSENT_BREACH_VERDICTS = {
+    "consent_policy.user_consent_limited": "limited",
+    "consent_policy.user_consent_unrestricted": "unrestricted",
+}
 # Rules that read the effective administrator set (``normalized/effective_admin_set.json``). Each is
 # evaluated only when the set is ``complete``: a role-assignment, PIM-schedule or group-membership read
 # that was blocked, truncated or not run can hide an administrator, so a clean result is not a pass.
@@ -232,6 +251,7 @@ _RULE_VERDICT_FIELDS = {
 # findings.py that call ``_effective_admins`` (a test keeps them in step).
 _ADMIN_SET_RULES = frozenset(
     {
+        CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
         "identity.global_admin_singleton",
         "identity.global_admin_sprawl",
         "identity.global_admin_disabled",
@@ -280,7 +300,7 @@ _MTA_STS_POLICY_RULES = frozenset({"dns_posture.mta_sts_policy_invalid", "dns_po
 # commands and is partial whenever one of them is not available (``Get-ProtectionAlert`` needs a Security & Compliance
 # session that app-only runs never open), which would keep these rules, and CIS 2.1.9 and SCuBA MS.EXO.3.1v1 with them,
 # from ever reading ``pass``. Each rule's own command rows are checked by ``exchange_protection.inputs_gap``.
-INPUT_JUDGED_RULES = frozenset(exchange_protection.RULES)
+INPUT_JUDGED_RULES = frozenset(exchange_protection.RULES) | CIS_V8_SHARING_RULES
 _NOT_ASSESSED = "not_assessed"
 _STATUS_ORDER = ("fail", "accepted_risk", "pass", _NOT_ASSESSED)
 
@@ -855,13 +875,19 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
     if snapshot is None:
         return "inputs_not_available"
     verdicts = {str(record.get("control")): record for record in _records(snapshot, _IDENTITY_CONTROL_SECTION)}
+    cis_v8_strength_rule = rule_id in _CIS_V8_STRENGTH_RULES.values()
     for control in _RULE_VERDICT_CONTROLS[rule_id]:
         record = verdicts.get(control)
         if record is None:
             return f"verdict_not_collected:{control}"
-        if str(record.get("verdict") or "unknown") == "unknown":
+        verdict = str(record.get("verdict") or "unknown")
+        if verdict == "unknown" or cis_v8_strength_rule and verdict not in (VERDICT_ENFORCED, VERDICT_NOT_ENFORCED):
             # The policies alone answer the question, and only the policy plans keep it open: the reason names them.
             plans_reason = clear_reason(record.get("policy_plans")) if "policies_only_verdict" in record else None
+            if cis_v8_strength_rule and verdict == "unknown":
+                reasons = record.get("reasons")
+                if isinstance(reasons, list) and len(reasons) == 1 and isinstance(reasons[0], str):
+                    return reasons[0]
             return plans_reason or f"verdict_unknown:{control}"
         if rule_id in _RULE_VERDICT_FIELDS and control == CONTROL_ADMIN_MFA and record.get("verdict") == "not_enforced":
             # The narrower question is moot, not met, while administrators need no MFA at all.
@@ -927,6 +953,8 @@ def _admin_set_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> s
     """The effective administrator set must be ``complete`` (and, for the licence rule, its licences read)."""
     if snapshot is None:
         return "inputs_not_available"
+    if rule_id == CIS_V8_GLOBAL_ADMIN_COUNT_RULE:
+        return cis_v8_global_admin_users(snapshot)[1]
     summary = next((row for row in _records(snapshot, _ADMIN_SET_SECTION) if row.get("kind") == _ADMIN_SUMMARY_KIND), None)
     if summary is None:
         return "admin_set_not_collected"
@@ -1520,21 +1548,53 @@ def _breach_domain_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
 
 _GUEST_INVITE_RULE = "external_identity.broad_guest_invite_policy"
 _ADMIN_CONSENT_RULE = "consent_policy.admin_consent_workflow_disabled"
+_CIS_V8_CONSENT_REVIEW_RULE = "consent_policy.cis_v8_admin_consent_safeguards_missing"
 _LIFETIME_CAP_RULE = "consent_policy.app_password_lifetime_not_capped"
 # ``allowInvitesFrom``, lower-cased: the settings that let more people invite guests than the Guest Inviter role needs.
 BROAD_GUEST_INVITE_SETTINGS = frozenset({"everyone", "everyoneandguestinviters", "adminsguestinvitersandallmembers"})
 _LIMITED_GUEST_INVITE_SETTINGS = frozenset({"none", "adminsandguestinviters"})
 
 
-def _admin_consent_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
-    """The rule is raised by a switch that is off, so an answer without a readable switch raises nothing and shows nothing."""
+def cis_v8_admin_consent_review(record: Mapping[str, Any]) -> bool | None:
+    """Whether an enabled workflow sends notifications and has a selected reviewer."""
+    enabled = record.get("is_enabled")
+    if enabled is False:
+        # The disabled-workflow rule covers this failure for both versions.
+        return True
+    if enabled is not True:
+        return None
+    notify = record.get("notify_reviewers")
+    count = record.get("reviewer_count")
+    count_known = type(count) is int and count >= 0
+    if notify is False or (count_known and count == 0):
+        return False
+    return True if notify is True and count_known else None
+
+
+def _admin_consent_evidence(rule_id: str, snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
+    records = [row for row in _records(snapshot, "consent_policy_objects") if row.get("source_name") == "adminConsentRequestPolicy"]
+    if rule_id == _ADMIN_CONSENT_RULE:
+        verdicts = [record.get("is_enabled") for record in records]
+        missing = "inputs_not_available" if snapshot is None else "admin_consent_setting_not_read"
+    else:
+        verdicts = [cis_v8_admin_consent_review(record) for record in records]
+        missing = "admin_consent_review_settings_not_read"
+    if any(verdict is False for verdict in verdicts):
+        return False, None
+    if verdicts and all(verdict is True for verdict in verdicts):
+        return True, None
+    return None, missing
+
+
+def _user_consent_evidence(rule_id: str, snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
     if snapshot is None:
-        return "inputs_not_available"
-    read = any(
-        record.get("source_name") == "adminConsentRequestPolicy" and isinstance(record.get("is_enabled"), bool)
-        for record in _records(snapshot, "consent_policy_objects")
-    )
-    return None if read else "admin_consent_setting_not_read"
+        return None, "inputs_not_available"
+    verdicts = [row.get("verdict") for row in _records(snapshot, _IDENTITY_CONTROL_SECTION) if row.get("control") == CONTROL_USER_CONSENT]
+    if _USER_CONSENT_BREACH_VERDICTS[rule_id] in verdicts:
+        return False, None
+    if verdicts and all(verdict in ("restricted", "limited", "unrestricted") for verdict in verdicts):
+        return True, None
+    return None, "verdict_unknown:user_consent" if verdicts else "verdict_not_collected:user_consent"
 
 
 # The field of an inbox rule each check reads.
@@ -1574,17 +1634,19 @@ def _lifetime_cap_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return APP_POLICY_NOT_READ
 
 
-def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+def _guest_invite_evidence(snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
     if snapshot is None:
-        return "inputs_not_available"
-    values = [
+        return None, "inputs_not_available"
+    values = {
         _lower(row.get("allow_invites_from"))
         for row in _records(snapshot, "external_identity_objects")
         if row.get("source_name") == "authorizationPolicy"
-    ]
-    if values and all(value in BROAD_GUEST_INVITE_SETTINGS | _LIMITED_GUEST_INVITE_SETTINGS for value in values):
-        return None
-    return "guest_invite_setting_not_read"
+    }
+    if values & BROAD_GUEST_INVITE_SETTINGS:
+        return False, None
+    if values and values <= _LIMITED_GUEST_INVITE_SETTINGS:
+        return True, None
+    return None, "guest_invite_setting_not_read"
 
 
 _STANDING_PRIVILEGE_RULE = "identity_governance.standing_privilege_only"
@@ -1738,9 +1800,11 @@ def _inputs_gap(
     if rule_id == _SERVICE_ISSUE_RULE:
         return _service_issue_inputs_gap(snapshot)
     if rule_id == _GUEST_INVITE_RULE:
-        return _guest_invite_inputs_gap(snapshot)
-    if rule_id == _ADMIN_CONSENT_RULE:
-        return _admin_consent_inputs_gap(snapshot)
+        return _guest_invite_evidence(snapshot)[1]
+    if rule_id in (_ADMIN_CONSENT_RULE, _CIS_V8_CONSENT_REVIEW_RULE):
+        return _admin_consent_evidence(rule_id, snapshot)[1]
+    if rule_id in _USER_CONSENT_BREACH_VERDICTS:
+        return _user_consent_evidence(rule_id, snapshot)[1]
     if rule_id in _INBOX_RULE_FIELDS:
         return _inbox_rule_inputs_gap(rule_id, snapshot)
     if rule_id == _LIFETIME_CAP_RULE:
@@ -1840,6 +1904,31 @@ def rule_inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | N
     return gap
 
 
+def _saved_rule_evidence(
+    rule_id: str, snapshot: Mapping[str, Any] | None
+) -> tuple[bool | None, str | None] | None:
+    """Verdicts that can be recovered when a saved bundle lacks the corresponding finding."""
+    if rule_id == CIS_V8_GLOBAL_ADMIN_COUNT_RULE:
+        users, gap = cis_v8_global_admin_users(snapshot)
+        if cis_v8_global_admin_count_outside_range(len(users), gap):
+            return False, gap
+        return (None, gap) if gap else (True, None)
+    if rule_id in (_ADMIN_CONSENT_RULE, _CIS_V8_CONSENT_REVIEW_RULE):
+        return _admin_consent_evidence(rule_id, snapshot)
+    if rule_id in _USER_CONSENT_BREACH_VERDICTS:
+        return _user_consent_evidence(rule_id, snapshot)
+    if rule_id == _GUEST_INVITE_RULE:
+        return _guest_invite_evidence(snapshot)
+    if rule_id in _CIS_V8_STRENGTH_RULES.values():
+        gap = _verdict_inputs_gap(snapshot, rule_id)
+        if gap:
+            return None, gap
+        control, = _RULE_VERDICT_CONTROLS[rule_id]
+        record = next(row for row in reversed(_records(snapshot, _IDENTITY_CONTROL_SECTION)) if row.get("control") == control)
+        return record.get("verdict") == VERDICT_ENFORCED, None
+    return None
+
+
 def _rule_evaluation(
     rule_id: str,
     open_by_rule: Mapping[str, list[str]],
@@ -1850,6 +1939,7 @@ def _rule_evaluation(
     licence_limited_collectors: Collection[str] = (),
     unevaluated: Mapping[str, str] | None = None,
     *,
+    framework: str | None = None,
     registration_gaps: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Status of one rule. ``pass`` needs the rule to have been evaluated, not just no finding.
@@ -1867,6 +1957,9 @@ def _rule_evaluation(
     if open_by_rule.get(rule_id):
         return {"rule_id": rule_id, "status": "fail", "evaluated": True}
     accepted = bool(accepted_by_rule.get(rule_id))
+    saved = _saved_rule_evidence(rule_id, snapshot)
+    if saved is not None and saved[0] is False and not accepted:
+        return {"rule_id": rule_id, "status": "fail", "evaluated": True}
     collectors = rule_evidence_collectors(rule_id)
     complete_for_rule = set(complete_collectors)
     not_applicable_for_rule = set(not_applicable_collectors or ())
@@ -1874,14 +1967,24 @@ def _rule_evaluation(
         complete_for_rule.add("identity")
     if "identity_governance" in licence_limited_collectors:
         not_applicable_for_rule.add("identity_governance")
-    if rule_id in INPUT_JUDGED_RULES:
+    evaluated_status = "pass"
+    if rule_id in CIS_V8_SHARING_RULES or (framework == "cis_m365_v8" and rule_id == EXTERNAL_SHARING_RULE):
+        # An older run may have saved these inputs before the v8 rules and thresholds existed.
+        verdict, reason = cis_v8_sharing_verdict(rule_id, snapshot)
+        if verdict is False:
+            evaluated_status = "fail"
+    elif rule_id in INPUT_JUDGED_RULES:
         reason = _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps)
     elif not collectors:
         reason = "no_collector_mapping"
     else:
         incomplete = unmet_rule_collectors(rule_id, complete=complete_for_rule, not_applicable=not_applicable_for_rule)
-        reason = (f"collector_not_complete:{','.join(incomplete)}" if incomplete
-                  else _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps))
+        if incomplete:
+            reason = f"collector_not_complete:{','.join(incomplete)}"
+        elif saved is not None:
+            reason = saved[1]
+        else:
+            reason = _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps)
     if accepted and rule_id == _STANDING_PRIVILEGE_RULE and reason == _SCHEDULES_NOT_READ and snapshot is not None:
         # The assignments that were found are the accepted finding itself, not a sign of a cut read.
         reason = standing_privileged_assignments(snapshot)[1]
@@ -1895,7 +1998,7 @@ def _rule_evaluation(
         reason = unevaluated.get(rule_id)
     if reason is not None:
         return {"rule_id": rule_id, "status": "accepted_risk" if accepted else _NOT_ASSESSED, "evaluated": False, "reason": reason}
-    return {"rule_id": rule_id, "status": "accepted_risk" if accepted else "pass", "evaluated": True}
+    return {"rule_id": rule_id, "status": "accepted_risk" if accepted else evaluated_status, "evaluated": True}
 
 
 def _control_status(rule_statuses: list[str]) -> str:
@@ -1992,6 +2095,12 @@ def build_baseline_alignment(
     mapping_rows = mappings if mappings is not None else _shipped_control_mappings()
     all_open_by_rule, all_accepted_by_rule = _open_findings_by_rule(findings)
     exemptions = _threshold_exemptions(findings)
+    external_sharing_findings = {
+        str(row.get("id") or "") for row in findings if row.get("rule_id") == EXTERNAL_SHARING_RULE
+    }
+    if external_sharing_findings and cis_v8_sharing_verdict(EXTERNAL_SHARING_RULE, normalized_snapshot)[0] is not False:
+        # Older findings have no v8 threshold. Recheck the capability before treating them as v8 failures.
+        exemptions.setdefault("cis_m365_v8", set()).update(external_sharing_findings)
     complete = _complete_collectors(coverage_ledger)
     not_applicable = _not_applicable_collectors(coverage_ledger)
     licence_limited = _licence_limited_collectors(coverage_ledger)
@@ -2070,6 +2179,7 @@ def build_baseline_alignment(
                     not_applicable,
                     licence_limited,
                     unevaluated,
+                    framework=framework,
                     registration_gaps=registration_gaps,
                 )
                 for rule_id in rule_ids

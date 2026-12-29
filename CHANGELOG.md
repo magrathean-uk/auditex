@@ -17,6 +17,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Verdicts that change
 
+- **CIS Microsoft 365 Foundations 8.0.0.** Reports and Explorer show a separate v8 baseline with nine mapped controls.
+  New checks cover the Global Administrator count, admin consent safeguards, MFA authentication strengths, and
+  SharePoint sharing settings. The authentication checks require one enabled policy covering all resources.
+  Exclusions that require documentary review, incomplete evidence and unread policy plans can leave verdicts open (#303).
 - Power BI requires a complete group GUID. Power Platform DLP coverage requires non-blank environment identifiers.
   Google service states must use ASCII. Malformed values in these checks yield `not_assessed` when they leave the
   rules without enough evidence to decide (#446).

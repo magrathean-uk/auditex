@@ -84,6 +84,19 @@ _EXPECTED_CIS_V7 = {
     "sharepoint.default_link_type_broad",
     "sharepoint.sharing_domains_unrestricted",
 }
+_EXPECTED_CIS_V8 = {
+    "ca.cis_v8_mfa_strength_not_enforced": ["5.2.2.1"],
+    "ca.cis_v8_phishing_resistant_mfa_not_enforced": ["5.2.2.2"],
+    "consent_policy.admin_consent_workflow_disabled": ["5.1.5.2"],
+    "consent_policy.cis_v8_admin_consent_safeguards_missing": ["5.1.5.2"],
+    "consent_policy.user_consent_limited": ["5.1.5.1"],
+    "consent_policy.user_consent_unrestricted": ["5.1.5.1"],
+    "external_identity.broad_guest_invite_policy": ["5.1.6.3"],
+    "identity.cis_v8_global_admin_count_outside_range": ["1.1.3"],
+    "sharepoint.cis_v8_default_link_scope_broad": ["7.2.6"],
+    "sharepoint.cis_v8_domain_allowlist_required": ["7.2.5"],
+    "sharepoint.external_sharing_broad": ["7.2.2"],
+}
 _EXPECTED_SECURE_SCORE = {
     "app_consent.high_privilege",
     "ca.admin_mfa_not_enforced",
@@ -163,8 +176,9 @@ def test_diagnostic_rules_claim_no_benchmark_controls() -> None:
 
 def test_mapping_completeness_for_verified_benchmarks() -> None:
     assert _rules_with("cis_m365_v7") == _EXPECTED_CIS_V7
+    assert {rule: _MAPPINGS[rule]["cis_m365_v8"] for rule in _rules_with("cis_m365_v8")} == _EXPECTED_CIS_V8
     assert _rules_with("ms_secure_score") == _EXPECTED_SECURE_SCORE
-    # Every non-diagnostic rule either has a verified CIS v7 control or a
+    # Every non-diagnostic rule either has a verified CIS control or a
     # Microsoft framework anchor (Zero Trust pillar or MCSB control), except
     # BIMI, which has no Microsoft or CIS counterpart. What still depends on SMS
     # and voice is information about a change Microsoft makes later: it fails no
@@ -172,7 +186,7 @@ def test_mapping_completeness_for_verified_benchmarks() -> None:
     unanchored = {"dns_posture.bimi_logo_insecure", "ca.strength_sms_voice_only", "identity.mfa_phone_only"}
     for rule_id in set(_MAPPINGS) - _DIAGNOSTIC_RULES - unanchored:
         mapping = _MAPPINGS[rule_id]
-        assert mapping.get("cis_m365_v7") or mapping.get("ms_zero_trust") or mapping.get("mcsb"), rule_id
+        assert any(mapping.get(key) for key in ("cis_m365_v7", "cis_m365_v8", "ms_zero_trust", "mcsb")), rule_id
     assert set(_MAPPINGS) == {key for key in _TEMPLATES if not key.startswith("_")}
 
 

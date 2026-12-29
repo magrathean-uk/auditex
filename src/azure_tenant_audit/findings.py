@@ -39,6 +39,7 @@ from .baselines import (
     SECURE_SCORE_LOW_THRESHOLD_PERCENT,
     application_permission_name,
     build_baseline_alignment,
+    cis_v8_admin_consent_review,
     global_admin_group_without_members,
     intune_assignments_are_a_sample,
     is_application_permission,
@@ -48,6 +49,7 @@ from .baselines import (
     standing_privileged_assignments,
 )
 from .break_glass import SECTION as _BREAK_GLASS_SECTION
+from .cis_authentication_strength import FINDING_RULES as _CIS_V8_STRENGTH_RULES
 from .conditional_access_plans import (
     NOT_COLLECTED_LIMITATION,
     STATE_NOT_COLLECTED,
@@ -61,6 +63,12 @@ from .dns_lookup import (
     judged_record_sections,
     sends_no_mail,
     unresolved_sections,
+)
+from .effective_admins import (
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
+    CIS_V8_GLOBAL_ADMIN_MINIMUM,
+    cis_v8_global_admin_count_outside_range,
+    cis_v8_global_admin_users,
 )
 from .effective_admins import (
     ROUTE_DIRECT as _ADMIN_ROUTE_DIRECT,
@@ -1491,6 +1499,7 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                 }
             )
         )
+    findings.extend(_build_cis_v8_global_admin_count_finding(normalized_snapshot, summary))
     if not complete:
         findings.append(
             _finalize_finding(
@@ -1517,6 +1526,46 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
             )
         )
     return findings
+
+
+def _build_cis_v8_global_admin_count_finding(
+    snapshot: dict[str, Any], summary: dict[str, Any]
+) -> list[dict[str, Any]]:
+    users, inputs_gap = cis_v8_global_admin_users(snapshot)
+    count = len(users)
+    if not cis_v8_global_admin_count_outside_range(count, inputs_gap):
+        return []
+    below_minimum = count < CIS_V8_GLOBAL_ADMIN_MINIMUM
+
+    principal_ids = [row["principal_id"] for row in users]
+    refs = _normalized_evidence_refs(_ADMIN_SET_SECTION, summary, "identity")
+    for row in users:
+        if len(refs) >= _AGGREGATE_REF_LIMIT:
+            break
+        refs += _admin_row_refs(row, [role for role in row.get("roles") or [] if role.get("global_administrator")])
+    metadata = _metadata_for(CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    return [_finalize_finding({
+        **metadata,
+        "id": "identity:cis_v8_global_admin_count_outside_range",
+        "rule_id": CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
+        "severity": "high" if below_minimum else "medium",
+        "category": "identity",
+        "title": "Too few assigned Global Administrator users" if below_minimum else "Too many assigned Global Administrator users",
+        "status": "open",
+        "collector": "identity",
+        "affected_objects": principal_ids or ["Tenant administrator set"],
+        "description": (
+            f"{'At least ' if inputs_gap else ''}{count} assigned Global Administrator "
+            f"{'user was' if count == 1 else 'users were'} verified. {metadata['description']}"
+        ),
+        "returned_value": {
+            "global_admin_count": count,
+            "principal_ids": principal_ids,
+            "admin_set_state": summary.get("state"),
+            **({"lower_bound": True} if inputs_gap else {}),
+        },
+        "evidence_refs": refs[:_AGGREGATE_REF_LIMIT],
+    })]
 
 
 # Directory roles a workload identity should never hold: each one lets the holder take over the tenant (Global
@@ -2144,13 +2193,35 @@ def _build_identity_control_findings(normalized_snapshot: dict[str, Any]) -> lis
     holds only with exclusions (``enforced_with_exclusions``, ``blocked_with_exclusions``) or only in part
     (``limited`` user consent): the rule's control must not pass on a policy that leaves principals out. An
     ``unknown`` verdict never raises that rule and never passes: it raises the matching
-    ``*_unverified`` rule so the gap is visible instead of silent.
+    ``*_unverified`` rule for the general identity controls. The CIS v8 rules show the gap in baseline alignment.
     """
     verdicts = _verdict_records(normalized_snapshot)
     findings: list[dict[str, Any]] = []
 
     def _verdict_ref(control: str, collector: str) -> list[dict[str, Any]]:
         return _normalized_evidence_refs(_IDENTITY_CONTROL_SECTION, verdicts[control], collector)
+
+    for control, rule in _CIS_V8_STRENGTH_RULES.items():
+        verdict = verdicts.get(control)
+        if verdict and verdict.get("verdict") == "not_enforced":
+            findings.append(
+                _finalize_finding(
+                    {
+                        "id": f"conditional_access:{control}:not_enforced",
+                        "rule_id": rule,
+                        "severity": "high",
+                        "category": "identity",
+                        "title": f"{verdict['title']} is missing",
+                        "status": "open",
+                        "collector": "conditional_access",
+                        "affected_objects": ["Tenant MFA enforcement"],
+                        "evidence": verdict,
+                        "returned_value": {"verdict": verdict["verdict"], "basis": verdict.get("basis") or []},
+                        "evidence_refs": _verdict_ref(control, "conditional_access"),
+                        **_metadata_for(rule),
+                    }
+                )
+            )
 
     mfa = verdicts.get("effective_mfa")
     if mfa and mfa.get("verdict") in {"not_enforced", "enforced_with_exclusions"}:
@@ -3484,7 +3555,7 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
                 "metric": metric,
                 "observed": observed,
                 "requirement": requirements[framework],
-                "breached": bool(breached),
+                "breached": breached,
             }
             for framework, breached in grade["breaches"].items()
             if mapped.get(framework)
@@ -3492,6 +3563,8 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
 
     grade = external_sharing.grade_external_sharing(settings)
     if grade:
+        v8_verdict, _ = external_sharing.cis_v8_sharing_verdict(external_sharing.EXTERNAL_SHARING_RULE, normalized_snapshot)
+        grade["breaches"]["cis_m365_v8"] = None if v8_verdict is None else not v8_verdict
         anyone = grade["scope"] == "anyone_links"
         _tenant_finding(
             {
@@ -3520,6 +3593,7 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
                     grade,
                     {
                         "cis_m365_v7": "New and existing guests, or less permissive",
+                        "cis_m365_v8": "New and existing guests, or less permissive",
                         "cisa_scuba": "Existing guests, or only people in the organisation",
                         "cyber_essentials": "No anyone (anonymous) links; authenticated guests are not anonymous access",
                     },
@@ -3580,6 +3654,34 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
                 ),
             }
         )
+    allowlist_met, _ = external_sharing.cis_v8_sharing_verdict(external_sharing.CIS_V8_ALLOWLIST_RULE, normalized_snapshot)
+    if allowlist_met is False:
+        observed = {
+            "sharing_capability": capability,
+            "sharing_domain_restriction_mode": settings.get("sharing_domain_restriction_mode"),
+            "allowed_domain_count": settings.get("allowed_domain_count"),
+        }
+        _tenant_finding({
+            "id": "sharepoint_tenant:cis_v8_domain_allowlist_required",
+            "rule_id": "sharepoint.cis_v8_domain_allowlist_required",
+            "severity": "medium",
+            "title": "External sharing lacks a populated domain allow list",
+            "affected_objects": ["Tenant sharing domain restriction"],
+            "evidence": observed,
+            "returned_value": observed,
+        })
+    link_met, _ = external_sharing.cis_v8_sharing_verdict(external_sharing.CIS_V8_DEFAULT_LINK_RULE, normalized_snapshot)
+    if link_met is False:
+        link_type = external_sharing.canonical_link_type(settings["default_sharing_link_type"])
+        _tenant_finding({
+            "id": "sharepoint_tenant:cis_v8_default_link_scope_broad",
+            "rule_id": "sharepoint.cis_v8_default_link_scope_broad",
+            "severity": "high" if link_type == "anonymous" else "low",
+            "title": "The default sharing link lacks an approved scope",
+            "affected_objects": ["Tenant default sharing link type"],
+            "evidence": {"default_sharing_link_type": link_type},
+            "returned_value": {"default_sharing_link_type": link_type},
+        })
     return findings
 
 
@@ -4871,6 +4973,21 @@ def _normalized_findings(
     for item in consent_policy_records:
         if item.get("source_name") != "adminConsentRequestPolicy":
             continue
+        if cis_v8_admin_consent_review(item) is False:
+            rule_id = "consent_policy.cis_v8_admin_consent_safeguards_missing"
+            findings.append(_finalize_finding({
+                "id": f"consent_policy:{item.get('id')}:cis_v8_admin_consent_safeguards_missing",
+                "rule_id": rule_id,
+                "severity": "medium",
+                "category": "application",
+                "title": "Admin consent review safeguards are incomplete",
+                "status": "open",
+                "collector": "consent_policy",
+                "affected_objects": [item.get("id")],
+                "returned_value": {"notify_reviewers": item.get("notify_reviewers"), "reviewer_count": item.get("reviewer_count")},
+                "evidence_refs": _normalized_evidence_refs("consent_policy_objects", item, "consent_policy"),
+                **_metadata_for(rule_id),
+            }))
         if item.get("is_enabled") is not False:
             continue
         findings.append(

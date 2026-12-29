@@ -301,6 +301,7 @@ appreadonlyfull
 apprestriction
 approles
 approlevalue
+approvedapplication
 approvedremediation
 approximatelastsignindatetime
 apps
@@ -769,6 +770,9 @@ cisaruapresent
 cisascuba
 cism365v3
 cism365v7
+cism365v8
+cisv8mfastrength
+cisv8phishingresistantmfa
 citation
 citationcount
 citations
@@ -889,6 +893,7 @@ compliancepolicyobjects
 compliancepolicysummary
 complianceunknown
 compliant
+compliantapplication
 compliantdevice
 components
 compromised
@@ -2412,6 +2417,7 @@ limitationids
 limitations
 limitationsdeclared
 limitcount
+limited
 limitedpolicies
 limitedtonamedsenders
 limits
@@ -2824,6 +2830,7 @@ notificationlevel
 notificationrecipients
 notificationrecommended
 notificationtype
+notifyreviewers
 notifyunusable
 notifyuser
 notifyusertype
@@ -3102,6 +3109,7 @@ passphrase
 passwd
 password
 passwordadditionnotreadable
+passwordchange
 passwordcredentials
 passwordexpiryset
 passwordsneverexpire
@@ -3227,6 +3235,7 @@ policyrisklevelsunreadable
 policyrowvalidation
 policysampletruncated
 policyscope
+policyscopeunread
 policyscopeunusable
 policysections
 policysettings
@@ -3679,6 +3688,7 @@ revd
 reviewartifacts
 reviewcommands
 reviewedcontrols
+reviewercount
 reviewerindex
 reviewersummary
 reviewpolicyagainstbaselinetext
@@ -3698,6 +3708,7 @@ riskdetectionavailable
 risklevel
 risklevelcounts
 riskrating
+riskremediation
 riskscore
 riskstate
 riskstatecounts
@@ -4607,6 +4618,7 @@ unresolvedreason
 unresolvedrecords
 unresolvedreference
 unresolvedusercount
+unrestricted
 unrestrictedpolicies
 unsanctionedexclusioncount
 unsanctionedexclusions

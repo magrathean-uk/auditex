@@ -30,6 +30,7 @@ authoritative wording.
 
 | Key | Framework | Version | Published | Identifier format |
 | --- | --- | --- | --- | --- |
+| `cis_m365_v8` | CIS Microsoft 365 Foundations Benchmark | 8.0.0 | 2026-12-18 | Section number, for example `5.2.2.1` |
 | `cis_m365_v7` | CIS Microsoft 365 Foundations Benchmark | 7.0.0 | 2026-05-19 | Section number, for example `5.2.2.1` |
 | `cisa_scuba` | CISA SCuBA Microsoft 365 secure configuration baselines | ScubaGear v2.0.0 baselines | 2026-10-22 | `MS.<PRODUCT>.<group>.<n>v<version>`, for example `MS.EXO.4.1v1` |
 | `ms_secure_score` | Microsoft Secure Score control profiles | Rolling Graph service | Rolling | `secureScoreControlProfile` id, for example `AdminMFAV2` |
@@ -40,10 +41,15 @@ authoritative wording.
 
 Verification sources:
 
-- CIS Microsoft 365 Foundations Benchmark: <https://www.cisecurity.org/benchmark/microsoft_365>
-  listed 7.0.0 as the supported version on 2026-10-02. On 2026-12-25 it lists 8.0.0 as the only benchmark version.
-  Auditex still maps to 7.0.0: no 8.0.0 number has been checked or mapped, and a 7.0.0 number can name another
-  recommendation in 8.0.0. The 7.0.0 release date and numbering are described at
+- The CIS Microsoft 365 Foundations Benchmark page lists 8.0.0 as the current benchmark and 7.0.0 under
+  CIS-CAT Pro. Maester’s merged 8.0.0 audit update dates the final release to 2026-12-18.
+  Its 154 catalogued recommendations and 14 manual recommendations overlap at `8.4.1`, giving a combined
+  list of 167 identifiers. Auditex checked the mapped recommendations against the published audit checks.
+  [CIS benchmark](https://www.cisecurity.org/benchmark/microsoft_365),
+  [Maester audit update](https://github.com/maester365/maester/pull/3066),
+  [framework catalogue](https://maester.dev/docs/tests/frameworks/cis-m365),
+  [manual recommendations](https://maester.dev/docs/tests/cis).
+- The 7.0.0 release date and numbering are described at
   <https://www.oneadvanced.com/resources/whats-new---cis-microsoft-365-foundations-benchmark-v7.0.0/>.
   Recommendation numbers were checked against the published v7.0.0 audit item lists at
   <https://www.tenable.com/audits/CIS_Microsoft_365_Foundations_v7.0.0_L1_E3> and
@@ -96,6 +102,30 @@ Groups 6, Meet 9 and Sites 1; ScubaGoggles v1.1.0 leaves 17 of them to a manual 
 4.1), and the other 14 always read `not_assessed` with
 `data_unavailable_manual_check`. Google findings keep their `google_workspace_baseline` taxonomy and gain no
 `cisa_scuba` mapping. See "SCuBA answers for Google Workspace" in [the output contract](output-contract.md).
+
+## CIS Microsoft 365 Foundations 8.0.0 crosswalk
+
+Each version has its own baseline results. This comparison covers the 17 recommendations already mapped in v7.
+The v8 mapping uses the criteria associated with each ID in the [published 8.0.0 audit files](https://github.com/maester365/maester/tree/e127e37c56998728a5d62823b63d1e45df1e170f/tests/cis).
+
+| v7 ID | v8 ID | Auditex mapping decision |
+| --- | --- | --- |
+| `1.1.3` | `1.1.3` | A v8 rule counts distinct assigned user accounts against both bounds, including disabled accounts. |
+| `1.1.4` | `1.1.4` | Unmapped. The existing rule reads productive services across effective administrators. V8 checks licences for standing administrators and Global Readers. |
+| `2.1.8` | `2.1.8` | Unmapped. V8 evaluates SPF redirects and separates parked domains. |
+| `2.1.9` | `2.1.9` | Unmapped. V8 distinguishes the active DKIM selector, rotation status and parked domains. |
+| `2.1.10` | `2.1.10` | Unmapped. The v8 check includes policy inheritance, reporting URI and percentage criteria. A missing `ruf` address remains a v7 mapping. |
+| `5.1.5.1` | `5.1.5.1` | Reuse the user consent rules for the same self-service consent restriction. |
+| `5.1.5.2` | `5.1.5.2` | Reuse the enabled switch and add a v8 rule for notifications and a configured reviewer. |
+| `5.1.5.4` | `5.1.5.4` | Unmapped. V8 covers a default, its lifetime and scope, and a date cutoff. The existing rule checks a different policy configuration. |
+| `5.1.6.3` | `5.1.6.3` | Reuse the guest invitation rule for the same set of directory policy values. |
+| `5.2.2.1`, `5.2.2.2` | `5.2.2.1`, `5.2.2.2` | Separate v8 checks for an MFA authentication strength and a phishing-resistant strength. V8 uses these numbers for all-user requirements. The stricter v8 administrator control `5.2.2.5` remains unmapped. |
+| `5.2.2.3` | `5.2.2.3` | Unmapped. The v8 check needs one enabled blocking policy with the required grant and scope, including no application exclusions. |
+| `5.2.3.4` | `5.2.3.4` | Unmapped. V8 distinguishes member-account types and exceptions outside the current rule's evidence. |
+| `6.2.1` | `6.2.1` | Unmapped. V8 needs transport-redirect evidence and automatic forwarding disabled in every outbound spam setting. |
+| `7.2.3` | `7.2.2` | Reuse the anonymous-sharing finding threshold. V8 `7.2.3` covers OneDrive separately. |
+| `7.2.6` | `7.2.5` | A v8 rule requires an allow list with at least one domain while external sharing is active. |
+| `7.2.7` | `7.2.6` | A v8 rule allows either internal or specific-people links by default. V8 `7.2.7` covers security-group scope. |
 
 ## Why `cis_m365_v3` was retired
 

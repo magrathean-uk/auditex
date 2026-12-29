@@ -10,7 +10,7 @@ def test_every_provenance_row_has_five_fields_and_a_known_action() -> None:
     with CSV_PATH.open(encoding="utf-8", newline="") as stream:
         header, *rows = csv.reader(stream)
     assert header == ["file/module", "source repo", "license", "copied vs inspired", "action"]
-    assert len(rows) == 56
+    assert len(rows) == 58
     assert all(len(row) == 5 for row in rows)
     assert {row[4] for row in rows} == {"rewrite", "remove", "keep"}
 

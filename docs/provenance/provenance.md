@@ -127,7 +127,7 @@ this use implies no endorsement.
 ## Framework identifiers
 
 `configs/framework-catalog.json` and `configs/control-mappings.json` reference
-benchmark control identifiers (CIS Microsoft 365 Foundations v7.0.0, CISA SCuBA
+benchmark control identifiers (CIS Microsoft 365 Foundations v7.0.0 and v8.0.0, CISA SCuBA
 policy ids, Microsoft Secure Score control profile ids, Microsoft cloud
 security benchmark ids, and Zero Trust pillar names) and cite headings of the
 NCSC Cyber Essentials Requirements for IT Infrastructure v3.3 under Auditex-local
@@ -141,6 +141,10 @@ state. The IASME notices used for the effective dates are IASME content, not
 Crown copyright, and are cited for dates only. The
 sources used to verify each identifier are listed in the catalog and in
 [Framework Mappings](../reference/framework-mappings.md).
+
+CIS 8.0.0 identifiers were cross-checked against Maester's published 8.0.0 audit suite and manual
+recommendation list. Auditex uses the identifiers and its own short titles and evaluations.
+[Maester 8.0.0 update](https://github.com/maester365/maester/pull/3066).
 
 `configs/ce-plus-practice.json`, the CE+ practice run action catalogue, is written in Auditex's own words from the
 public NCSC Cyber Essentials Requirements for IT Infrastructure v3.3 and the Cyber Essentials Plus Test Specification

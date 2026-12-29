@@ -65,6 +65,9 @@ _COUNTED_TYPES = frozenset({TYPE_USER, TYPE_UNRESOLVED})
 
 GLOBAL_ADMINISTRATOR_TEMPLATE_ID = "62e90394-69f5-4237-9190-012177145e10"
 GLOBAL_ADMINISTRATOR_NAME = "global administrator"
+CIS_V8_GLOBAL_ADMIN_COUNT_RULE = "identity.cis_v8_global_admin_count_outside_range"
+CIS_V8_GLOBAL_ADMIN_MINIMUM = 2
+CIS_V8_GLOBAL_ADMIN_MAXIMUM = 4
 # Privileged built-in roles whose name does not say administrator, by role template id (a built-in role's
 # definition id is its template id). Partner Tier2 Support can reset any administrator's credentials, which the
 # attack graph treats as tier 0; Partner Tier1 Support and Directory Writers are the same kind of role.
@@ -185,6 +188,61 @@ def _text(value: Any) -> str:
 
 def _key(value: Any) -> str:
     return _text(value).lower()
+
+
+def cis_v8_global_admin_users(snapshot: Mapping[str, Any] | None) -> tuple[list[dict[str, Any]], str | None]:
+    """Observed users holding Global Administrator, and the gap that makes their count a lower bound."""
+    if snapshot is None:
+        return [], "inputs_not_available"
+    records = (snapshot.get(SECTION) or {}).get("records") or []
+    summary = next((row for row in records if row.get("kind") == SUMMARY_KIND), None)
+    if summary is None:
+        return [], "admin_set_not_collected"
+
+    candidates: dict[str, dict[str, Any]] = {}
+    unresolved = False
+    role_held_by_group = False
+    for row in records:
+        if row.get("kind") != ROW_KIND or row.get("global_administrator") is not True:
+            continue
+        if not any(_key(role.get("role_definition_id")) == GLOBAL_ADMINISTRATOR_TEMPLATE_ID for role in row.get("roles") or []):
+            continue
+        principal_id = _key(row.get("principal_id"))
+        principal_type = row.get("principal_type")
+        if principal_type == TYPE_USER and principal_id:
+            candidates[principal_id] = row
+        elif principal_type == TYPE_GROUP:
+            role_held_by_group = True
+        elif principal_type != TYPE_SERVICE_PRINCIPAL:
+            unresolved = True
+
+    # Group membership normalization can infer "user" from an untyped edge. A directory user row
+    # confirms it is safe to count the member, regardless of enabled state or user type.
+    resolved_ids = {
+        user_id for row in (snapshot.get("users") or {}).get("records") or []
+        if (user_id := _key(row.get("id"))) in candidates
+    } if candidates else set()
+    users = [candidates[user_id] for user_id in sorted(resolved_ids)]
+    if summary.get("state") != STATE_COMPLETE:
+        reasons = ",".join(str(reason) for reason in summary.get("reasons") or ["unspecified"])
+        return users, f"admin_set_unknown:{reasons}"
+    if not any(
+        _key(row.get("id")) == GLOBAL_ADMINISTRATOR_TEMPLATE_ID
+        for row in (snapshot.get("role_definitions") or {}).get("records") or []
+    ):
+        return users, "admin_set_unknown:global_admin_role_not_read"
+    if unresolved or resolved_ids != candidates.keys():
+        return users, "admin_set_unknown:global_admin_principal_unresolved"
+    if role_held_by_group:
+        # Directory-role schedules and standing group members are collected. PIM for Groups
+        # eligibility is outside this read and could add users to a role-holding group.
+        return users, "admin_set_unknown:group_eligible_members_not_collected"
+    return users, None
+
+
+def cis_v8_global_admin_count_outside_range(count: int, inputs_gap: str | None) -> bool:
+    """An incomplete count can prove only an upper-bound breach."""
+    return count > CIS_V8_GLOBAL_ADMIN_MAXIMUM or (inputs_gap is None and count < CIS_V8_GLOBAL_ADMIN_MINIMUM)
 
 
 def _record(kind: str, object_id: str, **fields: Any) -> dict[str, Any]:

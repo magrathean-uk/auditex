@@ -15,6 +15,7 @@ from azure_tenant_audit.cli import run_offline
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO = ROOT / "examples/demo_tenant/demo_tenant.json"
+DEMO_INDEX_ITEM_COUNT = 1_195
 
 
 @pytest.fixture(scope="module")
@@ -80,11 +81,11 @@ def test_demo_index_in_common_tmp_layouts(
 
     monkeypatch.setattr(evidence_db, "open_index_read_only", inspect_copy)
     summary = mcp_server.summarize_run(str(run))
-    assert summary["metadata"]["item_count"] == 1191
+    assert summary["metadata"]["item_count"] == DEMO_INDEX_ITEM_COUNT
     # The one-response summary names the index's section rows as left out; the operator's summary holds them.
     assert "section_stats" in summary["omitted_sections"]["metadata.fields"]["fields"]
     section_stats = mcp_server.summarize_run_raw(str(run))["metadata"]["section_stats"]
-    assert sum(row["item_count"] for row in section_stats) == 1191
+    assert sum(row["item_count"] for row in section_stats) == DEMO_INDEX_ITEM_COUNT
     validation = build_validation_report(run_dir=run, read_only=True)
     assert validation["valid"], validation["issues"]
     assert not {"invalid_evidence_sqlite", "tenant_identity_conflict"} & {issue["code"] for issue in validation["issues"]}

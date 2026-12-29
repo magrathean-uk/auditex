@@ -28,6 +28,7 @@ from .breach import (
 from .breach._build import parse_time as _breach_parse_time
 from .breach.cross_tenant_sync import SECTION as CROSS_TENANT_SYNC_SECTION
 from .chunk_reader import iter_endpoint_records
+from .cis_authentication_strength import evaluate_cis_authentication_strength
 from .collection_gaps import (
     BOUNDED_SAMPLE_SECTION,
     COLLECTION_GAP_SECTION,
@@ -410,6 +411,22 @@ class _NormalizationSources:
         if report.get("complete") is False:
             return Evidence(EVIDENCE_TRUNCATED, rows, "incomplete_read")
         return Evidence(EVIDENCE_COLLECTED, rows)
+
+    def complete_tenant_evidence(self, payload: dict[str, Any], key: str, evidence: Evidence) -> Evidence:
+        """A sample or partial endpoint reply cannot establish a tenant-wide benchmark result."""
+        if not evidence.usable:
+            return evidence
+        section = payload[key]
+        rows = self.coverage.get((self.collector_names.get(id(payload), "unknown"), key), [])
+        if section.get("error_class") or any(row.get("status") == "failed" for row in rows):
+            return Evidence(EVIDENCE_BLOCKED, evidence.rows, "incomplete_read")
+        if (
+            (not isinstance(section.get("value"), list) and not section.get("chunk_files"))
+            or section.get("bounded_sample") or section.get("@odata.nextLink") or section.get("status", "ok") != "ok"
+            or any(row.get("bounded_sample") or row.get("status", "ok") != "ok" for row in rows)
+        ):
+            return Evidence(EVIDENCE_TRUNCATED, evidence.rows, "incomplete_read")
+        return evidence
 
     def analysis_payloads(
         self, collectors: tuple[str, ...], sections: frozenset[tuple[str, str]] | None = None
@@ -1745,6 +1762,15 @@ def _build_identity_control_verdicts(
                 policy_plans=policy_plans,
             )
         )
+        verdicts.extend(
+            evaluate_cis_authentication_strength(
+                policies=sources.complete_tenant_evidence(access_payload, "conditionalAccessPolicies", policies),
+                authentication_strengths=sources.complete_tenant_evidence(access_payload, "authenticationStrengthPolicies", strengths),
+                lookups=lookups,
+                sanctioned=sanctioned - accounts.group_names.keys() - frozenset(accounts.unverified),
+                policy_plans=policy_plans,
+            )
+        )
     consent_payload = collector_payloads.get("consent_policy")
     if isinstance(consent_payload, dict):
         verdicts.append(
@@ -2950,6 +2976,16 @@ def build_normalized_snapshot(
         rows = _policy_rows(section, source_name)
         for item in rows:
             object_id = str(item.get("id") or item.get("displayName") or source_name)
+            policy_fields = _authorization_policy_fields(item) if source_name == "authorizationPolicy" else {}
+            if source_name == "adminConsentRequestPolicy":
+                if isinstance(item.get("notifyReviewers"), bool):
+                    policy_fields["notify_reviewers"] = item["notifyReviewers"]
+                reviewers = item.get("reviewers")
+                if isinstance(reviewers, list) and all(
+                    isinstance(reviewer, dict) and isinstance(reviewer.get("query"), str) and reviewer["query"].strip()
+                    for reviewer in reviewers
+                ):
+                    policy_fields["reviewer_count"] = len(reviewers)
             consent_policy_objects.append(
                 _record(
                     "consent_policy_object",
@@ -2958,7 +2994,7 @@ def build_normalized_snapshot(
                     source_name=source_name,
                     display_name=item.get("displayName"),
                     is_enabled=item.get("isEnabled"),
-                    **(_authorization_policy_fields(item) if source_name == "authorizationPolicy" else {}),
+                    **policy_fields,
                 )
             )
     app_policies = collector_payloads.get("consent_policy", {})

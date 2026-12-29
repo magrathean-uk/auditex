@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from azure_tenant_audit import cli
+from azure_tenant_audit.external_sharing import EXTERNAL_SHARING_RULE
 from azure_tenant_audit.graph import GRAPH_BETA_ROOT, GRAPH_ROOT, GraphError
 
 NOW = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -145,11 +146,14 @@ def agreed_rules(alignment: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """``rule id -> its answer``. A rule is repeated in every control that maps it, and all repeats must agree.
 
     ``confidence`` says how far a rule covers one control, so it is no part of the answer.
+    SharePoint external sharing has framework-specific answers and is checked in its own tests.
     """
     rules: dict[str, dict[str, Any]] = {}
     for framework in alignment["frameworks"].values():
         for control in framework["controls"]:
             for row in control["rule_statuses"]:
+                if row["rule_id"] == EXTERNAL_SHARING_RULE:
+                    continue
                 answer = {key: value for key, value in row.items() if key != "confidence"}
                 assert rules.setdefault(row["rule_id"], answer) == answer, f"{row['rule_id']} has two answers"
     return rules

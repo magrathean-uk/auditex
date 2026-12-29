@@ -669,7 +669,8 @@ def test_verdicts_are_normalized_per_tenant_from_live_shaped_payloads() -> None:
     assert records["legacy_authentication_block"]["verdict"] == "not_blocked"
     assert records["administrator_mfa"]["verdict"] == "enforced", "an all-users policy reaches every administrator"
     assert "user_consent" not in records
-    assert snapshot["snapshot"]["object_counts"]["identity_control_verdicts"] == 3
+    assert records["cis_v8_mfa_strength"]["verdict"] == records["cis_v8_phishing_resistant_mfa"]["verdict"] == "unknown"
+    assert snapshot["snapshot"]["object_counts"]["identity_control_verdicts"] == 5
 
 
 def test_wrapped_singleton_responses_are_read_too() -> None:
@@ -1196,6 +1197,8 @@ def test_identity_controls_sample_exercises_the_verdicts_and_rules_offline(tmp_p
 
     assert validation["valid"] is True, validation["issues"]
     assert {row["control"]: row["verdict"] for row in verdicts["records"]} == {
+        "cis_v8_mfa_strength": "unknown",
+        "cis_v8_phishing_resistant_mfa": "unknown",
         "effective_mfa": "not_enforced",
         "administrator_mfa": "not_enforced",
         "legacy_authentication_block": "not_blocked",
