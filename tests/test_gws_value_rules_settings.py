@@ -312,9 +312,18 @@ def test_an_unknown_field_beside_one_spelling_of_cc_7_1_does_not_void_it():
         "not_assessed", "setting_value_unusable")
 
 
-def test_a_tie_in_an_unrelated_field_of_the_section_makes_the_unit_unusable_not_compliant():
+def test_a_tie_in_the_judged_field_of_the_section_makes_the_unit_unusable():
     ties = [_p("ou:a", SE, {FIELD: True}, 4), _p("ou:a", SE, {FIELD: False}, 4)]
     assert _answer("GWS.GMAIL.5.1v1", _sections([ON, GOOD, *ties])) == ("not_assessed", "setting_value_unusable")
+
+
+def test_a_tie_in_a_sibling_field_of_the_section_makes_the_unit_unusable():
+    sibling = "enableAttachmentWithScriptsProtection"
+    off = _p("ou:a", SE, {FIELD: True, sibling: False}, 4)
+    on = _p("ou:a", SE, {FIELD: True, sibling: True}, 4)
+    for ties in ([off, on], [on, off]):
+        assert _answer("GWS.GMAIL.5.1v1", _sections([ON, GOOD, *ties])) == ("not_assessed", "setting_value_unusable")
+    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, GOOD, on, on])) == ("met", "no_unit_violates")
 
 
 def test_answers_hold_no_input_value_and_cite_the_row_sections():
