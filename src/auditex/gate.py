@@ -244,6 +244,8 @@ def _unread_evidence(issue: Mapping[str, Any]) -> bool:
     path = str(issue.get("path") or "")
     if issue.get("code") == "missing_manifest_artifact":
         return issue.get("details") in ("findings_path", "coverage_path")
+    if issue.get("code") == "invalid_finding_row":
+        return True
     return issue.get("code") == "invalid_json_artifact" and (
         path == "coverage.json" or path.startswith(("findings/", "normalized/", "ai_safe/")))
 
