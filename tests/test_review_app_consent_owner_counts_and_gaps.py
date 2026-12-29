@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from graph_fakes import FakeGraph
 
 from azure_tenant_audit.collectors.app_consent import AppConsentCollector
@@ -69,6 +70,40 @@ def test_a_complete_owner_read_keeps_its_exact_owner_count() -> None:
     fake = FakeGraph(lists={"/servicePrincipals": SPS, "/oauth2PermissionGrants": GRANTS,
                             "/servicePrincipals/sp-1/owners": [], "/servicePrincipals/sp-2/owners": [{"id": "owner-1"}]})
     assert _owner_counts(_snapshot(fake)) == {"sp-1": 0, "sp-2": 1}
+
+
+@pytest.mark.parametrize(("wrappers", "expected"), [
+    ([], None),
+    ([{}], None),
+    ([{"owners": None}], None),
+    ([{"owners": 2}], None),
+    ([{"owners": [None]}], None),
+    ([{"owners": [{"displayName": "Missing ID"}]}], None),
+    ([{"owners": [], "collection_truncated": True}], None),
+    ([{"owners": [], "collection_truncated": "false"}], None),
+    ([{"owners": []}], 0),
+    ([{"owners": []}, {"owners": None}], None),
+    ([{"owners": []}, {"owners": [{"id": "owner-1"}]}], None),
+    ([{"owners": [{"id": "owner-1"}]}, {"owners": [{"id": "owner-2"}]}], None),
+    ([{"owners": [{"id": "owner-1"}, {"id": "owner-2"}]},
+      {"owners": [{"id": "OWNER-2"}, {"id": "owner-1"}, {"id": "OWNER-1"}]}], 2),
+])
+def test_replay_counts_owners_only_when_complete_wrappers_agree(wrappers: list[dict[str, Any]], expected: int | None) -> None:
+    for ordered_wrappers in (wrappers, wrappers[::-1]):
+        snapshot = build_normalized_snapshot(
+            tenant_name="lab", run_id="run", collector_payloads={"app_consent": {
+                "servicePrincipals": {"value": SPS},
+                "oauth2PermissionGrants": {"value": GRANTS[:1]},
+                "servicePrincipalOwners": {"value": [
+                    {"servicePrincipalId": "sp-1", **wrapper} for wrapper in ordered_wrappers
+                ]},
+            }},
+        )
+        (grant,) = snapshot["application_consents"]["records"]
+        if expected is None:
+            assert "owner_count" not in grant
+        else:
+            assert grant["owner_count"] == expected
 
 
 def test_two_cut_assignment_reads_are_two_distinct_collection_gaps() -> None:

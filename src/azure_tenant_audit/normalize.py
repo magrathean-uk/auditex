@@ -164,12 +164,20 @@ def _row_content(row: dict[str, Any]) -> str:
 
 def _conflicting_row_counts(rows: list[dict[str, Any]], field: str = "id") -> dict[str, int]:
     """Per provider id held by two or more rows of different content, how many different rows hold it."""
-    contents: dict[str, set[str]] = {}
+    # Keep just the original row until a second copy of its ID makes a content comparison necessary.
+    contents: dict[str, dict[str, Any] | set[str]] = {}
     for row in rows:
         value = row.get(field)
-        if isinstance(value, str) and value:
-            contents.setdefault(value, set()).add(_row_content(row))
-    return {value: len(held) for value, held in contents.items() if len(held) > 1}
+        if not isinstance(value, str) or not value:
+            continue
+        held = contents.get(value)
+        if held is None:
+            contents[value] = row
+        elif isinstance(held, set):
+            held.add(_row_content(row))
+        else:
+            contents[value] = {_row_content(held), _row_content(row)}
+    return {value: len(held) for value, held in contents.items() if isinstance(held, set) and len(held) > 1}
 
 
 def _conflict_issue(counts: dict[str, int], field: str = "id") -> dict[str, Any] | None:
@@ -1554,6 +1562,30 @@ def _build_group_membership_edges(
     return list({record["key"]: record for record in records}.values())
 
 
+def _service_principal_owner_counts(wrappers: list[dict[str, Any]]) -> dict[str, int]:
+    """Count owners only when complete wrappers for the principal agree on who they are."""
+    by_principal: dict[str, set[str] | None] = {}
+    for wrapper in wrappers:
+        principal = wrapper.get("servicePrincipalId")
+        if not isinstance(principal, str) or not principal.strip():
+            continue
+        owners = wrapper.get("owners")
+        truncated = wrapper.get("collection_truncated")
+        owner_ids: set[str] | None = None
+        if isinstance(owners, list) and (truncated is None or truncated is False):
+            owner_ids = set()
+            for owner in owners:
+                owner_id = owner.get("id") if isinstance(owner, dict) else None
+                if not isinstance(owner_id, str) or not owner_id.strip():
+                    owner_ids = None
+                    break
+                owner_ids.add(owner_id.casefold())
+        held = by_principal.setdefault(principal, owner_ids)
+        if held != owner_ids:
+            by_principal[principal] = None
+    return {principal: len(owners) for principal, owners in by_principal.items() if owners is not None}
+
+
 def _build_app_owner_edges(
     app_consent_payload: dict[str, Any],
     app_credentials_payload: dict[str, Any],
@@ -2514,13 +2546,8 @@ def build_normalized_snapshot(
         held = service_principal_records.get(object_id) or [{}]
         service_principal_records[object_id] = [{**consent_record, **row} for row in held]
     service_principals = [row for rows in service_principal_records.values() for row in rows]
-    # Only a complete owner read gives an exact count: a list cut by a failed next page keeps its observed owners for
-    # the ownership edges, but its count is unknown, not the rows read so far.
-    app_owners_by_sp_id = {
-        str(item.get("servicePrincipalId")): item.get("owners", [])
-        for item in _values(app_consent_payload, "servicePrincipalOwners")
-        if item.get("servicePrincipalId") and item.get("collection_truncated") is not True
-    }
+    # Observed owners from an incomplete read still build ownership edges, but cannot establish the exact count.
+    app_owner_counts = _service_principal_owner_counts(_values(app_consent_payload, "servicePrincipalOwners"))
     application_consents = [
         _record(
             "application_consent",
@@ -2534,11 +2561,7 @@ def build_normalized_snapshot(
             principal_id=item.get("principalId"),
             # None when the client's owners were never read in full (fan-out limit, a failed read or a cut page), so
             # an unread owner list is never reported as an app with no owners.
-            owner_count=(
-                len(app_owners_by_sp_id[str(item.get("clientId"))] or [])
-                if str(item.get("clientId")) in app_owners_by_sp_id
-                else None
-            ),
+            owner_count=app_owner_counts.get(str(item.get("clientId"))),
             source_name="oauth2PermissionGrants",
         )
         for item in _values(app_consent_payload, "oauth2PermissionGrants")

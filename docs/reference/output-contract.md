@@ -2406,6 +2406,9 @@ without it, the section is withheld but its previously written files remain.
 Conditional Access policy rows without a usable ID add the `missing_policy_id` issue. They produce no policy or
 relationship record. For policies with an ID, each graph record holds the relationships from its own row, even when
 other policies share that ID. A target on both sides of a policy has separate `include` and `exclude` relationships.
+Delegated permission grant records in `normalized/application_consents.json` contain `owner_count` only when complete
+owner observations agree on the service principal's owner IDs. An empty complete list gives zero. Absent, truncated,
+malformed or conflicting observations leave the count out while retaining the readable ownership edges.
 Normalization completeness describes collected evidence, not the whole tenant;
 `result_limit`, collection errors and fan-out limits still bound coverage, and
 each cut list is recorded under "Collection limits and coverage gaps" below.
