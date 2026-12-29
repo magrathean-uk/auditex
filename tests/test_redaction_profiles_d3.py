@@ -49,9 +49,10 @@ def test_d3_local_report_retains_values_in_preview_and_file(run: Path, tmp_path:
     preview = preview_report(run_dir=str(run), format_name="json", include_sections=["executive_summary"], profile="local")
     target = tmp_path / "local.json"
     render_report(run_dir=str(run), format_name="json", include_sections=["executive_summary"], output_path=str(target), profile="local")
+    written = target.read_text()
     for value in (OWNER, NOTES, GUID, ADDRESS, NAME, "example.test", "Operations Group", "Global Administrator"):
         assert value in preview["content"]
-        assert value in target.read_text()
+        assert value in written
 
 
 def test_d3_local_report_does_not_apply_shareable_scan_limits(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,9 +80,9 @@ def test_d3_report_profiles_apply_before_rendering(run: Path, profile: str) -> N
 def test_d3_mcp_preview_is_shareable(run: Path) -> None:
     from auditex.mcp_server import preview_report
 
-    result = preview_report(str(run), "json", include_sections="executive_summary")
+    result = json.dumps(preview_report(str(run), "json", include_sections="executive_summary"))
     for value in (OWNER, NOTES, GUID, ADDRESS, NAME):
-        assert value not in json.dumps(result)
+        assert value not in result
 
 
 @pytest.mark.parametrize("to_file", [False, True])
@@ -100,7 +101,9 @@ def test_d3_exporter_uses_shareable_profile(run: Path, tmp_path: Path) -> None:
 
     target = tmp_path / "export.json"
     run_exporter(name="json", run_dir=str(run), include_sections=["executive_summary"], output_path=str(target))
-    assert all(value not in target.read_text() for value in (OWNER, NOTES, GUID, ADDRESS, NAME))
+    written = target.read_text()
+    assert all(value not in written for value in (OWNER, NOTES, GUID, ADDRESS, NAME))
+    assert all(value in written for value in ("example.test", "Operations Group", "Global Administrator"))
 
 
 def test_d3_incomplete_discovery_refuses_shareable_output(run: Path) -> None:

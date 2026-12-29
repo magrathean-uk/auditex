@@ -81,11 +81,22 @@ def test_mutation_recall_and_benign(chunk, record_property, tmp_path):
     record_property("mutation_seconds", elapsed)
     record_property("mutation_totals", json.dumps(dict(totals), sort_keys=True))
     print(f"chunk {chunk}: {dict(totals)}; {elapsed:.3f} s; misses {[e[0] for e in errors]}")
-    manifest = corpus.load_manifest()["mutations"]
     assert totals["harmful"] > 0 and totals["benign"] > 0
-    # Across the four disjoint chunks the misses stay within the documented set, so recall cannot silently fall.
-    assert {ident for ident, _, _ in errors} <= set(manifest["known_misses"]), (totals, errors[:10])
+    _assert_only_known_misses(totals, errors)
     assert totals["false_positives"] == 0, (totals, errors[:10])
+
+
+def _assert_only_known_misses(totals, errors):
+    known_misses = set(corpus.load_manifest()["mutations"]["known_misses"])
+    assert {ident for ident, _, _ in errors} <= known_misses, (totals, errors[:10])
+
+
+def test_a_miss_with_the_same_count_requires_a_documented_id():
+    known = corpus.load_manifest()["mutations"]["known_misses"][0]
+    totals = {"harmful": 4, "detected": 3}
+    _assert_only_known_misses(totals, [(known, [], [])])
+    with pytest.raises(AssertionError, match="synthetic-unlisted-witness"):
+        _assert_only_known_misses(totals, [("synthetic-unlisted-witness", [], [])])
 
 
 def test_default_mutation_sample():
@@ -102,5 +113,5 @@ def test_default_mutation_sample():
     totals, errors = replay(rows, corpus_resources())
     print(f"default mutation sample: {dict(totals)}; {len(types)} types")
     assert totals["harmful"] >= 300 and totals["benign"] >= 100
-    assert totals["detected"] >= totals["harmful"] - 2, errors
+    _assert_only_known_misses(totals, errors)
     assert totals["false_positives"] == 0, errors

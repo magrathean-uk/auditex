@@ -140,9 +140,9 @@ def test_a_sign_in_saved_while_the_browser_is_open_is_never_replaced_by_another_
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
     other: tuple[str, str | None], ours: tuple[str, str | None], kept: bool,
 ) -> None:
+    _consents, _config = _oauth_flow(tmp_path, monkeypatch)
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    _consents, _config = _oauth_flow(tmp_path, monkeypatch)
     cache = tmp_path / "cache" / "token.json"
     build, saved = InstalledAppFlow.from_client_secrets_file, []
 

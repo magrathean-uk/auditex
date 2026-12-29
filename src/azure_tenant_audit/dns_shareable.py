@@ -232,6 +232,7 @@ def _resolver_error(value: Any) -> Any:
 
 _URL_SHAPED_RE = re.compile(r"[/?#@\\]|:[0-9]+\Z|\A[A-Za-z][A-Za-z0-9+.-]*:")
 _SCHEME_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9+.-]*:(?://)?")
+_HOST_PORT_RE = re.compile(r"\A[^:/?#@\\]+:[0-9]+(?=[/?#\\]|\Z)")
 
 
 def _host(text: str) -> str:
@@ -243,7 +244,8 @@ def _host(text: str) -> str:
     if host.startswith(("User ", "Id ", "Group ", "Guid ")):
         return host
     if _URL_SHAPED_RE.search(host):
-        host = _SCHEME_RE.sub("", host, count=1)
+        if not _HOST_PORT_RE.match(host):
+            host = _SCHEME_RE.sub("", host, count=1)
         host = re.split(r"[/?#\\]", host, maxsplit=1)[0].rpartition("@")[2]
         host = re.sub(r":[0-9]*\Z", "", host)
     host = host.lower().rstrip(".")
@@ -434,7 +436,8 @@ def _dmarc(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[str, A
     if "query_name" in record:
         out["query_domain"] = _name(record["query_name"], pseudonymise)
     elif "query_domain" in record:
-        out["query_domain"] = _name(record["query_domain"], pseudonymise)
+        name = record["query_domain"]
+        out["query_domain"] = UNUSABLE if record.get("record_text") == WITHHELD and name == UNUSABLE else _name(name, pseudonymise)
     return out
 
 
@@ -528,8 +531,28 @@ def _section(field: str, value: Any, pseudonymise: Pseudonymise) -> Any:
     return _bimi(value)
 
 
-def _common(key: Any, value: Any, pseudonymise: Pseudonymise) -> Any:
+_POSTURE_STATES = ("domain", "id", "key", "resolver_error")
+
+
+def _posture_text_withheld(record: Mapping[Any, Any]) -> bool:
+    if record.get("record_text") == WITHHELD:
+        return True
+    return any(isinstance(section, Mapping) and section.get("record_text") == WITHHELD
+               for section in (record.get(field) for field in _RECORD_FIELDS))
+
+
+def _preserve_posture_states(record: dict[Any, Any]) -> dict[Any, Any]:
+    # A nested section normally records that sharing withheld the raw text. When no section can carry that marker,
+    # keep it on the posture record so an unusable name or error survives a JSON round trip.
+    if any(record.get(field) == UNUSABLE for field in _POSTURE_STATES) and not _posture_text_withheld(record):
+        record["record_text"] = WITHHELD
+    return record
+
+
+def _common(key: Any, value: Any, pseudonymise: Pseudonymise, *, projected: bool) -> Any:
     """The fields a nested and a flat posture record share, or ``_MISSING`` for a field that is not one of them."""
+    if projected and key in _POSTURE_STATES and value == UNUSABLE:
+        return UNUSABLE
     if key == "kind":
         return value if isinstance(value, str) and value in _POSTURE_KINDS else UNUSABLE
     if key == "source":
@@ -551,12 +574,13 @@ def _common(key: Any, value: Any, pseudonymise: Pseudonymise) -> Any:
 
 def _nested(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, Any]:
     out: dict[Any, Any] = {}
+    projected = _posture_text_withheld(record)
     for key, value in record.items():
         if key in _RECORD_FIELDS:
             out[key] = _section(key, value, pseudonymise)
         else:
-            _put(out, key, _common(key, value, pseudonymise))
-    return out
+            _put(out, key, _common(key, value, pseudonymise, projected=projected))
+    return _preserve_posture_states(out)
 
 
 def _flat_field(record: Mapping[Any, Any], key: Any, value: Any, out: dict[Any, Any]) -> None:
@@ -599,15 +623,30 @@ def _flat_field(record: Mapping[Any, Any], key: Any, value: Any, out: dict[Any, 
         out[key] = _selectors(value)
 
 
+_FLAT_SOURCE_FIELDS = {
+    "spf_mechanism_count": "spf_mechanisms",
+    "dmarc_rua_count": "dmarc_aggregate_addresses",
+    "dmarc_cisa_rua_present": "dmarc_aggregate_addresses",
+    "dmarc_rua_invalid_count": "dmarc_aggregate_invalid",
+    "tls_rpt_rua_count": "tls_rpt_rua",
+    "mta_sts_id_present": "mta_sts_id",
+}
+
+
 def _flat(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, Any]:
     out: dict[Any, Any] = {}
+    projected = _posture_text_withheld(record)
     for key, value in record.items():
-        common = _common(key, value, pseudonymise)
+        # The source list or value outranks a saved count or flag, even when the source is unreadable.
+        source = _FLAT_SOURCE_FIELDS.get(key)
+        if source is not None and source in record:
+            continue
+        common = _common(key, value, pseudonymise, projected=projected)
         if common is not _MISSING:
             out[key] = common
         else:
             _flat_field(record, key, value, out)
-    return out
+    return _preserve_posture_states(out)
 
 
 def _scuba_row(record: Mapping[Any, Any], pseudonymise: Pseudonymise) -> dict[Any, Any]:

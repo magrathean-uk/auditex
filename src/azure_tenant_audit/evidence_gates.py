@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 from .capability_gate import capability_blocker_summary, classify_capability_blocker
@@ -27,10 +27,9 @@ _TRUSTED_CAPABILITY_STATUSES = {
 _PARTIAL_CAPABILITY_STATUSES = {"partial", "setup_only", "unknown"}
 
 
-def _rows(value: Any) -> list[dict[str, Any]]:
-    if not isinstance(value, list):
-        return []
-    return [dict(item) for item in value if isinstance(item, Mapping)]
+def _rows(value: Any) -> Iterator[Mapping[str, Any]]:
+    if isinstance(value, list):
+        yield from (item for item in value if isinstance(item, Mapping))
 
 
 def _strings(value: Any) -> list[str]:

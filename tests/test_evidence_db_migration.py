@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
+from weakref import ref
 
 import pytest
 
@@ -212,3 +214,33 @@ def test_rebuild_drops_foreign_indexes(small_bundle: Path) -> None:
     assert index_names == expected, (
         f"index drift: got {sorted(index_names)}, expected {sorted(expected)}"
     )
+
+
+def test_index_drops_the_previous_section_before_loading_the_next(small_bundle, monkeypatch):
+    from azure_tenant_audit import evidence_db
+
+    class TrackedList(list):
+        pass
+
+    read_json = evidence_db._read_json
+    previous = None
+
+    def track_sections(path, fallback):
+        nonlocal previous
+        if path.name == "users.json":
+            assert previous is not None and previous() is None
+        payload = read_json(path, fallback)
+        if path.name == "groups.json":
+            item = payload["records"][0]
+            item["labels"] = TrackedList(["synthetic"])
+            previous = ref(item["labels"])
+            payload["records"] += [None, {"id": "g2"}, "malformed", {"id": "g3"}]
+        return payload
+
+    monkeypatch.setattr(evidence_db, "_read_json", track_sections)
+    index = build_run_evidence_index(small_bundle)
+    with closing(sqlite3.connect(index)) as conn:
+        rows = conn.execute("SELECT section_name, record_index, record_key FROM normalized_records "
+                            "ORDER BY section_name, record_index").fetchall()
+    assert rows == [("groups", 0, "groups:g1"), ("groups", 1, "groups:g2"), ("groups", 2, "groups:g3"),
+                    ("users", 0, "user:u2"), ("users", 1, "user:u1")]

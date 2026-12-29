@@ -342,8 +342,14 @@ def test_a_tenant_string_split_across_pages_is_fenced_in_every_part(budget: int)
         for entry in page.get("page_items", []):
             if "text" in entry and entry["pointer"].startswith("/changes/"):
                 assert entry["tenant_text"] is True
-                parts[entry["pointer"]] = parts.get(entry["pointer"], "") + _assert_fenced(entry["text"])
-    assert parts and all(any(name.endswith(text) for name in names) for text in parts.values())
+                pointer = entry["pointer"]
+                preceding = parts.get(pointer, "")
+                assert entry["offset"] == len(preceding)
+                fragment = _assert_fenced(entry["text"])
+                assert fragment
+                parts[pointer] = preceding + fragment
+    assert parts == {f"/changes/google_groups/changed/{index}/after/display_name": name
+                     for index, name in enumerate(names)}
 
 
 def test_a_json_pointer_key_inside_tenant_data_is_fenced() -> None:

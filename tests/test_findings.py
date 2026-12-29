@@ -980,6 +980,40 @@ def test_risk_score_tracks_remediation_and_grade_follows_worst_open_severity() -
     assert clean == {**clean, "score": 0, "grade": "clean"}
 
 
+@pytest.mark.parametrize(("severity", "counts", "initial", "ceiling"), [
+    ("low", (1, 50, 51, 300), 1, 14),
+    ("medium", (1, 74, 75, 300), 16, 39),
+    ("high", (1, 74, 75, 300), 41, 69),
+])
+def test_risk_volume_does_not_cross_the_next_severity_floor(severity, counts, initial, ceiling) -> None:
+    from azure_tenant_audit.findings import build_risk_rollup
+
+    scores = []
+    for count in counts:
+        low_first = [{"id": f"risk-{index:03}", "severity": severity, "status": "open"} for index in range(count)]
+        accepted = {"id": "previous", "severity": "critical", "status": "accepted_risk"}
+        result = build_risk_rollup([accepted, *reversed(low_first)])
+        assert result["grade"] == severity
+        assert [row["id"] for row in result["top_open_findings"]] == [row["id"] for row in low_first[:5]]
+        scores.append(result["score"])
+    assert scores == sorted(scores)
+    assert scores[0] == initial and scores[-1] == ceiling
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_only_fully_accepted_unread_collectors_close_a_coverage_gap(reverse: bool) -> None:
+    from azure_tenant_audit.findings import _active_coverage_gaps
+
+    gap = {"collectors": ["complete", "unread"], "unread_collectors": [{"collector": "unread"}]}
+    legacy = {"collectors": ["complete", "unread"]}
+    accepted = {"collector": "unread", "rule_id": "collector.issue.permission", "status": "accepted_risk"}
+    open_issue = {"collector": "unread", "rule_id": "collector.issue.service", "status": "open"}
+    mixed = [open_issue, accepted] if reverse else [accepted, open_issue]
+    assert _active_coverage_gaps([gap, legacy], mixed) == [gap, legacy]
+    assert _active_coverage_gaps([gap, legacy], [accepted, {**open_issue, "status": "accepted_risk"}]) == [legacy]
+    assert _active_coverage_gaps([gap, legacy], [{**accepted, "status": "resolved"}]) == [gap, legacy]
+
+
 @pytest.mark.parametrize(
     ("status", "active"),
     [

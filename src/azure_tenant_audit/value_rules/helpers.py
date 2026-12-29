@@ -96,19 +96,16 @@ def _scan_bad_wins(policy_id: str, params: dict[str, Any], sections: dict[str, A
     out, items = _list_state(policy_id, sections, name)
     if out:
         return out
-    bad_labelled = bad_unlabelled = unusable = 0
+    what = params["what"]
+    bad_unlabelled = unusable = False
     for item in items:
         state = evaluate(item)
         if state == "bad":
             if label_ok(item):
-                bad_labelled += 1
-            else:
-                bad_unlabelled += 1
+                return _rec(policy_id, "not_met", "violation_found", f"Requirement not met: {what} (found in {name}).", "flag_bad")
+            bad_unlabelled = True
         elif state == "unusable":
-            unusable += 1
-    what = params["what"]
-    if bad_labelled:
-        return _rec(policy_id, "not_met", "violation_found", f"Requirement not met: {what} (found in {name}).", "flag_bad")
+            unusable = True
     if bad_unlabelled:
         seen = params.get("seen", "that " + what)
         return _A(policy_id, ITEM_LABEL,
@@ -128,19 +125,16 @@ def _scan_good_wins(policy_id: str, params: dict[str, Any], sections: dict[str, 
     out, items = _list_state(policy_id, sections, name)
     if out:
         return out
-    good_labelled = good_unlabelled = unusable = 0
+    what = params["what"]
+    good_unlabelled = unusable = False
     for item in items:
         state = _flag(item, field, True)              # "bad" here means the field is true, the wanted state
         if state == "bad":
             if label in item:
-                good_labelled += 1
-            else:
-                good_unlabelled += 1
+                return _rec(policy_id, "met", "enabled_found", f"Requirement met: {what}.", "flag_true")
+            good_unlabelled = True
         elif state == "unusable":
-            unusable += 1
-    what = params["what"]
-    if good_labelled:
-        return _rec(policy_id, "met", "enabled_found", f"Requirement met: {what}.", "flag_true")
+            unusable = True
     if good_unlabelled:
         return _A(policy_id, ITEM_LABEL,
                   f"Data unusable: an object in {name} shows that {what} but carries no identity; the policy was not assessed.",

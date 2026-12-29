@@ -1184,6 +1184,24 @@ def test_split_user_exclusions_raise_the_split_finding_and_fail_the_single_polic
         assert _status(controls, framework, control_id) == "fail", (framework, control_id)
 
 
+@pytest.mark.parametrize("count", [5, 10, 11, 27])
+def test_split_policy_description_counts_all_unsanctioned_exclusions(tmp_path: Path, count: int) -> None:
+    excludes = [f"u-{index:03}" for index in range(1, count + 1)]
+    first = _policy("ca-1", users=_all_users(excludeUsers=[*excludes, "u-emergency"]))
+    second = _policy("ca-2", users=_all_users(excludeUsers=["u-000", "u-emergency"]))
+    _, findings, _ = _run(tmp_path, [first, second], accounts=["u-emergency"], users=_users(40))
+    finding = _rules(findings)["ca.mfa_split_across_policies"]
+    policies = {row["policy_id"]: row["exclusions"] for row in finding["returned_value"]["policy_exclusions"]}
+    assert len(policies["ca-1"]) == min(count, 10)
+    assert "u-emergency" not in {row["id"] for row in policies["ca-1"]}
+    assert len(policies["ca-2"]) == 1
+    text = finding["description"]
+    if count > 5:
+        assert f"and {count - 5} more" in text
+    else:
+        assert " more" not in text
+
+
 def test_an_incomplete_set_does_not_let_a_role_nobody_is_known_to_hold_read_not_enforced() -> None:
     excludes_exchange = _policy("all", users=_all_users(excludeRoles=[EXCHANGE_ADMIN]))
     scope = _scope({ADMIN_A: (GLOBAL_ADMIN,)}, complete=False)

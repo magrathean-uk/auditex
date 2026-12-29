@@ -318,6 +318,10 @@ def _reduce(section: str, group: list[_Placed]) -> Any:
     if any(entry.value is UNUSABLE for entry in group):
         return UNUSABLE
     try:
+        if reducer == "max":
+            highest = max(entry.rank for entry in group)
+            tiers = _tiers([entry for entry in group if entry.rank == highest])
+            return _withhold(_max(tiers), tiers, semantics["fields"])
         tiers = _tiers(group)
         if reducer == "merge":
             return _withhold(_merge(tiers), tiers, semantics["fields"])
@@ -325,7 +329,7 @@ def _reduce(section: str, group: list[_Placed]) -> Any:
             return _list(tiers)
         if reducer == "max_map":
             return _max_map(tiers, next(iter(semantics["fields"])), semantics["key"])
-        return _withhold(_max(tiers), tiers[:1], semantics["fields"])
+        raise ValueError(f"Unknown reducer: {reducer}")
     except _Tie:
         return UNUSABLE
 
@@ -413,9 +417,12 @@ def _state(units: Units, unit: str, section: str) -> str | None:
     if value is MISSING:
         return None
     state = value.get("serviceState") if isinstance(value, dict) else None
-    if not isinstance(state, str) or state.upper() not in {"ENABLED", "DISABLED"}:
+    if not isinstance(state, str) or not state.isascii():
         return UNKNOWN
-    return ON if state.upper() == "ENABLED" else OFF
+    state = state.upper()
+    if state == "ENABLED":
+        return ON
+    return OFF if state == "DISABLED" else UNKNOWN
 
 
 def service_on(units: Units, unit: str, service: str) -> str:

@@ -244,8 +244,10 @@ def _oauth_config(tmp_path: Path, scopes: tuple[str, ...]) -> google_auth.Google
 
 
 def _write_cache(tmp_path: Path, **info: Any) -> None:
-    (tmp_path / "cache").mkdir(exist_ok=True)
-    (tmp_path / "cache" / "token.json").write_text(json.dumps({"client_id": "constructed-client", **info}), encoding="utf-8")
+    path = tmp_path / "cache" / "token.json"
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.write_text(json.dumps({"client_id": "constructed-client", **info}), encoding="utf-8")
+    os.chmod(path, 0o600)
 
 
 def test_r059_cached_token_without_the_new_scopes_is_re_consented(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:

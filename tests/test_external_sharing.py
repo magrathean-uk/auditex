@@ -510,6 +510,20 @@ def test_onedrive_site_and_reference_caps_preserve_order_and_full_counts(count: 
     assert len(refs) == min(count, 25)
 
 
+@pytest.mark.parametrize("outside_limit", [False, True])
+def test_onedrive_cites_the_site_whose_sharing_caused_the_finding(outside_limit: bool) -> None:
+    offender = 25 if outside_limit else 24
+    sites = [{**row, "id": f"site-{index:02}", "sharingCapability": ANYONE if index == offender else "disabled"}
+             for index, row in enumerate(_personal(30, source="site"))]
+    snapshot = _onedrive_snapshot({"sharingCapability": "disabled"}, sites)
+    finding, = _rules(build_findings([], normalized_snapshot=snapshot), "onedrive.external_sharing_enabled")
+    refs = finding["evidence_refs"]
+    assert refs[0]["artifact_path"] == "normalized/sharepoint_tenant_settings.json"
+    site_refs = [row for row in refs if row["artifact_path"] == "normalized/onedrive_posture_objects.json"]
+    assert len(site_refs) == 25
+    assert site_refs[0]["record_key"].endswith(f"site-{offender:02}")
+
+
 @pytest.mark.parametrize(
     ("capability", "severity"),
     [(ANYONE, "high"), ("externalUserSharingOnly", "low"), ("existingExternalUserSharingOnly", None), ("disabled", None)],

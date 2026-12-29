@@ -86,7 +86,7 @@ def _device(device_id: str, system: str, version: str) -> dict:
 
 def _eol_rows(devices: list[dict]) -> tuple[dict, list[dict]]:
     snapshot = build_normalized_snapshot(
-        tenant_name="acme", run_id="r", collector_payloads={"intune": {"managedDevices": {"value": devices}}}
+        tenant_name="acme", run_id="r", collector_payloads={"intune": {"managedDevices": {"value": devices}}}, as_of=_NOW,
     )
     findings = build_findings([], normalized_snapshot=snapshot, now=_NOW)
     alignment = build_baseline_alignment(

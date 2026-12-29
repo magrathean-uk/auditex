@@ -33,10 +33,11 @@ EXCHANGE_PERMISSION_GRANTS = (
 GOOGLE_PROVIDER_ALIASES = {"google", "google_workspace", "workspace"}
 M365_PROVIDER_ALIASES = {"m365", "entra", "microsoft365", "microsoft_365"}
 
+GOOGLE_CREDENTIALS_URL = "https://developers.google.com/workspace/guides/create-credentials"
 GOOGLE_SOURCE_REFERENCES = [
     {
         "name": "Google Workspace domain-wide delegation",
-        "url": "https://developers.google.com/workspace/guides/create-credentials",
+        "url": GOOGLE_CREDENTIALS_URL,
     },
     {
         "name": "Admin SDK Directory API",
@@ -411,6 +412,15 @@ def build_m365_setup_guide(
         elif warning["permission"] in sharepoint_permissions and "FullControl" in warning["permission"]:
             warning["note"] = SHAREPOINT_FULLCONTROL_BLAST_RADIUS
 
+    if "power_platform" in selected:
+        broad_permissions.append({
+            "permission": "Management application (Power Platform)",
+            "risk": "write_capable",
+            "note": "A Power Platform Administrator registers the app before the audit. The registration grants "
+                    "Power Platform Administrator capabilities, including writes. Auditex reads settings and evidence. "
+                    "Remove the registration after the engagement.",
+        })
+
     collection_notices = collector_activity_notices(selected, "app")
     setup_steps = [
         f"Give the tenant administrator {READER_APP_GUIDE}: it lists every permission, role and setting the reader "
@@ -522,6 +532,7 @@ def build_m365_setup_guide(
 
 def render_setup_guide_markdown(payload: Mapping[str, Any]) -> str:
     provider = str(payload.get("provider") or "")
+    google_oauth = provider == "google_workspace" and payload.get("auth") == "oauth"
     lines = [
         f"# Auditex Setup Guide: {provider}",
         "",
@@ -538,7 +549,11 @@ def render_setup_guide_markdown(payload: Mapping[str, Any]) -> str:
         lines.append(f"- `{collector}`")
 
     if provider == "google_workspace":
-        lines.extend(["", "## OAuth Scopes", "", "Paste this comma-separated value into Google Admin domain-wide delegation:", "", "```text", str(payload.get("scopes_csv") or ""), "```"])
+        scope_instruction = (
+            "Configure the OAuth consent screen for the desktop client with these scopes."
+            if google_oauth else "Paste this comma-separated value into Google Admin domain-wide delegation."
+        )
+        lines.extend(["", "## OAuth Scopes", "", scope_instruction, "", "```text", str(payload.get("scopes_csv") or ""), "```"])
         optional_scopes = [_mapping(row) for row in payload.get("optional_scopes") or []]
         if optional_scopes:
             lines.extend(["", "Optional scopes in that value (leaving one out fails only the read it serves):", ""])
@@ -614,7 +629,9 @@ def render_setup_guide_markdown(payload: Mapping[str, Any]) -> str:
     lines.extend(["", "## Sources", ""])
     for source in payload.get("source_references") or []:
         row = _mapping(source)
-        lines.append(f"- [{_md(row.get('name'))}]({_md(row.get('url'))})")
+        url = row.get("url")
+        name = "Google Workspace OAuth credentials" if google_oauth and url == GOOGLE_CREDENTIALS_URL else row.get("name")
+        lines.append(f"- [{_md(name)}]({_md(url)})")
 
     return "\n".join(lines).rstrip() + "\n"
 

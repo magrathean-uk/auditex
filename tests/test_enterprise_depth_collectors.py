@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import csv
+
 from azure_tenant_audit.collectors.app_consent import AppConsentCollector
 from azure_tenant_audit.collectors.consent_policy import ConsentPolicyCollector
 from azure_tenant_audit.collectors.domains_hybrid import DomainsHybridCollector
@@ -625,6 +627,43 @@ def test_reports_usage_collector_collects_csv_report_samples() -> None:
     assert result.payload["oneDriveUsageAccountDetail"]["value"][0]["Owner Principal Name"] == "user@contoso.test"
     assert result.payload["concealed_names"] is False
     assert result.coverage[0]["name"] == "reportSettings"
+
+
+
+def test_reports_usage_retains_the_same_ordered_prefix_and_limit_markers():
+    class Client(_ReportsUsageClient):
+        def get_content(self, path):
+            return "Count,Label\n" + "".join(f"{i},row {i}\n" for i in range(104))
+
+    collector = ReportsUsageCollector()
+    expected = [{"Count": str(i), "Label": f"row {i}"} for i in range(104)]
+    report = "mailboxUsageDetail"
+    for limit, count, status in (({}, 100, "ok"), ({"top": 2}, 2, "partial"), ({"top": 0}, 104, "ok")):
+        result = collector.run({"client": Client(), **limit})
+        section = result.payload[report]
+        coverage = next(row for row in result.coverage if row["name"] == report)
+        assert section["value"] == expected[:count]
+        assert (coverage["item_count"], coverage["status"]) == (count, status)
+        assert bool(coverage.get("bounded_sample")) == (not limit)
+        assert bool(section.get("collection_truncated")) == (status == "partial")
+        if status == "partial":
+            assert (section["result_limit"], section["truncation_reason"]) == (2, "operator_limit")
+
+
+def test_reports_usage_still_checks_for_csv_errors_beyond_the_limit():
+    class Client(_ReportsUsageClient):
+        def get_content(self, path):
+            content = "Count,Label\n1,first\n"
+            if "MailboxUsageDetail" in path:
+                content += "2," + "x" * (csv.field_size_limit() + 1) + "\n"
+            return content
+
+    result = ReportsUsageCollector().run({"client": Client(), "top": 1})
+    assert result.status == "partial"
+    section = result.payload["mailboxUsageDetail"]
+    assert "value" not in section
+    assert "field larger than field limit" in section["error"]
+    assert result.payload["oneDriveUsageAccountDetail"]["value"] == [{"Count": "1", "Label": "first"}]
 
 
 def test_reports_usage_reads_report_settings_first_and_flags_concealed_names() -> None:

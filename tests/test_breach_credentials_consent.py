@@ -125,7 +125,6 @@ def test_privileged_app_credential_is_high_and_a_rotation_is_medium() -> None:
 
     rotation = _privileged_app_snapshot([_cred("old", 200, end=-10), _cred("new", 4)])
     # the old secret ends 14 days after the new one starts, so the new one reads as a rotation
-    rotation["application_credential_objects"]["records"][0]["password_credentials"][0]["end_date_time"] = _ago(-10)
     assert [f["severity"] for f in _run(credentials.privileged_app_credential_added, rotation)] == ["medium"]
 
     distant = _privileged_app_snapshot([_cred("old", 200, end=100), _cred("new", 4)])

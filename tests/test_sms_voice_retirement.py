@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from azure_tenant_audit import sms_voice_retirement
 from azure_tenant_audit.autopilot import is_evidence_gap
 from azure_tenant_audit.baselines import rule_evidence_collectors, rule_inputs_gap
 from azure_tenant_audit.findings import _FALLBACK_FINDING_TEMPLATES, build_findings
@@ -369,6 +370,25 @@ def test_the_registration_record_keeps_the_method_types_and_nothing_else() -> No
 
     assert record["methods_registered"] == ["mobilePhone"] and record["mfa_phone_only"] == "yes"
     assert "7700" not in json.dumps(record) and "defaultMfaMethod" not in json.dumps(record)
+
+
+@pytest.mark.parametrize(("registered", "methods", "state", "reason"), [
+    (True, None, "not_determined", "method_names_not_returned"),
+    (True, [], "not_determined", "no_mfa_method_listed"),
+    (True, ["EMAIL", "mObIlEpHoNe"], "yes", None),
+    (True, ["OneUnknown", "MobilePhone", "anotherUnknown"], "not_determined", "method_not_classified"),
+    (False, ["MobilePhone"], "not_determined", "registration_contradicts_itself"),
+    (False, ["mobilePhone", "FIDo2"], "no", None),
+])
+def test_registration_methods_keep_their_classification_and_original_order(registered, methods, state, reason):
+    fields = sms_voice_retirement.registration_fields({"isMfaRegistered": registered, "methodsRegistered": methods})
+    assert fields == {"methods_registered": methods, "mfa_phone_only": state, "mfa_phone_only_reason": reason}
+
+
+def test_unclassified_methods_keep_original_spelling_duplicates_and_order():
+    assert sms_voice_retirement.unclassified_methods(["OneUnknown", "MobilePhone", "anotherUnknown", "OneUnknown"]) == [
+        "OneUnknown", "anotherUnknown", "OneUnknown",
+    ]
 
 
 def test_a_missing_registration_row_keeps_the_account_question_open() -> None:

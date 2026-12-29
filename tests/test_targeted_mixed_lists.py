@@ -45,8 +45,12 @@ def test_offline_list_diagnostics_never_reach_files_stdout_or_logs(tmp_path, cap
     cli.run_offline(source, tmp_path / "runs", "acme", "mixed")
     run = tmp_path / "runs/acme-mixed"
     assert (run / "run-manifest.json").is_file()
-    leaks = [(str(path.relative_to(run)), canary) for path in run.rglob("*") if path.is_file()
-             for canary in CANARIES if canary.encode() in path.read_bytes()]
+    encoded_canaries = [(canary, canary.encode()) for canary in CANARIES]
+    leaks = []
+    for path in run.rglob("*"):
+        if path.is_file():
+            data = path.read_bytes()
+            leaks.extend((str(path.relative_to(run)), canary) for canary, encoded in encoded_canaries if encoded in data)
     assert leaks == []
     captured = capsys.readouterr()
     assert all(canary not in captured.out + captured.err + caplog.text for canary in CANARIES)

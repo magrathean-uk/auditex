@@ -845,6 +845,7 @@ commandnotauthenticated
 commandnotavailable
 commandnotfound
 commandoptionalfailure
+commandoutputcut
 commandoutputempty
 commandoutputoverlimit
 commandoutputparseerror

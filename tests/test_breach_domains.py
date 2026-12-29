@@ -77,7 +77,6 @@ def test_short_audit_span_is_partial_with_the_span_days() -> None:
     assert domains.partials(snapshot, window_days=30) == {FED: "audit_span_short:7", ADDED: "audit_span_short:7"}
     assert domains.partials(_snapshot(), window_days=30) == {}
     assert domains.partials(snapshot, window_days=7) == {}
-    assert domains.partials(_snapshot(), window_days=30) == {}
 
 
 def test_failed_or_cut_activity_reads_are_partial_or_not_assessed() -> None:

@@ -60,17 +60,14 @@ def test_the_token_set_comes_from_the_tokenizer_definitions_of_the_supported_fam
 
 
 def test_every_special_token_reaches_the_client_escaped() -> None:
-    planted = _planted()
+    planted = [*_planted(), "[args]", "[call_id]", "<|im_start|>", "[ ARGS ]"]
     rows = [f"x{token}y" for token in planted]
-    rows += [f"x{token.lower()}y" for token in ("[ARGS]", "[CALL_ID]", "<|IM_START|>")] + ["x[ ARGS ]y"]
     result = client.call(_echo_server(rows), "auditex_diff_runs", {})
     shown = _payload(result)["changes"]["rows"]
     wire = client.wire(result)
-    for token, value in zip(planted, shown, strict=False):
-        assert value == f"x<U+{ord(token[0]):04X}>{token[1:]}y", (token, value)
-        assert token not in client.text(result) and token not in wire, token
-    for value in shown[len(planted):]:
-        assert value.startswith("x<U+") and value.endswith("y"), value
+    assert shown == [f"x<U+{ord(token[0]):04X}>{token[1:]}y" for token in planted]
+    text = client.text(result)
+    assert all(token not in text and token not in wire for token in planted)
     plain = _payload(client.call(_echo_server(["MS.AAD.1.1v1", "x < y > z [1]", "<b>bold</b>", "[NOTE]"]),
                                        "auditex_diff_runs", {}))["changes"]["rows"]
     assert plain == ["MS.AAD.1.1v1", "x < y > z [1]", "<b>bold</b>", "[NOTE]"]
@@ -147,7 +144,8 @@ def test_the_client_lists_every_tool_with_its_annotation(mode: str) -> None:
     assert {tool.name: tool.annotations.read_only_hint for tool in listed} == expected
     assert set(expected.values()) == {True, False}
     for tool in listed:
-        assert ("result_page" in tool.input_schema["properties"]) == expected[tool.name] or tool.name == "auditex_google_doctor"
+        paged = expected[tool.name] and tool.name != "auditex_google_doctor"
+        assert ("result_page" in tool.input_schema["properties"]) == paged, tool.name
 
 
 @pytest.mark.parametrize("mode", client.MODES)
@@ -158,11 +156,14 @@ def test_the_budget_holds_for_the_whole_response_the_client_receives(mode: str) 
     pages = _payload(first)["result_truncated"]["pages"]
     assert pages > 1
     for page in range(1, pages + 1):
-        result = client.call(server, "auditex_rules_inventory", {"result_page": page}, mode=mode)
+        result = first if page == 1 else client.call(server, "auditex_rules_inventory", {"result_page": page}, mode=mode)
+        payload = _payload(result)
+        truncation = payload["result_truncated"]
+        assert (truncation["page"], truncation["pages"]) == (page, pages)
         message = f'{{"jsonrpc":"2.0","id":{page},"result":{client.wire(result)}}}'
         measured = mcp_text.emitted_size(result.structured_content["result"])
         assert len(message.encode("utf-8")) <= measured <= mcp_text.RESULT_BUDGET_BYTES, page
-        assert "result_verdicts" in _payload(result)
+        assert "result_verdicts" in payload
 
 
 def test_an_oversized_base_response_fits_the_budget_on_every_page(_root: Path) -> None:
@@ -693,11 +694,17 @@ def _gone(pid: int) -> bool:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
+    if sys.platform == "linux":
+        # A stopped child can await reaping by PID 1 in a test container.
+        try:
+            status = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return True
+        return status.rpartition(") ")[2].startswith("Z ")
     return False
 
 
-@pytest.mark.parametrize("ending", ["cancelled", "closed"])
-def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_root: Path, ending: str) -> None:
+def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_root: Path) -> None:
     """A running audit held the event loop: no ping, no read tool and no cancellation until it had finished."""
     import anyio
     from mcp import MCPDeprecationWarning
@@ -739,9 +746,6 @@ def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_
                 second = _payload(await session.call_tool("auditex_run_offline_validation", {"out_dir": "second"}))
             assert second["error_class"] == "command_running" and "auditex_run_offline_validation" in second["error"]
             assert len(started) == 1
-            if ending == "closed":
-                tasks.cancel_scope.cancel()
-                return
             first.cancel()
             await until(lambda: _gone(int(pid_file.read_text())))
             pid_file.unlink()
@@ -751,6 +755,76 @@ def test_the_server_answers_while_a_command_runs_and_stops_it_with_its_request(_
 
     anyio.run(scenario)
     anyio.run(until, lambda: _gone(int(pid_file.read_text())))
+
+
+def test_losing_the_transport_stops_the_active_command_and_its_child(_root: Path) -> None:
+    from contextlib import asynccontextmanager
+    from signal import SIGTERM
+    from threading import Event
+
+    import anyio
+    from mcp.client import Client
+    from mcp.shared.exceptions import MCPError
+    from mcp.shared.memory import create_client_server_memory_streams
+
+    from auditex.command_runner import run_cli_command
+    from auditex.mcp_registry import register_mcp_tools
+
+    pid_file = _root / "command.pid"
+    script = "sleep 60 & echo $! > \"$1.tmp\" && mv \"$1.tmp\" \"$1\"; wait"
+    worker_done = Event()
+
+    def audit(out_dir: str, sample_path: str = "", tenant_name: str = "sample") -> dict:
+        try:
+            return run_cli_command(["sh", "-c", script, "sh", str(pid_file)], timeout_seconds=25)
+        finally:
+            worker_done.set()
+
+    server = client.bare_server()
+    register_mcp_tools(server, {"auditex_run_offline_validation": audit}, include_active=True)
+
+    async def until(condition) -> None:
+        while not condition():
+            await anyio.sleep(0.02)
+
+    async def scenario() -> None:
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            low_level = server._lowlevel_server
+            request_done = anyio.Event()
+
+            @asynccontextmanager
+            async def transport():
+                yield client_streams
+
+            async def pending(session: Client) -> None:
+                try:
+                    await session.call_tool("auditex_run_offline_validation", {"out_dir": "first"})
+                except MCPError as exc:
+                    assert "closed" in str(exc).lower()
+                finally:
+                    request_done.set()
+
+            async with anyio.create_task_group() as server_tasks:
+                server_tasks.start_soon(low_level.run, *server_streams, low_level.create_initialization_options())
+                async with Client(transport(), mode="legacy") as session, anyio.create_task_group() as requests:
+                    requests.start_soon(pending, session)
+                    with anyio.fail_after(15):
+                        await until(pid_file.exists)
+                    pid = int(pid_file.read_text())
+                    assert not request_done.is_set() and not worker_done.is_set() and not _gone(pid)
+                    try:
+                        await client_streams[1].aclose()  # EOF while the client request is still pending.
+                        with anyio.fail_after(5):
+                            await request_done.wait()
+                            await until(lambda: worker_done.is_set() and _gone(pid))
+                    finally:
+                        if not _gone(pid):
+                            try:
+                                os.kill(pid, SIGTERM)
+                            except ProcessLookupError:
+                                pass
+
+    anyio.run(scenario)
 
 
 def test_sdk_error_scrubs_host_paths(_root: Path) -> None:

@@ -1720,7 +1720,9 @@ def _cross_tenant_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -
     return next((gap for record in records if (gap := _cross_tenant_access_gap(record, key))), None)
 
 
-def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
+def _inputs_gap(
+    rule_id: str, snapshot: Mapping[str, Any] | None, *, registration_gaps: dict[str, str | None] | None = None,
+) -> str | None:
     """Why a rule's inputs were absent, or ``None`` when the evidence it reads is present."""
     namespace = rule_id.split(".", 1)[0]
     if rule_id in _BREACH_DOMAIN_RULES:
@@ -1775,11 +1777,18 @@ def _inputs_gap(rule_id: str, snapshot: Mapping[str, Any] | None) -> str | None:
         return _signin_inputs_gap(snapshot, rule_id)
     if rule_id in _STRENGTH_SMS_VOICE_RULES:
         return _strength_sms_voice_inputs_gap(snapshot, rule_id)
-    if rule_id.startswith("identity.mfa_phone_only"):
-        return _phone_only_inputs_gap(snapshot, rule_id)
-    if rule_id in _REGISTRATION_REPORT_RULE_SCOPES:
-        gap = _admin_set_inputs_gap(snapshot, rule_id) if rule_id in _ADMIN_SET_RULES else None
-        return gap or _registration_report_inputs_gap(snapshot, rule_id)
+    phone_only = rule_id.startswith("identity.mfa_phone_only")
+    if phone_only or rule_id in _REGISTRATION_REPORT_RULE_SCOPES:
+        if registration_gaps is not None and rule_id in registration_gaps:
+            return registration_gaps[rule_id]
+        if phone_only:
+            gap = _phone_only_inputs_gap(snapshot, rule_id)
+        else:
+            admin_gap = _admin_set_inputs_gap(snapshot, rule_id) if rule_id in _ADMIN_SET_RULES else None
+            gap = admin_gap or _registration_report_inputs_gap(snapshot, rule_id)
+        if registration_gaps is not None:
+            registration_gaps[rule_id] = gap
+        return gap
     if rule_id in _ADMIN_SET_RULES:
         return _admin_set_inputs_gap(snapshot, rule_id)
     if rule_id in _SITE_PERMISSION_RULES and (gap := _site_permission_inputs_gap(snapshot)):
@@ -1840,6 +1849,8 @@ def _rule_evaluation(
     not_applicable_collectors: set[str] | None = None,
     licence_limited_collectors: Collection[str] = (),
     unevaluated: Mapping[str, str] | None = None,
+    *,
+    registration_gaps: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Status of one rule. ``pass`` needs the rule to have been evaluated, not just no finding.
 
@@ -1864,12 +1875,13 @@ def _rule_evaluation(
     if "identity_governance" in licence_limited_collectors:
         not_applicable_for_rule.add("identity_governance")
     if rule_id in INPUT_JUDGED_RULES:
-        reason = _inputs_gap(rule_id, snapshot)
+        reason = _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps)
     elif not collectors:
         reason = "no_collector_mapping"
     else:
         incomplete = unmet_rule_collectors(rule_id, complete=complete_for_rule, not_applicable=not_applicable_for_rule)
-        reason = f"collector_not_complete:{','.join(incomplete)}" if incomplete else _inputs_gap(rule_id, snapshot)
+        reason = (f"collector_not_complete:{','.join(incomplete)}" if incomplete
+                  else _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps))
     if accepted and rule_id == _STANDING_PRIVILEGE_RULE and reason == _SCHEDULES_NOT_READ and snapshot is not None:
         # The assignments that were found are the accepted finding itself, not a sign of a cut read.
         reason = standing_privileged_assignments(snapshot)[1]
@@ -2001,6 +2013,9 @@ def build_baseline_alignment(
         unevaluated.update(_attack_route_gaps(normalized_snapshot, now=breach_as_of, attack_graph=attack_graph))
     basis_requirements = _shipped_verdict_basis_requirements() if mappings is None else {}
 
+    # Registration gaps depend only on the rule and this snapshot. Each framework still decides findings,
+    # waivers and basis requirements independently and receives its own rule status dict.
+    registration_gaps: dict[str, str | None] = {}
     frameworks: dict[str, Any] = {}
     for framework in BASELINE_FRAMEWORK_KEYS:
         # A finding that did not breach this framework's own bound is not an open finding for it.
@@ -2034,6 +2049,7 @@ def build_baseline_alignment(
                     not_applicable,
                     licence_limited,
                     unevaluated,
+                    registration_gaps=registration_gaps,
                 ),
                 open_by_rule=open_by_rule,
                 control_status=_control_status,
@@ -2054,6 +2070,7 @@ def build_baseline_alignment(
                     not_applicable,
                     licence_limited,
                     unevaluated,
+                    registration_gaps=registration_gaps,
                 )
                 for rule_id in rule_ids
             ]

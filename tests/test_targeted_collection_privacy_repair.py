@@ -456,8 +456,10 @@ def test_malicious_callback_output_never_reaches_an_event_or_the_return(live, tr
     live(json.dumps([{**SETTINGS, "TargetedUsersToProtect": TARGETS}]))
     response, events = _run(response_transform=transform)
     assert _leaks(response, events) == []
-    assert response.get("error_class") in KNOWN_CLASSES, "a refused callback becomes a fixed class"
-    assert all(value in KNOWN_CLASSES for value in _completed_classes(events))
+    assert response.get("error_class") in KNOWN_CLASSES - {None}, "a refused callback becomes a fixed class"
+    assert "value" not in response
+    completed = [(details["status"], details["error_class"]) for event, _, details in events if event == "command.completed"]
+    assert completed == [("failed", response["error_class"])]
     assert all(type(response[key]) in (int, float) for key in ("return_code", "duration_ms") if key in response)
 
 

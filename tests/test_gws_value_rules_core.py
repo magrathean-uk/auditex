@@ -605,6 +605,8 @@ def _status(state):
 @pytest.mark.parametrize("unit_state, top_state, expected", [
     ("ENABLED", "DISABLED", "on"),
     ("enabled", None, "on"),
+    ("diSableD", "ENABLED", "off"),
+    ("D\u0131SABLED", "DISABLED", "unknown"),
     ("DISABLED", "ENABLED", "off"),
     ("DISABLED", None, "off"),
     (None, "ENABLED", "on"),

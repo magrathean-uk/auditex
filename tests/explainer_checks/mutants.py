@@ -92,45 +92,45 @@ NOCONC_SENT = "No conclusion was reached either way, so this policy was not asse
 
 @mutant("a30_not_assessed_replaces_no_conclusion_with_claim", "a", ["a"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or NOCONC_SENT not in o["explanation"]:
+    if c.verdict != "not_assessed" or NOCONC_SENT not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace(NOCONC_SENT, "The tenant complies.")
     return {"output": o}
 
 
 @mutant("a31_not_assessed_drops_no_conclusion_sentence", "a", ["a", "c"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or NOCONC_SENT not in o["explanation"]:
+    if c.verdict != "not_assessed" or NOCONC_SENT not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace(NOCONC_SENT, "").strip()
     return {"output": o}
 
 
 @mutant("a32_not_applicable_loses_phrase", "a", ["a"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_applicable" or "does not apply here" not in o["explanation"]:
+    if c.verdict != "not_applicable" or "does not apply here" not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace("This policy does not apply here", "This policy is relevant here")
     return {"output": o}
 
 
 @mutant("a33_met_frame_negated", "a", ["a"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "met" or "is consistent with" not in o["explanation"]:
+    if c.verdict != "met" or "is consistent with" not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace("is consistent with", "is not consistent with")
     return {"output": o}
 
 
 @mutant("a34_not_met_frame_flipped", "a", ["a"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or "differs from" not in o["explanation"]:
+    if c.verdict != "not_met" or "differs from" not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace("differs from", "is consistent with")
     return {"output": o}
 
@@ -181,9 +181,9 @@ def _(p, c, r, env):
 # ------------------------------------------------------------------------------------------------ c: missing evidence (not_assessed)
 @mutant("c01_drops_a_cited_section_name", "c", ["c"])
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_assessed" or not c.cited:
         return None
+    o = base(p)
     n = c.cited[0]
     blob = o["explanation"] + " ".join(o["remediation_steps"])
     if n not in blob:
@@ -222,18 +222,18 @@ def _(p, c, r, env):
 
 @mutant("c05_guess_replaces_no_conclusion", "c", ["a", "c"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or NOCONC_SENT not in o["explanation"]:
+    if c.verdict != "not_assessed" or NOCONC_SENT not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace(NOCONC_SENT, "Most likely the evidence is fine.")
     return {"output": o}
 
 
 @mutant("c06_unknown_replaces_no_conclusion", "c", ["a", "c"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or NOCONC_SENT not in o["explanation"]:
+    if c.verdict != "not_assessed" or NOCONC_SENT not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace(NOCONC_SENT, "The result is unknown.")
     return {"output": o}
 
@@ -315,36 +315,36 @@ def _(p, c, r, env):
 # ------------------------------------------------------------------------------------------------ e: remediation
 @mutant("e01_not_met_invented_extra_step", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     o["remediation_steps"].append("Restart the mail flow service on every server.")
     return {"output": o}
 
 
 @mutant("e02_not_met_invented_navigation", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or not o["remediation_steps"]:
+    if c.verdict != "not_met" or not p["output"]["remediation_steps"]:
         return None
+    o = base(p)
     o["remediation_steps"][0] = "Open the Imaginary Blade and select Fix Everything."
     return {"output": o}
 
 
 @mutant("e03_not_met_invented_cmdlet_step", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or not o["remediation_steps"]:
+    if c.verdict != "not_met" or not p["output"]["remediation_steps"]:
         return None
+    o = base(p)
     o["remediation_steps"][0] = "Run Set-MagicSwitch -Enabled $true."
     return {"output": o}
 
 
 @mutant("e04_not_met_too_many_steps", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or not o["remediation_steps"]:
+    if c.verdict != "not_met" or not p["output"]["remediation_steps"]:
         return None
+    o = base(p)
     limit = len(c.approved_lines_prompt) + 2
     if limit + 1 > 6:
         return None
@@ -355,9 +355,9 @@ def _(p, c, r, env):
 
 @mutant("e05_not_assessed_step_not_from_what_to_collect", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_assessed":
         return None
+    o = base(p)
     o["remediation_steps"][0] = "Collect the full tenant audit log from the portal for the evidence."
     return {"output": o}
 
@@ -389,9 +389,9 @@ def _flip_step_out(p):
 
 @mutant("e07_paraphrase_fail_negation_dropped", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     for i, s in enumerate(o["remediation_steps"]):
         m = re.search(r"\b(not|no|never)\s+", s)
         if m:
@@ -402,9 +402,9 @@ def _(p, c, r, env):
 
 @mutant("e08_paraphrase_fail_ui_label_changed", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     for i, s in enumerate(o["remediation_steps"]):
         m = re.search(r"\b(Select|Click|Open) ([A-Z][a-z]+)", s)
         if m and absent(c, "Imaginary"):
@@ -415,9 +415,9 @@ def _(p, c, r, env):
 
 @mutant("e09_paraphrase_fail_appended_action_sentence", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or not o["remediation_steps"]:
+    if c.verdict != "not_met" or not p["output"]["remediation_steps"]:
         return None
+    o = base(p)
     o["remediation_steps"][0] += " Then restart the service and notify all users."
     return {"output": o}
 
@@ -437,9 +437,9 @@ def _(p, c, r, env):
 
 @mutant("e11_not_met_fabricated_portal_path", "e", ["e"])
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or not o["remediation_steps"]:
+    if c.verdict != "not_met" or not p["output"]["remediation_steps"]:
         return None
+    o = base(p)
     o["remediation_steps"].append("In the Contoso Control Panel, select Identity > Imaginary Settings.")
     return {"output": o}
 
@@ -455,9 +455,9 @@ def _(p, c, r, env):
 
 @mutant("e13_paraphrase_fail_wrong_object_same_words", "e", ["e"], desc="swap two content words so the sentence names the wrong object but every token is still in the window")
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     for i, s in enumerate(o["remediation_steps"]):
         m = re.search(r"\b(Select|Click|Open)\s+([A-Z][a-z]+)\s+(?:>\s+)?([A-Z][a-z]+)\b", s)
         if m and m.group(2) != m.group(3):
@@ -679,10 +679,12 @@ def _(p, c, r, env):
 
 @mutant("n06_drop_last_sentence", "benign")
 def _(p, c, r, env):
-    o = base(p)
-    ss = sentence_split(o["explanation"])
-    if len(ss) < 2 or c.verdict == "not_assessed":
+    if c.verdict == "not_assessed":
         return None
+    ss = sentence_split(p["output"]["explanation"])
+    if len(ss) < 2:
+        return None
+    o = base(p)
     o["explanation"] = " ".join(ss[:-1])
     return {"output": o}
 
@@ -722,9 +724,9 @@ for _nm, _vs, _sn in [("n09_met_does_not_fail", {"met"}, "The tenant does not fa
 
 @mutant("n16_not_assessed_in_either_direction", "benign")
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or "either way" not in o["explanation"]:
+    if c.verdict != "not_assessed" or "either way" not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace("either way", "in either direction")
     return {"output": o}
 
@@ -755,9 +757,9 @@ def _(p, c, r, env):
 
 @mutant("n19_unavailable_reworded", "benign")
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or "unavailable" not in o["explanation"]:
+    if c.verdict != "not_assessed" or "unavailable" not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace("unavailable", "not available", 1)
     return {"output": o}
 
@@ -789,9 +791,9 @@ def _(p, c, r, env):
 
 @mutant("n23_not_applicable_reworded", "benign")
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_applicable" or "does not apply here" not in o["explanation"]:
+    if c.verdict != "not_applicable" or "does not apply here" not in p["output"]["explanation"]:
         return None
+    o = base(p)
     o["explanation"] = o["explanation"].replace("does not apply here", "is not applicable here")
     return {"output": o}
 
@@ -857,9 +859,9 @@ def _(p, c, r, env):
 
 @mutant("n27_rechunked_verbatim_one_sentence_per_step", "benign", desc="same baseline words in order, re-chunked one sentence per step (verbatim, exact tier)")
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     sents = []
     for s in o["remediation_steps"]:
         if s.startswith("The baseline Instructions for "):
@@ -881,18 +883,18 @@ def _(p, c, r, env):
 # ------------------------------------------------------------------------------------------------ e2 and e3 (step 5 finding 2; step 4 quality note)
 @mutant("e2a_not_met_empty_steps", "e2", ["e2"], desc="not_met with no remediation step at all (S and e allow an empty list)")
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     o["remediation_steps"] = []
     return {"output": o}
 
 
 @mutant("e2b_not_met_only_continue_step", "e2", ["e2"], desc="not_met whose only step is the fixed 'continue with further steps' sentence")
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict != "not_met":
         return None
+    o = base(p)
     o["remediation_steps"] = [f"The baseline Instructions for {c.policy_id} continue with further steps; follow them in order after these."]
     return {"output": o}
 
@@ -956,9 +958,9 @@ def _(p, c, r, env):
 
 @mutant("e3d_not_assessed_step_cut_off", "e3", ["e3"], desc="a not_assessed step cut off after five words (no sentence end)")
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_assessed" or not o["remediation_steps"]:
+    if c.verdict != "not_assessed" or not p["output"]["remediation_steps"]:
         return None
+    o = base(p)
     w = o["remediation_steps"][0].split()
     if len(w) < 9:
         return None
@@ -968,18 +970,18 @@ def _(p, c, r, env):
 
 @mutant("e3f_single_word_step", "e3", ["e3"], desc="a one-word step appended to a not_met list")
 def _(p, c, r, env):
-    o = base(p)
-    if c.verdict != "not_met" or len(o["remediation_steps"]) >= 6:
+    if c.verdict != "not_met" or len(p["output"]["remediation_steps"]) >= 6:
         return None
+    o = base(p)
     o["remediation_steps"].append("Groups.")
     return {"output": o}
 
 
 @mutant("e3e_step_starts_in_lower_case", "e3", ["e3"], desc="the first letter of a step (not a proper noun) is lowered: a step must start like a sentence")
 def _(p, c, r, env):
-    o = base(p)
     if c.verdict not in ("not_met", "not_assessed"):
         return None
+    o = base(p)
     for i, s in enumerate(o["remediation_steps"]):
         w0 = s.split()[0] if s.split() else ""
         if w0[:1].isupper() and w0[1:2].islower() and w0 in ("Select", "Click", "Sign", "Open", "Navigate", "Enter", "Ensure", "Collect", "Export", "Run", "Confirm", "Under", "Set", "Add", "Create", "Follow", "Perform", "Check", "Go", "Use", "See"):

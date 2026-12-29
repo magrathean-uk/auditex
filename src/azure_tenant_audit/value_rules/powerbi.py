@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 import re
+from itertools import islice
 
 from .catalogue import row_for
 from .record import _not_collected, _rec
 
-GUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+GUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 KNOWN_STATES = ("preMigration", "migrationInProgress", "unknownFutureValue")   # Graph enum; any other string is reported as unrecognised
 
 def _groups_state(entry):
@@ -19,7 +20,7 @@ def _groups_state(entry):
         return "unusable"
     if not groups:
         return "none"
-    ok = all(isinstance(g, dict) and isinstance(g.get("graphId"), str) and GUID.match(g["graphId"]) for g in groups)
+    ok = all(isinstance(g, dict) and isinstance(g.get("graphId"), str) and GUID.fullmatch(g["graphId"]) for g in groups)
     return "listed" if ok else "unusable"
 
 
@@ -49,7 +50,7 @@ def powerbi(policy_id, sections):
         return _rec(policy_id, "not_assessed", "data_unusable_settings_not_a_list",
                     "Data unusable: powerbi_tenant_settings is not a list of tenant-setting objects; the policy was not assessed.",
                     "settings_not_a_list", cite)
-    entries = [e for e in settings if isinstance(e, dict) and e.get("settingName") == name]
+    entries = list(islice((entry for entry in settings if isinstance(entry, dict) and entry.get("settingName") == name), 3))
     if not entries:
         cell = "settings_empty" if not settings else "setting_entry_missing"
         return _rec(policy_id, "not_assessed", "data_unavailable_setting_not_found",

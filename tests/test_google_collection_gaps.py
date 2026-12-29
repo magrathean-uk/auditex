@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from weakref import ref
 
 import pytest
 
@@ -464,6 +465,23 @@ def test_the_later_collectors_use_the_users_and_groups_that_the_directory_collec
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, top: int | None
 ) -> None:
     client = _FanoutClient(users=8, groups=8)
+    tracked = {}
+    directory_lists = google_run._directory_lists
+    write_raw = google_run.AuditWriter.write_raw
+
+    def track_lists(output):
+        lists = directory_lists(output)
+        tracked.update({name: ref(rows) for name, rows in lists.items()})
+        return lists
+
+    def verify_directory_lifetime(writer, name, payload):
+        if name == "google_gmail_settings":
+            assert set(tracked) == {"users", "groups"}
+            assert all(reference() is None for reference in tracked.values())
+        return write_raw(writer, name, payload)
+
+    monkeypatch.setattr(google_run, "_directory_lists", track_lists)
+    monkeypatch.setattr(google_run.AuditWriter, "write_raw", verify_directory_lifetime)
     monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True})
     monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
     monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_a, **_k: client)
@@ -475,6 +493,9 @@ def test_the_later_collectors_use_the_users_and_groups_that_the_directory_collec
 
     assert (client.listed.count("users"), client.listed.count("groups")) == (1, 1)
     (run_dir,) = tmp_path.iterdir()
+    raw = json.loads((run_dir / "raw/google_directory.json").read_text(encoding="utf-8"))
+    for name in tracked:
+        assert raw[name]["value"] == client.lists[name][:top]
     rows = {(row["collector"], row["name"]): row
             for row in json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))}
     for collector, name in (("google_gmail_settings", "users"), ("google_groups_settings", "groups")):

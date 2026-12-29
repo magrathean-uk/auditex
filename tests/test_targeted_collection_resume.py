@@ -268,3 +268,41 @@ def test_a_carried_bundle_with_stale_literals_is_minimised_before_reuse(harness)
     unbound = {**healthy, "antiPhishPolicies": {"value": [{"Identity": "Default",
                                                           "TargetedUsersCoverage": {"version": 1, "state": "not_collected"}}]}}
     assert resume_payload(unbound, SensitiveUsers(), None) == (unbound, True)
+
+
+@pytest.mark.parametrize("invalid_metadata", [
+    {"status": "partial"}, {"status": "complete"}, {"sample_truncated": True}, {"item_count": 2},
+    {"unknown_metadata": "unsupported"},
+], ids=["partial", "unsupported-status", "truncated", "count-mismatch", "unsupported-key"])
+def test_resume_refetches_an_unhealthy_anti_phish_envelope_even_with_valid_binding(harness, invalid_metadata):
+    live, run = harness
+    configured = f"{ALICE}\n{BOB}\n"
+    live("exchange_policy", configured)
+    resource = run / "raw/exchange_policy.json"
+    payload = json.loads(resource.read_text())
+    digest = _manifest_digest(run)
+    assert _raw_summary(run) == _known(digest, 0) and _Adapter.anti_phish_calls == 1
+    payload["antiPhishPolicies"].update(invalid_metadata)
+    resource.write_text(json.dumps(payload))
+
+    live("exchange_policy", configured, "--resume-from", str(run))
+
+    assert _Adapter.anti_phish_calls == 2
+    assert _raw_summary(run) == _known(digest, 0)
+    restored = json.loads(resource.read_text())
+    assert all(restored["antiPhishPolicies"].get(key) != value for key, value in invalid_metadata.items())
+
+
+def test_resume_accepts_a_complete_empty_anti_phish_read_and_refuses_a_null_envelope():
+    from azure_tenant_audit.collectors.targeted_users_coverage import resume_payload
+    from azure_tenant_audit.sensitive_users import SensitiveUsers
+    from azure_tenant_audit.value_rules.defender_targeted_users import (
+        SensitiveUsersBinding,
+    )
+
+    users = SensitiveUsers((ALICE,))
+    binding = SensitiveUsersBinding(1, "ab" * 32)
+    healthy = {"antiPhishPolicies": {"value": []}}
+    assert resume_payload(healthy, users, binding) == (healthy, True)
+    assert resume_payload(healthy, SensitiveUsers(), None) == (healthy, True)
+    assert resume_payload({"antiPhishPolicies": None}, SensitiveUsers(), None)[1] is False

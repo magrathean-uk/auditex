@@ -134,6 +134,38 @@ def test_all_environments_with_a_malformed_target_cannot_prove_coverage(policy):
     assert assess(policy, sections)["cell"] == "dlp_structure_unusable"
 
 
+
+@pytest.mark.parametrize("blank", ["", " \t"])
+@pytest.mark.parametrize("kind", ["AllEnvironments", "OnlyEnvironments", "ExceptEnvironments"])
+@pytest.mark.parametrize("policy", [DEFAULT_POLICY, COVERAGE_POLICY])
+def test_blank_dlp_targets_cannot_prove_coverage(blank, kind, policy):
+    target = "Default-t" if policy == DEFAULT_POLICY else "e"
+    names = [] if kind == "ExceptEnvironments" else [{"name": target}]
+    dlp = {"environmentType": kind, "displayName": "synthetic", "name": "synthetic", "environments": names}
+    sections = {"dlp_policies": [{"value": [dlp]}], "tenant_id": "t",
+                "environment_list": [{"EnvironmentName": "e", "IsDefault": False}]}
+    assert assess(policy, sections)["verdict"] == "met"
+    names.append({"name": blank})
+    record = assess(policy, sections)
+    assert (record["verdict"], record["cell"], record["cited_sections"]) == (
+        "not_assessed", "dlp_structure_unusable", ["dlp_policies"])
+    checked(record)
+
+
+@pytest.mark.parametrize("blank", ["", " \t"])
+@pytest.mark.parametrize("is_default", [False, True])
+def test_blank_dlp_inventory_names_cannot_prove_coverage(blank, is_default):
+    dlp = {"environmentType": "ExceptEnvironments", "displayName": "synthetic", "environments": []}
+    sections = {"dlp_policies": [{"value": [dlp]}],
+                "environment_list": [{"EnvironmentName": "e", "IsDefault": False}]}
+    assert assess(COVERAGE_POLICY, sections)["cell"] == "all_environments_covered"
+    sections["environment_list"].append({"EnvironmentName": blank, "IsDefault": is_default})
+    record = assess(COVERAGE_POLICY, sections)
+    assert (record["verdict"], record["cell"], record["cited_sections"]) == (
+        "not_assessed", "environment_list_unusable", ["environment_list"])
+    checked(record)
+
+
 def test_tenant_id_and_environment_names_are_case_sensitive():
     sections = {"tenant_id": "ABC", "dlp_policies": [{"value": [{"environmentType": "OnlyEnvironments",
                 "displayName": "synthetic", "environments": [{"name": "Default-ABC"}]}]}]}

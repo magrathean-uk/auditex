@@ -4,24 +4,25 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from auditex import mcp_text
 from auditex.mcp_text import fit_result, shape_result
 
 
 def _pages(tool: str, result: dict, budget: int) -> list[dict]:
-    first = fit_result(tool, result, budget=budget)
-    return [first] + [fit_result(tool, result, page=page, budget=budget)
-                      for page in range(2, first["result_truncated"]["pages"] + 1)]
+    paged = mcp_text.lay_out(tool, result, budget=budget)
+    return [paged.page(number) for number in range(1, 2 + len(paged.later))]
 
 
-def _paged(pages: list[dict], pointer: str) -> dict:
-    """The keys of the mapping at ``pointer`` as pages 2 onwards hold them (every value whole, none split)."""
-    found = {}
+def _paged(pages: list[dict], pointer: str) -> list[tuple[str, object]]:
+    """Every key and whole value at ``pointer`` in the order the pages carry them."""
+    found = []
     for page in pages[1:]:
         for entry in page["page_items"]:
             if entry["pointer"] == pointer:
                 assert "item_split" not in entry and "omitted_bytes" not in entry, entry
-                found[entry["key"]] = entry["item"]
+                found.append((entry["key"], entry["item"]))
     return found
 
 
@@ -34,7 +35,7 @@ def test_verdict_block_names_each_field_whose_values_it_cannot_hold() -> None:
     block = first["result_verdicts"]
     assert [pointer for pointer in block if pointer.startswith("/summary/")] == [
         f"/summary/metric_{i:03d}" for i in range(70)]
-    assert block["<omitted>"] == {"/summary": {"pointers": 130, "bytes": 3_350}}
+    assert block["<omitted>"] == {"/summary": {"pointers": 130, "bytes": 3_220}}
     assert "<pointers omitted>" not in block
     assert first["summary"] == result["summary"]  # the field itself is whole on the page
 
@@ -45,9 +46,9 @@ def test_a_protected_field_squeezed_off_the_page_says_how_many_values_the_block_
     first = pages[0]
     assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 7_325, "see": "result_verdicts",
                                 "values_not_in_result_verdicts": 168, "page": 2, "last_page": 6}
-    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 168, "bytes": 4_300}}
+    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 168, "bytes": 4_132}}
     assert all(mcp_text.emitted_size(page) <= 8_000 for page in pages)
-    assert _paged(pages, "/summary") == result["summary"]  # every value, by its own key, on pages 2 to 6
+    assert _paged(pages, "/summary") == list(result["summary"].items())
 
 
 def test_an_omitted_verdict_block_is_never_pointed_to() -> None:
@@ -56,7 +57,7 @@ def test_an_omitted_verdict_block_is_never_pointed_to() -> None:
     assert first["result_verdicts"] == {"omitted": True, "field": "result_verdicts", "bytes": first["result_verdicts"]["bytes"]}
     assert first["counts"] == {"omitted": True, "field": "counts", "bytes": 7_325, "page": 2, "last_page": 5}
     assert mcp_text.emitted_size(first) <= 8_000
-    assert _paged(_pages("auditex_proof_table", result, 8_000), "/counts") == result["counts"]
+    assert _paged(_pages("auditex_proof_table", result, 8_000), "/counts") == list(result["counts"].items())
 
 
 def test_verdict_block_marks_a_clipped_verdict_string() -> None:
@@ -174,19 +175,28 @@ def test_a_few_short_fields_stay_at_the_top_level() -> None:
 # ------------------------------------------------------------------- 4. review rev-w3: nothing kept whole is discarded
 
 
-def test_review_a_protected_field_too_large_for_a_page_is_paged_with_every_value() -> None:
+def test_review_a_protected_field_too_large_for_a_page_is_paged_with_every_value(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review rev-w3 (high), literal: summary was replaced on page 1, result_verdicts held 207 of its 3,000 values,
     and no later page held the other 2,793."""
     result = {"status": "ok", "summary": {f"metric_{i}": i for i in range(3000)}, "rows": ["x" * 200] * 100}
+    direct = fit_result("auditex_proof_table", result, page=5)
+    lay_out = mcp_text.lay_out
+    calls = []
+
+    def counted(*args, **kwargs):
+        calls.append(1)
+        return lay_out(*args, **kwargs)
+
+    monkeypatch.setattr(mcp_text, "lay_out", counted)
     pages = _pages("auditex_proof_table", result, mcp_text.RESULT_BUDGET_BYTES)
+    assert calls == [1] and pages[4] == direct
     assert all(mcp_text.emitted_size(page) <= mcp_text.RESULT_BUDGET_BYTES for page in pages)
     first = pages[0]
     assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 115_905, "see": "result_verdicts",
                                 "values_not_in_result_verdicts": 2_777, "page": 2, "last_page": 12}
     assert first["result_truncated"]["cuts"][0] == {"pointer": "/summary", "returned": 0, "total": 3000, "cut_unit": "keys"}
     assert len(pages) == 12
-    assert _paged(pages, "/summary") == result["summary"]
-    assert list(_paged(pages, "/summary")) == [f"metric_{i}" for i in range(3000)]
+    assert _paged(pages, "/summary") == list(result["summary"].items())
     rows = first["rows"] + [entry["item"] for page in pages[1:] for entry in page["page_items"] if entry["pointer"] == "/rows"]
     assert rows == result["rows"]
 

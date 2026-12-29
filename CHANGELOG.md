@@ -17,6 +17,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Verdicts that change
 
+- Power BI requires a complete group GUID. Power Platform DLP coverage requires non-blank environment identifiers.
+  Google service states must use ASCII. Malformed values in these checks yield `not_assessed` when they leave the
+  rules without enough evidence to decide (#446).
 - **SCuBA evidence.** Teams federation with malformed partner domains or conflicting allow-list aliases stays unknown.
   Google group coverage cannot prove administrator sign-in when a member read failed. Duplicate Microsoft 365 settings
   must agree on JSON types. Malformed cloud discovery withholds only the SCuBA answers that depend on the cloud.
@@ -118,6 +121,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- A malformed Home and Pro end-of-support date leaves Windows support unknown. Device summaries reuse a successful
+  lifecycle lookup and evaluate it on the run's date (#418).
+- Finding volume stays within the risk grade set by the most severe open finding or coverage gap. Each unread
+  collector must have all its issues accepted before its coverage gap stops counting toward risk (#437).
 - Notifications label Microsoft 365 and Google Workspace probes as access checks and explain their scope (#444).
 - Stored local answers reject contradictory item and summary details. A reopened answer preserves the check codes
   from rejected model responses and validates its schema once. Model jobs share the prompt prefix (#440).
@@ -153,7 +160,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Administrator licence checks withhold verdicts on unreadable assignments and materially conflicting SKU rows.
   ID-only privileged roles keep their canonical names, and relationship replay retains readable evidence from
   repeated rows and reports incomplete relationship counts (#414).
+- Google OAuth setup Markdown directs users to the desktop client's consent screen. The Microsoft 365 setup guide
+  records optional Power Platform management app registration as broad access and displays its warning (#456).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
+- Audit runs retain less data in memory while reusing Google Directory lists, building evidence gates and indexes,
+  and sampling usage reports. Usage CSVs are still validated through the last row (#455).
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
 - A login in `.netrc` never replaces a token or reaches a service, on any client that Auditex uses.
@@ -170,6 +181,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 identity, consent and policy rules
 
+- Baseline alignment reuses registration evidence within each run. Administrator MFA evaluation reuses its role
+  directory and skips the user-name lookup when shared exclusions are already accounted for.
 - **Retirement of Microsoft-provided SMS and voice.** Microsoft-provided SMS and voice authentication retires from 1
   February 2027 (1 July 2027 for Global Administrators and external users; internal guests follow the February date). Two
   new low findings show what depends on it. `ca.strength_sms_voice_only` names each enabled Conditional Access policy
@@ -835,6 +848,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- Anti-phish replay preserves cut-output diagnostics. Resume refreshes partial or malformed anti-phish reads, and
+  membership comparisons reuse one verified user set across the policies in a response.
 - Replaying a missing, malformed or conflicting service principal owner list leaves the delegated grant's owner count
   unknown. A complete empty list still records zero owners. Provider rows are compared by content only when their ID repeats.
 - Repeated Intune policy or device rows no longer displace other targets at the fan-out limit. A non-object member

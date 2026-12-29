@@ -336,8 +336,17 @@ def test_google_probe_writes_summarizable_artifacts(tmp_path: Path, monkeypatch,
     assert api_inventory["observed_calls"][0]["endpoint"] == "users"
 
 
-def test_google_doctor_accepts_run_selection_options(capsys) -> None:
-    from auditex.google_workspace.auth import google_dependency_status
+@pytest.fixture(params=[(True, 0, "setup_only"), (False, 2, "blocked")], ids=["available", "missing"])
+def google_doctor_dependencies(request, monkeypatch) -> tuple[bool, int, str]:
+    from auditex.google_workspace import auth as google_auth
+
+    available, code, trust = request.param
+    monkeypatch.setattr(google_auth, "_module_available", lambda _module: available)
+    return available, code, trust
+
+
+def test_google_doctor_accepts_run_selection_options(capsys, google_doctor_dependencies) -> None:
+    available, expected_code, expected_trust = google_doctor_dependencies
 
     rc = auditex_cli.main(
         [
@@ -353,31 +362,31 @@ def test_google_doctor_accepts_run_selection_options(capsys) -> None:
 
     payload = json.loads(capsys.readouterr().out)
 
-    assert rc in {0, 2}
+    assert rc == expected_code
+    assert payload["dependencies"]["available"] is available
     assert "google_calendar_posture" in payload["selected_collectors"]
     assert "google_reports" not in payload["selected_collectors"]
     assert payload["auth"]["scopes_csv"]
     assert "," in payload["auth"]["scopes_csv"]
     assert payload["auth"]["scopes_csv"].split(",") == payload["auth"]["scopes"]
-    expected_trust = "setup_only" if google_dependency_status()["available"] else "blocked"
     assert payload["live_readiness"]["trust_level"] == expected_trust
-    if expected_trust == "setup_only":
+    if available:
         assert "google_calendar_posture" in payload["live_readiness"]["unverified_collectors"]
     else:
         assert "google_calendar_posture" in payload["live_readiness"]["blocked_collectors"]
 
 
-def test_google_doctor_plain_output_mentions_live_readiness(capsys) -> None:
-    from auditex.google_workspace.auth import google_dependency_status
+def test_google_doctor_plain_output_mentions_live_readiness(capsys, google_doctor_dependencies) -> None:
+    available, expected_code, expected_trust = google_doctor_dependencies
 
     rc = auditex_cli.main(["google", "doctor", "--collector-preset", "identity"])
 
     output = capsys.readouterr().out
 
-    assert rc in {0, 2}
-    assert "Live readiness:" in output
-    expected_trust = "setup_only" if google_dependency_status()["available"] else "blocked"
-    assert expected_trust in output
+    assert rc == expected_code
+    lines = output.splitlines()
+    assert f"Google Workspace dependencies: {'ok' if available else 'blocked'}" in lines
+    assert f"Live readiness: {expected_trust}" in lines
     assert "OAuth scopes:" in output
     assert "https://www.googleapis.com/auth/admin.directory.user.readonly" in output
 

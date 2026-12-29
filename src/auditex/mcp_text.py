@@ -453,8 +453,10 @@ def _hide_pointer_segments(pointer: str) -> str:
 
 
 def _hide_invalid_ids(value: Any, patterns: tuple[str, ...], tokens: tuple[str, ...] = ()) -> Any:
+    if not patterns:
+        return value
     if isinstance(value, dict):
-        return {key: _hide_pointer_segments(item) if key in _POINTER_KEYS and isinstance(item, str) and patterns
+        return {key: _hide_pointer_segments(item) if key in _POINTER_KEYS and isinstance(item, str)
                 else _hide_invalid_ids(item, patterns, (*tokens, str(key))) for key, item in value.items()}
     if isinstance(value, list):
         return [_hide_invalid_ids(item, patterns, (*tokens, str(index))) for index, item in enumerate(value)]
@@ -589,7 +591,7 @@ def _verdict_block(tool: str, result: dict[str, Any], budget: int) -> dict[str, 
     def leave_out(pointer: str, entry: Any) -> None:
         field = omitted.setdefault("/" + pointer.split("/")[1], {"pointers": 0, "bytes": 0})
         field["pointers"] += 1
-        field["bytes"] += _flat({pointer: entry}) - 2
+        field["bytes"] += len(_json_bytes({pointer: entry})) - 2
 
     for pointer, values in found.items():
         if "/*" not in pointer and len(values) == 1:
@@ -1279,7 +1281,10 @@ class PagedResult:
             return self.first
         if number > total:
             marker = {"page": number, "pages": total, "error": f"no page {number}; this result has {total}"}
-            return _capped(_ordered({**self.skeleton, "result_truncated": marker}), self.budget)
+            verdict = self.skeleton
+            if not verdict and isinstance(self.first, dict):
+                verdict = {key: self.first[key] for key in ("status", "reason", "verdict", "valid") if key in self.first}
+            return _capped(_ordered({**verdict, "result_truncated": marker}), self.budget)
         return _capped(_ordered({**self.skeleton,
                                  "result_truncated": _marker(self.tool, [], number, total, True, self.budget),
                                  "page_items": self.later[number - 2]}), self.budget)
@@ -1301,13 +1306,13 @@ def lay_out(tool: str, result: Any, *, page: int = 1, pageable: bool = True, bud
     too large for a page is split into its own keys, items or characters across pages (``item_split``). A fenced
     tenant string cut by characters is fenced in every part, its offsets counting the text inside the fence. A field kept
     whole that a page cannot hold is paged the same way (``_PAGED_WHOLE``), and every page is measured as emitted.
-    ``page`` is the page the caller wants first: a result that fits is not laid out unless a later one is asked for.
+    The optional ``page`` argument does not affect layout. A result that fits always has one page.
     """
     budget = RESULT_BUDGET_BYTES if budget is None else budget
     if not isinstance(result, dict):
         return PagedResult(tool, budget, result)
     ordered = _ordered(result)
-    if page == 1 and _size(ordered) <= budget:
+    if _size(ordered) <= budget:
         return PagedResult(tool, budget, ordered)
     ordered = _fold_short_fields(tool, json.loads(json.dumps(ordered, default=str)), budget)
     verdicts = _verdict_block(tool, ordered, budget)

@@ -525,18 +525,18 @@ def test_rule_reasons_map_to_a_closed_set_of_codes(rule_id: str, reason: str, ex
     ]
 
 
-@pytest.mark.parametrize(("rule_id", "state"), [
-    ("google.org_2sv_policy_not_enforced", {}),
-    ("google.org_2sv_policy_not_enforced", {"two_step_policy_status": "scheduled"}),
-    ("google.admin_2sv_not_enforced", {"truncated_sections": ["google_directory.users"]}),
-    ("google.chromeos_device_past_aue", {"truncated_sections": ["google_devices.chromeosDevices"]}),
+@pytest.mark.parametrize(("rule_id", "state", "expected"), [
+    ("google.org_2sv_policy_not_enforced", {}, "two_step_policy_unknown"),
+    ("google.org_2sv_policy_not_enforced", {"two_step_policy_status": "scheduled"}, "two_step_policy_scheduled"),
+    ("google.admin_2sv_not_enforced", {"truncated_sections": ["google_directory.users"]}, "users_truncated"),
+    ("google.chromeos_device_past_aue", {"truncated_sections": ["google_devices.chromeosDevices"]}, "chromeosDevices_truncated"),
 ])
-def test_a_google_input_gap_is_a_known_reason(rule_id: str, state: dict[str, Any]) -> None:
+def test_a_google_input_gap_is_a_known_reason(rule_id: str, state: dict[str, Any], expected: str) -> None:
     from auditex.ce_plus import _reason_code
     from azure_tenant_audit.baselines import rule_inputs_gap
 
     reason = rule_inputs_gap(rule_id, {"snapshot": state})
-    assert reason and _reason_code(rule_id, reason) == reason
+    assert reason == expected and _reason_code(rule_id, reason) == expected
 
 
 def test_tenant_text_and_unrecognised_reasons_never_reach_the_payload() -> None:
@@ -649,18 +649,27 @@ def test_the_same_inputs_give_byte_identical_json() -> None:
     assert first == second
 
 
+def _assert_practice_imports(source: str) -> None:
+    imports = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Import, ast.ImportFrom))]
+    assert all(not node.level for node in imports if isinstance(node, ast.ImportFrom)), "relative import"
+    modules = {module for node in imports
+               for module in ([node.module] if isinstance(node, ast.ImportFrom) else [alias.name for alias in node.names])}
+    allowed = {"__future__", "json", "re", "collections.abc", "datetime", "functools", "typing",
+               "azure_tenant_audit.baselines", "azure_tenant_audit.collection_gaps",
+               "azure_tenant_audit.exchange_protection", "azure_tenant_audit.resources"}
+    assert modules == allowed
+
+
 def test_the_practice_run_imports_no_model_code() -> None:
-    tree = ast.parse((ROOT / "src" / "auditex" / "ce_plus.py").read_text(encoding="utf-8"))
-    modules = {
-        node.module if isinstance(node, ast.ImportFrom) else alias.name
-        for node in ast.walk(tree)
-        if isinstance(node, (ast.Import, ast.ImportFrom))
-        for alias in (node.names if isinstance(node, ast.Import) else [None])
-        if (node.module if isinstance(node, ast.ImportFrom) else alias.name)
-    }
-    assert modules == {"__future__", "json", "re", "collections.abc", "datetime", "functools", "typing",
-                       "azure_tenant_audit.baselines", "azure_tenant_audit.collection_gaps",
-                       "azure_tenant_audit.exchange_protection", "azure_tenant_audit.resources"}
+    _assert_practice_imports((ROOT / "src" / "auditex" / "ce_plus.py").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("import_line", ["from . import local_answer", "from .local_answer import load_answer",
+                                         "from auditex.local_answer import load_answer"])
+def test_the_practice_import_guard_detects_model_imports(import_line: str) -> None:
+    source = (ROOT / "src" / "auditex" / "ce_plus.py").read_text(encoding="utf-8")
+    with pytest.raises(AssertionError):
+        _assert_practice_imports(source + "\n" + import_line)
 
 
 # -- 5. end to end through the CLI -------------------------------------------------------------------------------------
@@ -893,33 +902,16 @@ def test_a_bundle_without_the_section_renders_unknown_not_clean() -> None:
 
 
 def test_tenant_text_and_rule_reason_text_reach_no_report_or_pack_file(tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    from gate_support import rehash
+    def change(section):
+        row = next(item for item in section["controls"] if item["control_id"] == PARTIAL)
+        row.update({"status": "not_assessed", "reason": "rules_not_evaluated", "rule_statuses": [
+            {"rule_id": "ca.mfa_not_enforced", "status": "not_assessed", "evaluated": False, "confidence": "full",
+             "reason": LEAKY_REASON},
+        ]})
 
-    from azure_tenant_audit.cli import run_offline
-
-    assert run_offline(ROOT / "examples" / "sample_audit_bundle" / "sample_result.json", tmp_path, TENANT_LABEL, "m365") in (0, 1)
-    run = tmp_path / f"{TENANT_LABEL}-m365"
-    pack_path = run / "reports" / "report-pack.json"
-    report_pack = json.loads(pack_path.read_text(encoding="utf-8"))
-    rows = report_pack["baseline_alignment"]["frameworks"]["cyber_essentials"]["controls"]
-    row = next(item for item in rows if item["control_id"] == PARTIAL)
-    row.update({"status": "not_assessed", "reason": "rules_not_evaluated", "rule_statuses": [
-        {"rule_id": "ca.mfa_not_enforced", "status": "not_assessed", "evaluated": False, "confidence": "full",
-         "reason": LEAKY_REASON},
-    ]})
-    pack_path.write_text(json.dumps(report_pack), encoding="utf-8")
-    rehash(run)
-
-    outputs = {}
-    for fmt in ("json", "md", "html"):
-        rc, printed, _ = _report(["report", "ce-plus", str(run), "--format", fmt, "--as-of", _as_of(run)], capsys)
-        assert rc == 0
-        outputs[fmt] = printed
-    pack = tmp_path / "pack"
-    assert _report(["report", "customer-pack", str(run), "--output-dir", str(pack)], capsys)[0] == 0
-    for name in ("ce-plus-practice.md", "ce-plus-practice.json"):
-        outputs[name] = (pack / name).read_text(encoding="utf-8")
-
+    run = _offline_run(tmp_path, TENANT_LABEL, change)
+    outputs = _five_outputs(run, tmp_path, capsys)
+    assert set(outputs) == {"json", "md", "html", "ce-plus-practice.md", "ce-plus-practice.json"}
     for text in outputs.values():
         _assert_no_leak(text)
         _assert_clean_wording(text)

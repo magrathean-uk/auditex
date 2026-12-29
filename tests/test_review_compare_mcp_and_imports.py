@@ -382,7 +382,7 @@ def test_only_a_dated_contract_version_is_quoted_in_a_pack_message() -> None:
 def test_every_reader_of_a_dropped_summary_section_returns_that_section(tmp_path: Path) -> None:
     from auditex.mcp_server import (
         _SUMMARY_DROPPABLE_SECTIONS,
-        _SUMMARY_LOCAL_ARTIFACTS,
+        _drop_whole_sections,
         summarize_run_raw,
         tool_handlers,
     )
@@ -392,14 +392,23 @@ def test_every_reader_of_a_dropped_summary_section_returns_that_section(tmp_path
     assert run_offline(ROOT / "examples" / "demo_tenant" / "demo_tenant.json", tmp_path, "halcyon", "demo") in (0, 1)
     run_dir = tmp_path / "halcyon-demo"
     raw = summarize_run_raw(str(run_dir))
+    omitted: dict[str, Any] = {}
+    _drop_whole_sections(dict(raw), omitted, lambda: False)
     handlers = tool_handlers()
-    checked = set()
+    checked_readers = set()
+    checked_artifacts = set()
     for section, tool in _SUMMARY_DROPPABLE_SECTIONS.items():
-        if tool is None:
-            assert _SUMMARY_LOCAL_ARTIFACTS[section]
-            continue
         if section not in raw:
             continue
+        entry = omitted[section]
+        if tool is None:
+            path_key = "report_pack_path" if section == "report_pack_citation_summary" else f"{section}_path"
+            source = Path(raw[path_key])
+            assert entry["artifact"] == source.relative_to(run_dir).as_posix(), section
+            assert source.is_file(), section
+            checked_artifacts.add(section)
+            continue
+        assert entry["read_with"] == tool, section
         if tool == "auditex_report_preview":
             content = json.loads(handlers[tool](run_dir=str(run_dir), format_name="json")["content"])
             returned = content["sections"][section]
@@ -411,8 +420,9 @@ def test_every_reader_of_a_dropped_summary_section_returns_that_section(tmp_path
         else:
             assert len(returned) == len(_action_rows(raw[section])), section
             assert returned or section == "blockers", section
-        checked.add(section)
-    assert {"findings", "action_plan"} <= checked
+        checked_readers.add(section)
+    assert {"findings", "action_plan"} <= checked_readers
+    assert {"report_pack", "summary_md", "coverage_ledger"} <= checked_artifacts
 
 
 def _diff(not_reassessed: int) -> dict[str, Any]:

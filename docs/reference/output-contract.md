@@ -144,9 +144,12 @@ the transformed bytes; a customer pack is not a privately reassessable bundle.
 
 Offline replay sanitises the sample before saving it or running collectors.
 Fresh literals are summarised against the new run's binding; an imported
-summary without fresh literals cannot be rebound to that run. Resume reuses a
-known summary only when its shape, count and HMAC match the current verified
-input and retained key. A changed or cleared list invalidates Exchange reuse;
+summary without fresh literals cannot be rebound to that run. Replay preserves
+the fixed `command_output_cut` and `incomplete_evidence` diagnostics on failed
+anti-phish reads. Resume reuses a known summary only when the saved operation
+is a complete, supported read and the summary's shape, count and HMAC match
+the current verified input and retained key. A recorded empty success remains
+reusable. An unsafe read or a changed or cleared list invalidates Exchange reuse;
 the collector reruns when available, otherwise no usable membership proof is
 carried forward. It never replaces an old summary's HMAC to make it match.
 Reassessment of an unchanged original bundle uses that bundle's own verified
@@ -1200,9 +1203,13 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   before, then the lists and objects inside `manifest` and `metadata`, then the fields of `summary` that also stand at
   the top of the answer (`provider_scorecard`, `coverage_gaps`, `surface_coverage`). Each is named in
   `omitted_sections`.
+- Run-summary citations and local artifact hints identify the file that supplied each section, including normalized
+  coverage and authentication files. A summary whose JSON root is a list is reported as unreadable evidence.
 - On page 2 and later of a cut MCP result, `summary`, `compare_context` and `status_reasons` can be `{"omitted": true,
   "field": NAME, "bytes": N, "page": 1}`, and `result_verdicts` leaves out the values of a field that page 1 shows
   whole.
+- MCP pagination gives a complete result one page even when a later page is requested first. The error retains the
+  run verdict fields. Omitted verdict sizes count compact UTF-8 bytes.
 - `tenant_text_paths` of the comparison tools lists the leaf paths of `drift_summary`, `finding_delta` and
   `risk.top_open_findings` instead of `/**`; Auditex's own values there are no longer fenced. The proof table and the
   handoff gain paths for finding ids and waiver text.
@@ -1232,7 +1239,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   (before: `supported`).
 - `auditex setup-guide m365 --format json`: new field `exchange_permission_grants` (list of `api`, `permission`,
   `note`); `exchange_application_permissions` is unchanged; `minimum_role_hints` is always `["Global Reader"]`. In
-  Markdown the heading `Role Hints` is now `Directory Role`.
+  Markdown the heading `Role Hints` is now `Directory Role`. When the Power Platform collector is selected,
+  `scope_warnings` lists `Management application (Power Platform)` as `write_capable` and
+  `provider_assertions.broad_permissions_recorded_as_scope_risk` is `true`. Markdown displays that warning.
+  Google Markdown gives OAuth desktop consent or domain-wide delegation instructions according to `auth`.
 - `auditex doctor --json`: in a source checkout `venv` has a new field `error` (for example `venv_incomplete`,
   `venv_python_missing`, `python_too_old`; null when ready), and its `status` can be `untested`. A local command that
   cannot be started gives the error `command_not_started`.
@@ -1957,6 +1967,11 @@ relax the frozen model shape gate; collected sections can reach rules while rema
 | Teams | `meeting_policies`, `app_policies`, `broadcast_policies`, `client_configuration`, `federation_configuration` and `tenant_app_settings` have adapters. A `federation_configuration` row carries `CustomizeFederation` (null when the run did not read it): when it is not `false`, user-level external access policies, which are not read, may replace the organisation-wide list, so MS.TEAMS.2.1v2 still reads not met for an open list and reads not assessed otherwise. |
 | Power Platform | `dlp_policies`, `environment_creation`, `environment_list` and `tenant_isolation` have adapters. Environment `display_name` is discarded; only machine identifiers and rule settings are retained. `domain_settings` remains absent on the run path. |
 | Power BI | `powerbi_access_denied_reason`, `powerbi_license_found` and `powerbi_tenant_settings` have adapters for explicit access/licence state and tenant settings. |
+
+Power BI policies `MS.POWERBI.2.1v1`, `MS.POWERBI.3.1v1`, `MS.POWERBI.4.1v1`, and `MS.POWERBI.4.2v1`
+require each group in an enabled setting's restriction list to supply a complete GUID. For Power Platform DLP
+coverage, a blank environment identifier makes the relevant policy scope or inventory entry unusable. Coverage
+established by a separate usable policy still applies. An empty exclusion list is a valid scope.
 
 All product rows make zero model calls. Shadow mode and its flag are removed.
 Historical model/shadow records still validate under their recorded contracts, with the original
@@ -3249,8 +3264,9 @@ complete (`data_unavailable_<read>_read_incomplete`); the service read as off in
 (`data_unavailable_service_status_absent`); a unit or domain that positively violates (`not_met`, `unit_violates` or
 `domain_violates`), which wins over unusable values elsewhere; a unit whose service state is unknown, an unusable value
 (`data_unusable_*`) or an absent top-level value with no pinned default (`data_unavailable_setting_absent`); otherwise
-`met`. The kinds refine it: `gws_dns` answers a positively read `domain_violates` before a malformed section or a cut
-read; `setting_event` answers `data_unusable_section_shape` when the organisational unit tree is incomplete or broken,
+`met`. Service status accepts ASCII `ENABLED` and `DISABLED` in any letter case. A supplied non-ASCII value is
+unknown. The kinds refine the decision order: `gws_dns` answers a positively read `domain_violates` before a
+malformed section or a cut read; `setting_event` answers `data_unusable_section_shape` when the organisational unit tree is incomplete or broken,
 and counts a top-unit violation only when every setting the policy reads has a readable, current top-level event (a
 child-unit or group violation counts on its own). It also answers `data_unavailable_unit_without_event` before `met`
 while an organisational unit below the top level has no logged change of a setting the policy reads: an override older

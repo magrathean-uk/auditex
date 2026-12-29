@@ -32,24 +32,26 @@ def exo_forwarding(policy_id, row, sections):
     listed = any(entry != "*" for entry in entries)
     allowed = {entry for entry in entries if type(entry) is str and entry != "*"}
     base = _ev_any_flag(params)
+    forwarder_allowed = False
 
     def evaluate(item):
+        nonlocal forwarder_allowed
         state = base(item)
         name = item.get(params["label"])
         if listed and state == "bad" and type(name) is str and name in allowed:
+            forwarder_allowed = True
             return "clear"
         return state
 
     record = _scan_bad_wins(policy_id, params, sections, evaluate, _label(params["label"]))
     if listed and record["cell"] == "flag_bad":
         record["cell"] = "forwarder_not_allowed"
-    elif listed and record["cell"] == "all_clear":
-        if any(isinstance(item, dict) and base(item) == "bad" for item in sections[params["section"]]):
-            record["cell"] = "forwarders_all_allowed"
-            record["reason_code"] = "forwarders_all_allow_listed"
-            record["reason_text"] = (
-                "Requirement met: every object in remote_domains that forwards automatically is on the configured allow-list."
-            )
+    elif forwarder_allowed and record["cell"] == "all_clear":
+        record["cell"] = "forwarders_all_allowed"
+        record["reason_code"] = "forwarders_all_allow_listed"
+        record["reason_text"] = (
+            "Requirement met: every object in remote_domains that forwards automatically is on the configured allow-list."
+        )
     return record
 
 
