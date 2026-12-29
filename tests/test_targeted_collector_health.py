@@ -73,6 +73,31 @@ def test_collector_refusal_survives_minimisation_and_withholds_all_exchange_rule
     assert CANARY not in captured.out + captured.err + caplog.text
 
 
+@pytest.mark.parametrize(("diagnostic", "expected"), [
+    (("command_output_cut", "incomplete_evidence"), ("command_output_cut", "incomplete_evidence")),
+    ((f"unknown-cut {CANARY}", f"unknown-class {CANARY}"), ("command_error", "command_error")),
+], ids=["fixed-cut", "unknown-text"])
+def test_replay_preserves_only_fixed_anti_phish_diagnostics(tmp_path, diagnostic, expected):
+    sample = _sample()
+    error, error_class = diagnostic
+    sample["exchange_policy"]["antiPhishPolicies"] = {"error": error, "error_class": error_class}
+
+    run = _replay(tmp_path, sample, "cut")
+
+    saved = (run / "raw/sample_input.json").read_bytes()
+    raw = json.loads(saved)["exchange_policy"]
+    assert (raw["antiPhishPolicies"]["error"], raw["antiPhishPolicies"]["error_class"]) == expected
+    assert "value" not in raw["antiPhishPolicies"]
+    rows = [row for row in json.loads((run / "coverage.json").read_text()) if row["collector"] == "exchange_policy"]
+    [anti_phish] = rows
+    assert anti_phish["name"] == "antiPhishPolicies"
+    assert (anti_phish["status"], anti_phish["error"], anti_phish["error_class"]) == ("failed", *expected)
+    assert raw["transportConfig"] == sample["exchange_policy"]["transportConfig"]
+    [transport] = json.loads((run / "normalized/exchange_policy_objects.json").read_text())["records"]
+    assert transport["source_name"] == "transportConfig" and transport["smtp_client_auth_disabled"] is True
+    assert CANARY.encode() not in saved
+
+
 def test_resume_minimisation_preserves_collector_refusal_and_safe_operations():
     from azure_tenant_audit.collectors.targeted_users_coverage import resume_payload
     payload = _sample()["exchange_policy"]

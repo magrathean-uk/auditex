@@ -846,6 +846,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- Anti-phish replay preserves cut-output diagnostics. Resume refreshes partial or malformed anti-phish reads, and
+  membership comparisons reuse one verified user set across the policies in a response.
 - Replaying a missing, malformed or conflicting service principal owner list leaves the delegated grant's owner count
   unknown. A complete empty list still records zero owners. Provider rows are compared by content only when their ID repeats.
 - Repeated Intune policy or device rows no longer displace other targets at the fan-out limit. A non-object member
