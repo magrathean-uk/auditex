@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
@@ -446,21 +447,34 @@ def _issues(run_dir: Path, *codes: str) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize(
-    ("sample", "label"),
+    ("sample", "label", "expect_findings"),
     [
-        ("demo_tenant/demo_tenant.json", "demo"),
-        ("demo_tenant/demo_tenant_remediated.json", "remediated"),
-        ("sample_audit_bundle/known_bad_result.json", "known-bad"),
-        ("sample_audit_bundle/identity_controls_result.json", "identity-controls"),
-        ("sample_audit_bundle/sample_result.json", "sample"),
+        ("demo_tenant/demo_tenant.json", "demo", True),
+        ("demo_tenant/demo_tenant_remediated.json", "remediated", True),
+        ("sample_audit_bundle/known_bad_result.json", "known-bad", True),
+        ("sample_audit_bundle/identity_controls_result.json", "identity-controls", True),
+        ("sample_audit_bundle/sample_result.json", "sample", True),
+        (None, "finding-free-domains", False),
     ],
 )
-def test_every_evidence_reference_of_an_offline_bundle_resolves(tmp_path: Path, sample: str, label: str) -> None:
-    run_dir = _bundle(tmp_path, sample, label)
+def test_every_evidence_reference_of_an_offline_bundle_resolves(
+    tmp_path: Path, sample: str | None, label: str, expect_findings: bool,
+) -> None:
+    if sample is None:
+        source = tmp_path / "verified-managed-domain.json"
+        _write(source, {"domains_hybrid": {"domains": {"value": [
+            {"id": "contoso.example", "isVerified": True, "isDefault": True, "authenticationType": "Managed"},
+        ]}}})
+        assert run_offline(source, tmp_path, "halcyon", label, auditor_profile="global-reader", plane="inventory") == 0
+        run_dir = tmp_path / f"halcyon-{label}"
+    else:
+        run_dir = _bundle(tmp_path, sample, label)
     findings_path = run_dir / "findings" / "findings.json"
-    findings = _json(findings_path) if findings_path.exists() else []  # the sample raises no finding
+    findings = _json(findings_path) if findings_path.exists() else []
     index = EvidenceIndex(run_dir)
     refs = [ref for finding in findings for ref in finding["evidence_refs"]]
+    assert bool(findings) is expect_findings
+    assert bool(refs) is expect_findings
     index.prime(refs)
 
     unresolved = [(ref["artifact_path"], ref["record_key"], index.resolve(ref).reason) for ref in refs if not index.resolve(ref).resolved]
@@ -486,7 +500,8 @@ def test_the_google_offline_bundle_resolves_every_reference(tmp_path: Path) -> N
     findings = _json(run_dir / "findings" / "findings.json")
 
     assert rc in (0, 1) and findings
-    assert all(ref["resolved"] is True for finding in findings for ref in finding["evidence_refs"])
+    refs = [ref for finding in findings for ref in finding["evidence_refs"]]
+    assert refs and all(ref["resolved"] is True for ref in refs)
     assert _json(run_dir / "validation.json")["valid"] is True
 
 
@@ -547,15 +562,16 @@ def test_a_missing_record_is_a_validation_issue_that_names_the_finding(bundle: P
     payload["records"] = [row for row in payload["records"] if row["key"] != "role_assignment:ra-005"]
     path.write_text(json.dumps(payload), encoding="utf-8")
 
-    issues = _issues(bundle, "unresolved_evidence_ref")
+    validation = build_validation_report(run_dir=bundle, read_only=True)
+    issues = [item for item in validation["issues"] if item["code"] == "unresolved_evidence_ref"]
 
     assert issues and all(item["severity"] == "error" for item in issues)
     disabled = [item for item in issues if item["details"]["finding_id"].startswith("identity:global_admin_disabled:")]
     assert disabled and disabled[0]["details"]["record_key"] == "role_assignment:ra-005"
     assert disabled[0]["details"]["reason"] == "record_not_found"
-    assert build_validation_report(run_dir=bundle, read_only=True)["valid"] is False
+    assert validation["valid"] is False
     # The proof table says the same thing, row by row.
-    assert _issues(bundle, "unresolved_report_proof_table_ref")
+    assert any(item["code"] == "unresolved_report_proof_table_ref" for item in validation["issues"])
 
 
 def test_a_missing_artifact_is_still_a_broken_reference(bundle: Path) -> None:
@@ -627,14 +643,15 @@ def test_a_citation_that_does_not_resolve_in_a_legacy_bundle_is_labelled_legacy(
     _as_a_legacy_bundle(bundle)
     findings = _json(bundle / "findings" / "findings.json")
 
-    issues = _issues(bundle, "legacy_unresolved_ref", "unresolved_evidence_ref")
+    validation = build_validation_report(run_dir=bundle, read_only=True)
+    issues = [item for item in validation["issues"] if item["code"] in {"legacy_unresolved_ref", "unresolved_evidence_ref"}]
 
     assert [item["code"] for item in issues] == ["legacy_unresolved_ref"]
     assert issues[0]["severity"] == "error"  # still fails validation, so the gate still fails closed
     assert issues[0]["details"]["finding_id"] == findings[0]["id"]
     assert issues[0]["details"]["reason"] == "json_pointer_not_found"
     assert issues[0]["details"]["json_pointer"] == "/identity/privilegedGroupFanout"
-    assert build_validation_report(run_dir=bundle, read_only=True)["valid"] is False
+    assert validation["valid"] is False
 
 
 def test_the_same_citation_in_a_current_bundle_is_not_legacy(bundle: Path) -> None:
@@ -738,10 +755,10 @@ def test_the_hash_manifest_matches_its_shipped_schema(demo_bundle: Path) -> None
 
 def test_a_fresh_bundle_verifies_and_reading_it_does_not_change_it(demo_bundle: Path) -> None:
     before = verify_bundle_hashes(demo_bundle)
-    build_validation_report(run_dir=demo_bundle, read_only=True)
-    enterprise_handoff(demo_bundle)
+    handoff = enterprise_handoff(demo_bundle)
     after = verify_bundle_hashes(demo_bundle)
 
+    assert handoff["contract"]["recomputed"]["valid"] is True
     assert before["status"] == after["status"] == "verified"
     assert before["checked_count"] == after["checked_count"] > 20
     assert (before["modified"], before["missing"], before["unlisted"]) == ([], [], [])
@@ -993,10 +1010,7 @@ def test_the_explorer_flags_a_changed_bundle_and_recomputes_the_contract(demo_bu
     assert clean["integrity"]["status"] == "verified" and clean["contract_valid"] is True
     assert not [banner for banner in clean["banners"] if banner["kind"] == "integrity"]
 
-    path = bundle / "normalized" / "role_assignments.json"
-    payload = _json(path)
-    payload["records"] = []
-    path.write_text(json.dumps(payload), encoding="utf-8")
+    _drop_role_assignments(bundle)
 
     changed = build_explorer_data(bundle)
 
@@ -1063,6 +1077,18 @@ def test_the_explorer_does_not_call_a_partly_unsupported_finding_proven() -> Non
 # --- builders with nothing of their own to cite -----------------------------------------------
 
 
+def _findings_by_expected_ids(findings: list[dict[str, Any]], expected: Collection[str]) -> dict[str, dict[str, Any]]:
+    assert len(findings) == len(expected)
+    assert {item["id"] for item in findings} == set(expected)
+    return {item["id"]: item for item in findings}
+
+
+@pytest.mark.parametrize("ids", [("a", "b", "c", "a"), ("a", "c")], ids=["duplicate", "missing"])
+def test_finding_count_stops_duplicates_or_missing_rows_before_indexing(ids: tuple[str, ...]) -> None:
+    with pytest.raises(AssertionError):
+        _findings_by_expected_ids([{"id": finding_id} for finding_id in ids], {"a", "b", "c"})
+
+
 def test_a_collector_issue_cites_the_blocker_row_it_was_built_from(tmp_path: Path) -> None:
     diagnostics = [
         {"collector": "security", "item": "alerts", "endpoint": "/security/alerts", "status": "failed", "error_class": "insufficient_permissions"},
@@ -1073,16 +1099,18 @@ def test_a_collector_issue_cites_the_blocker_row_it_was_built_from(tmp_path: Pat
     run_dir = tmp_path / "run"
     _write(run_dir / "blockers" / "blockers.json", diagnostics)
 
-    findings = {item["id"]: item for item in build_findings(diagnostics)}
-    sealed = seal_findings(run_dir, list(findings.values()))
-
-    assert {item["id"]: [ref["json_pointer"] for ref in item["evidence_refs"]] for item in sealed} == {
+    expected = {
         "security:alerts": ["/0"],
         "intune:intune": ["/1"],
         "sharepoint_access:sites": ["/2", "/3"],
     }
+    findings = build_findings(diagnostics)
+    by_id = _findings_by_expected_ids(findings, expected)
+    sealed = seal_findings(run_dir, findings)
+
+    assert {item["id"]: [ref["json_pointer"] for ref in item["evidence_refs"]] for item in sealed} == expected
     assert all(ref["resolved"] for item in sealed for ref in item["evidence_refs"])
-    assert findings["security:alerts"]["evidence_refs"][0]["endpoint"] == "/security/alerts"
+    assert by_id["security:alerts"]["evidence_refs"][0]["endpoint"] == "/security/alerts"
 
 
 def test_a_finding_with_no_citation_of_its_own_gets_a_ledger_stand_in_marked_as_generated() -> None:
