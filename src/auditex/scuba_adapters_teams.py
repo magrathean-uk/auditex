@@ -13,6 +13,7 @@ from azure_tenant_audit.collection_gaps import (
     REASON_TEAMS_POWERSHELL_NOT_SUPPORTED,
     SECTION_SCOPED,
 )
+from azure_tenant_audit.federation_evidence import dns_name
 
 from .scuba_projection import (
     Bundle,
@@ -37,11 +38,52 @@ def _rows(bundle: Bundle, operation: str, spec: dict[str, Callable[[Any], bool]]
     return result
 
 
+_OPEN_FEDERATION = "allowallknowndomains"
+_DOMAIN_ALIASES = {"alloweddomain", "alloweddomains", "domains", "domain", "alloweddomainsasalist"}
+
+
+def _domain_text(value: Any) -> str:
+    _require(_text(value), "AllowedDomains", "invalid_type")
+    text = value.strip()
+    if text.lower().startswith("domain="):
+        text = text[len("domain="):]
+    wildcard = "*." if text.startswith("*.") else ""
+    domain = dns_name(text.removeprefix(wildcard))
+    _require(domain is not None and domain != _OPEN_FEDERATION, "AllowedDomains", "invalid_type")
+    return wildcard + domain
+
+
+def _domain_entry(entry: Any) -> str:
+    if isinstance(entry, dict):
+        names = {_domain_text(value) for key, value in entry.items() if key.lower() == "domain"}
+        _require(len(names) == 1, "AllowedDomains", "invalid_type")
+        return names.pop()
+    return _domain_text(entry)
+
+
+def _domain_entries(value: Any, *, allow_scalar: bool) -> tuple[str, ...]:
+    if allow_scalar and isinstance(value, str):
+        value = [value]
+    _require(isinstance(value, (list, tuple)) and bool(value), "AllowedDomains", "invalid_type")
+    return tuple(sorted(_domain_entry(entry) for entry in value))
+
+
+def _aliased_domains(item: dict, *, allow_scalar: bool) -> tuple[str, ...]:
+    domains = ()
+    for name, value in item.items():
+        if re.sub(r"[^a-z0-9]", "", name.lower()) in _DOMAIN_ALIASES:
+            entries = _domain_entries(value, allow_scalar=allow_scalar)
+            _require(not domains or entries == domains, "AllowedDomains", "invalid_type")
+            domains = entries
+    # An empty explicit allow list permits nobody; the projection's [] means open.
+    _require(bool(domains), "AllowedDomains", "invalid_type")
+    return domains
+
+
 def _allowed_domains_value(raw: Any) -> list:
     if isinstance(raw, str):
         # Only the complete cmdlet marker means open, never embedded domain text.
-        _require(raw.strip().casefold() == "allowallknowndomains",
-                 "AllowedDomains", "invalid_type")
+        _require(raw.strip().casefold() == _OPEN_FEDERATION, "AllowedDomains", "invalid_type")
         return []
     if isinstance(raw, list):
         if not raw:
@@ -49,33 +91,12 @@ def _allowed_domains_value(raw: Any) -> list:
         total = 0
         for item in raw:
             _require(isinstance(item, dict), "AllowedDomains", "invalid_type")
-            domains = item.get("AllowedDomain")
-            _require(isinstance(domains, list) and bool(domains), "AllowedDomains", "invalid_type")
-            _require(all(str(entry).strip().casefold() != "allowallknowndomains" for entry in domains),
-                     "AllowedDomains", "invalid_type")
-            total += len(domains)
+            _require(isinstance(item.get("AllowedDomain"), list), "AllowedDomains", "invalid_type")
+            total += len(_aliased_domains(item, allow_scalar=False))
     elif isinstance(raw, dict):
         if raw == {}:
             return []
-        # Read only recognised allow-list attributes, never marker substrings.
-        total = 0
-        for name, value in raw.items():
-            if re.sub(r"[^a-z0-9]", "", str(name).lower()) not in {
-                "alloweddomain", "alloweddomains", "domains", "domain", "alloweddomainsasalist",
-            }:
-                continue
-            if isinstance(value, (list, tuple)):
-                domains = [entry for entry in value if entry not in (None, "")]
-            elif isinstance(value, str) and value.strip():
-                domains = [value]
-            else:
-                continue
-            _require(all(str(entry).strip().casefold() != "allowallknowndomains" for entry in domains),
-                     "AllowedDomains", "invalid_type")
-            total = len(domains)
-            break
-        # An empty allow list permits nobody; mapping it to [] would mean open.
-        _require(total >= 1, "AllowedDomains", "invalid_type")
+        total = len(_aliased_domains(raw, allow_scalar=True))
     else:
         _require(False, "AllowedDomains", "invalid_type")
     return [{"AllowedDomain": ["Domain=<withheld>"] * total}]

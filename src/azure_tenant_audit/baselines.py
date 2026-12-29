@@ -56,6 +56,9 @@ from .identity_controls import (
     CONTROL_EFFECTIVE_MFA,
     CONTROL_LEGACY_AUTH,
     CONTROL_USER_CONSENT,
+    VERDICT_ENFORCED,
+    VERDICT_ENFORCED_WITH_EXCLUSIONS,
+    VERDICT_NOT_ENFORCED,
 )
 from .identity_controls import (
     SECTION as _IDENTITY_CONTROL_SECTION,
@@ -863,7 +866,8 @@ def _verdict_inputs_gap(snapshot: Mapping[str, Any] | None, rule_id: str) -> str
         if rule_id in _RULE_VERDICT_FIELDS and control == CONTROL_ADMIN_MFA and record.get("verdict") == "not_enforced":
             # The narrower question is moot, not met, while administrators need no MFA at all.
             return "superseded_by:ca.admin_mfa_not_enforced"
-        open_fields = [field for field in _RULE_VERDICT_FIELDS.get(rule_id, ()) if record.get(field) == "unknown"]
+        known_mfa_verdicts = (VERDICT_ENFORCED, VERDICT_ENFORCED_WITH_EXCLUSIONS, VERDICT_NOT_ENFORCED)
+        open_fields = [field for field in _RULE_VERDICT_FIELDS.get(rule_id, ()) if record.get(field) not in known_mfa_verdicts]
         if open_fields:
             plans_reason = clear_reason(record.get("policy_plans"))
             causes = {cause for field in open_fields for cause in (record.get("undecided_reasons") or {}).get(field) or []}

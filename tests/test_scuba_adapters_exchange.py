@@ -144,18 +144,27 @@ def test_fixture_round_trip(tmp_path, monkeypatch, vector):
     bundle = make_bundle(tmp_path, vector['sections'])
     for section, rows in vector['sections'].items():
         bundle.reset()
-        original = deepcopy(rows)
         marked = (vector['policy'], vector['family']) in MARKED
         expected = (NOT_COLLECTED if vector['family'] in WITHHELD[vector['policy']]
                     else [*normalise(section, [r for r in rows if isinstance(r, dict)]),
                           *({} for r in rows if not isinstance(r, dict))] if marked
                     else normalise(section, rows))
-        if vector['family'] in WITHHELD[vector['policy']]:
-            with pytest.raises(projection.Unavailable):
-                exchange.ADAPTERS[section](bundle)
-        else:
-            assert exchange.ADAPTERS[section](bundle) == expected
-        assert rows == original
+        observed = []
+
+        def observe(*args, read=bundle.operation, observations=observed, **kwargs):
+            payload = read(*args, **kwargs)
+            observations.append((payload, deepcopy(payload)))
+            return payload
+
+        with monkeypatch.context() as patch:
+            patch.setattr(bundle, 'operation', observe)
+            if vector['family'] in WITHHELD[vector['policy']]:
+                with pytest.raises(projection.Unavailable):
+                    exchange.ADAPTERS[section](bundle)
+            else:
+                assert exchange.ADAPTERS[section](bundle) == expected
+                assert len(observed) == 1
+        assert all(payload == original for payload, original in observed)
         register_isolated(monkeypatch, section)
         p = projection.project_run(tmp_path)
         assert p.rule_sections[section] == expected

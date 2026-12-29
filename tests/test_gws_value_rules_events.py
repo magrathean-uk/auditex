@@ -784,7 +784,6 @@ def test_r2_field_walk_controls():
     (_set("time", "2026-10-01T10:00:00+00:60"), UNUSABLE),
     (_set("new_value", None), UNUSABLE),
     (_set("new_value", "PAUSED"), UNUSABLE),
-    (_tie, UNUSABLE),
     (_set("unit", "ou:deleted"), NOT_MET),  # read with no unit: the toggle is tenant-wide
 ])
 def test_r2_field_walk_on_the_event_named_row(change, expected):
@@ -792,6 +791,16 @@ def test_r2_field_walk_on_the_event_named_row(change, expected):
     evs = [_event(None, "ENABLED", unit=None, name=caa, time=T1)] + change(
         _event(None, "DISABLED", unit=None, name=caa, time=T2))
     assert _answer("GWS.COMMONCONTROLS.2.1v1", evs) == expected
+
+
+@pytest.mark.parametrize(("other", "expected"), [("ENABLED", UNUSABLE), ("false", UNUSABLE), ("DISABLED", NOT_MET)])
+def test_tied_tenant_toggles_agree_or_withhold_in_either_order(other, expected):
+    caa = "TOGGLE_CAA_ENABLEMENT"
+    older = _event(None, "ENABLED", unit=None, name=caa, time=T1)
+    disabled = _event(None, "DISABLED", unit=None, name=caa, time=T2)
+    tied = _event(None, other, unit=None, name=caa, time=T2)
+    assert _answer("GWS.COMMONCONTROLS.2.1v1", [older, disabled, tied]) == expected
+    assert _answer("GWS.COMMONCONTROLS.2.1v1", [older, tied, disabled]) == expected
 
 
 @pytest.mark.parametrize(("unit", "expected"), [
