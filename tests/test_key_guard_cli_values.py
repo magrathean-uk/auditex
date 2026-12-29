@@ -75,6 +75,47 @@ _ENGINE_FLAGS = {"--break-glass-accounts", "--config", "--env", "--out", "--part
                  "--resume-from", "--sample", "--sensitive-users", "--waiver-file"}
 
 
+@pytest.mark.parametrize("refuse_output", [False, True])
+def test_only_selected_report_paths_are_admitted_in_order(monkeypatch, refuse_output):
+    from azure_tenant_audit import cli_guard
+
+    calls = []
+
+    def bind(context, path, field):
+        calls.append((field, path))
+
+    def destination(context, path, field):
+        calls.append((field, path))
+        if refuse_output:
+            raise cli_guard.UnsafeRunFileError(field)
+
+    monkeypatch.setattr(cli_guard, "_bind", bind)
+    monkeypatch.setattr(cli_guard, "_admit_destination", destination)
+    parser = product_cli._build_report_parser()
+    argv = ["explorer", "today", "--output", "report.html", "--compare", "earlier", "--compare=oldest"]
+    if refuse_output:
+        with pytest.raises(cli_guard.UnsafeRunFileError, match="Refusing output:"):
+            cli_guard.parse_guarded(parser, argv)
+    else:
+        args = cli_guard.parse_guarded(parser, argv)
+        assert args.run_dir == "today" and args.compare == ["earlier", "oldest"]
+    assert calls == [("compare", "earlier"), ("compare", "oldest"), ("run-dir", "today"), ("output", "report.html")]
+
+
+@pytest.mark.parametrize("argv", [["--client-secret", "VALUE"], ["render", "--client-secret=VALUE"]])
+def test_sensitive_guard_error_prints_usage_once(capsys, argv):
+    from azure_tenant_audit.cli_guard import parse_guarded
+
+    with pytest.raises(SystemExit) as exc:
+        parse_guarded(product_cli._build_report_parser(), argv)
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert err.count("usage:") == 1
+    assert err.count("error:") == 1
+    assert err.endswith("error: invalid arguments\n")
+    assert "VALUE" not in err
+
+
 def test_cli_path_flag_inventory_covers_the_public_parsers() -> None:
     from test_cli_abbreviations import BUILDERS, _parsers
 
@@ -102,19 +143,40 @@ def test_cli_path_flag_inventory_covers_the_public_parsers() -> None:
                             assert option in _PATH_FLAGS | excluded | non_paths | release_inputs, (parser.prog, option)
 
 
-def _prefix_for(flag: str, safe_run: Path, safe_file: Path, out_dir: Path) -> list[str]:
+@pytest.fixture
+def safe_cli_run(tmp_path: Path) -> Path:
+    from support import RunBundleBuilder
+
+    return RunBundleBuilder(tmp_path, name="public-run").build()
+
+
+@pytest.fixture
+def safe_cli_input(tmp_path: Path) -> Path:
+    path = tmp_path / "ordinary.json"
+    path.write_text("{}", encoding="utf-8")
+    return path
+
+
+def _prefix_for(flag: str, request: pytest.FixtureRequest) -> list[str]:
+    if flag in _ENGINE_FLAGS:
+        return ["run", "--offline"]
+    if flag == "--output":
+        return ["assessment", "import", "--source", "maester", "--input", str(request.getfixturevalue("safe_cli_input"))]
+    if flag in {"--input", "--assessment", "--run-dir"}:
+        return {
+            "--input": ["assessment", "import", "--source", "maester"],
+            "--assessment": ["assessment", "compare"],
+            "--run-dir": ["compare"],
+        }[flag]
+    safe_run = str(request.getfixturevalue("safe_cli_run"))
     commands = {
-        "--input": ["assessment", "import", "--source", "maester"],
-        "--assessment": ["assessment", "compare"],
-        "--baseline": ["gate-drift", "--current", str(safe_run), "--fail-on", "high"],
-        "--current": ["gate-drift", "--baseline", str(safe_run), "--fail-on", "high"],
-        "--compare": ["report", "explorer", str(safe_run)],
-        "--expect-manifest-sha256": ["compare", "--run-dir", str(safe_run)],
-        "--output": ["assessment", "import", "--source", "maester", "--input", str(safe_file)],
-        "--output-dir": ["report", "customer-pack", str(safe_run)],
-        "--run-dir": ["compare"],
+        "--baseline": ["gate-drift", "--current", safe_run, "--fail-on", "high"],
+        "--current": ["gate-drift", "--baseline", safe_run, "--fail-on", "high"],
+        "--compare": ["report", "explorer", safe_run],
+        "--expect-manifest-sha256": ["compare", "--run-dir", safe_run],
+        "--output-dir": ["report", "customer-pack", safe_run],
     }
-    return ["run", "--offline"] if flag in _ENGINE_FLAGS else commands[flag]
+    return commands[flag]
 
 
 @pytest.mark.parametrize("flag", _FILE_FLAGS)
@@ -123,21 +185,15 @@ def _prefix_for(flag: str, safe_run: Path, safe_file: Path, out_dir: Path) -> li
 @pytest.mark.parametrize("inline", [False, True])
 def test_cli_path_alias_matrix(
     private_run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],  # noqa: F811 - shared pytest fixture injected by name
-    flag: str, suffix: str, link: str, inline: bool,
+    flag: str, suffix: str, link: str, inline: bool, request: pytest.FixtureRequest,
 ) -> None:
-    from support import RunBundleBuilder
-
     alias = tmp_path / ("seemingly-public.json" + suffix)
     key = private_run / "operator-inputs" / "sensitive-users.key"
     if link == "symlink":
         alias.symlink_to(key)
     else:
         os.link(key, alias)
-    safe_run = RunBundleBuilder(tmp_path, name="public-run").build()
-    safe_file = tmp_path / "ordinary.json"
-    safe_file.write_text("{}", encoding="utf-8")
-    out_dir = tmp_path / "ordinary-output"
-    prefix = _prefix_for(flag, safe_run, safe_file, out_dir)
+    prefix = _prefix_for(flag, request)
     value = ("@" if flag == "--break-glass-accounts" else "") + str(alias)
     if flag == "--expect-manifest-sha256":
         value += "=" + "0" * 64
@@ -158,17 +214,11 @@ def test_cli_path_alias_matrix(
 @pytest.mark.parametrize("form", ["vol", "vol-double", "vol-symlink", "fd", "fd-symlink", "uppercase-fd"])
 def test_registered_pair_special_inode_aliases_across_cli_flags(
     private_run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],  # noqa: F811 - shared pytest fixture injected by name
-    member: str, form: str,
+    member: str, form: str, request: pytest.FixtureRequest,
 ) -> None:
-    from support import RunBundleBuilder
-
     from azure_tenant_audit.guarded_io import GuardContext
 
     source = private_run / "operator-inputs" / member
-    safe_run = RunBundleBuilder(tmp_path, name="special-public-run").build()
-    safe_file = tmp_path / "special-public.json"
-    safe_file.write_text("{}", encoding="utf-8")
-    out_dir = tmp_path / "special-output"
     monkeypatch.setattr(engine_cli, "run_offline", lambda *args, **kwargs: pytest.fail("unsafe input consumed"))
     with GuardContext() as context, source.open("rb") as handle:
         context.bind_run(private_run)
@@ -185,12 +235,13 @@ def test_registered_pair_special_inode_aliases_across_cli_flags(
             link.symlink_to(alias)
             alias = str(link)
         for flag in _FILE_FLAGS:
+            prefix = _prefix_for(flag, request)
             value = ("@" if flag == "--break-glass-accounts" else "") + alias
             if flag == "--expect-manifest-sha256":
                 value += "=" + "0" * 64
             for inline in (False, True):
                 option = [f"{flag}={value}"] if inline else [flag, value]
-                invocations = [(product_cli.main, [*_prefix_for(flag, safe_run, safe_file, out_dir), *option])]
+                invocations = [(product_cli.main, [*prefix, *option])]
                 if flag in _ENGINE_FLAGS:
                     invocations.append((engine_cli.main, ["--offline", *option]))
                 for function, argv in invocations:

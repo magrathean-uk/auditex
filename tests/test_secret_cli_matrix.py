@@ -295,8 +295,7 @@ for module in ("auditex", "azure_tenant_audit"):
                         pass
                     except BaseException as exc:
                         traceback.print_exc()
-                        if not (module == "auditex" and flag == "--token" and type(exc) is ValueError and str(exc) == "token is not a JWT"):
-                            failures.append((module, flag, inline, nul, "unexpected", type(exc).__name__))
+                        failures.append((module, flag, inline, nul, "unexpected", type(exc).__name__))
                 output = stdout.getvalue() + stderr.getvalue()
                 if any(value[i:i + 16] in output for i in range(len(value) - 15)):
                     failures.append((module, flag, inline, nul, "secret fragment"))

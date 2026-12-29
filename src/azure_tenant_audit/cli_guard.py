@@ -5,6 +5,7 @@ import argparse
 import os
 import stat
 import sys
+from collections.abc import Iterator
 from functools import wraps
 from typing import Any
 
@@ -58,6 +59,16 @@ def _all_actions(parser: argparse.ArgumentParser) -> list[argparse.Action]:
             for child in action.choices.values():
                 actions.extend(_all_actions(child))
     return actions
+
+
+def _active_actions(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Iterator[argparse.Action]:
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            child = action.choices.get(getattr(args, action.dest, None))
+            if child is not None:
+                yield from _active_actions(child, args)
+        else:
+            yield action
 
 
 def _arguments(parser: argparse.ArgumentParser, argv: list[str]) -> tuple[list[str], set[str]]:
@@ -270,12 +281,14 @@ def parse_guarded(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.
             self.parser = current
             self.message = message
 
-    original_errors: list[tuple[argparse.ArgumentParser, Any]] = []
+    original_errors: dict[argparse.ArgumentParser, Any] = {}
     if sensitive_syntax:
         # argparse can echo unknown or invalid values before returning control.
         # Keep its usage/help while replacing the diagnostic on every subparser.
         def sanitise_errors(current: argparse.ArgumentParser) -> None:
-            original_errors.append((current, current.error))
+            if current in original_errors:
+                return
+            original_errors[current] = current.error
             def safe_error(message: str) -> None:
                 reason = ("unrecognized arguments: ***redacted***" if message.startswith("unrecognized arguments:")
                           else "invalid arguments")
@@ -299,13 +312,12 @@ def parse_guarded(parser: argparse.ArgumentParser, argv: list[str]) -> argparse.
     except _SafeParseFailure as exc:
         failure = exc.parser, exc.message
     finally:
-        for current, original_error in original_errors:
+        for current, original_error in original_errors.items():
             current.error = original_error
     if failure is not None:
         failed_parser, reason = failure
-        failed_parser.print_usage(sys.stderr)
-        failed_parser.exit(2, f"{failed_parser.prog}: error: {reason}\n")
-    actions = _all_actions(parser)
+        failed_parser.error(reason)
+    actions = list(_active_actions(parser, args))
     with guard_session() as context:
         for action in actions:
             flags = set(action.option_strings)
