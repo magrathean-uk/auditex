@@ -19,7 +19,6 @@ _NORMALIZE_PATH = (
 # Collectors that intentionally bypass normalize. Keep rationales beside the
 # exceptions so they stay with the test that enforces the coverage rule.
 _INTENTIONAL_EXCEPTIONS = {
-    "security",  # sign-ins / directory-audits — too noisy to flatten
     "teams",     # overlaps with groups (M365 groups + Team flag)
     # Opt-in rule evidence: scuba_adapters_powerplat reads tenantSettings and
     # accessState directly from the bundle; no flattened inventory section.
@@ -35,6 +34,7 @@ def test_every_collector_is_consumed_by_normalize() -> None:
     ``collector_payloads.get("<name>"...)`` call inside normalize.py."""
     source = _NORMALIZE_PATH.read_text(encoding="utf-8")
     consumed = set(re.findall(r'collector_payloads\.get\("([a-z_]+)"', source))
+    assert not consumed & _INTENTIONAL_EXCEPTIONS, sorted(consumed & _INTENTIONAL_EXCEPTIONS)
 
     missing = []
     for name in REGISTRY:

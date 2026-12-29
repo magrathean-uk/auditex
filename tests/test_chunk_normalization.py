@@ -394,16 +394,19 @@ def test_resumed_coverage_uses_latest_endpoint_observation(tmp_path: Path) -> No
     assert _report(snapshot)["complete"] is True
 
 
-def test_duplicate_inventory_sources_are_not_counted_as_unique_objects(tmp_path: Path) -> None:
-    rows = [{"id": f"sp-{i}"} for i in range(367)]
-    payloads = {name: {"servicePrincipals": _endpoint(tmp_path, name, rows)} for name in ("identity", "app_consent")}
-    coverage = [{"collector": name, "name": "servicePrincipals", "item_count": 367} for name in payloads]
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_inventory_sources_are_not_counted_as_unique_objects(tmp_path: Path, reverse: bool) -> None:
+    inventories = [("identity", range(31)), ("app_consent", range(20, 47))]
+    if reverse:
+        inventories.reverse()
+    payloads = {name: {"servicePrincipals": _endpoint(tmp_path, name, [{"id": f"sp-{i}"} for i in ids])} for name, ids in inventories}
+    coverage = [{"collector": name, "name": "servicePrincipals", "item_count": len(ids)} for name, ids in inventories]
     snapshot = _snapshot(tmp_path, payloads, coverage_rows=coverage)
-    assert snapshot["snapshot"]["full_counts"]["service_principals"] == 367
+    assert snapshot["snapshot"]["full_counts"]["service_principals"] == 31
     assert snapshot["snapshot"]["full_counts_basis"] == "maximum_per_source_not_unique_union"
     assert snapshot["snapshot"]["sample_counts"]["service_principals"] == 20
-    assert _report(snapshot, "identity.servicePrincipals")["record_count"] == 367
-    assert _report(snapshot, "app_consent.servicePrincipals")["record_count"] == 367
+    assert _report(snapshot, "identity.servicePrincipals")["record_count"] == 31
+    assert _report(snapshot, "app_consent.servicePrincipals")["record_count"] == 27
 
 
 @pytest.mark.parametrize("coverage_only", [False, True])
