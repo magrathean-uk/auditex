@@ -59,6 +59,38 @@ def _finding(rule_id: str, status: str = "open") -> dict:
     return {"id": f"{rule_id}:x", "rule_id": rule_id, "status": status}
 
 
+def test_sweep_evaluates_overlapping_coverage_checks_once_in_order(monkeypatch) -> None:
+    calls = []
+    instant = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def first(snapshot, *, window_days, now):
+        calls.append(("first", snapshot, window_days, now))
+        return {"rule.a": "initial_gap"}, {"rule.a": "a_partial", "rule.b": "b_partial"}
+
+    def second(snapshot, *, window_days, now):
+        calls.append(("second", snapshot, window_days, now))
+        return {"rule.a": "updated_gap"}, {}
+
+    common = {"provider": "m365", "wave": 1}
+    signals = [
+        {**common, "id": "synthetic.mapped", "supporting_rule_ids": ["rule.a"]},
+        {**common, "id": "synthetic.both", "rule_ids": ["rule.b", "rule.a"]},
+        {**common, "id": "synthetic.unmapped", "rule_ids": ["rule.c"]},
+    ]
+    monkeypatch.setattr(breach_report, "catalogue", lambda provider: signals)
+    monkeypatch.setattr(breach_report, "coverage_checks", lambda provider: (first, second))
+
+    block = build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=[],
+                               window_days=14, now=instant)
+    assert calls == [("first", {}, 14, instant), ("second", {}, 14, instant)]
+    assert [(row["id"], row["status"], row["limits"]) for row in block["signals"]] == [
+        ("synthetic.mapped", "not_assessed", ["updated_gap", "rule.a:updated_gap"]),
+        ("synthetic.both", "partial", [
+            "updated_gap", "a_partial", "b_partial", "rule.a:updated_gap", "rule.b:b_partial"]),
+        ("synthetic.unmapped", "clear", []),
+    ]
+
+
 def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it() -> None:
     kwargs = {"provider": "m365", "normalized_snapshot": M365_SNAPSHOT, "coverage_ledger": _ledger(*M365_COLLECTORS)}
     clear = build_breach_sweep(findings=[], **kwargs)

@@ -222,14 +222,14 @@ def _sarif_rule_help_markdown(finding: Mapping[str, Any]) -> str:
         rows: list[str] = []
         for framework, controls in sorted(framework_mappings.items()):
             if isinstance(controls, list) and controls:
-                control_text = ", ".join(markdown_inline(c) for c in controls if markdown_inline(c))
+                control_text = ", ".join(filter(None, map(markdown_inline, controls)))
                 if control_text:
                     rows.append(f"- **{markdown_inline(framework)}**: {control_text}")
         if rows:
             parts.append("**Mapped controls:**\n\n" + "\n".join(rows))
     references = finding.get("references")
     if isinstance(references, list) and references:
-        ref_lines = "\n".join(f"- {markdown_inline(ref)}" for ref in references if markdown_inline(ref))
+        ref_lines = "\n".join(f"- {ref}" for ref in filter(None, map(markdown_inline, references)))
         if ref_lines:
             parts.append("**References:**\n\n" + ref_lines)
     return "\n\n".join(parts)
@@ -573,18 +573,24 @@ def render_sarif(
         confidence = _text(finding.get("confidence"))
         if confidence:
             result_entry["properties"]["auditex.confidence"] = confidence
-        evidence = [
-            {
+        refs = finding.get("evidence_refs")
+        evidence: list[dict[str, Any]] = []
+        evidence_count = 0
+        for ref in refs if isinstance(refs, list) else []:
+            if not isinstance(ref, Mapping):
+                continue
+            evidence_count += 1
+            if len(evidence) == _EXPORT_EVIDENCE_LIMIT:
+                continue
+            evidence.append({
                 key: ref[key]
                 for key in ("artifact_path", "record_key", "json_pointer", "content_hash", "resolved")
                 if ref.get(key) not in (None, "")
-            }
-            for ref in _dict_rows(finding.get("evidence_refs"))
-        ]
+            })
         if evidence:
-            result_entry["properties"]["auditex.evidence"] = evidence[:_EXPORT_EVIDENCE_LIMIT]
-        if len(evidence) > _EXPORT_EVIDENCE_LIMIT:
-            result_entry["properties"]["auditex.evidence_total"] = len(evidence)
+            result_entry["properties"]["auditex.evidence"] = evidence
+        if evidence_count > _EXPORT_EVIDENCE_LIMIT:
+            result_entry["properties"]["auditex.evidence_total"] = evidence_count
         results.append(result_entry)
 
     # What was not read in full is a warning; what the run never set out to read is a note.
@@ -659,15 +665,19 @@ def _oscal_props(*pairs: tuple[str, str], **extra: str) -> list[dict[str, str]]:
     return [{"name": name, "value": value, **extra} for name, value in pairs if value and value.strip()]
 
 
-def _oscal_evidence(refs: Any) -> list[dict[str, Any]]:
-    """``relevant-evidence`` for an observation: where in the bundle the finding's records are, one row each."""
+def _oscal_evidence(refs: Any) -> tuple[list[dict[str, Any]], int]:
+    """Return the first ten source rows and the total count of references with a source path."""
     from urllib.parse import quote
 
     evidence: list[dict[str, Any]] = []
+    count = 0
     for ref in refs if isinstance(refs, list) else []:
-        if not isinstance(ref, Mapping) or not _text(ref.get("artifact_path")).strip():
+        if not isinstance(ref, Mapping) or not (artifact := _text(ref.get("artifact_path")).strip()):
             continue
-        href = quote(_text(ref.get("artifact_path")).strip(), safe="/")
+        count += 1
+        if len(evidence) == _EXPORT_EVIDENCE_LIMIT:
+            continue
+        href = quote(artifact, safe="/")
         pointer = _text(ref.get("json_pointer")).strip()
         if pointer.startswith("/"):
             href = f"{href}#{quote(pointer, safe='/')}"
@@ -684,7 +694,7 @@ def _oscal_evidence(refs: Any) -> list[dict[str, Any]]:
         if props:
             row["props"] = props
         evidence.append(row)
-    return evidence
+    return evidence, count
 
 
 def render_oscal(
@@ -758,14 +768,10 @@ def render_oscal(
                     {"name": "framework-control", "class": _oscal_token(_text(framework)), "value": control}
                 )
         evidence_refs = finding.get("evidence_refs")  # not a list (a number, an object): no evidence times (M18-T03d)
-        evidence_times = sorted(
-            stamp
-            for stamp in (
-                _oscal_timestamp(ref.get("collected_at"))
-                for ref in (evidence_refs if isinstance(evidence_refs, list) else [])
-                if isinstance(ref, Mapping)
-            )
-            if stamp
+        earliest_evidence = min(
+            (stamp for ref in (evidence_refs if isinstance(evidence_refs, list) else [])
+             if isinstance(ref, Mapping) and (stamp := _oscal_timestamp(ref.get("collected_at")))),
+            default=collected,
         )
         # OSCAL reads titles, descriptions and remarks as Markdown, so tenant text in them is escaped.
         title = (markdown_inline(finding.get("title")) or markdown_inline(finding.get("rule_id"))
@@ -776,7 +782,7 @@ def render_oscal(
             "title": title,
             "description": description,
             "methods": ["EXAMINE"],
-            "collected": evidence_times[0] if evidence_times else collected,
+            "collected": earliest_evidence,
             "props": _oscal_props(
                 ("auditex.finding_id", _text(finding.get("id"))),
                 ("auditex.severity", _text(finding.get("severity"))),
@@ -800,11 +806,11 @@ def render_oscal(
         ]
         if subjects:
             observation["subjects"] = subjects
-        evidence = _oscal_evidence(finding.get("evidence_refs"))
+        evidence, evidence_count = _oscal_evidence(evidence_refs)
         if evidence:
-            observation["relevant-evidence"] = evidence[:_EXPORT_EVIDENCE_LIMIT]
-        if len(evidence) > _EXPORT_EVIDENCE_LIMIT:
-            observation["props"].extend(_oscal_props(("auditex.evidence_total", str(len(evidence)))))
+            observation["relevant-evidence"] = evidence
+        if evidence_count > _EXPORT_EVIDENCE_LIMIT:
+            observation["props"].extend(_oscal_props(("auditex.evidence_total", str(evidence_count))))
         observations.append(observation)
         gap = is_evidence_gap(finding)
         finding_entry: dict[str, Any] = {

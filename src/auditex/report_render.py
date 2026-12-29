@@ -245,9 +245,12 @@ def _preview_section_citations(
 def load_report_bundle(run_dir: str | Path, *, shareable: bool = False, evidence: bool = True) -> dict[str, Any]:
     """The sections of a run's report. Without ``evidence`` the ``normalized`` section holds only ``_SAMPLES_ONLY``:
     the records of a large tenant are for a report that prints them."""
-    run_path = Path(run_dir)
+    return _load_report_bundle(RunBundle(run_dir), shareable=shareable, evidence=evidence)
+
+
+def _load_report_bundle(bundle: RunBundle, *, shareable: bool, evidence: bool) -> dict[str, Any]:
+    run_path = bundle.run_dir
     only = None if evidence else _SAMPLES_ONLY
-    bundle = RunBundle(run_path)
     manifest = bundle.manifest()
     fallback_summary = bundle.summary()
     summary = bundle.report_summary()
@@ -564,7 +567,9 @@ def preview_report(
     # Only the JSON report prints the normalized records. The redaction context reads the names in them by itself.
     evidence = (format_name == "json" and "normalized" not in (exclude_sections or [])
                 and (include_sections is None or "normalized" in include_sections))
-    bundle = load_report_bundle(run_dir, shareable=profile != PROFILE_LOCAL, evidence=evidence)
+    reader = RunBundle(run_dir)
+    run_path = reader.run_dir
+    bundle = _load_report_bundle(reader, shareable=profile != PROFILE_LOCAL, evidence=evidence)
     selected = _select_sections(bundle, include_sections=include_sections, exclude_sections=exclude_sections)
     if format_name in {"csv", "sarif", "oscal"}:
         selected.pop("policy_explanations", None)
@@ -579,11 +584,9 @@ def preview_report(
     sampled = _sampled_lists(sampled_rows)
     unjudged = _unjudged_text(bundle["unjudged_policies"])
     states = _collector_states(_mapping(all_sections.get("summary")))
-    scope = run_scope(RunBundle(run_dir))
+    scope = run_scope(reader)
     notes = _export_notes(bundle, sampled, unjudged)
     run_facts = _run_facts(bundle, sampled, scope)
-    run_path = Path(run_dir)
-    reader = RunBundle(run_path)
     citations, evidence_missing = _preview_section_citations(
         run_path=run_path,
         bundle=reader,
@@ -613,7 +616,7 @@ def preview_report(
     dispositions = [_export_disposition(row) for row in _dict_rows(selected.get("findings"))]
     integrity = bundle["integrity"]
     integrity_warning = _integrity_warning(integrity)
-    manifest = RunBundle(run_path).manifest()
+    manifest = reader.manifest()
     ids = legacy_google_customer_ids(manifest)
     resolved_priority_rows: frozenset[int] = frozenset()
     if format_name in {"md", "html"} and findings_available:
