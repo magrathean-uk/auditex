@@ -20,6 +20,12 @@ def _rule_findings(snapshot: dict, rule_id: str) -> list[dict]:
     return [item for item in build_findings([], normalized_snapshot=snapshot) if item.get("rule_id") == rule_id]
 
 
+def _assert_control_excludes(alignment: dict, framework: str, control: str, finding_ids: set[str]) -> None:
+    rows = [row for row in alignment["frameworks"][framework]["controls"] if row["control_id"] == control]
+    assert rows, (framework, control)
+    assert all(finding_ids.isdisjoint(row["finding_ids"]) for row in rows), (framework, control)
+
+
 # ---- R009: owners never read are unknown, not zero --------------------------------------------------------------
 
 
@@ -65,8 +71,7 @@ def test_r009_per_grant_rule_claims_no_user_consent_setting_control() -> None:
     finding = {"id": "f-1", "rule_id": "app_consent.high_privilege", "status": "open", "severity": "high"}
     alignment = build_baseline_alignment([finding])
     for framework, control in (("cis_m365_v7", "5.1.5.1"), ("cisa_scuba", "MS.AAD.5.2v1")):
-        rows = [row for row in alignment["frameworks"][framework]["controls"] if row["control_id"] == control]
-        assert all("f-1" not in row["finding_ids"] for row in rows), (framework, control)
+        _assert_control_excludes(alignment, framework, control, {"f-1"})
 
 
 # ---- R010: per-item findings never decide tenant-setting controls ----------------------------------------------
@@ -97,11 +102,14 @@ def test_r010_a_guest_on_one_site_does_not_fail_the_sharing_setting_controls() -
         {"id": "f-fwd", "rule_id": "mailbox_forwarding.external_inbox_rule", "status": "open", "severity": "high"},
     ]
     alignment = build_baseline_alignment(findings)
-    for frameworks in _SETTING_CONTROLS.values():
-        for framework, controls in frameworks.items():
-            for row in alignment["frameworks"][framework]["controls"]:
-                if row["control_id"] in controls:
-                    assert not {"f-ext", "f-link", "f-fwd"} & set(row["finding_ids"]), (framework, row["control_id"])
+    expected_controls = {
+        (framework, control)
+        for frameworks in _SETTING_CONTROLS.values()
+        for framework, controls in frameworks.items()
+        for control in controls
+    }
+    for framework, control in sorted(expected_controls):
+        _assert_control_excludes(alignment, framework, control, {"f-ext", "f-link", "f-fwd"})
 
 
 # ---- R048: only directory-role changes and tier-0 app permission grants are privilege changes --------------------
