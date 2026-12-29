@@ -135,6 +135,16 @@ def test_every_additional_grant_must_require_the_strength(operator: str | None) 
 
 
 @pytest.mark.parametrize(
+    ("control", "expected"),
+    [("compliantDevice", "enforced"), ("mfa", "unknown"), ("futureGrant", "unknown"), ("riskRemediation", "not_enforced")],
+)
+def test_only_supported_additional_grants_can_accompany_an_all_user_strength(control: str, expected: str) -> None:
+    policy = _policy()
+    policy["grantControls"].update(builtInControls=[control], operator="AND")
+    _assert(_snapshot(policy), expected, expected)
+
+
+@pytest.mark.parametrize(
     ("conditions", "expected"),
     [
         ({"users": {"includeUsers": ["someone"]}}, "not_enforced"),

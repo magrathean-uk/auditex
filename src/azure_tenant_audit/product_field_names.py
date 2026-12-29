@@ -301,6 +301,7 @@ appreadonlyfull
 apprestriction
 approles
 approlevalue
+approvedapplication
 approvedremediation
 approximatelastsignindatetime
 apps
@@ -892,6 +893,7 @@ compliancepolicyobjects
 compliancepolicysummary
 complianceunknown
 compliant
+compliantapplication
 compliantdevice
 components
 compromised
@@ -3106,6 +3108,7 @@ passphrase
 passwd
 password
 passwordadditionnotreadable
+passwordchange
 passwordcredentials
 passwordexpiryset
 passwordsneverexpire
@@ -3704,6 +3707,7 @@ riskdetectionavailable
 risklevel
 risklevelcounts
 riskrating
+riskremediation
 riskscore
 riskstate
 riskstatecounts
