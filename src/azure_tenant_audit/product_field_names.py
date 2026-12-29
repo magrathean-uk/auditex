@@ -1067,7 +1067,6 @@ cutunit
 cyberessentials
 damaged
 dame
-danglingreferences
 data
 dataclass
 dataexposure
@@ -1400,7 +1399,6 @@ enabledcount
 enabledforreportingbutnotenforced
 enabledmissing
 enablednotboolean
-enabledpolicies
 enabledpolicycount
 enabledrule
 enabledrulecount
@@ -3176,7 +3174,6 @@ pointerchars
 pointersha256
 policies
 policiesexclusionunverified
-policiesmissingbreakglassexclusion
 policiesnotlisted
 policiesonlyreadings
 policiesonlyverdict
@@ -3517,7 +3514,6 @@ relateddocuments
 relatedobservations
 relation
 relationship
-relationshipcount
 relationshipcoverage
 relationships
 relationshiptype
@@ -3553,7 +3549,6 @@ report
 reportedstatus
 reportonlyblockpolicies
 reportonlymfapolicies
-reportonlypolicies
 reportonlypolicycount
 reportpack
 reportpackcitationsummary
@@ -3709,7 +3704,6 @@ rolecatalogscope
 rolecataloguncoveredroles
 rolecatalogverdict
 rolecount
-roledefinition
 roledefinitionid
 roledefinitionname
 roledefinitions

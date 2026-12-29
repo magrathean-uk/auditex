@@ -290,6 +290,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### SharePoint, mailboxes and Conditional Access
 
+- Conditional Access graph records keep both directions for a target on both sides of a policy and preserve the
+  relationships for each policy row that shares an ID. Rows without a usable ID make policy evidence partial.
 - In a tenant with hundreds of domains, the check of an inbox rule takes less time, mostly for rules that only forward. A
   rule that deletes or hides mail from a named sender still builds one address list from all domains.
 - Without `MailboxSettings.Read`, `mailbox_forwarding` raised two high findings and two blockers for every mailbox. A read

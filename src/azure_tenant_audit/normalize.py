@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
@@ -205,6 +205,11 @@ def _values(payload: dict[str, Any], key: str) -> list[dict[str, Any]]:
     return []
 
 
+def _conditional_access_policy_id(policy: dict[str, Any]) -> str | None:
+    value = policy.get("id")
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def _latest_endpoint_coverage(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """A resumed endpoint replaces its earlier observation, not its row count."""
     latest = {}
@@ -303,6 +308,10 @@ class _NormalizationSources:
             or any(not all(isinstance(row.get(field), str) and row[field] for field in ("user_id", "rule_id")) for row in rows)
         ):
             issues.append({"code": "incomplete_inbox_rules"})
+        if (collector, key) == ("conditional_access", "conditionalAccessPolicies") and any(
+            _conditional_access_policy_id(row) is None for row in rows
+        ):
+            issues.append({"code": "missing_policy_id"})
         name = source_name or key
         source = f"{collector}.{name}"
         settled = source in self.settled_conflicts
@@ -1021,12 +1030,16 @@ def _keyed_relationship(record: dict[str, Any]) -> dict[str, Any]:
     return {**record, "id": relationship_id, "key": f"conditional_access_relationship:{relationship_id}"}
 
 
+def _directed_targets(included: list[str], excluded: list[str]) -> Iterator[tuple[str, str]]:
+    yield from ((target, "include") for target in included)
+    yield from ((target, "exclude") for target in excluded)
+
+
 def _build_conditional_access_graph(
     policies: list[dict[str, Any]],
     identity_payload: dict[str, Any],
     named_locations: list[dict[str, Any]],
     auth_strengths: list[dict[str, Any]],
-    auth_contexts: list[dict[str, Any]],
     auth_methods_payload: dict[str, Any],
     values: Callable[[dict[str, Any], str], list[dict[str, Any]]] = _values,
     break_glass_accounts: Sequence[str] = (),
@@ -1035,7 +1048,6 @@ def _build_conditional_access_graph(
 ) -> tuple[
     list[dict[str, Any]],
     list[dict[str, Any]],
-    dict[str, Any],
     list[dict[str, Any]],
     dict[str, Any] | None,
     break_glass.BreakGlassAccounts,
@@ -1054,13 +1066,11 @@ def _build_conditional_access_graph(
 
     indices: dict[str, dict[str, dict[str, Any]]] = {
         "group": _build_index(groups),
-        "role_definition": _build_index(role_definitions),
         "application": _build_index(applications),
         "service_principal": _build_index(service_principals),
         "user": _build_index(users),
         "named_location": _build_index(named_locations),
         "auth_strength": _build_index(auth_strengths),
-        "auth_context": _build_index(auth_contexts),
         "service_principal_app_id": {
             item["appId"]: item for item in service_principals if isinstance(item.get("appId"), str) and item["appId"]
         },
@@ -1104,17 +1114,17 @@ def _build_conditional_access_graph(
     break_glass_unverified: list[dict[str, Any]] = []
     break_glass_in_scope = 0
 
-    reference_tracker: set[str] = set()
     graph_records: list[dict[str, Any]] = []
-    # Relationships by policy id, each distinct one once.
+    # The standalone relationship inventory keeps each distinct edge once for the provider policy ID.
     policy_relationships: dict[str, dict[tuple[tuple[str, Any], ...], dict[str, Any]]] = {}
     policy_findings: list[dict[str, Any]] = []
 
     for policy in policies:
-        policy_id = str(policy.get("id"))
-        if not policy_id:
+        policy_id = _conditional_access_policy_id(policy)
+        if policy_id is None:
             continue
 
+        reference_tracker: set[str] = set()
         relationship_records: list[dict[str, Any]] = []
         policy_state = str(policy.get("state", "") or "")
         conditions = policy.get("conditions") if isinstance(policy.get("conditions"), dict) else {}
@@ -1135,7 +1145,7 @@ def _build_conditional_access_graph(
         built_in_controls = _to_str_list(grant.get("builtInControls") if isinstance(grant, dict) else grant.get("builtInControls"))
         built_in_controls = [str(item).lower() for item in built_in_controls]
 
-        for user_id in included_users:
+        for user_id, direction in _directed_targets(included_users, excluded_users):
             record, status = _resolve_reference("user", user_id, indices)
             if status == "resolved":
                 relationship_records.append(
@@ -1145,7 +1155,7 @@ def _build_conditional_access_graph(
                         source_id=policy_id,
                         resolved_target=record,
                         target_id=user_id,
-                        direction="include",
+                        direction=direction,
                         relationship_type="principal",
                     )
                 )
@@ -1156,43 +1166,14 @@ def _build_conditional_access_graph(
                         "source_type": "conditional_access_policy",
                         "source_id": policy_id,
                         "relationship_type": "principal",
-                        "direction": "include",
+                        "direction": direction,
                         "target_type": "user",
                         "target_id": user_id,
                         "resolution": status,
                     }
                 )
 
-        for user_id in excluded_users:
-            record, status = _resolve_reference("user", user_id, indices)
-            if status == "resolved":
-                relationship_records.append(
-                    _extract_conditional_access_reference(
-                        references=reference_tracker,
-                        target_type="user",
-                        source_id=policy_id,
-                        resolved_target=record,
-                        target_id=user_id,
-                        direction="exclude",
-                        relationship_type="principal",
-                    )
-                )
-            else:
-                relationship_records.append(
-                    {
-                        "kind": "relationship",
-                        "source_type": "conditional_access_policy",
-                        "source_id": policy_id,
-                        "relationship_type": "principal",
-                        "direction": "exclude",
-                        "target_type": "user",
-                        "target_id": user_id,
-                        "resolution": status,
-                    }
-                )
-
-        for group_id in included_groups + excluded_groups:
-            direction = "include" if group_id in included_groups else "exclude"
+        for group_id, direction in _directed_targets(included_groups, excluded_groups):
             record, status = _resolve_reference("group", group_id, indices)
             relationship_records.append(
                 _extract_conditional_access_reference(
@@ -1217,8 +1198,7 @@ def _build_conditional_access_graph(
                 }
             )
 
-        for app_id in included_apps + excluded_apps:
-            direction = "include" if app_id in included_apps else "exclude"
+        for app_id, direction in _directed_targets(included_apps, excluded_apps):
             record, status = _resolve_reference("application", app_id, indices)
             if status != "resolved":
                 record = indices["service_principal"].get(app_id) or indices["service_principal"].get(app_id.lower())
@@ -1252,8 +1232,7 @@ def _build_conditional_access_graph(
                 }
             )
 
-        for loc_id in include_locations + exclude_locations:
-            direction = "include" if loc_id in include_locations else "exclude"
+        for loc_id, direction in _directed_targets(include_locations, exclude_locations):
             record, status = _resolve_reference("named_location", loc_id, indices)
             relationship_records.append(
                 _extract_conditional_access_reference(
@@ -1303,9 +1282,9 @@ def _build_conditional_access_graph(
                 }
             )
 
-        # Filter out accidental empty placeholder dictionaries from helper paths.
-        relationships = policy_relationships.setdefault(policy_id, {})
-        relationships.update((tuple(sorted(record.items())), record) for record in relationship_records if record)
+        # Keep a conflicting policy row's own relationships separate from every other row with the same ID.
+        relationships = {tuple(sorted(record.items())): record for record in relationship_records if record}
+        policy_relationships.setdefault(policy_id, {}).update(relationships)
 
         targeting = policy_targeting(policy)
         requires_mfa: bool | None = "mfa" in built_in_controls
@@ -1521,17 +1500,7 @@ def _build_conditional_access_graph(
         _keyed_relationship(item) for relationships in policy_relationships.values() for item in relationships.values()
     ]
 
-    summary = {
-        "policy_count": len(policies),
-        "relationship_count": len(unique_relationship_records),
-        "report_only_policies": sum(1 for policy in graph_records if policy.get("enabled_for_reporting")),
-        "enabled_policies": sum(1 for policy in graph_records if str(policy.get("state", "")).lower() == "enabled"),
-        "policies_missing_break_glass_exclusion": sum(
-            1 for policy in graph_records if policy.get("missing_break_glass_exclusion")
-        ),
-        "dangling_references": sum(1 for rel in unique_relationship_records if rel.get("resolution") == "unresolved"),
-    }
-    return graph_records, unique_relationship_records, summary, policy_findings, break_glass_record, accounts
+    return graph_records, unique_relationship_records, policy_findings, break_glass_record, accounts
 
 
 def _owner_type(owner: dict[str, Any]) -> str:
@@ -2361,12 +2330,12 @@ def build_normalized_snapshot(
     policies: list[dict[str, Any]] = []
     for source_name in ("conditionalAccessPolicies",):
         for item in _values(collector_payloads.get("conditional_access", {}), source_name):
-            if item.get("id"):
+            if (policy_id := _conditional_access_policy_id(item)) is not None:
                 policies.append(
                     _record(
                         "policy",
                         source_name,
-                        f"{source_name}:{item.get('id')}",
+                        f"{source_name}:{policy_id}",
                         display_name=item.get("displayName"),
                         state=item.get("state"),
                     )
@@ -3698,19 +3667,20 @@ def build_normalized_snapshot(
         group_membership_edges=group_membership_edges,
     )
     configured_break_glass = break_glass.configured_accounts(break_glass_accounts)
+    conditional_access = collector_payloads.get("conditional_access", {})
+    # Authentication contexts still contribute to normalization coverage.
+    _values(conditional_access, "authenticationContextClassReferences")
     (
         conditional_access_graph_records,
         relationships,
-        graph_summary,
         policy_findings,
         break_glass_record,
         break_glass_accounts_resolved,
     ) = _build_conditional_access_graph(
-        policies=_values(collector_payloads.get("conditional_access", {}), "conditionalAccessPolicies"),
+        policies=_values(conditional_access, "conditionalAccessPolicies"),
         identity_payload=collector_payloads.get("identity", {}),
-        named_locations=_values(collector_payloads.get("conditional_access", {}), "namedLocations"),
-        auth_strengths=_values(collector_payloads.get("conditional_access", {}), "authenticationStrengthPolicies"),
-        auth_contexts=_values(collector_payloads.get("conditional_access", {}), "authenticationContextClassReferences"),
+        named_locations=_values(conditional_access, "namedLocations"),
+        auth_strengths=_values(conditional_access, "authenticationStrengthPolicies"),
         auth_methods_payload=collector_payloads.get("auth_methods", {}),
         values=_values,
         break_glass_accounts=configured_break_glass,
@@ -3739,11 +3709,6 @@ def build_normalized_snapshot(
         records_by_section[IDENTITY_CONTROL_SECTION] = identity_control_verdicts
     if effective_admin_records:
         records_by_section[EFFECTIVE_ADMIN_SECTION] = effective_admin_records
-
-    for _key, value in graph_summary.items():
-        if value:
-            # Make graph summary available in snapshot-level counts without inventing a separate section.
-            pass
 
     translation_catalog, translation_warning_count = sources.friendly_names(records_by_section)
     if translation_catalog:

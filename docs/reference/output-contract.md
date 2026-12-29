@@ -2403,6 +2403,9 @@ without it, the section is withheld but its previously written files remain.
 `normalized/snapshot.json` and the AI-safe summary expose
 `normalization_complete`, `normalization_issue_count`,
 `normalization_incomplete_sections` and `collection_limited_sections`.
+Conditional Access policy rows without a usable ID add the `missing_policy_id` issue. They produce no policy or
+relationship record. For policies with an ID, each graph record holds the relationships from its own row, even when
+other policies share that ID. A target on both sides of a policy has separate `include` and `exclude` relationships.
 Normalization completeness describes collected evidence, not the whole tenant;
 `result_limit`, collection errors and fan-out limits still bound coverage, and
 each cut list is recorded under "Collection limits and coverage gaps" below.
