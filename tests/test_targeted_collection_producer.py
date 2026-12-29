@@ -42,11 +42,12 @@ def binding():
 
 
 USERS = SensitiveUsers(ADDRESSES)
+_ABSENT = object()
 
 
-def _row(targets=None, **extra):
+def _row(targets=_ABSENT, **extra):
     row = dict(SETTINGS)
-    if targets is not None:
+    if targets is not _ABSENT:
         row["TargetedUsersToProtect"] = targets
     row.update(extra)
     return row
@@ -89,7 +90,7 @@ def test_known_summary_matches_the_product_membership_helper(tuc, binding, targe
 
 
 @pytest.mark.parametrize("targets", [
-    "alice@example.invalid", {"Address": "alice@example.invalid"}, 5, True, None,
+    "alice@example.invalid", {"Address": "alice@example.invalid"}, 5, True,
     [*ADDRESSES, {"x": 1}], [*ADDRESSES, ["nested"]], [*ADDRESSES, 1], [*ADDRESSES, False],
     [float("nan")], ["\ud800"],
 ])
@@ -99,6 +100,13 @@ def test_unusable_targets_are_never_false_membership(tuc, binding, targets):
 
 def test_absent_target_field_is_unusable_not_an_empty_list(tuc, binding):
     assert tuc.summarise(_row(), USERS, binding) == {"version": 1, "state": "unusable"}
+
+
+def test_explicit_null_target_field_is_unusable_not_an_empty_list(tuc, binding):
+    row = _row(None)
+    assert row["TargetedUsersToProtect"] is None
+    assert tuc.summarise(row, USERS, binding) == {"version": 1, "state": "unusable"}
+    assert tuc.summarise(_row([]), USERS, binding) == _known(False, 2)
 
 
 @pytest.mark.parametrize("users,bound", [
@@ -162,7 +170,15 @@ def test_byte_cap_is_inclusive_compact_utf8_json(tuc, binding, shape):
 def test_byte_cap_never_evaluates_a_passing_prefix(tuc, binding):
     huge_first = ["x" * 300_000, *ADDRESSES]
     assert tuc.summarise(_row(huge_first), USERS, binding) == {"version": 1, "state": "over_limit"}
-    covering_prefix = [*ADDRESSES] * 5_000 + ["tail"]
+
+    def padded(size):
+        targets = [*ADDRESSES, *(["x"] * 9_996), ""]
+        bytes_before_padding = len(json.dumps(targets, separators=(",", ":")).encode("utf-8"))
+        targets[-1] = "p" * (size - bytes_before_padding)
+        return targets
+
+    covering_prefix = _sized(padded, 263_958)
+    assert len(covering_prefix) == 9_999
     assert tuc.summarise(_row(covering_prefix), USERS, binding) == {"version": 1, "state": "over_limit"}
 
 
@@ -203,7 +219,7 @@ def test_row_with_bad_targets_keeps_its_other_rule_fields(tuc, binding):
 
 
 def test_replayed_summary_without_literals_is_never_rebound(tuc, binding):
-    row = _row(None, TargetedUsersCoverage=_known(True, 0))
+    row = _row(TargetedUsersCoverage=_known(True, 0))
     assert tuc.sanitise_policy_row(row, USERS, binding, observed=False)["TargetedUsersCoverage"] == {
         "version": 1, "state": "not_collected"}
 

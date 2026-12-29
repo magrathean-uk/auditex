@@ -112,10 +112,11 @@ def test_a_sample_with_no_collector_section_is_refused_before_a_run_folder_exist
 
 
 def test_replayed_sample_keys_keeps_only_known_collectors_in_sample_order() -> None:
-    sample = {"zz_unknown": {}, "identity": {}, "_fixture_provenance": {}, "google_directory": {}, 7: {}, "licensing": {}}
+    sample = {"zz_unknown": {}, "licensing": {}, "google_policies": {}, "_fixture_provenance": {},
+              "google_directory": {}, 7: {}, "identity": {}}
 
-    assert replayed_sample_keys(sample, {"_fixture_provenance"}) == ["identity", "licensing"]
-    assert replayed_sample_keys(sample, {"_fixture_provenance"}, platform="google_workspace") == ["google_directory"]
+    assert replayed_sample_keys(sample, {"_fixture_provenance"}) == ["licensing", "identity"]
+    assert replayed_sample_keys(sample, {"_fixture_provenance"}, platform="google_workspace") == ["google_policies", "google_directory"]
 
 
 @pytest.mark.parametrize(("replay", "sample", "other_command"), [

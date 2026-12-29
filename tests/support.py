@@ -5,6 +5,29 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+TARGETED_CANARY_FRAGMENTS = ("Zebulon", "Quarkwright", "zq-canary", "unlisted-canary", "canary-domain-x", "Configured Person")
+
+
+def targeted_collection_canaries(root: Path) -> tuple[list[tuple[str, str]], set[str]]:
+    """Find synthetic target canaries with one read of each artifact."""
+    encoded = [(fragment, fragment.encode()) for fragment in TARGETED_CANARY_FRAGMENTS]
+    leaks = []
+    configured = set()
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            payload = path.read_bytes()
+            relative = path.relative_to(root).as_posix()
+            leaks.extend((relative, fragment) for fragment, literal in encoded if literal in payload)
+            if b"configured-canary" in payload:
+                configured.add(relative)
+    return leaks, configured
+
+
+def assert_targeted_collection_canaries(root: Path, *, configured_input: bool) -> None:
+    unconfigured, configured = targeted_collection_canaries(root)
+    assert unconfigured == []
+    assert configured == ({"operator-inputs/sensitive-users.txt"} if configured_input else set())
+
 
 def complete_admin_set_evidence(**overrides: Any) -> Any:
     """Evidence that every source of the effective administrator set was read in full."""
