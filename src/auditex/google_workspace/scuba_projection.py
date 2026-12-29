@@ -50,6 +50,7 @@ from azure_tenant_audit.data_minimisation import (
 )
 from azure_tenant_audit.google_policy_schema import (
     POLICY_VALUE_SCHEMAS,
+    TWO_STEP_VALUE_FIELDS,
     RequiredPolicyField,
 )
 from azure_tenant_audit.guarded_io import guarded_operation
@@ -725,6 +726,21 @@ def _policy_value(ctx: _Context, value: Any, schema: Any) -> Any:
     return value
 
 
+def _current_two_step_names(value: dict[str, Any]) -> dict[str, Any]:
+    """A 2SV value under the camelCase names the rules read.
+
+    The evidence keeps the snake_case names of older bundles. Left as they are, the reducer would not see the field and
+    would fill in Google's default for it, so enrolment that is off would read as on. Two spellings that disagree make
+    the field null, which no rule reads as an answer.
+    """
+    result = dict(value)
+    for current, legacy in TWO_STEP_VALUE_FIELDS.items():
+        if legacy in result:
+            field = result.pop(legacy)
+            result[current] = field if result.get(current, field) == field else None
+    return result
+
+
 def _unique_policy_members(value: Any) -> bool:
     if isinstance(value, list):
         return len({_json(item) for item in value}) == len(value) and all(map(_unique_policy_members, value))
@@ -764,7 +780,7 @@ def _policies(ctx: _Context) -> dict[str, Any]:
         if (isinstance(value, dict) and _unique_policy_members(value)
                 and _json(minimise_policy_value(types[section], value)) == _json(value)):
             schema = POLICY_VALUE_SCHEMAS[types[section].removeprefix("settings/")]
-            entry.update(_obj(("value", _policy_value(ctx, value, schema))))
+            entry.update(_obj(("value", _current_two_step_names(_policy_value(ctx, value, schema)))))
         else:
             complete = False
         policies.append(entry)

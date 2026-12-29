@@ -40,6 +40,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   finding. An account whose state is unknown does not make up the minimum. Accounts without a creation date are judged
   on their last sign-in.
 - **Google Workspace.** A unit inherits a setting from the nearest unit above it, not only from the top one.
+- **Google 2-step verification in older evidence.** Older samples and runs can hold the 2-step verification settings under
+  their older names, such as `allow_enrollment` for `allowEnrollment`. GWS.COMMONCONTROLS.1.1 to 1.5 did not see those
+  and judged Google's default instead: with enrolment off for the whole organisation, 1.2 was met. Both names now get the
+  same answer, in a saved run too when it is assessed again. Settings under the current names are judged as before (#361).
 - **Mail records.** Several SPF records, or a revoked DKIM key, no longer pass. The report now judges
   SPF and DMARC on the `*.onmicrosoft.com` domain, as `auditex assess` does, so a tenant that never published a DMARC
   record for it gets a high finding and fails CIS 2.1.10 and MS.EXO.4.1v1, 4.2v1 and 4.4v1.

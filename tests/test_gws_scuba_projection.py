@@ -13,7 +13,11 @@ from pathlib import Path
 import pytest
 
 from auditex.google_workspace.run import run_google_offline
-from auditex.google_workspace.scuba_projection import SECTIONS, project_gws_run
+from auditex.google_workspace.scuba_projection import (
+    SECTIONS,
+    _current_two_step_names,
+    project_gws_run,
+)
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.value_rules import gws
 
@@ -376,6 +380,67 @@ def test_an_offline_replay_keeps_the_evaluation_time_for_2sv(tmp_path: Path) -> 
     assert load(run_dir, "run-manifest.json")["as_of"] == "2024-01-01T00:00:00Z"
     assert projection["gws_tenant"]["as_of"] == "2024-01-01T00:00:00Z"
     assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1") == ("not_met", "unit_violates")
+
+
+# The five 2SV settings, each field under its current (camelCase) and its legacy (snake_case) name.
+TWO_STEP_FIELDS = (("enrollment", "allowEnrollment", "allow_enrollment", True),
+                   ("enforcement", "enforcedFrom", "enforced_from", "2020-01-01T00:00:00Z"),
+                   ("enforcement_factor", "allowedSignInFactorSet", "allowed_sign_in_factor_set", "PASSKEY_ONLY"),
+                   ("grace_period", "enrollmentGracePeriod", "enrollment_grace_period", "604800s"),
+                   ("device_trust", "allowTrustingDevice", "allow_trusting_device", False))
+
+
+@pytest.mark.parametrize("spelling", ["current", "legacy", "both", "mixed"])
+@pytest.mark.parametrize("changed,expected", [
+    ({}, ["met", "met", "met", "met", "met"]),
+    # Google's defaults are enrolment on, not enforced, every factor and no grace period: a legacy name the rules did
+    # not see would answer with those, a pass for enrolment that is off and a failure for a compliant value of the next three.
+    ({"enrollment": False}, ["not_met", "not_met", "not_met", "not_met", "not_met"]),
+    ({"enforcement": "2099-01-01T00:00:00Z"}, ["not_met", "not_met", "not_met", "not_met", "not_met"]),
+    ({"enforcement_factor": "ALL"}, ["not_met", "met", "not_met", "met", "met"]),
+    ({"enforcement_factor": "NO_TELEPHONY"}, ["not_met", "met", "met", "met", "met"]),
+    ({"grace_period": "0s"}, ["met", "met", "met", "not_met", "met"]),
+    ({"device_trust": True}, ["met", "met", "met", "met", "not_met"]),
+])
+def test_legacy_and_current_2sv_names_get_the_same_answers(tmp_path: Path, spelling, changed, expected) -> None:
+    policies = []
+    for setting, current, legacy, compliant in TWO_STEP_FIELDS:
+        names = {"current": (current,), "legacy": (legacy,), "both": (current, legacy),
+                 "mixed": (legacy,) if setting == "enrollment" else (current,)}[spelling]
+        value = dict.fromkeys(names, changed.get(setting, compliant))
+        policies.append(_policy(f"security.two_step_verification_{setting}", value))
+    run_dir = replay(tmp_path, policies)
+    projection = project_gws_run(run_dir)
+    assert projection["gws_policies"]["complete"] is True
+    assert [verdict(projection, f"GWS.COMMONCONTROLS.1.{number}v1")[0] for number in range(1, 6)] == expected
+    # The rules read one spelling; the evidence keeps the one that was read, so older bundles still reconcile.
+    assert [list(entry["value"]) for entry in projection["gws_policies"]["policies"]] == [
+        [current] for _, current, _, _ in TWO_STEP_FIELDS]
+    kept = {row["section"]: row["value"] for row in rows(run_dir, "google_policy_settings") if "value" in row}
+    assert set(kept["security_two_step_verification_enrollment"]) == {
+        "current": {"allowEnrollment"}, "both": {"allowEnrollment", "allow_enrollment"},
+    }.get(spelling, {"allow_enrollment"})
+    enrolment = next(row for row in rows(run_dir, "google_two_step_policies")
+                     if row["setting_type"] == "security.two_step_verification_enrollment")
+    assert enrolment["allow_enrollment"] is changed.get("enrollment", True)
+
+
+@pytest.mark.parametrize("low,high", [("allowEnrollment", "allow_enrollment"), ("allow_enrollment", "allowEnrollment")])
+def test_a_higher_ranked_2sv_policy_wins_under_either_name(tmp_path: Path, low, high) -> None:
+    enrolment = "security.two_step_verification_enrollment"
+    projection = project_gws_run(replay(tmp_path, [
+        _policy(enrolment, {low: True}), _policy(enrolment, {high: False}, order=2),
+        _policy("security.two_step_verification_enforcement", {"enforcedFrom": "2020-01-01T00:00:00Z"})]))
+    assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1") == ("not_met", "unit_violates")
+
+
+def test_2sv_names_that_disagree_are_never_an_answer(tmp_path: Path) -> None:
+    projection = project_gws_run(replay(tmp_path, [
+        _policy("security.two_step_verification_enrollment", {"allowEnrollment": True, "allow_enrollment": False}),
+        _policy("security.two_step_verification_enforcement", {"enforcedFrom": "2020-01-01T00:00:00Z"})], expect_rc=1))
+    assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1") == ("not_assessed", "data_unusable_setting_value")
+    # A saved record edited to hold both keeps no answer either.
+    assert _current_two_step_names({"allowEnrollment": True, "allow_enrollment": False}) == {"allowEnrollment": None}
 
 
 @pytest.mark.parametrize("manifest,expected", [({"mode": "offline"}, None), ({"replay_source": {"kind": "x"}}, None),
