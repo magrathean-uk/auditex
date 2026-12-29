@@ -563,11 +563,16 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--out", type=Path, required=True, help="output directory for provider JSON files")
     run.add_argument("samples", type=Path, nargs="+", help="Auditex Google Workspace sample JSON files")
     args = parser.parse_args(argv)
+    try:
+        python = build_venv(args.venv, args.python) if args.command == "venv" else ready_python(args.venv)
+    except ValueError as exc:
+        print(f"goggles-driver: {exc}", file=sys.stderr)
+        return 2
     if args.command == "venv":
-        print(build_venv(args.venv, args.python))
+        print(python)
         return 0
     samples = [json.loads(path.read_text(encoding="utf-8")) for path in args.samples]
-    providers = run_providers(samples, checkout=args.checkout, python=ready_python(args.venv))
+    providers = run_providers(samples, checkout=args.checkout, python=python)
     args.out.mkdir(parents=True, exist_ok=True)
     for path, provider in zip(args.samples, providers, strict=True):
         with tempfile.NamedTemporaryFile("w", dir=args.out, delete=False, encoding="utf-8") as handle:

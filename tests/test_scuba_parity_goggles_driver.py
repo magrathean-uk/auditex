@@ -142,7 +142,7 @@ def test_an_interrupted_swap_puts_the_old_driver_venv_back(tmp_path, installs, m
     assert (python.parent / "package").read_text(encoding="utf-8") == "one==1\n"
 
 
-def test_a_venv_without_a_recorded_install_is_refused_and_kept(tmp_path, installs):
+def test_a_venv_without_a_recorded_install_is_refused_and_kept(tmp_path, installs, capsys):
     """An older or interrupted install, or a venv that is not the driver's at all: it is not known, so not replaced."""
     venv = tmp_path / "venv"
     python = driver.venv_python(venv)
@@ -152,6 +152,10 @@ def test_a_venv_without_a_recorded_install_is_refused_and_kept(tmp_path, install
         driver.build_venv(venv, Path("base"))
     with pytest.raises(ValueError, match="current requirements"):
         driver.ready_python(venv)
+    assert driver.main(["venv", "--venv", str(venv)]) == 2
+    assert driver.main(["run", "--venv", str(venv), "--checkout", str(tmp_path), "--out", str(tmp_path / "out"),
+                        str(SAMPLE)]) == 2
+    assert capsys.readouterr().err.count("goggles-driver: the ") == 2
     assert python.read_text(encoding="utf-8") == "kept" and installs[1]["count"] == 0
 
 
