@@ -21,7 +21,7 @@ def offline_run(root: Path, label: str = "gate") -> Path:
     rc = run_offline(SAMPLE, root, "contoso", label, auditor_profile="global-reader", plane="inventory")
     assert rc == 0
     run_dir = root / f"contoso-{label}"
-    set_coverage(run_dir, {name: "complete_exact_scope" for name in SAMPLE_COLLECTORS}, overall_status="ok")
+    set_coverage(run_dir, {name: "complete_exact_scope" for name in SAMPLE_COLLECTORS}, overall_status="ok", seal=False)
     write_findings(run_dir, [], file=False)
     return run_dir
 
@@ -71,7 +71,7 @@ def rehash(run_dir: Path) -> None:
     """Rewrite bundle-hashes.json for the files as they stand, as finalization would.
 
     The helpers below edit a finalized bundle to set up a scenario; the gate checks the hash manifest, so
-    each helper re-hashes afterwards. Tests that exercise tampering edit files directly and do not call it.
+    helpers can batch coupled changes before sealing. Tests that exercise tampering edit files directly and do not call it.
     """
     from azure_tenant_audit.bundle_integrity import (
         BUNDLE_HASHES_PATH,
@@ -87,7 +87,7 @@ def read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _update_manifest(run_dir: Path, **changes: Any) -> None:
+def _update_manifest(run_dir: Path, *, seal: bool = True, **changes: Any) -> None:
     manifest_path = run_dir / "run-manifest.json"
     manifest = read_json(manifest_path)
     for key, value in changes.items():
@@ -96,21 +96,22 @@ def _update_manifest(run_dir: Path, **changes: Any) -> None:
         else:
             manifest[key] = value
     _write_json(manifest_path, manifest)
-    rehash(run_dir)
+    if seal:
+        rehash(run_dir)
 
 
-def set_findings_file(run_dir: Path, findings: list[dict[str, Any]] | None) -> None:
+def set_findings_file(run_dir: Path, findings: list[dict[str, Any]] | None, *, seal: bool = True) -> None:
     """Write findings/findings.json and the manifest fields the real writer sets, or remove both."""
     path = run_dir / "findings" / "findings.json"
     if findings is None:
         path.unlink(missing_ok=True)
-        _update_manifest(run_dir, findings_path=None, findings_count=None)
+        _update_manifest(run_dir, findings_path=None, findings_count=None, seal=seal)
         return
     _write_json(path, findings)
-    _update_manifest(run_dir, findings_path="findings/findings.json", findings_count=len(findings))
+    _update_manifest(run_dir, findings_path="findings/findings.json", findings_count=len(findings), seal=seal)
 
 
-def set_pack_findings(run_dir: Path, findings: list[dict[str, Any]]) -> None:
+def set_pack_findings(run_dir: Path, findings: list[dict[str, Any]], *, seal: bool = True) -> None:
     report_path = run_dir / "reports" / "report-pack.json"
     report = read_json(report_path)
     report["findings"] = findings
@@ -118,14 +119,16 @@ def set_pack_findings(run_dir: Path, findings: list[dict[str, Any]]) -> None:
     kept = {row.get("id") for row in findings}
     report["proof_table"] = [row for row in report.get("proof_table") or [] if row.get("finding_id") in kept]
     _write_json(report_path, report)
-    rehash(run_dir)
+    if seal:
+        rehash(run_dir)
 
 
 def write_findings(run_dir: Path, findings: list[dict[str, Any]], *, pack: bool = True, file: bool = True) -> None:
     """Replace the run's findings in findings/findings.json (or remove it) and in the report pack."""
-    set_findings_file(run_dir, findings if file else None)
+    set_findings_file(run_dir, findings if file else None, seal=False)
     if pack:
-        set_pack_findings(run_dir, findings)
+        set_pack_findings(run_dir, findings, seal=False)
+    rehash(run_dir)
 
 
 def completed_in_summary(run_dir: Path) -> list[str]:
@@ -147,7 +150,7 @@ def set_admin_set(run_dir: Path, state: str = "complete", reasons: tuple[str, ..
     rehash(run_dir)
 
 
-def set_coverage(run_dir: Path, statuses: dict[str, str], *, overall_status: str | None = None) -> None:
+def set_coverage(run_dir: Path, statuses: dict[str, str], *, overall_status: str | None = None, seal: bool = True) -> None:
     """Rewrite the coverage ledger to exactly these collectors and coverage statuses."""
     ledger_path = run_dir / "normalized" / "coverage_ledger.json"
     ledger = read_json(ledger_path)
@@ -160,4 +163,5 @@ def set_coverage(run_dir: Path, statuses: dict[str, str], *, overall_status: str
         manifest = read_json(manifest_path)
         manifest["overall_status"] = overall_status
         _write_json(manifest_path, manifest)
-    rehash(run_dir)
+    if seal:
+        rehash(run_dir)

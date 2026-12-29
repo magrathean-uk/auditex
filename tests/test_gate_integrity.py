@@ -75,14 +75,12 @@ def test_the_gate_blocks_a_report_pack_edited_after_finalization(run_dir: Path) 
     assert payload["integrity"]["modified"] == ["reports/report-pack.json"]
 
 
-def test_the_gate_compares_status_severity_and_rule_not_only_ids(run_dir: Path) -> None:
+@pytest.mark.parametrize(("field", "different"), [("status", "closed"), ("severity", "high"), ("rule_id", "rule.other")])
+def test_the_gate_compares_status_severity_and_rule_not_only_ids(run_dir: Path, field: str, different: str) -> None:
     write_findings(run_dir, [finding("f1", "critical")])
+    assert _gate(run_dir)[1]["status"] == "fail"
 
-    def close_everything(pack: dict[str, Any]) -> None:
-        for row in pack["findings"]:
-            row["status"] = "closed"
-
-    _edit_pack(run_dir, close_everything)
+    _edit_pack(run_dir, lambda pack: pack["findings"][0].update({field: different}))
     rehash(run_dir)  # an editor who also re-hashes still disagrees with findings.json
 
     rc, payload = _gate(run_dir)
@@ -90,6 +88,59 @@ def test_the_gate_compares_status_severity_and_rule_not_only_ids(run_dir: Path) 
     assert rc == 2
     assert payload["code"] == "findings_inconsistent"
     assert payload["disagreeing_findings"] == ["f1"]
+
+
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_both_gates_refuse_duplicate_finding_ids(pair: tuple[Path, Path], conflicting: bool) -> None:
+    baseline, current = pair
+    first = finding("first", "high")
+    second = finding("second", "low")
+    write_findings(baseline, [first, second])
+    write_findings(current, [first, second])
+    _edit_pack(current, lambda pack: pack.update(findings=[second, first]))
+    rehash(current)
+    assert _gate(current, "critical")[0] == _drift(baseline, current)[0] == 0
+
+    duplicate = {**first, "severity": "critical"} if conflicting else dict(first)
+    _edit_pack(current, lambda pack: pack.update(findings=[first, second, duplicate]))
+    rehash(current)
+    for rc, payload in (_gate(current), _drift(baseline, current)):
+        assert (rc, payload["status"], payload["code"]) == (2, "blocked", "findings_inconsistent")
+        assert "unique finding IDs" in payload["reason"]
+
+
+@pytest.mark.parametrize("severity", [" HiGh ", "HIGH"])
+def test_both_gates_use_the_same_canonical_severity_for_agreement_and_thresholds(pair: tuple[Path, Path], severity: str) -> None:
+    baseline, current = pair
+    write_findings(current, [finding("f1", "high")])
+    _edit_pack(current, lambda pack: pack["findings"][0].update(severity=severity))
+    rehash(current)
+
+    rc_gate, single = _gate(current, "high")
+    rc_drift, drift = _drift(baseline, current, "high")
+
+    assert rc_gate == rc_drift == 2 and single["status"] == drift["status"] == "fail"
+    assert single["counts_by_severity"]["high"] == 1
+    assert [(row["id"], row["severity"]) for row in single["threshold_findings"]] == [("f1", "high")]
+    assert [(row["id"], row["severity"]) for row in drift["new_at_or_above_threshold"]] == [("f1", "high")]
+
+
+def test_coupled_fixture_edits_are_sealed_once_and_still_pass_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import gate_support
+
+    seals = []
+
+    def record_seal(path: Path) -> None:
+        seals.append(path)
+        rehash(path)
+
+    monkeypatch.setattr(gate_support, "rehash", record_seal)
+    run = offline_run(tmp_path)
+    assert seals == [run]
+    write_findings(run, [finding("f1", "low")])
+
+    assert seals == [run, run]
+    assert _gate(run, "critical")[0] == 0
 
 
 def test_gate_drift_blocks_findings_deleted_after_finalization(pair: tuple[Path, Path]) -> None:
@@ -469,11 +520,11 @@ def test_an_unresolved_reference_in_a_2026_10_22_bundle_stays_an_error_after_a_c
     row["evidence_refs"][0]["record_key"] = "no-such-key"
     row["evidence_refs"][0].pop("json_pointer", None)
     write_findings(run_dir, [row])
-    assert read_json(run_dir / "run-manifest.json")["schema_contract_version"] == contracts.CONTRACT_VERSION
-    monkeypatch.setattr(contracts, "CONTRACT_VERSION", "2026-11-15")
+    _update_manifest(run_dir, schema_contract_version="2026-10-22")
+    monkeypatch.setattr(contracts, "CONTRACT_VERSION", "2027-01-20")
 
     report = contracts.build_validation_report(run_dir=run_dir, read_only=True)
 
     codes = {issue["code"] for issue in report["issues"]}
-    assert "legacy_unresolved_ref" not in codes
+    assert "unresolved_evidence_ref" in codes and "legacy_unresolved_ref" not in codes
     assert report["valid"] is False
