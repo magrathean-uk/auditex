@@ -551,9 +551,6 @@ def test_item56_earlier_2026_11_22_answers_without_the_built_in_reference_still_
         validate_assessment(old)
 
 
-BI_EXCLUDES_CAROL = [{**BI_ROW, "ExceptIfSentTo": ["carol"]}]
-
-
 @pytest.mark.parametrize("policy_id", SL_POLICIES)
 def test_item50_a_preset_for_other_recipients_does_not_name_or_cite_the_preset(policy_id):
     policies = [SL_BUILTIN, {"Identity": "carol", **SL_FLAGS}]

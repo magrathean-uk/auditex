@@ -5,7 +5,6 @@ Each test names the review finding it pins. Synthetic, offline data only.
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -376,8 +375,7 @@ def test_r103_partial_noncompliant_custom_policy_stays_undecided():
 
 
 # ---- R003 / R099: Safe Links reads the Built-In Protection rule's exclusions once the 7.x rows list that section ----
-# These tests call the kind with a row that lists built_in_protection_rules; the shipped rows list it since lane
-# rules-followup (tests/test_review_rules_followup.py pins the shipped answers).
+# These tests pass the shipped policy row to the rule. The catalogue must list the Built-In section exactly once.
 
 SL_FLAGS = {"EnableSafeLinksForEmail": True, "EnableSafeLinksForTeams": True, "EnableSafeLinksForOffice": True,
             "EnableForInternalSenders": True, "ScanUrls": True, "DeliverMessageAfterScan": True, "TrackClicks": True}
@@ -404,14 +402,20 @@ BI_UNREADABLE = [{"Identity": "ATP Built-In Protection Rule"}]
 SL_SCOPE_ALL = SCOPE_ALL
 
 
-def _bi_row():
-    row = deepcopy(catalogue()["policies"][SL_POLICY])
-    row["sections"] = sorted([*row["sections"], "built_in_protection_rules"])
-    return row
-
-
 def _kind(sections):
-    return safelinks_resolution(SL_POLICY, _bi_row(), sections)
+    row = catalogue()["policies"][SL_POLICY]
+    assert row["sections"].count("built_in_protection_rules") == 1, "Safe Links must list Built-In Protection exactly once"
+    return safelinks_resolution(SL_POLICY, row, sections)
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_safelinks_helper_rejects_missing_or_duplicate_builtin_sections(monkeypatch, count):
+    row = catalogue()["policies"][SL_POLICY]
+    sections = [section for section in row["sections"] if section != "built_in_protection_rules"]
+    changed = {**row, "sections": [*sections, *(["built_in_protection_rules"] * count)]}
+    monkeypatch.setitem(globals(), "catalogue", lambda: {"policies": {SL_POLICY: changed}})
+    with pytest.raises(AssertionError, match="exactly once"):
+        _kind(_safelinks([], [SL_BUILTIN], BI_ALL))
 
 
 def test_r003_built_in_exclusions_without_a_covering_rule_are_not_met():
