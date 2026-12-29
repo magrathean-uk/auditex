@@ -214,6 +214,45 @@ def shards_complete(directory: Path) -> bool:
     return len({n for _, n in found}) == 1 and sorted(i for i, _ in found) == list(range(found[0][1]))
 
 
+def _run_header(path: Path) -> dict[str, Any]:
+    """A recorded run header. The report names what the run recorded, so a header that cannot say it is refused."""
+    try:
+        header = json.loads(path.read_text(encoding="utf-8"))
+        provider = path.stem.removeprefix("run-")
+        pinned = header["pins"]
+        if (provider not in PROVIDERS or parse_parity_spec(header["spec"]).provider != provider
+                or not isinstance(header["pool_id"], str) or not header["pool_id"]
+                or not isinstance(header["builders"], list) or not isinstance(pinned, dict) or not pinned
+                or not all(isinstance(value, str) and value for value in pinned.values())):
+            raise ValueError("header")
+    except (OSError, ValueError, KeyError, TypeError, SpecError):
+        raise SweepError(f"{path.name} is not a usable run header") from None
+    return header
+
+
+def _recorded_pins(headers: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """The pins every run of this report recorded; the report has one set of them."""
+    recorded = [header["pins"] for header in headers.values()]
+    if any(held != recorded[0] for held in recorded):
+        raise SweepError("the runs recorded different pins; report each provider from its own sweep directory")
+    return recorded[0]
+
+
+def _run_pools(header: dict[str, Any]) -> Any:
+    """The pools that regenerate a recorded run's tenants, refused when they, the pins or the builders are not the ones
+    the run recorded: the regenerated tenants, or the answers on them, would be another run's."""
+    provider = header["spec"]["provider"]
+    try:
+        pools = load_pools(provider)
+    except PoolError as exc:
+        raise SweepError(f"pools: {exc}") from None
+    changed = [name for name, same in (("pools", pools.digest() == header["pool_id"]), ("pins", pins() == header["pins"]),
+                                       ("builders", pmodel.load_builders() == header["builders"])) if not same]
+    if changed:
+        raise SweepError(f"{provider}: the run recorded other {', '.join(changed)}; its tenants cannot be judged again")
+    return pools
+
+
 def _regenerated(spec: Any, indexes: list[int], pools: Any, backends: sweep.Backends) -> list[Any]:
     """Views of the sample tenants, regenerated from the spec; tenants that fail to render are skipped."""
     views = []
@@ -225,9 +264,8 @@ def _regenerated(spec: Any, indexes: list[int], pools: Any, backends: sweep.Back
     return [v for v in views if getattr(v, backends.needs) is not None]
 
 
-def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: sweep.Backends) -> dict[str, Any]:
+def rego_lines(provider: str, spec: Any, args: argparse.Namespace, backends: sweep.Backends, pools: Any) -> dict[str, Any]:
     """Rego line coverage on every 100th tenant of the spec, one batched ``opa eval --coverage`` per package."""
-    pools = load_pools(spec.provider)
     views = _regenerated(spec, list(range(0, spec.count, SAMPLE_EVERY)), pools, backends)
     opa = _need(args.opa, "OPA")
     from scuba_parity.opa_batch import as_of_ns
@@ -267,17 +305,18 @@ def report_command(args: argparse.Namespace) -> int:
         except (OSError, ValueError):
             raise SweepError("the unreachable list cannot be read") from None
     aggregates, specs, all_clusters, cells_cov, rego_cov, cell_hits = {}, {}, [], {}, {}, {}
-    headers = {}
+    headers = {path.stem.removeprefix("run-"): _run_header(path) for path in runs}
+    recorded_pins = _recorded_pins(headers)
     incomplete = set()
-    for path in runs:
-        header = json.loads(path.read_text(encoding="utf-8"))
-        provider = header["spec"]["provider"]
-        headers[provider] = header
+    for provider, header in headers.items():
         directory = args.out / provider
         parts = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(directory.glob("shard-*/aggregate.json"))]
         if not parts:
             raise SweepError(f"no shard of {provider} found")
-        if not shards_complete(directory):
+        unfinished = sweep.unfinished_shards(directory)
+        if unfinished:
+            print(f"scuba-parity-sweep: {provider}: files are missing from {', '.join(unfinished)}", file=sys.stderr)
+        if unfinished or not shards_complete(directory):
             incomplete.add(provider)
             print(f"scuba-parity-sweep: {provider}: the shards are not one complete set; not publishable", file=sys.stderr)
         aggregates[provider] = summary.merge_aggregates(parts)
@@ -287,26 +326,27 @@ def report_command(args: argparse.Namespace) -> int:
                            "sha256": hashlib.sha256(json.dumps(header["spec"], sort_keys=True).encode()).hexdigest()[:16]}
         rows = _rows(directory)
         found = clustering.cluster(rows)
-        if args.minimise:
+        wanted = [c for c in found if not clustering.wholly_documented(c)
+                  and c["signature"]["lane"] != "not_expressible"][:args.minimise]
+        pools = _run_pools(header) if wanted or args.rego_coverage else None  # only these two regenerate tenants
+        if wanted:
             spec = parse_parity_spec(header["spec"])
             backends = make_backends(provider, spec, args)
-            pools = load_pools(provider)
             (args.out / "reproducers").mkdir(exist_ok=True)
-            wanted = [c for c in found if "documented_divergence" not in c["categories"]
-                      and c["signature"]["lane"] != "not_expressible"][:args.minimise]
             for item in wanted:
-                result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests)
+                result = sweep.minimise_cluster(item, spec, backends, pools=pools, tests=args.minimise_tests,
+                                                entries=entries)
                 _json_write(args.out / "reproducers" / f"{provider}-{item['id']}.json", result)
                 item["reproducer"] = f"reproducers/{provider}-{item['id']}.json"
         for item in found:
             item["documented_kinds"] = sorted({kinds.get(d, "intended") for d in item["documented"]})
         all_clusters.extend({**item, "provider": provider} for item in found)
         cells_cov[provider] = coverage.cell_coverage(aggregates[provider]["cells"], coverage.catalogue_cells(provider),
-                                                     unreachable)
+                                                     coverage.cells_of_provider(unreachable, provider))
         cell_hits[provider] = coverage.cell_hits(aggregates[provider]["cells"])
         if args.rego_coverage:
             spec = parse_parity_spec(header["spec"])
-            rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args))
+            rego_cov[provider] = rego_lines(provider, spec, args, make_backends(provider, spec, args), pools)
         sections = _sections_of(provider)
         boosts = coverage.pass2_boosts(cells_cov[provider], sections)
         if boosts:
@@ -314,7 +354,7 @@ def report_command(args: argparse.Namespace) -> int:
     harness = sum(1 for c in all_clusters if c["signature"]["lane"] == "harness")
     brief = {"cells": {p: summary.coverage_brief(c) for p, c in cells_cov.items()},
              "rego": {p: {k: v for k, v in c.items() if k != "files"} for p, c in rego_cov.items()}}
-    document = summary.summarise(aggregates, pins=pins(), specs=specs, coverage=brief, harness_clusters=harness,
+    document = summary.summarise(aggregates, pins=recorded_pins, specs=specs, coverage=brief, harness_clusters=harness,
                                  incomplete=incomplete)
     _json_write(args.out / "clusters.json", all_clusters)
     _json_write(args.out / "coverage.json", {"cells": cells_cov, "rego": rego_cov})
@@ -353,8 +393,8 @@ def coverage_command(args: argparse.Namespace) -> int:
         for key, count in hits.items():
             policy, cell = key.split("|", 1)
             nested.setdefault(policy, {})[cell] = {"-": {"hits": count}}
-        listed = [cell for cell in unreachable if cell.startswith("GWS.") == (provider == "gws")]
-        result[provider] = coverage.cell_coverage(nested, coverage.catalogue_cells(provider), listed)
+        result[provider] = coverage.cell_coverage(nested, coverage.catalogue_cells(provider),
+                                                  coverage.cells_of_provider(unreachable, provider))
     _json_write(args.write, {"runs": [path.name for path in args.hits], "cells": result})
     print(json.dumps({p: summary.coverage_brief(c) for p, c in result.items()}, sort_keys=True))
     return 0

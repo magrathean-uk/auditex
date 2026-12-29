@@ -15,8 +15,10 @@ are reached through ``sys.modules`` and ``importlib``. No CLI flag carries a sec
 """
 
 import copy
+import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,6 +26,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REQUIREMENTS = HERE / "goggles-requirements.txt"
+INSTALLED = "auditex-requirements.sha256"  # in a driver venv: the requirements it was built from, written last
 PRODUCTS = ("assuredcontrols", "calendar", "chat", "classroom", "commoncontrols", "drive", "gemini", "gmail",
             "groups", "meet", "sites")
 ROOT_NAME = "Root"
@@ -77,14 +80,58 @@ def venv_python(venv: Path) -> Path:
     return venv / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def build_venv(venv: Path, base_python: Path) -> Path:
-    """Create the driver's own venv from the hashed requirements; reuse it when it already exists."""
+def _requirements_digest() -> str:
+    return hashlib.sha256(REQUIREMENTS.read_bytes()).hexdigest()
+
+
+def _installed_digest(venv: Path) -> str | None:
+    """The digest a finished install recorded in ``venv``; None when there is none."""
+    try:
+        return (venv / INSTALLED).read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return None
+
+
+def ready_python(venv: Path) -> Path:
+    """The interpreter of a driver venv whose install finished with the current requirements; any other is refused."""
     python = venv_python(venv)
-    if not python.is_file():
-        subprocess.run([str(base_python), "-m", "venv", str(venv)], check=True)
-        subprocess.run([str(python), "-m", "pip", "install", "--quiet", "--require-hashes", "--no-deps",
-                        "--disable-pip-version-check", "-r", str(REQUIREMENTS)], check=True)
+    if not python.is_file() or _installed_digest(venv) != _requirements_digest():
+        raise ValueError("the driver venv is not a finished install of the current requirements: "
+                         "build it with goggles_driver.py venv")
     return python
+
+
+def build_venv(venv: Path, base_python: Path) -> Path:
+    """Create the driver's own venv from the hashed requirements; reuse it when it holds a finished install of them.
+
+    A venv built from other requirements is replaced, and only once the new one is complete, so a failed or interrupted
+    install leaves it as it was. The new venv is built beside the old one and moved: the driver starts its interpreter by
+    path, which a move does not break. A directory without a recorded install may be anyone's, so it is refused."""
+    digest = _requirements_digest()
+    if venv_python(venv).is_file() and _installed_digest(venv) == digest:
+        return venv_python(venv)
+    replaces = venv.exists() and any(venv.iterdir())
+    if replaces and _installed_digest(venv) is None:
+        raise ValueError("the venv directory is not empty and records no finished install: delete it or name another one")
+    venv.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(prefix=f".{venv.name}.", dir=venv.parent))
+    try:
+        fresh, old = work / "new", work / "old"
+        subprocess.run([str(base_python), "-m", "venv", str(fresh)], check=True)
+        subprocess.run([str(venv_python(fresh)), "-m", "pip", "install", "--quiet", "--require-hashes", "--no-deps",
+                        "--disable-pip-version-check", "-r", str(REQUIREMENTS)], check=True)
+        (fresh / INSTALLED).write_text(digest + "\n", encoding="ascii")
+        if venv.exists():
+            os.replace(venv, old)
+        try:
+            os.replace(fresh, venv)
+        except OSError:
+            if old.exists():
+                os.replace(old, venv)
+            raise
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return venv_python(venv)
 
 
 def verify_checkout(checkout: Path) -> None:
@@ -520,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         print(build_venv(args.venv, args.python))
         return 0
     samples = [json.loads(path.read_text(encoding="utf-8")) for path in args.samples]
-    providers = run_providers(samples, checkout=args.checkout, python=venv_python(args.venv))
+    providers = run_providers(samples, checkout=args.checkout, python=ready_python(args.venv))
     args.out.mkdir(parents=True, exist_ok=True)
     for path, provider in zip(args.samples, providers, strict=True):
         with tempfile.NamedTemporaryFile("w", dir=args.out, delete=False, encoding="utf-8") as handle:
