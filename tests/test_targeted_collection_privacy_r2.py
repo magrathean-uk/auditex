@@ -362,7 +362,7 @@ def test_unsafe_recognised_read_cannot_meet_through_the_whole_flow(tmp_path, key
     run_dir = _replay(tmp_path, _flow({key: value}), name="unsafe")
     assert _scan(run_dir) == []
     verdict = _records(run_dir)["MS.SECURITYSUITE.2.1v1"][0]
-    assert verdict != "met", f"{key} must withhold the anti-phish section"
+    assert verdict == "not_assessed", f"{key} must withhold the anti-phish section"
 
 
 def test_complete_control_meets_and_carriers_keep_ss21_to_ss24_parity(tmp_path):

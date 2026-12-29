@@ -38,7 +38,6 @@ C = frozenset(FIXTURES["addresses"])
 BINDING = SensitiveUsersBinding(2, DIGEST)
 KNOWN = {"version": 1, "state": "known", "input_hmac_sha256": DIGEST, "input_count": 2,
          "protected_nonempty": True, "missing_count": 0}
-RECORD_KEYS = ("cell", "verdict", "reason_code", "reason_text", "citations", "cited", "flags")
 
 
 # -- frozen b591772 oracle -------------------------------------------------------------------------------
@@ -84,10 +83,6 @@ def frozen_phish_content(need, pol, cfg, binding=None):
         have = {n for n in (norm(x) for x in lst if x is not None) if n}
         inc = "t" if have and cfg <= have else "f"
     return all_c([flag, act, inc])
-
-
-def _record(record):
-    return {key: record.get(key) for key in RECORD_KEYS}
 
 
 def _frozen_assess(monkeypatch, sections):
@@ -256,14 +251,15 @@ def test_schema_matches_python_validation_except_cross_field_invariants():
     assert validator.is_valid(KNOWN)
     for state in ("unusable", "not_collected", "over_limit"):
         assert validator.is_valid({"version": 1, "state": state})
-    # JSON Schema cannot express exact non-boolean integers or the cross-field invariants; Python must refuse them.
+    # JSON Schema accepts integral floats and cannot express these cross-field invariants; Python refuses both.
     schema_only = [{**KNOWN, "protected_nonempty": False, "missing_count": 0}, {**KNOWN, "missing_count": 3},
                    {**KNOWN, "protected_nonempty": False, "missing_count": 1}, {**KNOWN, "missing_count": 0.0},
                    {**KNOWN, "input_count": 2.0}, {**KNOWN, "version": 1.0},
                    {**KNOWN, "input_hmac_sha256": DIGEST + "\n"}]   # Python ``re`` lets ``$`` precede a final newline
+    # Compare serialized values so a Boolean, an integer and an integral float stay distinct.
+    schema_only_json = {json.dumps(case, sort_keys=True) for case in schema_only}
     for value in INVALID:
-        if isinstance(value, dict) and value not in schema_only:
-            assert not validator.is_valid(value), value
+        assert validator.is_valid(value) is (json.dumps(value, sort_keys=True) in schema_only_json), value
         assert not validate_coverage_shape(value)
     for case in FIXTURES["cases"]:
         coverage = case["policy_row"].get(COVERAGE_KEY)
@@ -337,7 +333,7 @@ def test_full_rule_record_parity_with_frozen_rule(monkeypatch, flag, action):
                    "TargetedUsersToProtect": deepcopy(lst)}
         old = _frozen_assess(monkeypatch, _harness(literal))
         summarised = {**{k: v for k, v in literal.items() if k != "TargetedUsersToProtect"}, COVERAGE_KEY: _summary(lst, C)}
-        assert _record(assess(SS21, _harness(summarised))) == _record(old), lst
+        assert assess(SS21, _harness(summarised)) == old, lst
 
 
 # -- allowed repository vectors -------------------------------------------------------------------------
@@ -387,7 +383,7 @@ def test_every_ss21_vector_keeps_its_record_after_summary_substitution(monkeypat
                 block[BINDING_KEY] = {"input_count": len(configured), "input_hmac_sha256": OTHER_DIGEST}
             substituted += 1
         new = assess(SS21, sections)
-        assert _record(new) == _record(old), vector.get("id", expected)
+        assert new == old, vector.get("id", expected)
         cells[new["cell"]] += 1
     assert substituted > 150
     assert {"default_qualifies", "custom_qualifies", "preset_qualifies", "no_qualifying_policy",
