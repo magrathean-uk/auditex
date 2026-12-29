@@ -64,6 +64,12 @@ from .dns_lookup import (
     unresolved_sections,
 )
 from .effective_admins import (
+    CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
+    CIS_V8_GLOBAL_ADMIN_MAXIMUM,
+    CIS_V8_GLOBAL_ADMIN_MINIMUM,
+    cis_v8_global_admin_users,
+)
+from .effective_admins import (
     ROUTE_DIRECT as _ADMIN_ROUTE_DIRECT,
 )
 from .effective_admins import (
@@ -1492,6 +1498,7 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
                 }
             )
         )
+    findings.extend(_build_cis_v8_global_admin_count_finding(normalized_snapshot, summary))
     if not complete:
         findings.append(
             _finalize_finding(
@@ -1518,6 +1525,46 @@ def _build_admin_resilience_findings(normalized_snapshot: dict[str, Any]) -> lis
             )
         )
     return findings
+
+
+def _build_cis_v8_global_admin_count_finding(
+    snapshot: dict[str, Any], summary: dict[str, Any]
+) -> list[dict[str, Any]]:
+    users, inputs_gap = cis_v8_global_admin_users(snapshot)
+    count = len(users)
+    below_minimum = inputs_gap is None and count < CIS_V8_GLOBAL_ADMIN_MINIMUM
+    if not below_minimum and count <= CIS_V8_GLOBAL_ADMIN_MAXIMUM:
+        return []
+
+    principal_ids = [row["principal_id"] for row in users]
+    refs = _normalized_evidence_refs(_ADMIN_SET_SECTION, summary, "identity")
+    for row in users:
+        if len(refs) >= _AGGREGATE_REF_LIMIT:
+            break
+        refs += _admin_row_refs(row, [role for role in row.get("roles") or [] if role.get("global_administrator")])
+    metadata = _metadata_for(CIS_V8_GLOBAL_ADMIN_COUNT_RULE)
+    return [_finalize_finding({
+        **metadata,
+        "id": "identity:cis_v8_global_admin_count_outside_range",
+        "rule_id": CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
+        "severity": "high" if below_minimum else "medium",
+        "category": "identity",
+        "title": "Too few assigned Global Administrator users" if below_minimum else "Too many assigned Global Administrator users",
+        "status": "open",
+        "collector": "identity",
+        "affected_objects": principal_ids or ["Tenant administrator set"],
+        "description": (
+            f"{'At least ' if inputs_gap else ''}{count} assigned Global Administrator "
+            f"{'user was' if count == 1 else 'users were'} verified. {metadata['description']}"
+        ),
+        "returned_value": {
+            "global_admin_count": count,
+            "principal_ids": principal_ids,
+            "admin_set_state": summary.get("state"),
+            **({"lower_bound": True} if inputs_gap else {}),
+        },
+        "evidence_refs": refs[:_AGGREGATE_REF_LIMIT],
+    })]
 
 
 # Directory roles a workload identity should never hold: each one lets the holder take over the tenant (Global
