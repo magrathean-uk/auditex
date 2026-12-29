@@ -523,11 +523,16 @@ def _outside_declared_warning(bundle: RunBundle, label: str) -> str | None:
     count = outside.get("count") if isinstance(outside, Mapping) else None
     if not isinstance(count, int) or isinstance(count, bool) or count <= 0:
         return None
+
+    def calls(kind: str) -> list[Mapping[str, Any]]:
+        listed = outside.get(kind)  # not a list in an edited inventory: no call can be named, as in the validation
+        return [row for row in listed if isinstance(row, Mapping)] if isinstance(listed, list) else []
+
     named = [
-        *(f"{row.get('method')} {row.get('endpoint')}" for row in outside.get("graph") or [] if isinstance(row, Mapping)),
-        *(f"teams_admin_rest: {row.get('method')} {row.get('endpoint')}"
-          for row in outside.get("teams_admin_rest") or [] if isinstance(row, Mapping)),
-        *(f"{row.get('adapter')}: {row.get('command')}" for row in outside.get("commands") or [] if isinstance(row, Mapping)),
+        *(f"{row.get('method')} {row.get('endpoint')}" for row in calls("graph")),
+        *(f"{kind}: {row.get('method')} {row.get('endpoint')}" for kind in ("teams_admin_rest", "sharepoint_admin_rest")
+          for row in calls(kind)),
+        *(f"{row.get('adapter')}: {row.get('command')}" for row in calls("commands")),
     ]
     shown = ", ".join(named[:3])
     more = f" and {count - 3} more" if count > 3 else ""

@@ -1053,6 +1053,8 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
 
 #### Microsoft 365 collection
 
+- `validation.json`, additive: `details` of an `observed_call_outside_declared` warning has `sharepoint_admin_rest`, up
+  to five undeclared SharePoint administration calls. Before, they were only counted. The gate warnings name them too.
 - `copilotUsageReports` of `copilot_governance`: `id` and `reportPeriod` are `D28` instead of `D30`.
 - `auth_methods` declares `AuditLog.Read.All` instead of `Reports.Read.All` in the capability matrix, the permission ledger and
   the set-up guide. The `sentinel_xdr` and `defender_cloud_apps` descriptions and permission notes changed.

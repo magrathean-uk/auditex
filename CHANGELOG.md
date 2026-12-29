@@ -734,6 +734,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Microsoft 365 collection
 
+- A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
+  calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
   cover it. The recommended grant and the presets already hold both; an app that was granted only the permissions of
   `auth_methods` needs `AuditLog.Read.All` as well.
