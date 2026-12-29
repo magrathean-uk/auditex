@@ -48,9 +48,19 @@ def kind_violations(value):
         if row.get("split") == "test":
             found.append("split == test")
         if "vector_id" in row or "source_kind" in row:
-            kind = row.get("source_kind") or str(row.get("vector_id", "")).split(":")[0]
-            if ALIASES.get(kind, kind) not in ALLOWED_KINDS:
+            vector_id = row.get("vector_id")
+            prefix, separator, _ = vector_id.partition(":") if isinstance(vector_id, str) else ("", "", "")
+            declared = row.get("source_kind")
+            kind = prefix if declared is None else declared
+            normalized = ALIASES.get(kind, kind) if isinstance(kind, str) else None
+            if normalized not in ALLOWED_KINDS:
                 found.append("source kind " + repr(kind))
+            if separator:
+                normalized_prefix = ALIASES.get(prefix, prefix)
+                if normalized_prefix not in ALLOWED_KINDS:
+                    found.append("vector id with kind " + repr(prefix))
+                elif normalized in ALLOWED_KINDS and normalized != normalized_prefix:
+                    found.append(f"vector id kind {prefix!r} disagrees with source kind {kind!r}")
         origin = row.get("origin")
         if isinstance(origin, str) and PROHIBITED_KIND_WORDS.fullmatch(origin):
             found.append("origin " + repr(origin))
