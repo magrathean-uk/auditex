@@ -88,7 +88,8 @@ from .identity_controls import (
     EVIDENCE_COLLECTED,
     EVIDENCE_TRUNCATED,
     Evidence,
-    _strength_class,
+    _strength_assessment,
+    _strength_definitions,
     compact_targeting,
     evaluate_administrator_mfa,
     evaluate_effective_mfa,
@@ -1087,7 +1088,7 @@ def _build_conditional_access_graph(
         },
     }
 
-    strength_evidence = Evidence(EVIDENCE_COLLECTED, tuple(auth_strengths)) if auth_strengths else Evidence()
+    strength_definitions = _strength_definitions(Evidence(EVIDENCE_COLLECTED, tuple(auth_strengths)))
     mfa_stats = _normalize_mfa_registration(values(auth_methods_payload, "userRegistrationDetails"))
     member_reads = [
         item for item in values(identity_payload, "roleAssignableGroupMembers")
@@ -1302,7 +1303,8 @@ def _build_conditional_access_graph(
         strength = targeting["grant"]["authentication_strength"]
         if strength and not requires_mfa:
             # Null when the run cannot tell which methods the strength accepts.
-            requires_mfa = {"mfa": True, "weak": False}.get(_strength_class(strength, strength_evidence))
+            strength_class, _ = _strength_assessment(strength, strength_definitions)
+            requires_mfa = {"mfa": True, "weak": False}.get(strength_class)
         assessment = break_glass.assess_policy(targeting, policy_state.lower(), accounts)
         # Breach sweep: who the policy excludes and which of those are not emergency-access accounts, by object id.
         exclusion_ids = {

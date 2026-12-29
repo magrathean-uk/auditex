@@ -37,6 +37,8 @@ MASKABLE = frozenset({
     "confidential", "general", "mitigated", "always", "progress",
     # Words that the masking looks for in the error text of a failed policy read.
     "certificate", "resolve",
+    # Conditional Access evidence used in memory for exclusion and strength comparison only.
+    "allowedcombinationsinput", "guestscopes", "tenantmembers", "tenantmembershipunreadable",
 })
 
 # Names the scan does not find: Google and Microsoft settings the code holds as values, keys it builds or reads in
@@ -63,7 +65,7 @@ KEPT = frozenset("""
     groupprincipalcount home invalidargument invalidobjectid keycredentialdiffs labguard linkpermissioncount
     localtool malformedactivities mechanismcount missingappcredentials missingargument missingintent
     modulecompatibilityunverified moduleincompatible mtastsdnspresent mtastspolicyfetchstatus
-    mtastspolicyhttpstatus mtastsrecordinvalid newgroupsarehidden node norulesconfigured omitteddomaincount
+    mtastspolicyhttpstatus mtastsrecordinvalid newgroupsarehidden node none norulesconfigured omitteddomaincount
     operatorconfig organizationlinkcount orgpolicy orgunitfornewshareddrives ownershipstate payloadfilename
     payloadname permissioncount principalcount profilenotallowed propertyname ratelimitexceeded resource
     responseadapteroverridedisabled responseargumentmalformed responseargumentunsafe

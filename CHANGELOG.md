@@ -22,6 +22,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   must agree on JSON types. Malformed cloud discovery withholds only the SCuBA answers that depend on the cloud.
 - **MFA baseline controls.** An older or incomplete MFA record can no longer pass a narrower control when that control's
   own administrator, phishing-resistant or single-policy verdict is missing or unreadable.
+- **Identity verdicts.** Conditional Access policies that share guest exclusions no longer establish complete MFA or
+  legacy authentication coverage. Conflicting authentication strengths and empty combinations withhold MFA evidence,
+  and repeating a single factor does not establish MFA. Unreadable consent assignments cannot establish restricted consent.
 - **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
   neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
