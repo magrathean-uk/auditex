@@ -132,13 +132,15 @@ def test_main_offline_preserves_plane_and_time_window(tmp_path: Path) -> None:
     assert manifest["time_window"]["until"] == "2026-04-02T00:00:00Z"
 
 
-def test_parser_supports_version_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parser_supports_version_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.setattr("azure_tenant_audit.cli.package_version_line", lambda name="auditex": f"{name} 9.9.9")
 
     with pytest.raises(SystemExit) as excinfo:
         cli.build_parser().parse_args(["--version"])
 
     assert excinfo.value.code == 0
+    captured = capsys.readouterr()
+    assert captured.out == "azure-tenant-audit 9.9.9\n" and captured.err == ""
 
 
 def test_parser_accepts_waiver_file() -> None:

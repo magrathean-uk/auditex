@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 from support import RunBundleBuilder, make_contract_valid
@@ -32,10 +33,9 @@ def test_root_help_lists_operator_commands(capsys) -> None:
 
     assert rc == 0
     output = capsys.readouterr().out
-    assert "guided-run" in output
-    assert "compare" in output
-    assert "report" in output
-    assert "run" in output
+    command_section = output.partition("positional arguments:\n")[2].partition("\n\n")[0]
+    commands = set(re.findall(r"^ {4}([a-z][a-z-]*)[ \t]+\S", command_section, re.MULTILINE))
+    assert {"guided-run", "compare", "report", "run"} <= commands
 
 
 def test_root_version_prints_shared_package_version(monkeypatch, capsys) -> None:
@@ -106,43 +106,28 @@ def test_rules_inventory_lists_the_rules_that_apply_to_every_licence_tier(capsys
     assert captured.out == "" and "the rules name: all, p1, p2, workspace" in captured.err
 
 
-def test_compare_cli_dispatches(monkeypatch, capsys, tmp_path) -> None:
+@pytest.mark.parametrize(("flags", "expected_allow", "expected_classic"), [
+    ([], False, False), (["--classic"], False, True), (["--allow-cross-tenant"], True, False),
+])
+def test_compare_cli_dispatches(monkeypatch, capsys, tmp_path, flags, expected_allow, expected_classic) -> None:
     run_a, run_b = _bundle(tmp_path, "run-a"), _bundle(tmp_path, "run-b")
-    monkeypatch.setattr(
-        "auditex.cli.compare_runs",
-        lambda run_dirs, allow_cross_tenant=False, classic=False: {
-            "runs": [{"path": path} for path in run_dirs],
-            "same_tenant": not allow_cross_tenant,
-            "classic": classic,
-        },
-    )
-
-    rc = auditex_cli.main(["compare", "--run-dir", run_a, "--run-dir", run_b])
-
-    assert rc == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert [row["path"] for row in payload["runs"]] == [run_a, run_b]
-
-
-def test_compare_cli_dispatches_classic_flag(monkeypatch, capsys, tmp_path) -> None:
-    run_a, run_b = _bundle(tmp_path, "run-a"), _bundle(tmp_path, "run-b")
-    seen: dict[str, object] = {}
+    calls = []
 
     def _fake_compare(run_dirs, allow_cross_tenant=False, classic=False):  # noqa: ANN001
-        seen["run_dirs"] = run_dirs
-        seen["allow_cross_tenant"] = allow_cross_tenant
-        seen["classic"] = classic
-        return {"runs": [{"path": path} for path in run_dirs], "classic": classic}
+        calls.append((list(run_dirs), allow_cross_tenant, classic))
+        return {"runs": [{"path": path} for path in run_dirs], "same_tenant": not allow_cross_tenant, "classic": classic}
 
     monkeypatch.setattr("auditex.cli.compare_runs", _fake_compare)
 
-    rc = auditex_cli.main(["compare", "--run-dir", run_a, "--run-dir", run_b, "--classic"])
+    rc = auditex_cli.main(["compare", "--run-dir", run_a, "--run-dir", run_b, *flags])
 
     assert rc == 0
-    assert seen["classic"] is True
-    assert list(seen["run_dirs"]) == [run_a, run_b]
+    [(paths, allow_cross_tenant, classic)] = calls
+    assert paths == [run_a, run_b]
+    assert allow_cross_tenant is expected_allow and classic is expected_classic
     payload = json.loads(capsys.readouterr().out)
-    assert payload["classic"] is True
+    assert [row["path"] for row in payload["runs"]] == [run_a, run_b]
+    assert payload["classic"] is expected_classic and payload["same_tenant"] is (not expected_allow)
 
 
 def test_report_render_cli_dispatches(monkeypatch, capsys, tmp_path) -> None:
@@ -504,11 +489,10 @@ def test_plugin_exporter_key_errors_are_not_reported_as_an_unknown_name(monkeypa
         raise KeyError("inside the plugin")
 
     monkeypatch.setattr("auditex.cli.run_exporter", _plugin_failure)
-    try:
+    with pytest.raises(KeyError, match="inside the plugin"):
         auditex_cli.main(["export", "run", "some-plugin", _bundle(tmp_path)])
-    except KeyError:
-        pass
-    assert "unknown exporter" not in capsys.readouterr().err
+    captured = capsys.readouterr()
+    assert captured.out == captured.err == ""
 
 
 def test_unknown_exporter_error_is_still_a_key_error() -> None:

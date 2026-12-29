@@ -156,35 +156,46 @@ def test_removed_auth_command_refuses_without_echoing_or_creating_anything(argv,
     assert not list(tmp_path.rglob("*"))
 
 
-def test_all_parser_constructions_explicitly_disable_abbreviations() -> None:
+@pytest.fixture(scope="module")
+def parser_construction_violations():
     root = Path(__file__).resolve().parents[1] / "src"
-    for path in root.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {"ArgumentParser", "add_parser"}:
-                assert any(keyword.arg == "allow_abbrev" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False for keyword in node.keywords), (path, node.lineno)
-
-
-def test_public_parsers_use_the_shared_redacting_factory(monkeypatch) -> None:
-    from azure_tenant_audit.secret_hygiene import DiagnosticRedactingArgumentParser
-
-    root = Path(__file__).resolve().parents[1] / "src"
+    abbreviating = []
     plain = []
     for path in root.rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        modules = {alias.asname or alias.name for node in ast.walk(tree)
+        relative = str(path.relative_to(root))
+        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+        modules = {alias.asname or alias.name for node in nodes
                    if isinstance(node, ast.Import) for alias in node.names if alias.name == "argparse"}
-        constructors = {alias.asname or alias.name for node in ast.walk(tree)
+        constructors = {alias.asname or alias.name for node in nodes
                         if isinstance(node, ast.ImportFrom) and node.module == "argparse"
                         for alias in node.names if alias.name == "ArgumentParser"}
-        for node in ast.walk(tree):
+        for node in nodes:
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
-                    and func.value.id in modules and func.attr == "ArgumentParser"):
-                plain.append((str(path.relative_to(root)), node.lineno))
-            if isinstance(func, ast.Name) and func.id in constructors:
-                plain.append((str(path.relative_to(root)), node.lineno))
+            location = (relative, node.lineno)
+            if isinstance(func, ast.Attribute) and func.attr in {"ArgumentParser", "add_parser"}:
+                if not any(
+                    keyword.arg == "allow_abbrev" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False
+                    for keyword in node.keywords
+                ):
+                    abbreviating.append(location)
+                if func.attr == "ArgumentParser" and isinstance(func.value, ast.Name) and func.value.id in modules:
+                    plain.append(location)
+            elif isinstance(func, ast.Name) and func.id in constructors:
+                plain.append(location)
+    return abbreviating, plain
+
+
+def test_all_parser_constructions_explicitly_disable_abbreviations(parser_construction_violations) -> None:
+    abbreviating, _ = parser_construction_violations
+    assert not abbreviating
+
+
+def test_public_parsers_use_the_shared_redacting_factory(monkeypatch, parser_construction_violations) -> None:
+    from azure_tenant_audit.secret_hygiene import DiagnosticRedactingArgumentParser
+
+    _, plain = parser_construction_violations
     assert not plain
     monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
     for builder in BUILDERS:
