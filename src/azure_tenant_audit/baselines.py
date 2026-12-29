@@ -50,7 +50,13 @@ from .effective_admins import (
     SUMMARY_KIND as _ADMIN_SUMMARY_KIND,
 )
 from .exposure_lookup import mta_sts_policy_answered
-from .external_sharing import FEDERATION_UNKNOWN, SETTING_RULES, setting_inputs_gap
+from .external_sharing import (
+    CIS_V8_SHARING_RULES,
+    FEDERATION_UNKNOWN,
+    SETTING_RULES,
+    cis_v8_sharing_verdict,
+    setting_inputs_gap,
+)
 from .identity_controls import (
     CONTROL_ADMIN_MFA,
     CONTROL_EFFECTIVE_MFA,
@@ -280,7 +286,7 @@ _MTA_STS_POLICY_RULES = frozenset({"dns_posture.mta_sts_policy_invalid", "dns_po
 # commands and is partial whenever one of them is not available (``Get-ProtectionAlert`` needs a Security & Compliance
 # session that app-only runs never open), which would keep these rules, and CIS 2.1.9 and SCuBA MS.EXO.3.1v1 with them,
 # from ever reading ``pass``. Each rule's own command rows are checked by ``exchange_protection.inputs_gap``.
-INPUT_JUDGED_RULES = frozenset(exchange_protection.RULES)
+INPUT_JUDGED_RULES = frozenset(exchange_protection.RULES) | CIS_V8_SHARING_RULES
 _NOT_ASSESSED = "not_assessed"
 _STATUS_ORDER = ("fail", "accepted_risk", "pass", _NOT_ASSESSED)
 
@@ -1874,7 +1880,13 @@ def _rule_evaluation(
         complete_for_rule.add("identity")
     if "identity_governance" in licence_limited_collectors:
         not_applicable_for_rule.add("identity_governance")
-    if rule_id in INPUT_JUDGED_RULES:
+    evaluated_status = "pass"
+    if rule_id in CIS_V8_SHARING_RULES:
+        # An older run may have saved these inputs before the two v8 findings existed.
+        verdict, reason = cis_v8_sharing_verdict(rule_id, snapshot)
+        if verdict is False:
+            evaluated_status = "fail"
+    elif rule_id in INPUT_JUDGED_RULES:
         reason = _inputs_gap(rule_id, snapshot, registration_gaps=registration_gaps)
     elif not collectors:
         reason = "no_collector_mapping"
@@ -1895,7 +1907,7 @@ def _rule_evaluation(
         reason = unevaluated.get(rule_id)
     if reason is not None:
         return {"rule_id": rule_id, "status": "accepted_risk" if accepted else _NOT_ASSESSED, "evaluated": False, "reason": reason}
-    return {"rule_id": rule_id, "status": "accepted_risk" if accepted else "pass", "evaluated": True}
+    return {"rule_id": rule_id, "status": "accepted_risk" if accepted else evaluated_status, "evaluated": True}
 
 
 def _control_status(rule_statuses: list[str]) -> str:

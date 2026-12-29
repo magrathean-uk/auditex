@@ -3580,6 +3580,34 @@ def _build_sharepoint_tenant_sharing_findings(normalized_snapshot: dict[str, Any
                 ),
             }
         )
+    allowlist_met, _ = external_sharing.cis_v8_sharing_verdict(external_sharing.CIS_V8_ALLOWLIST_RULE, normalized_snapshot)
+    if allowlist_met is False:
+        observed = {
+            "sharing_capability": capability,
+            "sharing_domain_restriction_mode": settings.get("sharing_domain_restriction_mode"),
+            "allowed_domain_count": settings.get("allowed_domain_count"),
+        }
+        _tenant_finding({
+            "id": "sharepoint_tenant:cis_v8_domain_allowlist_required",
+            "rule_id": "sharepoint.cis_v8_domain_allowlist_required",
+            "severity": "medium",
+            "title": "External sharing lacks a populated domain allow list",
+            "affected_objects": ["Tenant sharing domain restriction"],
+            "evidence": observed,
+            "returned_value": observed,
+        })
+    link_met, _ = external_sharing.cis_v8_sharing_verdict(external_sharing.CIS_V8_DEFAULT_LINK_RULE, normalized_snapshot)
+    if link_met is False:
+        link_type = external_sharing.canonical_link_type(settings["default_sharing_link_type"])
+        _tenant_finding({
+            "id": "sharepoint_tenant:cis_v8_default_link_scope_broad",
+            "rule_id": "sharepoint.cis_v8_default_link_scope_broad",
+            "severity": "high" if link_type == "anonymous" else "low",
+            "title": "The default sharing link lacks an approved scope",
+            "affected_objects": ["Tenant default sharing link type"],
+            "evidence": {"default_sharing_link_type": link_type},
+            "returned_value": {"default_sharing_link_type": link_type},
+        })
     return findings
 
 

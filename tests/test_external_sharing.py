@@ -17,7 +17,11 @@ from test_teams_admin_rest import Client as TeamsClient
 
 from auditex.compare import build_finding_delta
 from azure_tenant_audit import external_sharing as sharing
-from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
+from azure_tenant_audit.baselines import (
+    _rule_evaluation,
+    build_baseline_alignment,
+    rule_inputs_gap,
+)
 from azure_tenant_audit.collectors.onedrive_posture import OneDrivePostureCollector
 from azure_tenant_audit.collectors.teams_policy import TeamsPolicyCollector
 from azure_tenant_audit.findings import build_findings
@@ -621,7 +625,7 @@ def _sharepoint_findings(settings: dict[str, Any]) -> dict[str, dict[str, Any]]:
 def test_graph_settings_alone_raise_anyone_links_high_and_the_domain_rule() -> None:
     found = _sharepoint_findings({"sharingCapability": ANYONE, "sharingDomainRestrictionMode": "none"})
 
-    assert set(found) == {"sharepoint.external_sharing_broad", "sharepoint.sharing_domains_unrestricted"}
+    assert set(found) == {"sharepoint.external_sharing_broad", "sharepoint.sharing_domains_unrestricted", sharing.CIS_V8_ALLOWLIST_RULE}
     anyone = found["sharepoint.external_sharing_broad"]
     assert anyone["id"] == "sharepoint_tenant:external_sharing_broad" and anyone["title"] == "SharePoint and OneDrive allow anyone links"
     assert anyone["severity"] == "high"
@@ -721,7 +725,7 @@ def test_the_default_link_type_rule_grades_anyone_high_and_organisation_or_unset
 def test_a_block_list_is_low_and_breaches_scuba_but_not_cis() -> None:
     found = _sharepoint_findings({"sharingCapability": "existingExternalUserSharingOnly", "sharingDomainRestrictionMode": "blockList"})
 
-    assert set(found) == {"sharepoint.sharing_domains_unrestricted"}
+    assert set(found) == {"sharepoint.sharing_domains_unrestricted", sharing.CIS_V8_ALLOWLIST_RULE}
     finding = found["sharepoint.sharing_domains_unrestricted"]
     assert finding["severity"] == "low"
     assert {row["framework"]: row["breached"] for row in finding["framework_thresholds"]} == {"cis_m365_v7": False, "cisa_scuba": True}
@@ -730,6 +734,75 @@ def test_a_block_list_is_low_and_breaches_scuba_but_not_cis() -> None:
 def test_sharing_off_or_existing_guests_with_an_allow_list_raise_nothing() -> None:
     assert not _sharepoint_findings({"sharingCapability": "disabled", "sharingDomainRestrictionMode": "none"})
     assert not _sharepoint_findings({"sharingCapability": "existingExternalUserSharingOnly", "sharingDomainRestrictionMode": "allowList"})
+
+
+@pytest.mark.parametrize(("settings", "expected", "gap"), [
+    ({"SharingCapability": 0}, True, None),
+    ({"SharingCapability": 1, "SharingDomainRestrictionMode": 0}, False, None),
+    ({"SharingCapability": 2, "SharingDomainRestrictionMode": 2}, False, None),
+    ({"SharingCapability": 3, "SharingDomainRestrictionMode": 1, "SharingAllowedDomainList": []}, False, None),
+    ({"SharingCapability": 3, "SharingDomainRestrictionMode": 1, "SharingAllowedDomainList": ""}, False, None),
+    ({"SharingCapability": 3, "SharingDomainRestrictionMode": 1, "SharingAllowedDomainList": "partner.example.invalid"}, True, None),
+    ({"SharingCapability": 3, "SharingDomainRestrictionMode": 1}, None, "sharing_setting_not_read:allowed_domain_count"),
+    ({"SharingCapability": 3, "SharingDomainRestrictionMode": 1, "SharingAllowedDomainList": [None]},
+     None, "sharing_setting_unusable:allowed_domain_count"),
+    ({"SharingCapability": 3}, None, "sharing_setting_not_read:sharing_domain_restriction_mode"),
+    ({"SharingDomainRestrictionMode": 1, "SharingAllowedDomainList": ["partner.example.invalid"]},
+     None, "sharing_setting_not_read:sharing_capability"),
+    ({"SharingCapability": 0, "sharingCapability": "externalUserSharingOnly"},
+     None, "sharing_setting_unusable:sharing_capability"),
+])
+def test_cis_v8_domain_allowlist_uses_only_collected_evidence(settings: dict, expected: bool | None, gap: str | None) -> None:
+    snapshot = _snapshot(sharepoint_admin={"tenantSettings": {"value": [settings], "status": "ok"}})
+    rule = sharing.CIS_V8_ALLOWLIST_RULE
+    assert sharing.cis_v8_sharing_verdict(rule, snapshot) == (expected, gap)
+    findings = build_findings([], normalized_snapshot=snapshot)
+    rows = [row for row in findings if row["rule_id"] == rule]
+    assert len(rows) == (1 if expected is False else 0)
+    if rows:
+        [finding] = rows
+        assert finding["severity"] == "medium"
+        assert [ref["collector"] for ref in finding["evidence_refs"]] == ["sharepoint_admin"]
+    status = "not_assessed" if expected is None else "pass" if expected else "fail"
+    # A saved bundle can predate the v8 finding while still carrying the settings.
+    saved = _rule_evaluation(rule, {}, {}, set(), snapshot)
+    assert saved["status"] == status and saved.get("reason") == gap
+
+
+@pytest.mark.parametrize(("settings", "expected", "gap", "v7_finding"), [
+    ({"DefaultSharingLinkType": 1}, True, None, False),
+    ({"DefaultSharingLinkType": "Internal"}, True, None, True),
+    ({"DefaultSharingLinkType": 3}, False, None, True),
+    ({"DefaultSharingLinkType": "None"}, False, None, True),
+    ({}, None, "sharing_setting_not_read:default_sharing_link_type", False),
+    ({"DefaultSharingLinkType": None}, None, "sharing_setting_not_read:default_sharing_link_type", False),
+    ({"DefaultSharingLinkType": 99}, None, "sharing_setting_unusable:default_sharing_link_type", False),
+    ({"DefaultSharingLinkType": 1, "defaultSharingLinkType": 3}, None, "sharing_setting_unusable:default_sharing_link_type", False),
+    ({"DefaultSharingLinkType": 1, "CoreDefaultShareLinkScope": 0}, None, "sharing_settings_disagree:default_sharing_link_type", False),
+    ({"DefaultSharingLinkType": 1, "CoreDefaultShareLinkScope": 1}, True, None, False),
+])
+def test_cis_v8_default_link_uses_the_version_eight_scope(
+    settings: dict, expected: bool | None, gap: str | None, v7_finding: bool,
+) -> None:
+    snapshot = _snapshot(sharepoint_admin={"tenantSettings": {"value": [settings], "status": "ok"}})
+    rule = sharing.CIS_V8_DEFAULT_LINK_RULE
+    assert sharing.cis_v8_sharing_verdict(rule, snapshot) == (expected, gap)
+    findings = {row["rule_id"]: row for row in build_findings([], normalized_snapshot=snapshot)}
+    assert (rule in findings) == (expected is False)
+    assert ("sharepoint.default_link_type_broad" in findings) is v7_finding
+    status = "not_assessed" if expected is None else "pass" if expected else "fail"
+    saved = _rule_evaluation(rule, {}, {}, set(), snapshot)
+    assert saved["status"] == status and saved.get("reason") == gap
+
+
+def test_cis_v8_domain_allowlist_withholds_when_collected_sources_disagree() -> None:
+    snapshot = _snapshot(
+        sharepoint_access={"sharePointSettings": {"sharingCapability": "disabled"}},
+        sharepoint_admin={"tenantSettings": {"value": [{"SharingCapability": 3, "SharingDomainRestrictionMode": 0}], "status": "ok"}},
+    )
+    rule = sharing.CIS_V8_ALLOWLIST_RULE
+    assert sharing.cis_v8_sharing_verdict(rule, snapshot) == (None, "sharing_settings_disagree:sharing_capability")
+    assert all(row["rule_id"] != rule for row in build_findings([], normalized_snapshot=snapshot))
 
 
 _SPO_CONTROLS = {
