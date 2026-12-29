@@ -55,9 +55,10 @@ FALLBACK_ERROR = "command_error"
 # from a callback, refused. The only variant is the adapter's numeric exit code in ``command_failed:<n>``.
 ERROR_CLASSES = frozenset({
     "command_error", "command_parse_error", "command_timeout", "command_exception", "command_not_found",
-    "command_not_authenticated", "session_not_connected", "module_not_found", "command_output_empty",
+    "command_not_authenticated", "session_not_connected", "module_not_found", "command_output_empty", "incomplete_evidence",
 })
-_ERRORS = ERROR_CLASSES | {"command_empty", "command_not_found:pwsh", PARSE_ERROR, "command_output_over_limit"}
+_ERRORS = ERROR_CLASSES | {"command_empty", "command_not_found:pwsh", PARSE_ERROR, "command_output_over_limit",
+                           "command_output_cut"}
 _FAILED_EXIT = re.compile(r"command_failed:-?[0-9]{1,10}")
 _TEXT_VOCAB: dict[str, frozenset[str]] = {
     "error_class": ERROR_CLASSES,
@@ -132,6 +133,16 @@ def _operator_addresses(sensitive_users: object) -> tuple[str, ...] | None:
     return addresses
 
 
+def _prepare_operator(
+    sensitive_users: SensitiveUsers | None, binding: SensitiveUsersBinding | None,
+) -> tuple[frozenset[str], SensitiveUsersBinding] | None:
+    addresses = _operator_addresses(sensitive_users)
+    if addresses is None or type(binding) is not SensitiveUsersBinding or binding.input_count != len(addresses):
+        return None
+    # Membership uses distinct addresses, while the binding keeps the count of the original verified tuple.
+    return frozenset(addresses), binding
+
+
 def _over_byte_limit(value: list, limit: int = MAX_TARGET_BYTES) -> bool | None:
     """``True`` once the compact strict-UTF-8 JSON of ``value`` passes ``limit``; ``None`` if it cannot be encoded.
 
@@ -162,10 +173,15 @@ def summarise(
     more than ``MAX_TARGET_ENTRIES`` raw entries or ``MAX_TARGET_BYTES`` encoded bytes ``over_limit`` (never a
     trimmed prefix); an unknown comparison ``unusable``; otherwise the six known fields.
     """
-    addresses = _operator_addresses(operator_list)
-    binding = hmac_key_or_binding
-    if addresses is None or type(binding) is not SensitiveUsersBinding or binding.input_count != len(addresses):
+    return _summarise(policy_row, _prepare_operator(operator_list, hmac_key_or_binding))
+
+
+def _summarise(
+    policy_row: Mapping[str, object], prepared: tuple[frozenset[str], SensitiveUsersBinding] | None,
+) -> dict[str, object]:
+    if prepared is None:
         return minimal_coverage("not_collected")
+    configured, binding = prepared
     try:
         if not isinstance(policy_row, Mapping) or TARGET_KEY not in policy_row:
             return minimal_coverage("unusable")
@@ -179,7 +195,7 @@ def summarise(
             return minimal_coverage("unusable")
         if over:
             return minimal_coverage("over_limit")
-        result = membership(targets, frozenset(addresses))
+        result = membership(targets, configured)
         if result.value == "u":
             return minimal_coverage("unusable")
         known = {
@@ -284,9 +300,15 @@ def sanitise_policy_row(
     read that selected the field) summarises the absence as ``unusable``; a replayed or carried row gets
     ``not_collected``, because an old proof is never rebound to a new run.
     """
+    return _sanitise_policy_row(row, _prepare_operator(sensitive_users, binding), observed=observed)
+
+
+def _sanitise_policy_row(
+    row: Mapping[str, object], prepared: tuple[frozenset[str], SensitiveUsersBinding] | None, *, observed: bool,
+) -> dict[str, object]:
     clean = _retained(row)
     if TARGET_KEY in row or observed:
-        clean[COVERAGE_KEY] = summarise(row, sensitive_users, binding)
+        clean[COVERAGE_KEY] = _summarise(row, prepared)
     else:
         clean[COVERAGE_KEY] = minimal_coverage("not_collected")
     return clean
@@ -390,7 +412,8 @@ def sanitise_response(
         rows = response["value"]
         if type(rows) is not list or any(not isinstance(row, Mapping) for row in rows):
             return _parse_error(out)
-        out["value"] = [sanitise_policy_row(row, sensitive_users, binding, observed=observed) for row in rows]
+        prepared = _prepare_operator(sensitive_users, binding) if rows else None
+        out["value"] = [_sanitise_policy_row(row, prepared, observed=observed) for row in rows]
     elif observed and not failed:
         return _parse_error(out)
     return out
@@ -770,28 +793,32 @@ def resume_payload(
     raw file and its summaries are never rewritten or rebound.
     """
     try:
-        envelope = payload.get(OPERATION)
         minimised = _section(payload, None, None)
         unchanged = all(name in minimised and minimised[name] == item
                         for name, item in payload.items() if name != OPERATION)
-        if unchanged and not has_targets(envelope) and _reusable(envelope, sensitive_users, binding):
+        if unchanged and _reusable(payload, sensitive_users, binding):
             return dict(payload), True
     except Exception:  # noqa: BLE001 - past the bounds or unexpected: nothing is carried
         return {}, False
     return minimised, False
 
 
-def _reusable(envelope: object, sensitive_users: SensitiveUsers | None, binding: SensitiveUsersBinding | None) -> bool:
+def _reusable(
+    payload: Mapping[str, Any], sensitive_users: SensitiveUsers | None, binding: SensitiveUsersBinding | None,
+) -> bool:
     addresses = _operator_addresses(sensitive_users)
     current = binding if (type(binding) is SensitiveUsersBinding and addresses is not None
                           and binding.input_count == len(addresses)) else None
-    if envelope is None:
+    if OPERATION not in payload:
         return current is None
-    if not isinstance(envelope, Mapping) or envelope.get("error") or envelope.get("error_class"):
+    envelope = payload[OPERATION]
+    # The checkpoint records an observed read, where a clean explicit empty list is a valid answer.
+    if admit_response(envelope, observed=True) != ADMITTED or has_targets(envelope):
         return False
-    rows = envelope.get("value")
-    if type(rows) is not list or any(not isinstance(row, Mapping) for row in rows):
+    # General admission preserves this status for replay, but the projection's operation gate refuses it.
+    if envelope.get("status") == "complete":
         return False
+    rows = envelope["value"]
     if current is None:
         return not any(
             isinstance(row.get(COVERAGE_KEY), Mapping) and row[COVERAGE_KEY].get("state") == "known" for row in rows

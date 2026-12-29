@@ -144,9 +144,12 @@ the transformed bytes; a customer pack is not a privately reassessable bundle.
 
 Offline replay sanitises the sample before saving it or running collectors.
 Fresh literals are summarised against the new run's binding; an imported
-summary without fresh literals cannot be rebound to that run. Resume reuses a
-known summary only when its shape, count and HMAC match the current verified
-input and retained key. A changed or cleared list invalidates Exchange reuse;
+summary without fresh literals cannot be rebound to that run. Replay preserves
+the fixed `command_output_cut` and `incomplete_evidence` diagnostics on failed
+anti-phish reads. Resume reuses a known summary only when the saved operation
+is a complete, supported read and the summary's shape, count and HMAC match
+the current verified input and retained key. A recorded empty success remains
+reusable. An unsafe read or a changed or cleared list invalidates Exchange reuse;
 the collector reruns when available, otherwise no usable membership proof is
 carried forward. It never replaces an old summary's HMAC to make it match.
 Reassessment of an unchanged original bundle uses that bundle's own verified

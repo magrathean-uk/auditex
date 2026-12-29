@@ -62,6 +62,32 @@ def test_fixture_digest_is_the_writer_hmac_of_the_public_test_tuple():
     assert sensitive_users_digest(ADDRESSES, KEY) == DIGEST
 
 
+def test_response_prepares_configured_users_once_and_preserves_original_count(tuc, binding, monkeypatch):
+    users = SensitiveUsers((ADDRESSES[0], ADDRESSES[0]))
+    monkeypatch.setattr(tuc, "MAX_TARGET_ENTRIES", 3)
+    input_rows = [_row([ADDRESSES[0]]), _row([ADDRESSES[1], ADDRESSES[0], ADDRESSES[0]]),
+                  _row([ADDRESSES[1]]), _row([123]), _row([]), _row([None] * 4), _row()]
+    response = {"status": "ok", "value": input_rows}
+    expected = [
+        _known(True, 0), _known(True, 0), _known(True, 1), {"version": 1, "state": "unusable"},
+        {"version": 1, "state": "unusable"}, {"version": 1, "state": "over_limit"}, {"version": 1, "state": "unusable"},
+    ]
+    before = deepcopy(response)
+    prepare = tuc._operator_addresses
+    calls = []
+
+    def count_preparations(supplied):
+        calls.append(supplied)
+        return prepare(supplied)
+
+    monkeypatch.setattr(tuc, "_operator_addresses", count_preparations)
+    actual = tuc.sanitise_response(response, users, binding)
+
+    assert calls == [users]
+    assert [row["TargetedUsersCoverage"] for row in actual["value"]] == expected
+    assert response == before and all("TargetedUsersToProtect" not in row for row in actual["value"])
+
+
 @pytest.mark.parametrize("targets,expected", [
     ([*ADDRESSES], (True, 0)),
     (["alice@example.invalid"], (True, 1)),
