@@ -305,6 +305,15 @@ def add_group(groups: list[GroupDef], seen: set[str], display_name: str, kind: s
         seen.add(display_name)
 
 
+def team_group_names(cfg: dict) -> list[str]:
+    """Groups that get a team, in order: the configured list, even an empty one, or the three core collaboration groups."""
+    configured = cfg.get("teamGroups")
+    if configured is not None:
+        return configured
+    names = cfg["groupNames"]
+    return [names["itM365"], names["salesM365"], names["financeM365"]]
+
+
 def build_groups(cfg: dict) -> list[GroupDef]:
     groups: list[GroupDef] = []
     seen: set[str] = set()
@@ -528,14 +537,9 @@ def ensure_user(client: GraphClient, cfg: dict, user: UserDef) -> dict | None:
             client.logger.event("guest.invitation.failed", "warn", alias=user.alias, email=user.guest_email, reason=str(exc)[:360])
             return None
         invited_user = invited.get("invitedUser") if isinstance(invited, dict) else None
-        if invited_user and invited_user.get("id"):
+        if isinstance(invited_user, dict) and invited_user.get("id"):
             client.logger.event("guest.invitation.created", "success", alias=user.alias, email=user.guest_email)
             return invited_user
-        if invited.get("invitedUser", {}).get("id"):
-            guest_id = invited["invitedUser"]["id"]
-            record = client.request("GET", f"/users/{guest_id}")
-            client.logger.event("guest.invitation.created", "success", alias=user.alias, email=user.guest_email)
-            return record
         client.logger.event("guest.invitation.created", "success", alias=user.alias, email=user.guest_email, note="invitation-returned-no-user-record")
         return None
     payload = {
@@ -617,12 +621,10 @@ def seed_group_memberships(
 
     def add(member_plan: str, alias: str) -> None:
         nonlocal total_members, skipped_members
-        if alias not in users_by_alias:
-            return
-        user_record = users_by_alias[alias]
+        user_id = users_by_alias.get(alias, {}).get("id", "")  # empty for an unresolved alias, which is then logged and counted
         group_id = group_ids.get(member_plan)
         upn = f"{alias}@{cfg['tenant']['tenantDomain']}"
-        if not add_group_member(client, group_id or "", member_plan, user_record["id"], upn):
+        if not add_group_member(client, group_id or "", member_plan, user_id, upn):
             skipped_members += 1
             return
         counts[member_plan] = counts.get(member_plan, 0) + 1
@@ -658,38 +660,40 @@ def seed_group_memberships(
     for alias in cfg["actors"]["copilotPilotUsers"]:
         add(cfg["groupNames"]["copilotPilot"], alias)
 
-    # Department-local membership pattern
-    for department in cfg["departments"]:
-        dept_users = [u for u in internal_users if u.department == department]
-        if not dept_users:
-            continue
-        token = group_token(department)
-        primary_security = f"SG-{token}-APP-01"
-        service_group = f"SG-{token}-SVC-01"
-        collab_group = f"MG-{token}-COLLAB-01"
-        for index, user in enumerate(dept_users):
-            add(primary_security, user.alias)
+    # Groups of an earlier run can still exist, so the scale setting guards their members too, not only their creation.
+    if cfg.get("enterpriseScale", {}).get("enabled", False):
+        # Department-local membership pattern
+        for department in cfg["departments"]:
+            dept_users = [u for u in internal_users if u.department == department]
+            if not dept_users:
+                continue
+            token = group_token(department)
+            primary_security = f"SG-{token}-APP-01"
+            service_group = f"SG-{token}-SVC-01"
+            collab_group = f"MG-{token}-COLLAB-01"
+            for index, user in enumerate(dept_users):
+                add(primary_security, user.alias)
+                if index % 2 == 0:
+                    add(service_group, user.alias)
+                if index < 2:
+                    add(collab_group, user.alias)
+
+        # Functional cross-pollination
+        function_families = cfg["enterpriseScale"]["functionFamilies"]
+        for index, user in enumerate(internal_users):
+            function_token = group_token(function_families[index % len(function_families)])
+            add(f"MG-FUNC-{function_token}-WORK-01", user.alias)
             if index % 2 == 0:
-                add(service_group, user.alias)
-            if index < 2:
-                add(collab_group, user.alias)
+                add(f"SG-FUNC-{function_token}-WORK-02", user.alias)
 
-    # Functional cross-pollination
-    function_families = cfg["enterpriseScale"]["functionFamilies"]
-    for index, user in enumerate(internal_users):
-        function_token = group_token(function_families[index % len(function_families)])
-        add(f"MG-FUNC-{function_token}-WORK-01", user.alias)
-        if index % 2 == 0:
-            add(f"SG-FUNC-{function_token}-WORK-02", user.alias)
-
-    # Overshare/risk seed
-    if internal_users:
-        overshare_seed = internal_users[0]
-        for target in ["SG-RISK-OVERSHARE-01", "MG-RISK-MISSHARE-02", "SG-OWNER-RSRC-02", "MG-PROG-GOV-01", "SG-GEO-NA-OPS-01"]:
-            add(target, overshare_seed.alias)
+        # Overshare/risk seed
+        if internal_users:
+            overshare_seed = internal_users[0]
+            for target in ["SG-RISK-OVERSHARE-01", "MG-RISK-MISSHARE-02", "SG-OWNER-RSRC-02", "MG-PROG-GOV-01", "SG-GEO-NA-OPS-01"]:
+                add(target, overshare_seed.alias)
 
     team_owner_aliases = cfg.get("actors", {}).get("teamOwnerUsers", [cfg["actors"]["namedAdmin"], cfg["actors"]["dailyUser"]])
-    for team_group in cfg.get("teamGroups", []):
+    for team_group in team_group_names(cfg):
         for alias in team_owner_aliases:
             add_owner(team_group, alias)
 

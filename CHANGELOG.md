@@ -915,6 +915,13 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   longer stops at the sample-data step, keeps one manifest for all steps, and collects evidence with the reader app's
   certificate (`-AuditClientId`, `-AuditCertificatePath`, `-AuditCertificateThumbprint`). A failed collector is
   reported as a failure.
+- Lab kit: identities. With `enterpriseScale.enabled` off, groups that an earlier run made for the scale get no more
+  members. The PowerShell route invites the guests at the addresses, domains and redirect URL of `guestSeed`, as the
+  Azure CLI route does. It no longer asks Microsoft to send them a message (#544).
+- Lab kit: teams, devices and counts. Without `teamGroups`, the three core collaboration groups get their team owners
+  too. Android devices join their platform group and are in the device totals and the enrollment plan. A membership
+  count that comes back as a bare number no longer stops the device step, and a member whose account was not found
+  counts as skipped (#544).
 - Lab kit: sign-ins. The m365 commands run only when the m365 sign-in belongs to the configured lab tenant.
   `--interactive` uses the delegated sign-in even when a stored token exists.
 - Lab kit: verification. The checks of the planned policies and scenario events compare real numbers, group
