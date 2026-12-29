@@ -174,6 +174,22 @@ def test_direct_surrogate_pair_code_units_join() -> None:
     assert valid_text({pair: pair}) == ({"\U0001f512": "\U0001f512"}, 0)
 
 
+def test_valid_text_repairs_only_changed_containers_in_order() -> None:
+    unchanged = {17: ["clean", ("text",)]}
+    payload = {"before": unchanged, "middle": [unchanged, ("clean", "\ud800")], "after": unchanged}
+
+    repaired, count = valid_text(payload)
+
+    assert count == 1
+    assert list(repaired) == ["before", "middle", "after"]
+    assert repaired["before"] is repaired["middle"][0] is repaired["after"] is unchanged
+    assert repaired["middle"] == [unchanged, ("clean", REPLACEMENT)]
+    assert payload["middle"][1] == ("clean", "\ud800")
+    repeated, count = valid_text(repaired)
+    assert count == 0
+    assert repeated is repaired
+
+
 @pytest.mark.parametrize("keys", [("\ud800", "\udc00"), ("\udc00", "\ud800")], ids=["high-first", "low-first"])
 def test_repaired_keys_never_overwrite_an_entry(keys) -> None:
     first, second = keys

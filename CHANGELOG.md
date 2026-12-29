@@ -611,6 +611,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Commands and runs
 
+- Tenant text repair allocates a replacement container only when a key or value needs repair (#531).
 - Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
   `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
   probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.
