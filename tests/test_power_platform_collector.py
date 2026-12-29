@@ -368,9 +368,10 @@ class _Response:
         self.raw, self.status_code, self.content = raw, status, content
 
     def json(self):
+        """The answer given as ``raw``, else what is in the body: a blank or broken body raises, as with requests."""
         if isinstance(self.raw, Exception):
             raise self.raw
-        return self.raw
+        return json.loads(self.content) if self.raw is None else self.raw
 
 
 class _Session:
@@ -505,6 +506,12 @@ def test_empty_and_null_isolation_http_responses(response):
     assert _coverage(result)["tenantIsolation"]["status"] == "ok"
 
 
+@pytest.mark.parametrize("content", [b"{", b"<html>", b"null null"])
+def test_a_body_that_is_no_json_is_a_failed_read_and_not_an_empty_answer(content):
+    with pytest.raises(PowerPlatformError, match="invalid JSON"):
+        PowerPlatformClient(token=CANARY, session=_Session(_Response(content=content))).get("/metadata")
+
+
 def test_malformed_dlp_scope_does_not_retain_arbitrary_environment_object():
     client = _FakeBapClient(scopes=[{"properties": {"definition": {"constraints": {
         "environmentFilter1": {"parameters": {"filterType": "include", "environments": {"title": "drop@example.test"}}}
@@ -532,6 +539,11 @@ def test_collector_builds_its_own_app_client_with_fake_http(monkeypatch, token):
     assert CANARY not in json.dumps([result.payload, result.coverage])
 
 
+def _names(result, operation):
+    """The names of the kept rows, in order. A DLP policy keeps its name as its id."""
+    return [row["id" if operation == "dlpPolicies" else "name"] for row in result.payload[operation]["value"]]
+
+
 @pytest.mark.parametrize("operation,api_version", [
     ("environments", "2023-06-01"), ("dlpPolicies", "2020-10-01"), ("dlpPolicyScopes", "2016-11-01"),
 ])
@@ -550,7 +562,7 @@ def test_list_pagination_keeps_operation_version_when_next_link_omits_it(operati
 
     session = _PagingSession(None)
     result = _run(PowerPlatformClient(token=CANARY, session=session))
-    assert len(result.payload[operation]["value"]) == 2
+    assert _names(result, operation) == ["first", "second"]
     assert _coverage(result)[operation]["status"] == "ok"
     next_calls = [kwargs for _, url, kwargs in session.calls if url == next_link]
     assert len(next_calls) == 1
@@ -568,7 +580,7 @@ def test_each_list_pages_and_marks_a_cut(operation, last_page, monkeypatch):
         monkeypatch.setattr(module, "MAX_LIST_PAGES", 1)
     result = _run(client)
     row = _coverage(result)[operation]
-    assert len(result.payload[operation]["value"]) == (2 if last_page == "ok" else 1)
+    assert _names(result, operation) == (["first", "second"] if last_page == "ok" else ["first"])
     if last_page == "ok":
         assert row["status"] == "ok" and not row.get("collection_truncated")
     else:

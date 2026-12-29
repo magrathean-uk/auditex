@@ -4,6 +4,7 @@ from azure_tenant_audit.collectors.app_consent import AppConsentCollector
 from azure_tenant_audit.collectors.consent_policy import ConsentPolicyCollector
 from azure_tenant_audit.collectors.domains_hybrid import DomainsHybridCollector
 from azure_tenant_audit.collectors.exchange_policy import (
+    IPPS_OPERATIONS,
     MAILBOX_FORWARDING_COMMAND,
     TRANSPORT_RULE_COMMAND,
     ExchangePolicyCollector,
@@ -488,8 +489,10 @@ def test_intune_depth_collects_update_rings_and_profiles_with_assignments() -> N
     assert result.payload["windowsUpdateRingAssignments"]["value"][0]["assignments"][0]["id"] == "ring-assign-1"
     assert result.payload["windowsQualityUpdateProfiles"]["value"][0]["id"] == "quality-1"
     assert result.payload["windowsFeatureUpdateProfiles"]["value"][0]["featureUpdateVersion"] == "Windows 11, version 25H2"
-    quality = result.payload["windowsQualityUpdateProfileAssignments"]["value"]
-    assert quality == [{"policyId": "quality-1", "displayName": "Expedite", "assignments": quality[0]["assignments"]}]
+    assert result.payload["windowsQualityUpdateProfileAssignments"]["value"] == [
+        {"policyId": "quality-1", "displayName": "Expedite", "assignments": [
+            {"id": "qa-1", "target": {"@odata.type": "#microsoft.graph.allDevicesAssignmentTarget"}}]}
+    ]
     assert result.payload["windowsFeatureUpdateProfileAssignments"]["value"] == [
         {"policyId": "feature-1", "displayName": "Windows 11 25H2", "assignments": []}
     ]
@@ -722,9 +725,6 @@ def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> Non
             "Get-MailboxAuditBypassAssociation -ResultSize Unlimited | Where-Object { $_.AuditBypassEnabled -eq $true } | Measure-Object | Select-Object Count": {
                 "value": [{"Count": 0}]
             },
-            ",@(Get-ProtectionAlert | Select-Object Name,Disabled,Severity,Category,IsSystemRule)": {
-                "value": [{"Name": "Elevation of Exchange admin privilege", "Disabled": False}]
-            },
             "Get-MalwareFilterPolicy | Select-Object Identity,Name,IsDefault,EnableFileFilter,ZapEnabled,FileTypes": {
                 "value": [{"Identity": "Default", "Name": "Default", "IsDefault": True, "EnableFileFilter": True, "ZapEnabled": True}]
             },
@@ -766,6 +766,9 @@ def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> Non
     assert result.payload["mailboxAuditBypass"]["value"] == [{"Count": 0}]
     assert result.payload["transportRules"]["value"][0]["Name"] == "Block Forwarding"
     assert result.payload["mailboxForwarding"]["value"][0]["DisplayName"] == "Alice Example"
+    # Without a Security & Compliance session its commands are not run. The adapter knows none of them, so running one fails.
+    skipped = {row["name"]: row.get("reason") for row in result.coverage or [] if row["status"] == "skipped"}
+    assert skipped == dict.fromkeys(IPPS_OPERATIONS, "ipps_session_not_opened")
 
 
 def test_teams_policy_collector_skips_command_sections_without_a_token(monkeypatch) -> None:
