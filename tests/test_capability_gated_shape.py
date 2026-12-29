@@ -34,6 +34,18 @@ _GATED_COLLECTORS = (
     "identity_protection",
 )
 
+# The list sections that each collector writes without a client or a licence.
+_GATED_SECTIONS = {
+    "power_platform": {
+        "environments", "dlpPolicies", "dlpPolicyScopes", "tenantSettings", "environmentCreation", "tenantIsolation",
+    },
+    "power_bi": {"tenantSettings", "accessState"},
+    "sentinel_xdr": {"xdrIncidents", "xdrAlerts"},
+    "defender_cloud_apps": {"appConsentRequests"},
+    "copilot_governance": {"copilotAdminSettings", "copilotUsageReports"},
+    "identity_protection": {"riskyUserSummary"},
+}
+
 _VALID_GATED_ERROR_CLASSES = {"service_not_available", "insufficient_permissions"}
 
 
@@ -89,14 +101,20 @@ def test_capability_gated_collector_payload_remains_well_formed(
     present and shaped as ``{value: [...]}``. Downstream normalisation depends
     on this contract; a missing key cascades into evidence-DB rebuild errors.
     """
-    collector = REGISTRY[collector_name]
-    result = collector.run({})
+    payload = REGISTRY[collector_name].run({}).payload
+    _require_list_sections(collector_name, payload)
 
-    assert isinstance(result.payload, dict)
-    for key, section in result.payload.items():
-        assert isinstance(section, dict), (
-            f"{collector_name}: payload[{key!r}] is not a dict ({type(section).__name__})"
-        )
-        assert "value" in section, (
-            f"{collector_name}: payload[{key!r}] missing 'value' key"
-        )
+    name = next(iter(payload))
+    for broken in (
+        {},
+        {key: section for key, section in payload.items() if key != name},
+        *({**payload, name: section} for section in (None, [], {}, {"value": None}, {"value": {}}, {"value": "rows"})),
+    ):
+        with pytest.raises(AssertionError):
+            _require_list_sections(collector_name, broken)
+
+
+def _require_list_sections(collector_name: str, payload: object) -> None:
+    assert isinstance(payload, dict) and payload.keys() == _GATED_SECTIONS[collector_name]
+    for key, section in payload.items():
+        assert isinstance(section, dict) and isinstance(section.get("value"), list), f"{collector_name}: {key}"

@@ -141,6 +141,20 @@ def load(run_dir: Path, relative: str) -> Any:
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
+def agreed_rules(alignment: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """``rule id -> its answer``. A rule is repeated in every control that maps it, and all repeats must agree.
+
+    ``confidence`` says how far a rule covers one control, so it is no part of the answer.
+    """
+    rules: dict[str, dict[str, Any]] = {}
+    for framework in alignment["frameworks"].values():
+        for control in framework["controls"]:
+            for row in control["rule_statuses"]:
+                answer = {key: value for key, value in row.items() if key != "confidence"}
+                assert rules.setdefault(row["rule_id"], answer) == answer, f"{row['rule_id']} has two answers"
+    return rules
+
+
 def rule_statuses(run_dir: Path) -> dict[str, set[tuple[str, str]]]:
     """``rule id -> {(status, reason)}`` across every framework control of the report pack."""
     pack = load(run_dir, "reports/report-pack.json")
