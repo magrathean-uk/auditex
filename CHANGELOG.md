@@ -893,6 +893,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   release-check` includes the acceptance replays.
 - `make contract-smoke` compares its outputs with recorded digests and names each file that differs.
 - `scripts/oss-taint-scan.sh` exits 2 when it could not list or read the files, instead of printing `clean`.
+- `scripts/breach-proof.py` leaves a `--work` directory that it refuses as it was. It used to delete the `corpus` and
+  `runs` folders in it.
 
 #### Lab kit
 
