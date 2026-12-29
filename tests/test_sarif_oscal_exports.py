@@ -93,9 +93,11 @@ def test_sarif_rule_index_aligns_results_to_rules() -> None:
     rules = document["runs"][0]["tool"]["driver"]["rules"]
     rule_ids = [rule["id"] for rule in rules]
     assert rule_ids == ["rule.alpha", "rule.beta"]
-    indexes = {result["ruleId"]: result["ruleIndex"] for result in document["runs"][0]["results"]}
-    assert indexes["rule.alpha"] == 0
-    assert indexes["rule.beta"] == 1
+    results = document["runs"][0]["results"]
+    assert [(row["ruleId"], row["ruleIndex"], row["message"]["text"]) for row in results] == [
+        ("rule.alpha", 0, "Alpha"), ("rule.beta", 1, "Beta"), ("rule.alpha", 0, "Alpha 2"),
+    ]
+    assert all(rules[row["ruleIndex"]]["id"] == row["ruleId"] for row in results)
 
 
 def test_sarif_includes_framework_mappings_in_properties() -> None:
@@ -557,7 +559,8 @@ def test_oscal_findings_include_related_observations() -> None:
             "category": "x",
             "framework_mappings": {"nist_800_53": ["AC-3", "AC-6"]},
             "remediation": "Do the thing",
-        }
+        },
+        {"id": "f2", "rule_id": "rule.beta", "severity": "medium", "title": "Beta"},
     ]
     document = render_oscal(
         findings=findings,
@@ -565,9 +568,12 @@ def test_oscal_findings_include_related_observations() -> None:
         manifest={"run_id": "run-1", "schema_contract_version": "2026-04-21"},
     )
     result = document["assessment-results"]["results"][0]
-    assert result["findings"][0]["title"] == "Alpha"
-    related = result["findings"][0]["related-observations"]
-    assert related and related[0]["observation-uuid"]
+    assert [finding["title"] for finding in result["findings"]] == ["Alpha", "Beta"]
+    assert [observation["title"] for observation in result["observations"]] == ["Alpha", "Beta"]
+    observations = {observation["title"]: observation["uuid"] for observation in result["observations"]}
+    assert len(set(observations.values())) == 2
+    for finding in result["findings"]:
+        assert finding["related-observations"] == [{"observation-uuid": observations[finding["title"]]}]
     # The mapped controls are ``framework-control`` properties, classed by framework.
     controls = {
         (prop["class"], prop["value"])
