@@ -473,7 +473,8 @@ def test_synthetic_demo_assess_split_and_prompt_privacy(tmp_path, monkeypatch):
     # Privacy: neither the written assessment nor the locally written development prompts carry a demo user's
     # display name or e-mail address.
     catalogue = policy_catalogue()
-    prompts_text = canonical([build_case(pid, project_run(root), '2026-11-05', catalogue=catalogue)
+    projection = project_run(root)
+    prompts_text = canonical([build_case(pid, projection, '2026-11-05', catalogue=catalogue)
                               for pid in catalogue['policies']])
     demo = json.loads((ROOT / DEMO_SAMPLE).read_text())
     users = demo['identity']['users']['value']

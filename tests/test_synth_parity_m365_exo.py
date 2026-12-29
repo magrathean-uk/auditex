@@ -124,11 +124,11 @@ def _lane_b_quiet(tmp: Path, sections: dict) -> dict:
     run = tmp / "runs" / "synth-r"
     assert json.loads((run / "validation.json").read_text(encoding="utf-8"))["valid"] is True
     exported = m365_exo.merge_views(m365_exo.export_view(sections), m365_security.export_view(sections))
-    (tmp / "export.json").write_text(json.dumps(exported), encoding="utf-8")
-    export.load_export(tmp / "export.json")
+    export_path = tmp / "export.json"
+    export_path.write_text(json.dumps(exported), encoding="utf-8")
     reports = {
         "sample": projection.project_run(run, redact=False).report["sections"],
-        "export": export.project_export(export.load_export(tmp / "export.json"), {
+        "export": export.project_export(export.load_export(export_path), {
             p: RULES[p] for p in POLICIES}, redact=False)[0].report["sections"],
     }
 
@@ -147,7 +147,7 @@ def _lane_b_quiet(tmp: Path, sections: dict) -> dict:
 
     return {
         "sample": verdicts(assess_run(run, policies=[*POLICIES, MANUAL])),
-        "export": verdicts(assess_scubagear_export(tmp / "export.json", tmp / "out", policies=[*POLICIES, MANUAL])),
+        "export": verdicts(assess_scubagear_export(export_path, tmp / "out", policies=[*POLICIES, MANUAL])),
         "reports": reports,
     }
 

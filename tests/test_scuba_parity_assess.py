@@ -56,6 +56,7 @@ def _variant(base: dict, seed: int) -> dict:
 def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
     base = json.loads(EXPORT.read_text())
     documents = [base, *(_variant(base, seed) for seed in range(49))]
+    seen = set()
     with assess.catalogue_cache():
         for number, document in enumerate(documents):
             path = tmp_path / f"e{number}.json"
@@ -64,6 +65,7 @@ def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
             expected = assess.verdicts_of_assessment(reference)
             got = assess.assess_export(document)
             assert got == expected, number
+            seen.add(json.dumps(got, sort_keys=True))
             assert len(got) == 103
             assert got["MS.SECURITYSUITE.5.2v1"] == {
                 "verdict": "not_assessed", "reason_code": "data_unavailable_manual_check"}
@@ -71,7 +73,7 @@ def test_export_in_memory_equals_the_file_path_on_50_variants(tmp_path) -> None:
                 theirs = tool.load_auditex(document=reference)
                 assert {k: (v["verdict"], v["reason_code"]) for k, v in got.items()} == {
                     k: (v["verdict"], v["reason_code"]) for k, v in theirs.items()}
-    assert len({json.dumps(assess.assess_export(d), sort_keys=True) for d in documents}) > 5  # the variants do vary
+    assert len(seen) > 5  # the variants do vary
 
 
 def test_export_in_memory_refuses_what_load_export_refuses(tmp_path) -> None:
