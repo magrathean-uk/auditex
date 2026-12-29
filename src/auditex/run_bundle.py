@@ -98,6 +98,10 @@ def _mapping(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _valid_object_rows(value: Any) -> bool:
+    return isinstance(value, list) and all(isinstance(item, Mapping) for item in value)
+
+
 def _dict_rows(value: Any) -> list[dict[str, Any]]:
     if isinstance(value, list):
         return [dict(item) for item in value if isinstance(item, Mapping)]
@@ -423,18 +427,20 @@ class RunBundle:
         pack_path = self._artifact_path("report_pack_path", "reports/report-pack.json")
         if _present(pack_path):
             pack = self._kept_json(pack_path, unreadable, field="report_pack_path")
-            if not isinstance(pack, Mapping) or not isinstance(pack.get("findings", []), list):
+            if not isinstance(pack, Mapping) or not _valid_object_rows(pack.get("findings", [])):
                 return _relative_to_run(self.run_dir, pack_path).as_posix()
-            if _dict_rows(pack.get("findings")):
+            if pack.get("findings"):
                 return None
         findings_path = self._artifact_path("findings_path", "findings/findings.json")
         if _present(findings_path):
             payload = self._kept_json(findings_path, unreadable, field="findings_path")
-            readable = isinstance(payload, list) or (
-                isinstance(payload, Mapping) and isinstance(payload.get("findings", []), list)
-            )
-            if not readable:
+            findings = payload.get("findings", []) if isinstance(payload, Mapping) else payload
+            if not _valid_object_rows(findings):
                 return _relative_to_run(self.run_dir, findings_path).as_posix()
+            if isinstance(payload, Mapping) and not findings:
+                fallback = payload.get("blockers") or payload.get("items") or payload.get("actions") or []
+                if not _valid_object_rows(fallback):
+                    return _relative_to_run(self.run_dir, findings_path).as_posix()
         return None
 
     def unreadable(self, path: Path | None, *shapes: type) -> str | None:

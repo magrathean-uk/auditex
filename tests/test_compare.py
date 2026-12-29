@@ -423,7 +423,7 @@ def test_compare_markdown_keeps_its_own_risk_arrow_readable(tmp_path: Path, caps
 def _finding_run(
     root: Path,
     run_id: str,
-    created_utc: str,
+    created_utc: str | None,
     findings: list[dict],
     *,
     ledger: list[dict] | None = None,
@@ -435,7 +435,7 @@ def _finding_run(
         run_dir / "run-manifest.json",
         {"tenant_name": "acme", "run_id": run_id, "created_utc": created_utc, "overall_status": "ok", **manifest},
     )
-    rows = ledger or [{"collector": name, "coverage_status": "complete"} for name in _COLLECTORS]
+    rows = ledger if ledger is not None else [{"collector": name, "coverage_status": "complete"} for name in _COLLECTORS]
     for kind, records in {"coverage_ledger": rows, **(sections or {})}.items():
         _write_json(run_dir / "normalized" / f"{kind}.json", {"kind": kind, "records": records})
     _write_json(run_dir / "reports" / "report-pack.json", {"summary": {"tenant_name": "acme"}, "findings": findings})
@@ -443,6 +443,80 @@ def _finding_run(
 
 
 _COLLECTORS = ("identity", "app_credentials", "app_consent", "conditional_access", "teams_policy", "dns_posture")
+
+
+def test_finding_run_keeps_an_explicit_empty_or_partial_ledger(tmp_path: Path) -> None:
+    stamp = "2026-10-01T00:00:00Z"
+    certain = _finding_run(tmp_path, "default", stamp, [])
+    ledger = [{"collector": "identity", "coverage_status": "partial_success"}]
+    explicit = _finding_run(tmp_path, "partial", stamp, [], ledger=ledger)
+    empty = _finding_run(tmp_path, "empty", stamp, [], ledger=[])
+
+    def records(run: Path) -> list[dict]:
+        return json.loads((run / "normalized" / "coverage_ledger.json").read_text(encoding="utf-8"))["records"]
+
+    assert [(row["collector"], row["coverage_status"]) for row in records(certain)] == [(name, "complete") for name in _COLLECTORS]
+    assert records(explicit) == ledger and records(empty) == []
+
+
+@pytest.mark.parametrize("side", ["baseline", "current"])
+@pytest.mark.parametrize("source", ["pack", "file"])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_comparison_does_not_drop_non_object_finding_rows(tmp_path: Path, side: str, source: str, mixed: bool) -> None:
+    finding = {"id": "identity:known", "rule_id": "identity.example", "collector": "identity", "severity": "high"}
+    before = _finding_run(tmp_path, "baseline", "2026-10-01T00:00:00Z", [finding])
+    after = _finding_run(tmp_path, "current", "2026-10-02T00:00:00Z", [])
+    invalid = before if side == "baseline" else after
+    records = [finding, None] if mixed else [None]
+    pack = invalid / "reports" / "report-pack.json"
+    if source == "pack":
+        _write_json(pack, {"findings": records})
+    else:
+        pack.unlink()
+        _write_json(invalid / "findings" / "findings.json", {"findings": records})
+
+    diff = compare_runs([before, after])["baseline_diff"]
+
+    assert (diff["status"], diff["reason"]) == ("blocked", f"run_evidence_malformed:{side}")
+    assert diff["changes"] == {} and "finding_delta" not in diff
+
+
+@pytest.mark.parametrize(("grades", "scores", "equal"), [
+    (("high", "critical"), (10, 10), False), (("high", "high"), (10, 12), False), (("high", "high"), (10, 10), True),
+])
+def test_markdown_treats_grade_or_score_movement_as_a_difference(
+    tmp_path: Path, grades: tuple[str, str], scores: tuple[int, int], equal: bool,
+) -> None:
+    from auditex.compare import render_compare_markdown
+
+    runs = [_finding_run(tmp_path, name, f"2026-10-0{day}T00:00:00Z", []) for day, name in enumerate(("a", "b"), 1)]
+    for run, grade, score in zip(runs, grades, scores, strict=True):
+        _write_json(run / "reports" / "report-pack.json", {"summary": {"risk": {"grade": grade, "score": score}}, "findings": []})
+
+    text = render_compare_markdown(compare_runs(runs))
+
+    assert ("- Status: compared; no differences found" in text) is equal
+    assert f"Risk grade: {grades[0]} -> {grades[1]}" in text and f"score {scores[0]} -> {scores[1]}" in text
+
+
+def test_markdown_run_counts_use_input_positions_even_when_paths_repeat(tmp_path: Path) -> None:
+    from auditex.compare import render_compare_markdown
+
+    early = _finding_run(tmp_path, "early", "2026-10-01T00:00:00Z", [])
+    later = _finding_run(tmp_path, "later", "2026-10-02T00:00:00Z", [])
+    undated = _finding_run(tmp_path, "undated", None, [])
+    for supplied, compared, runs in [
+        (2, "0 of 2", [early, undated]),
+        (3, "2 of 3", [early, later, undated]),
+        (3, "2 of 3", [early, early, undated]),
+        (3, "3", [early, early, later]),
+    ]:
+        result = compare_runs(runs)
+        text = render_compare_markdown(result)
+        assert f"- Runs supplied: {supplied}" in text.splitlines()
+        assert f"- Runs compared: {compared}" in text.splitlines()
+        if result["baseline_diff"]["status"] == "blocked":
+            assert "no differences found" not in text
 
 
 def _delta(before: Path, after: Path) -> dict:
@@ -453,6 +527,33 @@ def _delta(before: Path, after: Path) -> dict:
 
 def _reasons(delta: dict, group: str) -> dict[str, str]:
     return {row["id"]: row["reason"] for row in delta[group]}
+
+
+@pytest.mark.parametrize(("state", "include_devices"), [("open", True), ("accepted_risk", True), ("open", False)])
+def test_chromeos_aue_is_newly_assessed_only_for_the_device_missing_evidence(
+    tmp_path: Path, state: str, include_devices: bool,
+) -> None:
+    rule = "google.chromeos_device_past_aue"
+    ledger = [{"collector": "google_devices", "coverage_status": "complete"}]
+    unknown = {
+        "id": "google.evidence_unknown:chromeos_auto_update_expiration", "rule_id": "google.evidence_unknown",
+        "status": state, "collector": "google_devices", "severity": "medium", "affected_objects": ["unread"],
+        "returned_value": {"check": "chromeos_auto_update_expiration", "rules_not_evaluated": [rule]},
+    }
+    baseline_devices = [
+        {"id": "unread", "status": "active"},
+        {"id": "judged", "status": "active", "auto_update_expiration": "2026-10-01T16:00:00Z"},
+    ]
+    before = _finding_run(tmp_path, "before", "2026-10-01T00:00:00Z", [unknown], ledger=ledger, platform="google_workspace",
+                          sections={"google_chromeos_devices": baseline_devices} if include_devices else {})
+    current = [{"id": f"{rule}:{obj}", "rule_id": rule, "severity": "high", "collector": "google_devices", "affected_objects": [obj]}
+               for obj in ("unread", "judged")]
+    after = _finding_run(tmp_path, "after", "2026-10-03T00:00:00Z", current, ledger=ledger, platform="google_workspace")
+
+    delta = compare_runs([before, after])["baseline_diff"]["finding_delta"]
+
+    assert _reasons(delta, "newly_assessed") == {f"{rule}:unread": "rule_inputs:evidence_not_returned:chromeos_auto_update_expiration"}
+    assert [row["id"] for row in delta["new"]] == [f"{rule}:judged"]
 
 
 def test_an_old_credential_is_resolved_only_when_its_key_is_gone(tmp_path: Path) -> None:
