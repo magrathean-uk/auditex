@@ -943,6 +943,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   empty.
 - The demo shows the write-capable Exchange permission in its access plan, no longer doubts the coverage of its two
   complete runs, and names both the proof rows and the findings.
+- Both demo tenants record that their DMARC record names no address for failure reports, as a collected run would. The
+  demo therefore shows one more low finding, `dns_posture.dmarc_ruf_missing` (#493).
 - The operator skill's Google probe command shows the sign-in options it needs.
 - A live Microsoft 365 run that reads SharePoint settings or Power Platform names that write-capable access in
   `data-handling.json`, the handoff and the explorer.
