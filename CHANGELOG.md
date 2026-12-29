@@ -140,9 +140,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   and owners for up to 1,000 service principals instead of ten.
 - A cross-tenant default that blocks or allows only some users or applications is no longer reported as blocked or
   allowed for everyone. The rule reads not assessed and the targets are kept.
-- The two automatic consent rules of the cross-tenant default no longer pass when Microsoft Graph returned no readable
-  policy or no yes or no for the setting. A policy reply that is no object is a failed read, and a trust setting of a
-  partner that cannot be read is unknown: it no longer counts as accepted and does not take the value of the default.
+- The two automatic consent rules of the cross-tenant default are not assessed when Microsoft Graph returns no readable
+  policy or Boolean for the setting. A non-object policy reply is a failed read. An unreadable partner trust override
+  is named in `unreadable_trust_flags` in the raw evidence and remains unknown after inheritance is resolved.
 - A mail flow rule that adds an outside address to the To line is reported as an external redirect.
 - The mail-forwarding controls read not assessed when Exchange did not return the values behind them.
 - The guest invitation controls fail when every member may invite guests, and read not assessed when the setting was

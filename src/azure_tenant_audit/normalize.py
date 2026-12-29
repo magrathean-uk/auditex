@@ -122,8 +122,7 @@ _CROSS_TENANT_ACCESS_KEYS = (
     "b2b_direct_connect_outbound_access",
     "b2b_direct_connect_inbound_access",
 )
-_CROSS_TENANT_INHERITABLE_KEYS = (
-    *_CROSS_TENANT_ACCESS_KEYS,
+_CROSS_TENANT_TRUST_KEYS = (
     "inbound_trust_mfa_accepted",
     "inbound_trust_compliant_device_accepted",
     "inbound_trust_hybrid_aad_joined_accepted",
@@ -3128,7 +3127,7 @@ def build_normalized_snapshot(
             "cross_tenant_default",
             "cross_tenant_access.defaultPolicy",
             "default",
-            is_service_default=item.get("is_service_default"),
+            is_service_default=_bool_or_none(item.get("is_service_default")),
             b2b_collaboration_outbound_access=item.get("b2b_collaboration_outbound_access"),
             b2b_collaboration_inbound_access=item.get("b2b_collaboration_inbound_access"),
             b2b_direct_connect_outbound_access=item.get("b2b_direct_connect_outbound_access"),
@@ -3151,14 +3150,20 @@ def build_normalized_snapshot(
             continue
         effective: dict[str, Any] = {}
         inherited: list[str] = []
-        for key in _CROSS_TENANT_INHERITABLE_KEYS:
+        unreadable_flags = item.get("unreadable_trust_flags", [])
+        known_flag_list = isinstance(unreadable_flags, list) and all(
+            flag in _CROSS_TENANT_TRUST_KEYS for flag in unreadable_flags
+        )
+        for key in (*_CROSS_TENANT_ACCESS_KEYS, *_CROSS_TENANT_TRUST_KEYS):
+            is_access = key in _CROSS_TENANT_ACCESS_KEYS
+            if not is_access and (not known_flag_list or key in unreadable_flags):
+                continue  # an unreadable override prevents inheritance
             value = item.get(key)
             if value is None and cross_tenant_default.get(key) is not None:
                 value = cross_tenant_default.get(key)
                 inherited.append(key)
-            # The collector writes ``unknown`` for a trust flag it could not read: neither accepted, refused nor inherited.
-            effective[key] = value if key in _CROSS_TENANT_ACCESS_KEYS else _bool_or_none(value)
-            if key in _CROSS_TENANT_ACCESS_KEYS:
+            effective[key] = value if is_access else _bool_or_none(value)
+            if is_access:
                 source = cross_tenant_default if key in inherited else item
                 effective[f"{key}_scope"] = source.get(f"{key}_scope")
         cross_tenant_partner_objects.append(

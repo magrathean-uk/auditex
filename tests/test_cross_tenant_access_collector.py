@@ -244,9 +244,11 @@ def test_only_a_boolean_flag_is_a_read_flag(value: Any) -> None:
     read = value if isinstance(value, bool) else None
     for key in ("is_service_default", *_TRUST.values(), *_CONSENT.values()):
         assert default[key] is read
-    # A partner that leaves a flag out inherits the default. One that sets something unreadable does not.
-    expected = read if value is _MISSING or value is None or read is not None else "unknown"
-    assert [partner[key] for key in _TRUST.values()] == [expected] * 3
+    assert all(partner[key] is read for key in _TRUST.values())
+    if value is _MISSING or value is None or read is not None:
+        assert "unreadable_trust_flags" not in partner
+    else:
+        assert partner["unreadable_trust_flags"] == list(_TRUST.values())
 
 
 @pytest.mark.parametrize("section", ["false", 1, True, [{"isMfaAccepted": True}]], ids=repr)
@@ -258,6 +260,9 @@ def test_a_settings_group_that_is_no_object_is_unknown(section: Any, tmp_path: P
     )
 
     payload = CrossTenantAccessCollector().run({"client": client}).payload
+    (raw_partner,) = payload["partnerConfigurations"]["value"]
+    assert all(raw_partner[key] is None for key in _TRUST.values())
+    assert raw_partner["unreadable_trust_flags"] == list(_TRUST.values())
 
     snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run", collector_payloads={"cross_tenant_access": payload})
     (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
@@ -305,6 +310,23 @@ def test_r034_partner_null_inbound_trust_stays_inherited() -> None:
     assert partner["inbound_trust_mfa_accepted"] is None
     assert partner["inbound_trust_compliant_device_accepted"] is None
     assert partner["inbound_trust_hybrid_aad_joined_accepted"] is None
+
+
+def test_partner_can_override_one_flag_and_inherit_another_while_one_is_unreadable() -> None:
+    client = _FakeClient(
+        root={},
+        default_policy={"inboundTrust": dict.fromkeys(_TRUST, True)},
+        partners=[{"tenantId": PARTNER, "inboundTrust": {"isMfaAccepted": "true", "isCompliantDeviceAccepted": False}}],
+    )
+    payload = CrossTenantAccessCollector().run({"client": client}).payload
+    (raw_partner,) = payload["partnerConfigurations"]["value"]
+    assert raw_partner["unreadable_trust_flags"] == ["inbound_trust_mfa_accepted"]
+    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="run", collector_payloads={"cross_tenant_access": payload})
+    (partner,) = snapshot["cross_tenant_partner_objects"]["records"]
+    assert "inbound_trust_mfa_accepted" not in partner
+    assert partner["inbound_trust_compliant_device_accepted"] is False
+    assert partner["inbound_trust_hybrid_aad_joined_accepted"] is True
+    assert partner["inherited_from_default"] == ["inbound_trust_hybrid_aad_joined_accepted"]
 
 
 @pytest.mark.parametrize("response", [

@@ -321,9 +321,16 @@ def _access_settings(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _default_flag(section: Any, key: str) -> bool | None:
-    """A flag of the default policy; None when it is missing or no Boolean, because nothing stands in for the default."""
+    """Return the flag only when Graph supplies a Boolean."""
     value = section.get(key) if isinstance(section, dict) else None
     return value if isinstance(value, bool) else None
+
+
+_TRUST_FLAGS = {
+    "inbound_trust_mfa_accepted": "isMfaAccepted",
+    "inbound_trust_compliant_device_accepted": "isCompliantDeviceAccepted",
+    "inbound_trust_hybrid_aad_joined_accepted": "isHybridAzureADJoinedDeviceAccepted",
+}
 
 
 def _normalize_default_policy(payload: dict[str, Any]) -> dict[str, Any]:
@@ -333,31 +340,29 @@ def _normalize_default_policy(payload: dict[str, Any]) -> dict[str, Any]:
         "id": "default",
         "is_service_default": _default_flag(payload, "isServiceDefault"),
         **_access_settings(payload),
-        "inbound_trust_mfa_accepted": _default_flag(inbound_trust, "isMfaAccepted"),
-        "inbound_trust_compliant_device_accepted": _default_flag(inbound_trust, "isCompliantDeviceAccepted"),
-        "inbound_trust_hybrid_aad_joined_accepted": _default_flag(inbound_trust, "isHybridAzureADJoinedDeviceAccepted"),
+        **{key: _default_flag(inbound_trust, field) for key, field in _TRUST_FLAGS.items()},
         "automatic_user_consent_inbound_allowed": _default_flag(auto_consent, "inboundAllowed"),
         "automatic_user_consent_outbound_allowed": _default_flag(auto_consent, "outboundAllowed"),
     }
 
 
-def _inherited_flag(section: Any, key: str) -> bool | str | None:
-    """A partner trust flag; None when the partner leaves it (or the whole section) null to inherit the default.
-
-    ``unknown`` means that the partner sets something that cannot be read, so the default must not stand in for it.
-    """
-    value = section.get(key) if isinstance(section, dict) else section
-    return value if value is None or (isinstance(section, dict) and isinstance(value, bool)) else "unknown"
+def _partner_trust_flags(section: Any) -> dict[str, Any]:
+    """Keep Boolean overrides and name the unreadable values that must not inherit a default."""
+    flags: dict[str, Any] = {key: _default_flag(section, field) for key, field in _TRUST_FLAGS.items()}
+    if isinstance(section, dict):
+        unreadable = [key for key, field in _TRUST_FLAGS.items() if flags[key] is None and section.get(field) is not None]
+    else:
+        unreadable = list(_TRUST_FLAGS) if section is not None else []
+    if unreadable:
+        flags["unreadable_trust_flags"] = unreadable
+    return flags
 
 
 def _normalize_partner_configuration(payload: dict[str, Any]) -> dict[str, Any]:
-    inbound_trust = payload.get("inboundTrust")
     return {
         "id": str(payload.get("tenantId") or ""),
         "tenant_id": payload.get("tenantId"),
         "is_service_provider": flag if isinstance(flag := payload.get("isServiceProvider"), bool) else None,
         **_access_settings(payload),
-        "inbound_trust_mfa_accepted": _inherited_flag(inbound_trust, "isMfaAccepted"),
-        "inbound_trust_compliant_device_accepted": _inherited_flag(inbound_trust, "isCompliantDeviceAccepted"),
-        "inbound_trust_hybrid_aad_joined_accepted": _inherited_flag(inbound_trust, "isHybridAzureADJoinedDeviceAccepted"),
+        **_partner_trust_flags(payload.get("inboundTrust")),
     }
