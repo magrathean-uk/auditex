@@ -1,7 +1,6 @@
 """Which Cloud PC licence the lab kit may assign. All tenants, users and SKU ids are made up; no request leaves the test."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import shutil
@@ -9,16 +8,14 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from lab_test_support import load_lab_script
 
 ROOT = Path(__file__).resolve().parents[1]
 CONFIGS = ("config.example.json", "config.enterprise-lab-max.json")
 TENANT = "11111111-2222-4333-8444-555555555555"
 ENTERPRISE, BUSINESS = "CPC_E_2C_8GB_128GB", "CPC_B_2C_8RAM_128GB"
 
-_spec = importlib.util.spec_from_file_location("windows365_licences_workload", ROOT / "scripts" / "windows365_workload.py")
-assert _spec and _spec.loader
-workload = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(workload)
+workload = load_lab_script("windows365_workload.py")
 
 
 class Logger:

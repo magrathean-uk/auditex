@@ -132,11 +132,21 @@ def test_fixture_projection_counts():
      [{"AllowedDomain": [SENTINEL] * 3}]),
     ({}, []),
     ({"AllowedDomain": PARTNERS}, [{"AllowedDomain": [SENTINEL] * 2}]),
+    ({"AllowedDomain": [{"Domain": PARTNERS[0]}]}, [{"AllowedDomain": [SENTINEL]}]),
+    ([{"AllowedDomain": [{"Domain": PARTNERS[0], "domain": PARTNERS[0].upper()}]}], [{"AllowedDomain": [SENTINEL]}]),
+    ([{"AllowedDomain": [{"Domain": PARTNERS[0], "domain": PARTNERS[1]}]}], NOT_COLLECTED),
     ({"AllowedDomains": PARTNERS}, [{"AllowedDomain": [SENTINEL] * 2}]),
     ({"Domains": PARTNERS}, [{"AllowedDomain": [SENTINEL] * 2}]),
     ({"Domain": PARTNERS[0]}, [{"AllowedDomain": [SENTINEL]}]),
     ({"AllowedDomainsAsAList": PARTNERS}, [{"AllowedDomain": [SENTINEL] * 2}]),
     ({" allowed-domain ": PARTNERS}, [{"AllowedDomain": [SENTINEL] * 2}]),
+    ({"AllowedDomain": PARTNERS, "Domains": [PARTNERS[1].upper(), f"Domain={PARTNERS[0]}"]},
+     [{"AllowedDomain": [SENTINEL] * 2}]),
+    ({"AllowedDomain": PARTNERS, "Domain": "*.partner-one.invalid"}, NOT_COLLECTED),
+    ({"AllowedDomain": [PARTNERS[0]], "Domain": PARTNERS[1]}, NOT_COLLECTED),
+    ({"Domain": PARTNERS[1], "AllowedDomain": [PARTNERS[0]]}, NOT_COLLECTED),
+    ({"AllowedDomain": [PARTNERS[0]], "Domains": None}, NOT_COLLECTED),
+    ({"Domains": None, "AllowedDomain": [PARTNERS[0]]}, NOT_COLLECTED),
     ({"AllowedDomain": []}, NOT_COLLECTED),
     ({"AllowedDomain": None, "Description": "AllowAllKnownDomains"}, NOT_COLLECTED),
     ({"AllowAllKnownDomains": {}}, NOT_COLLECTED),
@@ -157,6 +167,19 @@ def test_fixture_projection_counts():
     ([{"AllowedDomain": ["AllowAllKnownDomains"]}], NOT_COLLECTED),
     ([{"AllowedDomain": [" \tALLOWALLKNOWNDOMAINS\n"]}], NOT_COLLECTED),
     ([{"AllowedDomain": [PARTNERS[0], "AllowAllKnownDomains"]}], NOT_COLLECTED),
+    ([{"AllowedDomain": [PARTNERS[0], None]}], NOT_COLLECTED),
+    ([{"AllowedDomain": [" "]}], NOT_COLLECTED),
+    ([{"AllowedDomain": [False]}], NOT_COLLECTED),
+    ([{"AllowedDomain": [{}]}], NOT_COLLECTED),
+    ([{"AllowedDomain": ["Domain="]}], NOT_COLLECTED),
+    ([{"AllowedDomain": ["Domain=AllowAllKnownDomains"]}], NOT_COLLECTED),
+    ([{"AllowedDomain": ["bad..invalid"]}], NOT_COLLECTED),
+    ([{"AllowedDomain": ["*.partner-one.invalid"]}], [{"AllowedDomain": [SENTINEL]}]),
+    ({"AllowedDomain": [PARTNERS[0], None]}, NOT_COLLECTED),
+    ({"AllowedDomain": [PARTNERS[0], " "]}, NOT_COLLECTED),
+    ({"AllowedDomain": [False]}, NOT_COLLECTED),
+    ({"AllowedDomain": [{}]}, NOT_COLLECTED),
+    ([{"AllowedDomain": [PARTNERS[0]], "Domains": [PARTNERS[1]]}], NOT_COLLECTED),
     ([{"AllowedDomain": ["allowallknowndomains.partner.invalid"]}],
      [{"AllowedDomain": [SENTINEL]}]),
     ([{"AllowedDomain": []}], NOT_COLLECTED),
@@ -179,6 +202,9 @@ def test_allowed_domains_contract_and_privacy(bundle, raw, expected):
         assert p.report["sections"]["federation_configuration"]["reason"] == "incomplete_shape"
     else:
         assert actual == [{**row, "AllowedDomains": expected}]
+    sections = {**p.rule_sections, "scuba_config": {"M365Environment": "commercial"}}
+    verdict = "not_assessed" if expected == NOT_COLLECTED else "met" if expected else "not_met"
+    assert assess("MS.TEAMS.2.1v2", sections)["verdict"] == verdict
     for partner in PARTNERS:
         assert partner not in canonical(p)
         assert partner not in json.dumps(p.report)

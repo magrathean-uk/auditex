@@ -87,6 +87,22 @@ def test_both_inputs_fill_independent_slots(tmp_path):
     assert rule_view(projection, SS32) == NOT_COLLECTED
 
 
+@pytest.mark.parametrize("status", [["ok"], {"status": "ok"}])
+def test_unreadable_cloud_discovery_preserves_both_verified_private_views(tmp_path, status):
+    from auditex.scuba_projection import project_run
+
+    root = bundle(tmp_path)
+    before = project_run(root)
+    raw = root / "raw/dns_posture.json"
+    raw.parent.mkdir(exist_ok=True)
+    raw.write_text(json.dumps({"publicFootprint": {"status": "ok", "value": [{"discovery_status": status}]}}))
+    after = project_run(root)
+    environment = after.report["sections"]["scuba_config"]["synthesis"]["m365_environment"]
+    assert environment == {"value": None, "basis": "unreadable"}
+    for policy in (SS21, SS23):
+        assert rule_view(after, policy) == rule_view(before, policy) != NOT_COLLECTED
+
+
 def test_absent_partner_domains_leave_ss21_and_ss23_unprojected(tmp_path):
     from auditex.scuba_projection import project_run
 

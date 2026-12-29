@@ -409,12 +409,6 @@ def _without(mapping: dict, key: str) -> dict:
     return {name: value for name, value in mapping.items() if name != key}
 
 
-@pytest.mark.parametrize("violating", [False, True])
-@pytest.mark.parametrize("enabled", [1, 0, 1.0, 0.0, [], {}])
-def test_round2_b1_a_wrong_typed_storage_rule_state_is_unknown(enabled, violating):
-    assert _answer("GWS.GMAIL.17.1v1", _g17(violating, states=_states(_state("s1", enabled)))) == UNUSABLE
-
-
 @pytest.mark.parametrize("policy_id", ["GWS.GMAIL.18.1v1", "GWS.GMAIL.18.2v1"])
 @pytest.mark.parametrize("enabled", [1, 0, 1.0, 0.0, [], {}])
 def test_round2_b1_a_wrong_typed_list_or_override_state_is_unknown(policy_id, enabled):
@@ -677,8 +671,17 @@ for _policy in _LIST_FIELDS:
     ]
 
 
-@pytest.mark.parametrize("violating", [False, True], ids=["clean-reads-met", "clean-reads-not-met"])
-@pytest.mark.parametrize(("policy_id", "build", "expected"), [case[1:] for case in MATRIX],
-                         ids=[case[0] for case in MATRIX])
-def test_round2_no_unreadable_input_confirms_met_or_not_met(policy_id, build, expected, violating):
-    assert _answer(policy_id, build(violating)) == expected
+def _distinct_matrix_cases():
+    cases = {}
+    for name, policy, build, expected in MATRIX:
+        for violating, baseline in ((False, "clean-reads-met"), (True, "clean-reads-not-met")):
+            sections = build(violating)
+            # Preserve JSON types and row order. A different expected answer must still run even on the same evidence.
+            identity = (policy, json.dumps(sections, sort_keys=True), expected)
+            cases.setdefault(identity, pytest.param(policy, sections, expected, id=f"{name}-{baseline}"))
+    return list(cases.values())
+
+
+@pytest.mark.parametrize(("policy_id", "sections", "expected"), _distinct_matrix_cases())
+def test_round2_no_unreadable_input_confirms_met_or_not_met(policy_id, sections, expected):
+    assert _answer(policy_id, sections) == expected

@@ -4,7 +4,6 @@ from __future__ import annotations
 import copy
 import json
 import os
-import re
 import socket
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -464,17 +463,18 @@ def test_a_group_only_policy_is_kept_under_the_top_unit(tmp_path: Path) -> None:
     run_dir = replay(tmp_path, [
         ENROLLED, _policy("security.two_step_verification_enforcement", {"enforcedFrom": "2020-01-01T00:00:00Z"}),
         _policy("security.two_step_verification_enrollment", {"allowEnrollment": False}, org_unit=None,
-                group="g1grp01", order=2)], groups=[{"id": "g1grp01", "email": "g1@example.com"}])
+                group="g1grp01", order=2)], groups=[{"id": "g1grp01", "email": "g1@example.com"},
+                                                    {"id": "g2grp02", "email": "g2@example.org"}])
     projection = project_gws_run(run_dir)
     policies = projection["gws_policies"]
     assert policies["complete"] is True
-    # The replay writes its own pseudonym key, so the group's pseudonym is checked by shape.
-    assert [(re.sub(r"group:[0-9a-f]{16}\Z", "group:G", entry["unit"]), entry["unit_kind"], entry["section"])
+    assert [(entry["unit"], entry["unit_kind"], entry["section"])
             for entry in policies["policies"]] == [
         (ROOT, "org_unit", "security_two_step_verification_enrollment"),
         (ROOT, "org_unit", "security_two_step_verification_enforcement"),
-        (f"{ROOT}/group:G", "group", "security_two_step_verification_enrollment")]
-    assert "g1grp01" not in json.dumps(dict(projection))
+        (f"{ROOT}/{G1}", "group", "security_two_step_verification_enrollment")]
+    result = json.dumps(dict(projection))
+    assert "g1grp01" not in result and "g2grp02" not in result
     sections = {**projection, "gws_tenant": {**projection["gws_tenant"], "as_of": "2026-11-20T00:00:00Z"}}
     assert verdict(sections, "GWS.COMMONCONTROLS.1.2v1") == ("not_met", "unit_violates")
 
@@ -524,6 +524,26 @@ def test_a_member_is_joined_by_its_stable_id(bundle: Path) -> None:
     projection = project_gws_run(bundle)
     assert projection["gws_admins"]["privileged"][1] == {"user": U200, "org_unit": SALES, "groups": [G1]}
     assert projection["gws_admins"]["memberships_complete"] is True
+
+
+@pytest.mark.parametrize("side", ["raw", "normalised"])
+@pytest.mark.parametrize("marker", [None, {"status": "failed"}, {"read_state": "failed"}, {"truncated": True},
+                                    {"error_class": "insufficient_permissions"}])
+def test_successful_group_coverage_cannot_override_member_health(bundle: Path, side, marker) -> None:
+    placed(bundle)
+    expected_admin_count = verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.2v1")
+    assert expected_admin_count[0] != "not_assessed"
+    if marker is not None:
+        if side == "raw":
+            raw_directory(bundle, lambda raw: raw["groupMembers"]["value"][0].update(marker))
+        else:
+            edit_rows(bundle, "google_group_members", lambda rows: rows[0].update(marker))
+    projection = project_gws_run(bundle)
+    assert projection["gws_admins"]["memberships_complete"] is (marker is None)
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == (
+        ("not_met", "admin_uses_external_sso") if marker is None else
+        ("not_assessed", "data_unavailable_membership_incomplete"))
+    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == expected_admin_count
 
 
 @pytest.mark.parametrize("change", ["no_fanout_coverage", "fanout_failed", "member_by_unknown_address"])
@@ -780,6 +800,46 @@ def test_bounds_give_oversize(bundle: Path) -> None:
     assert project_gws_run(bundle, max_chars=100).report["sections"]["gws_policies"]["reason"] == "oversize"
     with pytest.raises(ValueError):
         project_gws_run(bundle, max_items=0)
+
+
+@pytest.mark.parametrize("value,max_chars,max_items,reason", [
+    ({}, 2, 1, None),
+    ({"word": "é"}, len('{"word":"é"}'), 1, None),
+    ({"word": "é"}, len('{"word":"é"}') - 1, 1, "oversize"),
+    ({"nested": {"items": [1, 2]}}, 100, 1, "oversize"),
+    ({"nested": {"items": [1, 2]}}, 100, 2, None),
+    ({"bad": "\ud800"}, 100, 1, "incomplete_shape"),
+    ({"bad": float("nan")}, 100, 1, "incomplete_shape"),
+    ({"bad": object()}, 100, 1, "incomplete_shape"),
+])
+def test_projection_reuses_validated_character_count(bundle: Path, monkeypatch, value, max_chars, max_items, reason):
+    from auditex import scuba_projection
+    from auditex.google_workspace import scuba_projection as google_projection
+
+    section = "gws_setting_events"
+    serialise = scuba_projection._json
+    calls = []
+
+    def observed(candidate):
+        if candidate is value:
+            calls.append(candidate)
+        return serialise(candidate)
+
+    monkeypatch.setitem(google_projection._BUILDERS, section, lambda _: value)
+    monkeypatch.setattr(google_projection, "_json", observed)
+    monkeypatch.setattr(scuba_projection, "_json", observed)
+    projection = project_gws_run(bundle, max_chars=max_chars, max_items=max_items)
+    assert len(calls) == 1
+    row = projection.report["sections"][section]
+    assert row["reason"] == reason
+    if reason is None:
+        assert row["status"] == "projected" and projection[section] == value
+    else:
+        assert row["status"] == "not_collected" and projection[section] == NOT_COLLECTED
+    if reason == "incomplete_shape":
+        assert row["detail"] == {"field": "$", "kind": "unseen_shape"}
+    else:
+        assert "detail" not in row
 
 
 @pytest.mark.parametrize("section,name", [("gws_policies", "google_policy_settings"),
@@ -2099,15 +2159,10 @@ def test_repeats_must_match_the_raw_read_one_for_one(bundle: Path) -> None:
 
 def scubagoggles_reduce(policies: list[dict], top: str, orgunits: dict[str, str], groups: dict[str, str],
                         reducers: dict[str, str]) -> dict[tuple[str, str], object]:
-    """A literal transcription of ScubaGoggles v1.1.0 ``PolicyAPI._reduce`` (SG:scubagoggles/policy_api.py:752-871)
-    with its reducers ``_max_map``, ``_merge`` and ``_list`` (:973-1095) and ``_settings`` (:948-960). The query is
-    never read. ``reducers`` maps a section to ``_merge``, ``_list``, ``_max_map`` (with its key) or ``""``."""
-    reduction: dict[tuple[str, str], object] = {}
+    """The first-value and field-merge paths of ScubaGoggles v1.1.0 ``PolicyAPI._reduce`` used by the parity cases."""
+    reduction: dict[tuple[str, str], dict] = {}
     policies = copy.deepcopy(policies)
     policies.sort(key=lambda policy: policy["policyQuery"]["sortOrder"], reverse=True)
-
-    def settings(policy):
-        return [p["setting"]["value"] for p in policy] if isinstance(policy, list) else policy["setting"]["value"]
 
     for policy in policies:
         if "orgUnit" in policy["policyQuery"]:
@@ -2122,31 +2177,13 @@ def scubagoggles_reduce(policies: list[dict], top: str, orgunits: dict[str, str]
             orgunit_name += f" (group {groups.get(group_id, group_id)})"
         section = policy["setting"]["type"].removeprefix("settings/").replace(".", "_")
         key = (orgunit_name, section)
-        reduce_name = reducers.get(section, "")
+        settings = policy["setting"]["value"]
         if key not in reduction:
-            reduction[key] = [policy] if reduce_name == "_list" else policy
-            continue
-        if reduce_name == "_merge":
-            current_settings = settings(reduction[key])
-            for setting, value in settings(policy).items():
-                if setting not in current_settings:
-                    current_settings[setting] = value
-        elif reduce_name == "_list":
-            reduction[key].append(policy)
-        elif reduce_name.startswith("_max_map:"):
-            primary_key_name, setting_name = reduce_name.split(":")[1:]
-            current_settings = settings(reduction[key])
-            key_map = {e[primary_key_name]: e for e in current_settings[setting_name]}
-            for entry in settings(policy)[setting_name]:
-                if entry[primary_key_name] in key_map:
-                    current_entry = key_map[entry[primary_key_name]]
-                    for field_name, field_value in entry.items():
-                        if field_name not in current_entry:
-                            current_entry[field_name] = field_value
-                else:
-                    current_settings[setting_name].append(entry)
-                    key_map[entry[primary_key_name]] = entry
-    return {key: settings(policy) for key, policy in reduction.items()}
+            reduction[key] = settings
+        elif reducers.get(section) == "_merge":
+            for setting, value in settings.items():
+                reduction[key].setdefault(setting, value)
+    return reduction
 
 
 SG_REDUCERS = {"security_super_admin_account_recovery": "_merge", "gmail_mail_delegation": "_merge",
@@ -2210,11 +2247,23 @@ PARITY_CASES = {
 }
 
 
+def test_scubagoggles_reference_keeps_equal_rank_order_and_fills_only_missing_fields() -> None:
+    policies = [ranked(DELEGATION, {"additionalSetting": "from-low-rank"}, 1),
+                ranked(DELEGATION, {"enableMailDelegation": False}, 2),
+                ranked(DELEGATION, {"enableMailDelegation": True}, 2)]
+    original = copy.deepcopy(policies)
+    for ordered, winning in ((policies, False), (policies[::-1], True)):
+        assert scubagoggles_reduce(ordered, "root", {"root01": "root"}, {}, SG_REDUCERS) == {
+            ("root", "gmail_mail_delegation"): {"enableMailDelegation": winning, "additionalSetting": "from-low-rank"}}
+    assert policies == original
+
+
 @pytest.mark.parametrize("case", PARITY_CASES)
 def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, case: str) -> None:
     from azure_tenant_audit.value_rules.gws.reduce import UNUSABLE, effective_units
 
     policies, ties = PARITY_CASES[case]
+    original = copy.deepcopy(policies)
     groups = [{"id": "g1", "email": "team@example.com", "name": "Team"}]
     run = replay(tmp_path, [ENROLLED, *policies], groups=groups)
     projection = project_gws_run(run)
@@ -2224,6 +2273,7 @@ def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, cas
     ours = {(names[unit], section): value for unit, values in units.values.items() for section, value in values.items()}
 
     expected = scubagoggles_reduce(policies, "root", {"root01": "root", "ou0a1": "Sales"}, {"g1": "g1"}, SG_REDUCERS)
+    assert policies == original
     expected.update({key: UNUSABLE for key in ties})
     # Auditex also fills ScubaGoggles' pinned defaults on the top unit (:1097-1170); compare where a policy is set.
     assert {key: ours[key] for key in expected if key in ours} == expected
@@ -2324,8 +2374,7 @@ def test_r1_format_or_control_text_in_identities_changes_no_verdict(tmp_path: Pa
     planted = _shipped(tmp_path / "planted", *changes)
     assert control[:2] == (0, "ok")
     assert planted[:2] == control[:2]
-    assert {policy: (control[2][policy], verdict) for policy, verdict in planted[2].items()
-            if verdict != control[2][policy]} == {}
+    assert planted[2] == control[2]
     assert planted[3] == control[3]
 
 
@@ -2452,8 +2501,7 @@ def _r1b_run(tmp_path: Path, sample: dict, *, live: bool) -> tuple[int, str, dic
 def _r1b_same(control: tuple, planted: tuple) -> None:
     assert control[:2] == (0, "ok")
     assert planted[:2] == control[:2]
-    assert {policy: (control[2][policy], verdict) for policy, verdict in planted[2].items()
-            if verdict != control[2][policy]} == {}
+    assert planted[2] == control[2]
     assert planted[3] == control[3]
 
 
@@ -2508,6 +2556,8 @@ def test_r1b_colliding_user_keys_are_a_visible_gap(tmp_path: Path, live, plant) 
     control = _r1b_run(tmp_path / "control", _r1b_sample(), live=live)
     planted = _r1b_run(tmp_path / "planted", _r1b_users(_r1b_sample(), plant), live=live)
     _r1b_gap(control, planted, "google.collector_issue:google_directory:users")
+    assert {policy: planted[2][policy] for policy in ("GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1")} == {
+        "GWS.COMMONCONTROLS.6.1v1": "not_assessed", "GWS.COMMONCONTROLS.6.2v1": "not_assessed"}
 
 
 @pytest.mark.parametrize("live", [False, True], ids=["offline", "live"])
@@ -2761,6 +2811,15 @@ def test_an_older_bundle_with_equal_ranked_merge_policies_keeps_its_other_verdic
     assert verdict(project_gws_run(run), "GWS.GMAIL.11.1v1")[0] == "not_assessed"
 _W19_POLICIES = ("GWS.ASSUREDCONTROLS.1.1v1", "GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1")
 _W19_EXTERNAL_SSO = ('"ssoMode": "SSO_OFF"', '"ssoMode": "SAML_SSO"')  # the root unit's admins sign in through a third party
+_W19_IDENTITY_GAPS = [{
+    "surface": "identity", "status": "partial", "severity": "medium",
+    "collectors": ["google_directory", "google_sso_assignments"],
+    "error_classes": ["malformed_response"],
+    "unread_collectors": [
+        {"collector": "google_directory", "status": "partial", "error_classes": ["malformed_response"]},
+    ],
+    "message": "identity coverage is partial; affected collectors: google_directory",
+}]
 
 
 def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, dict[str, tuple[str, str]], list]:
@@ -2783,8 +2842,7 @@ def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, di
     controls = {policy: (value_rule_verdict(rows[policy]), rows[policy]["rule_precheck"]["reason_code"])
                 for policy in _W19_POLICIES}
     manifest = load(run, "run-manifest.json")
-    gaps = [(gap["surface"], gap["status"], gap["collectors"]) for gap in manifest["coverage_gaps"]]
-    return rc, manifest["overall_status"], controls, gaps
+    return rc, manifest["overall_status"], controls, manifest["coverage_gaps"]
 
 
 @pytest.mark.parametrize(("changes", "expected"), [
@@ -2802,7 +2860,7 @@ def _w19_replay(tmp_path: Path, *changes: tuple[str, str]) -> tuple[int, str, di
 def test_w19_an_unusable_join_records_its_gap_for_the_three_controls(tmp_path: Path, changes, expected) -> None:
     rc, status, controls, gaps = _w19_replay(tmp_path / "run", *changes)
     assert (rc, status) == (1, "partial")
-    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert gaps == _W19_IDENTITY_GAPS
     assert controls == expected
 
 
@@ -2817,7 +2875,7 @@ def test_rel213_a_user_outside_the_complete_ou_index_is_a_recorded_gap(tmp_path:
     rc, status, controls, gaps = _w19_replay(
         tmp_path / "run", (_REL213_ADMIN_ROOT, _REL213_ADMIN_ROOT.replace('"/"', '"/Departed"')))
     assert (rc, status) == (1, "partial")
-    assert gaps == [("identity", "partial", ["google_directory"])]
+    assert gaps == _W19_IDENTITY_GAPS
     assert controls == {
         "GWS.ASSUREDCONTROLS.1.1v1": ("not_met", "unit_violates"),
         "GWS.COMMONCONTROLS.6.1v1": ("not_met", "admin_uses_external_sso"),

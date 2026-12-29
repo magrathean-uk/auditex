@@ -17,7 +17,7 @@ ERROR_CLASSES = {"identity": "unauthenticated", "exchange_policy": "session_not_
 
 
 def _notice(*names: str) -> str:
-    return f"Partial: {', '.join(sorted(names))} did not finish; run status partial, exit 0; see diagnostics"
+    return f"Partial: {', '.join(sorted(names))} did not finish. See diagnostics."
 
 
 def _assert_notice(run_dir: Path, stderr: str, names: tuple[str, ...]) -> None:

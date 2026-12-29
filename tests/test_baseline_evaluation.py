@@ -474,11 +474,40 @@ def _known(*controls: str) -> dict[str, str]:
 @pytest.mark.parametrize(("rule", "controls", "collector"), _VERDICT_RULES)
 def test_a_verdict_rule_is_evaluated_when_every_verdict_it_reads_is_known(rule, controls, collector) -> None:
     snapshot = _verdict_snapshot(**_known(*controls))
+    if rule == "ca.admin_phishing_resistant_mfa_not_enforced":
+        snapshot["identity_control_verdicts"]["records"][0].update(
+            phishing_resistant_verdict="enforced", phishing_resistant_role_catalog_verdict="enforced")
 
     alignment = _alignment(rule, ledger=_ledger(collector), snapshot=snapshot)
 
     assert _rule(alignment, rule) == {"rule_id": rule, "status": "pass", "evaluated": True}
     assert _control_status(alignment) == "pass"
+
+
+@pytest.mark.parametrize(("rule", "control", "field"), [
+    ("ca.admin_phishing_resistant_mfa_not_enforced", "administrator_mfa", "phishing_resistant_verdict"),
+    ("ca.admin_phishing_resistant_mfa_not_enforced", "administrator_mfa", "phishing_resistant_role_catalog_verdict"),
+    ("ca.admin_mfa_role_set_incomplete", "administrator_mfa", "role_catalog_verdict"),
+    ("ca.mfa_split_across_policies", "effective_mfa", "single_policy_verdict"),
+])
+@pytest.mark.parametrize("narrower", [None, "", "unknown", "enforced"], ids=["absent", "empty", "unknown", "enforced"])
+def test_a_general_mfa_verdict_cannot_supply_a_narrower_verdict(rule, control, field, narrower) -> None:
+    snapshot = _verdict_snapshot(**{control: "enforced"})
+    record = snapshot["identity_control_verdicts"]["records"][0]
+    if rule == "ca.admin_phishing_resistant_mfa_not_enforced":
+        record.update(phishing_resistant_verdict="enforced", phishing_resistant_role_catalog_verdict="enforced")
+    if narrower is None:
+        record.pop(field, None)
+    else:
+        record[field] = narrower
+    alignment = _alignment(rule, ledger=_ledger("conditional_access"), snapshot=snapshot)
+    if narrower == "enforced":
+        assert _rule(alignment, rule) == {"rule_id": rule, "status": "pass", "evaluated": True}
+        assert _control_status(alignment) == "pass"
+    else:
+        assert _rule(alignment, rule) == {
+            "rule_id": rule, "status": "not_assessed", "evaluated": False, "reason": f"verdict_unknown:{control}"}
+        assert _control_status(alignment) == "not_assessed"
 
 
 @pytest.mark.parametrize(("rule", "controls", "collector"), _VERDICT_RULES)

@@ -412,20 +412,24 @@ def test_scope_catalogue_setup_guide_and_presets():
     assert SSO_SCOPE in next(line.split(",") for line in docs.splitlines() if line.startswith("https://www.googleapis.com/auth/"))
 
 
-@pytest.mark.parametrize("sso_error", [{}, {"error": "private failure https://example.org/customers/C0123abc"}])
-def test_offline_bundle_reapplies_minimisation_and_records_invalid_sections(tmp_path, sso_error):
+@pytest.mark.parametrize(("mode", "sso_error", "complete"), [
+    ("SSO_OFF", {}, True),
+    ("SSO_OFF", {"error": "private failure https://example.org/customers/C0123abc"}, False),
+    ("", {}, False),
+], ids=["valid", "envelope-error", "blank-mode"])
+def test_offline_bundle_reapplies_minimisation_and_records_invalid_sections(tmp_path, mode, sso_error, complete):
     sample = tmp_path / "sample.json"
     sample.write_text(json.dumps({
         EVENTS: {"settingEvents": {"value": [_enable(), _delete()], "actor": "actor@example.com",
                                    "window_start": "2026-10-01T00:00:00Z", "window_end": "2026-11-25T00:00:00Z"}},
         SSO: {"inboundSsoAssignments": {
-            "value": [{"targetOrgUnit": "orgUnits/root", "ssoMode": ""}], **sso_error,
+            "value": [{"targetOrgUnit": "orgUnits/root", "ssoMode": mode}], **sso_error,
         }},
     }))
     out = tmp_path / "out"
     assert run_google_offline(
         sample_path=sample, tenant_name="Example", out=out, run_name=None, domain=None, customer_id=None,
-    ) == 1
+    ) == (0 if complete else 1)
     run_dir = next(out.iterdir())
     for name in (EVENTS, SSO):
         for section in ("raw", "normalized"):
@@ -436,4 +440,8 @@ def test_offline_bundle_reapplies_minimisation_and_records_invalid_sections(tmp_
     assert records[-1]["window_start"] == "2026-10-01T00:00:00Z"
     assert records[-1]["window_end"] == "2026-11-25T00:00:00Z"
     sso_records = json.loads((run_dir / "normalized/google_sso_assignments.json").read_text())["records"]
-    assert len(sso_records) == 1 and sso_records[0]["complete"] is False
+    assert sso_records[-1]["complete"] is complete
+    if mode == "SSO_OFF":
+        assert len(sso_records) == 2 and sso_records[0]["sso_mode"] == "SSO_OFF"
+    else:
+        assert len(sso_records) == 1

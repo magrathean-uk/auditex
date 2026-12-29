@@ -37,11 +37,18 @@ def test_a_missing_grant_is_one_finding_for_each_kind_of_read(tmp_path: Path, mo
     assert [row["id"] for row in issues] == ["mailbox_forwarding:messageRules:*", "mailbox_forwarding:mailboxSettings:*"]
     for issue in issues:
         assert issue["severity"] == "high" and "30 objects" in issue["error"] and "aggregated_count" not in issue
-        # It cites the blocker that records the refusal.
+        _, kind, _ = issue["id"].split(":")
+        item = f"{kind}:*"
+        endpoint = f"/users/{{id}}/{KINDS[kind]}"
+        [(position, cited)] = [(i, blocker) for i, blocker in enumerate(blockers) if blocker["item"] == item]
+        assert (cited["endpoint"], cited["error_class"], cited["refused_read_count"]) == (endpoint, "insufficient_permissions", 30)
         (ref,) = issue["evidence_refs"]
-        cited = blockers[int(ref["json_pointer"].lstrip("/"))]
-        assert (cited["error_class"], cited["refused_read_count"]) == ("insufficient_permissions", 30)
-        assert cited["endpoint"].startswith("/users/{id}/")
+        expected_ref = {
+            "artifact_path": "blockers/blockers.json", "artifact_kind": "blockers_json", "collector": "mailbox_forwarding",
+            "record_key": f"mailbox_forwarding:{item}", "source_name": item, "json_pointer": f"/{position}",
+            "endpoint": endpoint, "response_status": "failed", "resolved": True,
+        }
+        assert {key: ref.get(key) for key in expected_ref} == expected_ref
     # What was read, and what was not, stays on record for each mailbox, so a later resume can replace it.
     names = [row["name"] for row in load(run_dir, "coverage.json")]
     assert {f"{kind}:u{n}" for kind in KINDS for n in range(30)} <= set(names)

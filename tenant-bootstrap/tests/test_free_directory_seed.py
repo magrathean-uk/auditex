@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import copy
-import importlib.util
 import json
 import stat
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -13,6 +11,7 @@ from uuid import UUID
 
 import pytest
 import requests
+from lab_test_support import EXPECTED_SEED_EDGES, load_lab_script
 
 ROOT = Path(__file__).resolve().parents[1]
 TENANT = "11111111-2222-3333-4444-555555555555"
@@ -25,11 +24,7 @@ PASSWORD = "Aa1!" + "x" * 36
 
 @pytest.fixture
 def seed(monkeypatch):
-    spec = importlib.util.spec_from_file_location("seed_free_directory", ROOT / "scripts" / "seed-free-directory.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    module = load_lab_script("seed-free-directory.py")
 
     def no_external_calls(*args, **kwargs):
         pytest.fail("A test attempted a real subprocess or network call")
@@ -304,9 +299,10 @@ def test_happy_path_creates_only_fixed_free_fixtures_and_new_connections(seed, m
     assert {sp["appId"] for sp in principals} == {obj["appId"] for obj in created.values() if obj["kind"] == "applications"}
     refs = [(path, body) for path, body in writes if path.endswith("/$ref")]
     assert len(refs) == 7 and len(writes) == 21
+    assert {(row["source"], row["relation"], row["target"]) for row in manifest["connections"]} == set(EXPECTED_SEED_EDGES)
     assert set((path, body["@odata.id"]) for path, body in refs) == {
         (f"/{created[source]['kind']}/{created[source]['id']}/{relation}/$ref",
-         f"{seed.GRAPH_ROOT}/directoryObjects/{created[target]['id']}") for source, relation, target in seed.EDGES
+         f"{seed.GRAPH_ROOT}/directoryObjects/{created[target]['id']}") for source, relation, target in EXPECTED_SEED_EDGES
     }
     assert not any(created["group-empty"]["id"] in path for path, _ in refs)
     assert not any(created["app-ownerless"]["id"] in path for path, _ in refs)

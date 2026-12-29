@@ -22,6 +22,22 @@ from auditex.google_workspace.run import (
 )
 
 
+@pytest.mark.parametrize("payload", [None, [], 7, "synthetic private text"])
+def test_service_account_summary_reports_non_object_data(tmp_path, payload) -> None:
+    path = tmp_path / "synthetic-key.json"
+    assert google_auth.read_service_account_summary(None) == {"present": False}
+    assert google_auth.read_service_account_summary(path)["present"] is False
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    assert google_auth.read_service_account_summary(path) == {
+        "present": True, "error": "Service account data must be a JSON object.",
+    }
+    path.write_text(json.dumps({"type": "service_account", "project_id": "synthetic", "private_key": "not-a-real-key"}),
+                    encoding="utf-8")
+    assert google_auth.read_service_account_summary(path) == {
+        "present": True, "type": "service_account", "project_id": "synthetic", "client_email": None, "client_id": None,
+    }
+
+
 class _ScopedCredentials:
     """Delegated service-account credentials: ``with_scopes`` returns a copy holding only those scopes."""
 

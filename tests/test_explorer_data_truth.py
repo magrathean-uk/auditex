@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from test_explorer_layout_responsive import _run_js
 
 from auditex.demo import DEMO_AS_OF
 from auditex.explorer import (
@@ -203,23 +204,27 @@ def test_the_verdict_never_claims_general_detection_capability() -> None:
 @needs_node
 def test_overview_detection_and_compare_use_the_same_known_denominator(three_runs: dict[str, Path], tmp_path: Path) -> None:
     bundle = _roundtrip(build_explorer_bundle([three_runs["before"], three_runs["latest"]]))
-    summary = "1 of 1 known signals enabled; 4 of 5 not verified and not counted"
-    for run in bundle["runs"]:
-        run["detection"].update(counts={"on": 1, "off": 0, "unknown": 4}, known=1, score=100, summary=summary, note=summary)
-        run["detection"]["signals"] = run["detection"]["signals"][:5]
-    bundle["compare"]["det_before_note"] = bundle["compare"]["det_after_note"] = summary
+    earlier = "1 of 1 known signals enabled; 4 of 5 not verified and not counted"
+    later = "2 of 3 known signals enabled; 2 of 5 not verified and not counted"
+    for run, statuses, score in zip(bundle["runs"], [
+        ["on", "unknown", "unknown", "unknown", "unknown"], ["on", "on", "off", "unknown", "unknown"],
+    ], [100, 67], strict=True):
+        signals = [{"name": f"signal-{i}", "status": status} for i, status in enumerate(statuses)]
+        run["detection"] = _detection({"score": score, "signals": signals}, tmp_path)
+    bundle["compare"].update(det_before=100, det_after=67, det_before_note=earlier, det_after_note=later)
 
-    overview = _render(tmp_path, bundle, "overview")["view-overview"]
+    overview = _render(tmp_path, bundle, "overview")
     detection = _render(tmp_path, bundle, "detection")["view-detection"]
     compare = _render(tmp_path, bundle, "compare")["view-compare"]
-    nav = _render(tmp_path, bundle, "overview")
 
-    for text in (overview, detection, compare):
-        assert summary in text
+    for text in (overview["view-overview"], detection, compare):
+        assert earlier in text
         assert "Weighted" not in text and "weighted" not in text
         assert "Could this tenant see an attack" not in text
+    assert f"Detection, earlier: {earlier}. Later: {later}." in compare
     assert "Not scored" not in detection
-    assert nav["ax-banners"] is not None
+    assert "Synthetic demo data · offline replay" in overview["ax-banners"]
+    assert "No live tenant was contacted." in overview["ax-banners"]
 
 
 def test_markdown_report_states_the_detection_denominator() -> None:
@@ -771,7 +776,8 @@ def test_no_current_validity_claim_appears_without_a_basis() -> None:
         assert "Auditex does not confirm it is still current" in row["text"]
 
 
-def test_acceptance_reaches_the_payload_and_is_shown_by_the_findings_card(three_runs: dict[str, Path], tmp_path: Path) -> None:
+@pytest.fixture
+def waived_run(three_runs: dict[str, Path], tmp_path: Path) -> Path:
     run = tmp_path / "halcyon-waived"
     shutil.copytree(three_runs["before"], run)
     findings = json.loads((run / "findings" / "findings.json").read_text(encoding="utf-8"))
@@ -780,14 +786,40 @@ def test_acceptance_reaches_the_payload_and_is_shown_by_the_findings_card(three_
     manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
     manifest["as_of"] = "2026-10-03T00:00:00Z"
     (run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return run
 
-    data = build_explorer_data(run)
+
+def test_acceptance_reaches_the_payload(waived_run: Path) -> None:
+    data = build_explorer_data(waived_run)
     accepted = [row for row in data["findings"] if row["status"] == "accepted"]
 
     assert len(accepted) == 1 and accepted[0]["acceptance"]["state"] == "expired"
     assert all(row["acceptance"] is None for row in data["findings"] if row["status"] != "accepted")
-    script = SCRIPT.read_text(encoding="utf-8")
-    assert "f.acceptance.text" in script and "waiver.expires_on" not in script
+
+
+@needs_node
+def test_only_the_expired_acceptance_card_renders_the_acceptance_text(waived_run: Path, tmp_path: Path) -> None:
+    bundle = _roundtrip(build_explorer_bundle(waived_run))
+    result = _run_js(tmp_path, bundle, """
+        const a = boot({ bundle, script, view: 'findings' });
+        const root = a.get('view-findings');
+        const rows = JSON.parse(bundle).runs[0].findings;
+        const accepted = rows.find((row) => row.status === 'accepted');
+        const sibling = rows.find((row) => row.status === 'open');
+        let more;
+        while ((more = a.button(root, 'Show '))) a.click(more);
+        const choose = (row) => {
+          const card = root.querySelectorAll('.ax-card').find((candidate) => candidate.getAttribute('data-fid') === row.id);
+          a.click(card.querySelector('.ax-card-btn'));
+          return a.text(root.querySelector('.ax-detail'));
+        };
+        return { accepted: choose(accepted), sibling: choose(sibling), siblingTitle: sibling.title };
+    """)
+
+    assert "Recorded acceptance by Owner" in result["accepted"]
+    assert "expiry 2026-09-01, passed by the evidence date (2026-10-03)" in result["accepted"]
+    assert result["siblingTitle"] in result["sibling"]
+    assert "Recorded acceptance" not in result["sibling"] and "2026-09-01" not in result["sibling"]
 
 
 def test_ce_plus_without_an_age_reference_reports_freshness_as_undetermined() -> None:

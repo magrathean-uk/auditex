@@ -847,7 +847,9 @@ class Bundle:
         if not found:
             raise failure or Unavailable("missing_artifact")
         self.complete = complete
-        _require(all(rows == found[0] for rows in found))
+        if len(found) > 1:
+            canonical = _json(found[0])
+            _require(all(_json(rows) == canonical for rows in found[1:]))
         return found[0]
 
 
@@ -1362,8 +1364,8 @@ def _environment(bundle: Bundle) -> tuple[str | None, str]:
         for row in discovery:
             fields = {k: row.get(k) for k in ("discovery_status", "tenant_region_scope", "tenant_region_sub_scope",
                                                "cloud_instance_name")}
-            if (fields["discovery_status"] not in _DISCOVERY_STATUSES
-                    or any(v is not None and not isinstance(v, str) for v in fields.values())):
+            if (any(v is not None and not isinstance(v, str) for v in fields.values())
+                    or fields["discovery_status"] not in _DISCOVERY_STATUSES):
                 return None, "unreadable"  # not a row the collector writes: an unknown status or a field of the wrong type
             if fields["discovery_status"] != "ok":
                 continue
@@ -1458,15 +1460,14 @@ def _operator_config_views(*, sensitive_users: tuple[str, ...] | None = None,
     return views
 
 
-def _private_list_for_rules(root: Path, kind: str) -> tuple[str, ...]:
-    """Use the private pair captured and verified by the current admission context."""
+def _partner_domains_for_rules(root: Path) -> tuple[str, ...]:
+    """Use the partner-domain pair captured and verified by the current admission context."""
     from azure_tenant_audit.guarded_io import UnsafeRunFileError, guard_session
 
     reason = "operator_input_required"
     try:
         with guard_session() as context:
-            values = (context.verified_sensitive_users(root) if kind == "sensitive_users"
-                      else context.verified_partner_domains(root))
+            values = context.verified_partner_domains(root)
     except UnsafeRunFileError as exc:
         if exc.reason == "oversize":
             reason = "oversize"
@@ -1474,10 +1475,6 @@ def _private_list_for_rules(root: Path, kind: str) -> tuple[str, ...]:
     if not values:
         raise Unavailable(reason) from None
     return values
-
-
-def _partner_domains_for_rules(root: Path) -> tuple[str, ...]:
-    return _private_list_for_rules(root, "partner_domains")
 
 
 def _scuba_config(bundle: Bundle, manifest: dict[str, Any], catalogue: dict[str, Any],
@@ -1657,14 +1654,16 @@ def _user_entries(users: Any) -> None:
         _require(_nullable_text(item["OnPremisesImmutableId"]), name + ".OnPremisesImmutableId", "invalid_type")
 
 
-def _oversize(value: Any, max_items: int, max_chars: int) -> bool:
+def _oversize(value: Any, max_items: int, max_chars: int, *, json_chars: int | None = None) -> bool:
     def exceeds(item: Any) -> bool:
         if isinstance(item, list):
             return len(item) > max_items or any(exceeds(v) for v in item)
         if isinstance(item, dict):
             return any(exceeds(v) for v in item.values())
         return False
-    return (exceeds(value) or isinstance(value, dict) and len(value) > max_items or len(_json(value)) > max_chars)
+    if exceeds(value) or isinstance(value, dict) and len(value) > max_items:
+        return True
+    return (len(_json(value)) if json_chars is None else json_chars) > max_chars
 
 
 _EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")

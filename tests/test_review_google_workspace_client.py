@@ -2,6 +2,7 @@
 settings status, shared-drive permissions, user field mask)."""
 from __future__ import annotations
 
+import re
 import ssl
 from collections.abc import Callable
 from typing import Any
@@ -124,7 +125,7 @@ class _GmailSettings:
             if name in self.ok:
                 return _Request({})
             if name in {"filters", "forwardingAddresses", "sendAs", "delegates"}:
-                return _GmailSettings(self.outcome, ok=("list",) if name in self.ok else ())
+                return _GmailSettings(self.outcome)
             return _Request(self.outcome)
 
         return call
@@ -197,13 +198,14 @@ def test_r115_users_list_names_only_the_fields_the_audit_reads() -> None:
     assert client._services is not None
     client._services[("admin", "directory_v1")] = type("Dir", (), {"users": lambda self: _Users()})()
     client.list_directory("users")
-    fields = str(calls[0].get("fields") or "")
-    assert fields.startswith("nextPageToken,users(")
-    for name in ("id", "primaryEmail", "isAdmin", "isDelegatedAdmin", "suspended", "archived", "isEnrolledIn2Sv",
-                 "isEnforcedIn2Sv", "lastLoginTime", "creationTime", "orgUnitPath", "name/fullName"):
-        assert name in fields
-    for name in ("recoveryEmail", "recoveryPhone", "phones", "addresses", "notes", "organizations"):
-        assert name not in fields
+    (request,) = calls
+    fields = request["fields"]
+    assert fields.startswith("nextPageToken,users(") and fields.endswith(")")
+    assert request["pageToken"] is None
+    assert sorted(fields.removeprefix("nextPageToken,users(").removesuffix(")").split(",")) == sorted([
+        "aliases", "archived", "creationTime", "id", "isAdmin", "isDelegatedAdmin", "isEnforcedIn2Sv",
+        "isEnrolledIn2Sv", "lastLoginTime", "name/fullName", "nonEditableAliases", "orgUnitPath", "primaryEmail", "suspended",
+    ])
 
 
 # ---- R057: files whose sharing files.list does not return (shared drives) get their permissions read ----------
@@ -917,11 +919,16 @@ def test_live_fix_1_r1_b5_a_malformed_marker_fails_the_replay_and_supplies_no_fi
     rules = {item.get("rule_id") for item in (findings if isinstance(findings, list) else findings.get("findings", []))}
     assert "google.gmail_imap_enabled" not in rules
     path = run / "normalized" / "google_mailbox_settings.json"
-    records = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
-    for record in records if isinstance(records, list) else records.get("records", []):
-        if record.get("user_email") == "b@example.com":
-            assert record == {**{key: record[key] for key in ("kind", "source", "id", "key")},
-                              "user_email": "b@example.com", "mail_service": "unreadable"}
+    (record,) = json.loads(path.read_text(encoding="utf-8"))["records"]
+    if row["userEmail"] == "b@example.com":
+        email = identity = "b@example.com"
+    else:
+        email, identity = "redacted:mailbox", record["id"]
+        assert re.fullmatch(r"redacted:mailbox:unreadable-[0-9a-f]{12}", identity)
+    assert record == {
+        "kind": "google_mailbox_setting", "source": "google_gmail_settings.mailboxSettings",
+        "id": identity, "key": f"google_mailbox_setting:{identity}", "user_email": email, "mail_service": "unreadable",
+    }
 
 
 def test_live_fix_1_r1_m1_an_unlicensed_probe_mailbox_proves_no_read_and_no_exact_scope() -> None:

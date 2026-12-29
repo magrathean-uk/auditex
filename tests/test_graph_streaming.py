@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any
+
 import pytest
 from support import GRAPH_TEST_TOKEN
 
@@ -69,6 +72,102 @@ def test_iter_items_honors_global_result_limit(monkeypatch) -> None:
 
     rows = list(client.iter_items("/users", params={"$top": "2"}, result_limit=3))
     assert [row["id"] for row in rows] == ["user-1", "user-2", "user-3"]
+
+
+@pytest.mark.parametrize(("limit", "expected_count", "expected_pages"), [
+    (0, 0, 0), (1, 1, 1), (2, 2, 1), (3, 3, 2), (4, 4, 2), (5, 5, 3), (None, 5, 3),
+])
+def test_item_limits_do_not_fetch_a_page_beyond_the_limit(monkeypatch, limit, expected_count, expected_pages) -> None:
+    client = _client()
+    first = f"{GRAPH_ROOT}/users"
+    second = f"{GRAPH_ROOT}/users?next=second"
+    last = f"{GRAPH_ROOT}/users?next=last"
+    rows = [{"id": str(index)} for index in range(5)]
+    replies = {
+        first: {"value": rows[:2], "@odata.nextLink": second},
+        second: {"value": rows[2:4], "@odata.nextLink": last},
+        last: {"value": rows[4:]},
+    }
+    calls = []
+
+    def get_json(path, **_kwargs):
+        calls.append(path)
+        return replies[path]
+
+    monkeypatch.setattr(client, "get_json", get_json)
+    assert list(client.iter_items("/users", result_limit=limit)) == rows[:expected_count]
+    assert calls == [first, second, last][:expected_pages]
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+@pytest.mark.parametrize(("top", "last_page_count", "expected_reason"), [
+    (5, 2, "pagination_not_followed"),
+    (5, 1, None),
+    (4, 1, None),
+    (4, 2, "operator_limit"),
+])
+def test_ceiling_reports_discarded_rows_at_the_end_of_the_operator_window(
+    monkeypatch: pytest.MonkeyPatch, chunked: bool, top: int, last_page_count: int, expected_reason: str | None,
+) -> None:
+    client = _client()
+    first = f"{GRAPH_ROOT}/users"
+    last = f"{GRAPH_ROOT}/users?next=last"
+    rows = [{"id": f"user-{index}"} for index in range(3 + last_page_count)]
+    observed = []
+
+    def get_json(path: str, **kwargs: Any) -> dict[str, Any]:  # noqa: ARG001
+        observed.append(path)
+        return {"value": rows[:3], "@odata.nextLink": last} if path == first else {"value": rows[3:]}
+
+    monkeypatch.setattr(client, "get_json", get_json)
+    payload, (coverage,) = run_graph_endpoints(
+        "constructed", client, {"users": {"endpoint": "/users", "max_rows": 4}}, top=top,
+        chunk_writer=(lambda *args: f"chunk-{args[2]}.jsonl") if chunked else None,
+    )
+    assert observed == [first, last]
+    assert coverage["item_count"] == 4
+    assert payload["users"]["value"] == rows[:4]
+    assert payload["users"]["collection_truncated"] is (expected_reason is not None)
+    assert coverage.get("truncation_reason") == expected_reason
+    assert coverage["status"] == ("partial" if expected_reason else "ok")
+
+
+@pytest.mark.parametrize("mode", ["inline", "bounded", "chunked", "strict", "fallback"])
+def test_null_list_member_withholds_the_endpoint_in_every_mode(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mode: str,
+) -> None:
+    client = _client()
+    first = f"{GRAPH_ROOT}/users"
+    last = f"{GRAPH_ROOT}/users?next=last"
+    rows: list[dict[str, str] | None] = [{"id": "user-1"}, None]
+
+    def get_json(path: str, **kwargs: Any) -> dict[str, Any]:  # noqa: ARG001
+        return {"value": rows[:1], "@odata.nextLink": last} if path == first else {"value": rows[1:]}
+
+    class _Fallback:
+        def get_all(self, path: str, params: Any) -> list[dict[str, str] | None]:  # noqa: ARG002
+            return rows
+
+    spec: dict[str, Any] = {"endpoint": "/users"}
+    if mode == "bounded":
+        spec["max_rows"] = 4
+    elif mode == "strict":
+        spec["validate_collection"] = True
+    chunk_writer = None
+    if mode == "chunked":
+        writer = AuditWriter(tmp_path, tenant_name="constructed", run_name="malformed")
+        chunk_writer = AuditWriterCollectorAdapter(writer).hooks().chunk_writer
+    monkeypatch.setattr(client, "get_json", get_json)
+    payload, coverage_rows = run_graph_endpoints(
+        "constructed", _Fallback() if mode == "fallback" else client, {"users": spec}, top=None, chunk_writer=chunk_writer,
+    )
+    (coverage,) = [row for row in coverage_rows if row["name"] == "users" and row["type"] == "graph"]
+    assert (coverage["status"], coverage["error_class"], coverage["item_count"]) == ("failed", "incomplete_evidence", 0)
+    assert payload["users"]["error_class"] == "incomplete_evidence"
+    assert {"chunk_files", "value"}.isdisjoint(payload["users"])
+    if mode == "chunked":
+        assert not list(writer.chunks_dir.rglob("*.jsonl"))
+        assert not any("users-" in path for path in writer.artifact_paths())
 
 
 # Constructed paging responses only; no tenant or held-out vector data.
@@ -218,13 +317,12 @@ def test_strict_list_retains_its_own_page_bound(monkeypatch, terminal):
         assert coverage[0]["item_count"] == 0 and "value" not in payload["policies"]
 
 
-@pytest.mark.parametrize("bounded", [False, True])
-@pytest.mark.parametrize("two_page", [False, True])
-def test_withheld_endpoint_removes_only_its_chunks_and_artifacts(monkeypatch, tmp_path, bounded, two_page):
+@pytest.mark.parametrize("stop", ["page bound", "one-page cycle", "two-page cycle"])
+def test_withheld_endpoint_removes_only_its_chunks_and_artifacts(monkeypatch, tmp_path, stop):
     from azure_tenant_audit.ai_context import _artifact_map
 
     client = _client()
-    if bounded:
+    if stop == "page bound":
         client.max_pages = 2
     writer = AuditWriter(tmp_path, tenant_name="constructed", run_name="rollback")
     chunk_writer = AuditWriterCollectorAdapter(writer).hooks().chunk_writer
@@ -236,15 +334,25 @@ def test_withheld_endpoint_removes_only_its_chunks_and_artifacts(monkeypatch, tm
         calls.append(path)
         if path.endswith("/groups"):
             return {"value": [{"id": "constructed-group"}]}
-        next_link = (f"{GRAPH_ROOT}/users?next={len(calls)}" if bounded else
-                     second if two_page and path == first else first)
+        if stop == "page bound":
+            next_link = f"{GRAPH_ROOT}/users?next={len(calls)}"
+        elif stop == "two-page cycle" and path == first:
+            next_link = second
+        else:
+            next_link = first
         return {"value": [{"id": "constructed-user"}], "@odata.nextLink": next_link}
 
     monkeypatch.setattr(client, "get_json", get_json)
     payload, coverage = run_graph_endpoints(
-        "constructed", client, {"groups": {"endpoint": "/groups"}, "users": {"endpoint": "/users"}},
+        "constructed", client, {"groups": {"endpoint": "/groups"}, "users": {"endpoint": "/users", "apply_top": False}},
         top=None, chunk_writer=chunk_writer,
     )
+    user_calls = [path for path in calls if "/users" in path]
+    assert user_calls == {
+        "page bound": [first, f"{GRAPH_ROOT}/users?next=2"],
+        "one-page cycle": [first],
+        "two-page cycle": [first, second],
+    }[stop]
     assert coverage[1]["error_class"] == "incomplete_evidence" and coverage[1]["item_count"] == 0
     assert "chunk_files" not in payload["users"] and "value" not in payload["users"]
     assert not list(writer.chunks_dir.glob("constructed/users-*"))

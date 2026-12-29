@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from azure_tenant_audit import cli, output, profiles
 
-sys.path.insert(0, str(ROOT))
-cli = importlib.import_module("azure_tenant_audit.cli")
-output = importlib.import_module("azure_tenant_audit.output")
-profiles = importlib.import_module("azure_tenant_audit.profiles")
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_build_parser_accepts_auditor_profile():

@@ -291,7 +291,15 @@ def test_the_normalised_settings_hold_sections_units_and_values_and_no_address()
 def test_raw_addresses_in_a_replayed_sample_never_reach_the_normalised_or_written_output() -> None:
     raw = _rows()
     # Normalised straight from an unminimised sample.
-    normalized = _normalise({"policySettings": {"value": raw}}, "ok", [])
+    normalized = _normalise({"policySettings": {"value": raw}}, "ok", [], _SALES_DIRECTORY)
+    records = normalized["google_policy_settings"]["records"]
+    assert {row["section"] for row in records[:-1]} == {
+        "security_two_step_verification_enforcement", "gmail_email_address_lists", "gmail_spam_override_lists",
+        "rule_system_defined_alerts", "drive_and_docs_external_sharing"}
+    assert len(records) == 6 and records[-1]["record_count"] == 5 and records[-1]["complete"] is True
+    lists = next(row["value"] for row in records if row.get("section") == "gmail_email_address_lists")
+    assert lists == {"emailAddressList": [{"id": "list-1", "entry_count": 2, "domain_entry_count": 1},
+                                           {"id": "list-2", "entry_count": 1, "domain_entry_count": 1}]}
     text = json.dumps(normalized["google_policy_settings"])
     assert not any(address in text for address in ADDRESSES)
     # The bundle writer's pass (minimise_user_text) leaves no address in a raw policy object either.
@@ -979,6 +987,13 @@ def test_m2_blank_entries_ids_and_contradictory_counts_are_unknown_not_counts() 
     assert summary({"emailAddressList": [{"id": "a", "addressList": {"address": [{"address": "www.example"}, {"address": "localhost"}]}}]}) == [
         {"id": "a", "entry_count": 2, "domain_entry_count": 1}
     ]
+    assert summary({"emailAddressList": [{
+        "id": "a", "addressList": {"address": [" example.com ", "operator@example.com", "example.com"]},
+        "blockedAddressList": {"address": [{"address": "other.example"}]},
+    }, {"id": "b", "addressList": {}}]}) == [
+        {"id": "a", "entry_count": 4, "domain_entry_count": 3},
+        {"id": "b", "entry_count": 0, "domain_entry_count": 0},
+    ]
     rows = [{"policyQuery": {"orgUnit": "orgUnits/root", "sortOrder": 1}, "setting": {"type": "settings/gmail.email_address_lists", "value": {
         "emailAddressList": [{"id": "a", "addressList": {"address": [{"address": ""}]}}]}}}]
     state = _read_state(_normalise({"policySettings": {"value": rows}}, "ok", [{"collector": "google_policies", "name": "policySettings", "status": "ok"}]))
@@ -1044,6 +1059,60 @@ def _widened(rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Both payloads of one read holding ``rows``, as the collector writes them."""
     two_step = [row for row in rows if row["setting"]["type"].startswith("settings/security.two_step_verification_")]
     return {"twoStepVerificationPolicies": {"value": two_step}, "policySettings": {"value": rows}}
+
+
+@pytest.mark.parametrize(("past_rank", "expected"), [(1, "scheduled"), (2, "unknown")])
+@pytest.mark.parametrize("widened", [False, True])
+def test_the_root_enforcement_status_uses_its_winning_rank(past_rank: int, expected: str, widened: bool) -> None:
+    policies = [_two_step(value=_ENFORCED, sortOrder=past_rank), _two_step(value={"enforcedFrom": "2099-01-01T00:00:00Z"}, sortOrder=2)]
+    coverage = _OK_COVERAGE if widened else [
+        _OK_COVERAGE[0], {"collector": "google_policies", "name": "twoStepVerificationPolicies", "status": "ok"},
+    ]
+    for rows in (policies, policies[::-1]):
+        payload = _widened(rows) if widened else {"twoStepVerificationPolicies": {"value": rows}}
+        normalized = _normalise(payload, "ok", coverage, _SALES_DIRECTORY)
+        assert normalized["snapshot"]["two_step_policy_status"] == expected
+
+
+def test_enforced_scopes_omit_shadowed_rows_and_cite_the_effective_root() -> None:
+    future = {"enforcedFrom": "2099-01-01T00:00:00Z"}
+    policies = [
+        _two_step(value=_ENFORCED, sortOrder=1),
+        _two_step(value={}, sortOrder=2),
+        _two_step("orgUnits/sales", _ENFORCED, sortOrder=1),
+        _two_step("orgUnits/sales", future, sortOrder=2),
+        _two_step("orgUnits/sales", _ENFORCED, group="groups/staff"),
+    ]
+    for rows in (policies, policies[::-1]):
+        normalized = _normalise(_widened(rows), "ok", _OK_COVERAGE, _SALES_DIRECTORY)
+        assert normalized["snapshot"]["two_step_policy_status"] == "partial"
+        (finding,) = [row for row in build_google_findings(normalized) if row["rule_id"] == "google.org_2sv_policy_not_enforced"]
+        assert finding["returned_value"]["enforced_scopes"] == [{
+            "scope": "group", "org_unit": "orgUnits/sales", "group": "groups/staff", "enforced_from": _ENFORCED["enforcedFrom"],
+        }]
+        (root,) = [row for row in normalized["google_two_step_policies"]["records"]
+                   if row["policy_scope"] == "organisation" and row["sort_order"] == 2]
+        assert finding["evidence_refs"][0]["record_key"] == root["key"]
+
+
+def test_normalization_and_unplaced_policy_count_each_build_their_tree_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    from auditex.google_workspace import normalize
+
+    tree = normalize._org_unit_tree
+    calls = []
+
+    def count_tree(rows: list[Any]) -> tuple[dict[str, str], set[str], int]:
+        calls.append(rows)
+        return tree(rows)
+
+    monkeypatch.setattr(normalize, "_org_unit_tree", count_tree)
+    payload = _widened([_two_step(value=_ENFORCED)])
+    normalized = _normalise(payload, "ok", _OK_COVERAGE, _SALES_DIRECTORY)
+    assert normalized["snapshot"]["two_step_policy_status"] == "enforcing"
+    assert calls == [_SALES_DIRECTORY["orgUnits"]["value"]]
+    calls.clear()
+    assert normalize.unplaced_policy_count({"google_directory": _SALES_DIRECTORY, "google_policies": payload}, _OK_COVERAGE) == 0
+    assert calls == [_SALES_DIRECTORY["orgUnits"]["value"]]
 
 
 def _bundle_text(run_dir: Path) -> str:

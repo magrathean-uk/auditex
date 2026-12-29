@@ -1032,6 +1032,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   exit status stays 2.
 - The constant notice in `audit-debug.log` now reads `INFO: Evidence index read in place, without a temporary copy.`
 
+- Google Workspace assurance reports policy collection under security and governance, and SSO assignments under identity
+  and security. Activity collectors contribute audit-log coverage. Breach activity also contributes security coverage, and
+  token authorization activity contributes apps coverage.
+
 #### Devices, detection and scores
 
 - `secure_score.low_overall` compares the score before it is rounded. Its `returned_value` ends in `(under 50%)` for a score
@@ -1331,6 +1335,8 @@ Finalization also writes `bundle-hashes.json`, the SHA-256 of each non-excluded 
 `validation.json` is built last and records the contract version, required artifact list, issue count, and issue details. The final `run-manifest.json` mirrors this with `schema_contract_version`, `contract_status`, and `contract_issue_count`.
 
 An evidence file that is there and is not JSON of its shape fails validation with `invalid_json_artifact`: every file under `normalized/` and `ai_safe/`, `findings/findings.json`, and the file that the manifest's `coverage_path` names. When the manifest names a `findings_path` or `coverage_path` that does not exist, the issue is `missing_manifest_artifact`.
+
+The finding register accepts both a list and the historical `{"findings": [...]}` wrapper. A non-object list entry raises `invalid_finding_row` with its index. Malformed findings in `reports/report-pack.json` raise `invalid_report_pack_findings`, including when the proof table is absent. The manifest's `coverage_gaps`, `section_gaps` and `truncated_lists` fields are optional list containers. If a present container has another type, validation reports `invalid_manifest_gap_container` and still checks the coverage evidence for unrecorded gaps.
 
 Current bundles may also stamp `provider_adapter_version` and `api_inventory_recorder_version`. These are internal conformance markers for the shared provider finalization path, not customer-facing contract breaks.
 
@@ -2413,8 +2419,15 @@ blockers; the run finalizes as partial. Symlink escapes and paths outside the ru
 are rejected. Successfully saved pages survive a later-page collection failure,
 except an `incomplete_evidence` safety stop: the standard chunk writer removes
 that endpoint's chunks and metadata sidecars from disk and the artifact manifest.
+An endpoint list with a non-object member produces `incomplete_evidence` even when another page was readable.
+Reaching a collector ceiling with unread rows on the same page records `pagination_not_followed` even when the
+operator's row window also ends there. SharePoint settings require a non-empty object for a successful probe or read.
 Custom chunk callbacks must provide `discard(chunk_files)` to support this removal;
 without it, the section is withheld but its previously written files remain.
+
+A Microsoft Graph batch that returns more than one reply for the same request ID withholds that item as
+`incomplete_evidence` while retaining uniquely matched replies. Later requests to a throttled service use the
+remaining time from the original `Retry-After` deadline, including any time already spent retrying other items.
 
 `normalized/snapshot.json` and the AI-safe summary expose
 `normalization_complete`, `normalization_issue_count`,
@@ -2651,6 +2664,11 @@ exist, so the collector is `partial` and the rules that read it are `not_assesse
 | `intune_depth` | update ring assignments | first 100 rings | `windowsUpdateRingAssignmentsFanout` (section-scoped) |
 | `intune_depth` | quality and feature update profile assignments | first 100 profiles each | `windowsQualityUpdateProfileAssignmentsFanout`, `windowsFeatureUpdateProfileAssignmentsFanout` (section-scoped) |
 | `conditional_access` | rules of the Conditional Access policy plans | first 100 plans | `conditionalAccessPlanRulesFanout` (section-scoped) |
+
+The Intune assignment and Defender state fan-outs count identical eligible rows once toward the limit, keeping the
+first occurrence. `input_record_count` still counts every eligible input row, and `fanout_total` counts distinct
+observations, including differing rows with the same ID. A non-object member of a per-object Graph list makes the read
+incomplete. A malformed first page is withheld. If a later page fails, the readable prefix carries the existing cut marker.
 | `directory_relationships` | group members and owners, application owners | 100 groups and 100 applications | `relationshipGroups`, `relationshipApplications` and the per-parent member and owner rows |
 
 **Section-scoped fan-outs.** The Intune fan-outs marked above (compliance assignments, Defender state, update ring and update profile assignments, and the beta update profile lists) differ from the others: their coverage rows carry `section_scoped: true`, do not flag `collection_truncated`, and do not make the collector `partial`. The collector's status comes from its base reads (`managedDevices`, `deviceCompliancePolicies`, `deviceConfigurationProfiles`; for `intune_depth`, its own lists), so a fleet of more than 100 Windows devices, or one failed assignment read, does not turn every other Intune rule `not_assessed`. The gap is kept in the section (`collection_truncated`, `truncation_reason`, a `fanout` summary with `scoped_gap`), listed under `collection_gaps`, and read by the rules that depend on it (`defender_state_truncated`, `policy_assignments_not_read_for_every_policy`, `ring_assignments_not_read_for_every_ring`), which never pass on it. A failed base list still makes the collector `partial`. The per-policy assignment reads of `intune_depth` (`deviceConfigurationAssignments` and its fan-out past 10 profiles) are section-scoped too: a tenant with more than ten profiles used to read the update ring rules `not_assessed` for that alone, so `ce.sum.automatic_updates` could never be evidenced. `intune_depth.policies_without_assignments` still reports `policy_assignments_not_read_for_every_policy`. Each section gap is named by the run (`collection_gaps`, `coverage_gaps[].section_gaps`, the handoff and a gate warning), whether the read was cut (`fanout_limit`, `operator_limit`, `pagination_failed`) or refused (`read_failed`, with the error classes), including a Defender state read for 100 of 150 devices, both beta update profile lists refused (403), a refused compliance assignment read, `windowsProtectionState` refused on every device and 111 compliance policies cut at 100.
@@ -3014,7 +3032,7 @@ for at most 100 Windows devices; a larger fleet leaves a `fanout_limit` entry in
 | `intune_depth.update_ring_deferral_excessive` | An assigned ring lets quality updates wait more than 14 days: the deferral alone, or the deferral plus the deadline and restart grace period when a deadline is set (`install_delay_days` in the evidence); or it has them paused (a pause whose expiry has passed does not count); or it only notifies the user (`automaticUpdateMode` is `notifyDownload`) and sets no deadline, so nothing limits the wait (`update_ring_only_notifies`, `install_delay_days` null) | medium | no ring is assigned; a ring's settings were not returned; a ring sets no deadline and does not say how it installs (`update_ring_mode_not_returned`) |
 | `exchange.malware_filter_weakened` | An anti-malware policy has the common attachment types filter or zero-hour auto purge off. Every policy is judged on its settings: the default one keeps the finding id `exchange_policy:malware_filter:default_weakened`, a custom one gets `exchange_policy:malware_filter:<identity>:weakened`. The recipients a custom policy covers (its malware filter rule) are not read | high when both are off, otherwise medium | `Get-MalwareFilterPolicy` was not read in full, returned no default policy or omitted a setting of any policy |
 | `exchange.smtp_auth_enabled_tenant_wide` | `SmtpClientAuthenticationDisabled` is false for the tenant, or the tenant default is true and `casMailboxSmtpAuth` counts mailboxes that switch it back on for themselves (finding `exchange_policy:cas_mailbox:smtp_auth_enabled`, once per run, with the count and no address) | medium | `Get-TransportConfig` was not read or omitted the setting, or the per-mailbox count (`Get-CASMailbox`, an aggregate `Measure-Object \| Select-Object Count`, so the answer is never empty and no mailbox is named) was not read in full |
-| `exchange.dkim_signing_disabled` | DKIM signing is off for an authoritative accepted domain other than `*.onmicrosoft.com`. One finding per domain. `DomainType` and `DomainName` are read whether Exchange returns names, integers or objects | medium | `Get-DkimSigningConfig` or `Get-AcceptedDomain` was not read, an accepted domain other than `*.onmicrosoft.com` came back without a readable type (`accepted_domain_type_not_returned`), there is no custom domain, a domain has no signing row, or `dns_posture.dkim_missing` already reports the disabled domain (`reported_by:dns_posture.dkim_missing`) |
+| `exchange.dkim_signing_disabled` | DKIM signing is off for an authoritative accepted domain other than `*.onmicrosoft.com`. If case-insensitive domain names repeat, a disabled record establishes the finding once. `DomainType` and `DomainName` are read whether Exchange returns names, integers or objects | medium | `Get-DkimSigningConfig` or `Get-AcceptedDomain` was not read, an accepted domain other than `*.onmicrosoft.com` came back without a readable type (`accepted_domain_type_not_returned`), an authoritative domain had no readable name (`accepted_domain_names_not_returned`), there is no custom domain, a domain has missing or unreadable signing state, or `dns_posture.dkim_missing` already reports the disabled domain (`reported_by:dns_posture.dkim_missing`) |
 
 **Mail protection rules are judged on their own command rows.** The three Exchange rules do not wait for the whole `exchange_policy` collector: it runs multiple independent commands and is `partial` when a command genuinely fails. `Get-ProtectionAlert` and the DLP reads run in a Security & Compliance session that opens only in app-only certificate runs; their section-scoped skip (`ipps_session_not_opened`) alone does not make Exchange partial. Each rule reads `not_assessed` unless its own command rows were read in full (`malwareFilterPolicy`, `transportConfig` with `casMailboxSmtpAuth`, `dkimSigningConfig` with `acceptedDomains`), and `auditex compare` reassesses a vanished finding on the same rows. CIS `2.1.9` and ScubaGear `MS.EXO.3.1v1` now need `exchange.dkim_signing_disabled` as well as `dns_posture.dkim_missing`: selectors published in DNS no longer make them `pass` on their own. Exchange Online returns enumerations as integers in some builds, so the adapter asks for names (`ConvertTo-Json -EnumsAsStrings` where PowerShell has it) and the normalizer reads either form.
 
@@ -3065,6 +3083,8 @@ names its sample file (`replay_source.file`, the run log) with any customer id i
 | `label_only` | The list was not read; only `--domain` is known | Evaluated against the label, and `google.internal_domains_unknown` says an internal secondary or alias domain address may be reported as external |
 | `unknown` | Neither the list nor a label | Not evaluated; `google.internal_domains_unknown` says so (raised only when there is evidence the rules would have read) |
 
+When the Directory repeats a domain row, normalization keeps all aliases listed across the rows.
+
 The external-principal rules are `google.group_external_member`, the `google.gmail_external_*` and forwarding-filter rules, `google.drive_external_permission`, `google.drive_domain_permission`, `google.calendar_external_acl` and `google.calendar_domain_acl`.
 
 **Sections.** `google_users` rows carry `is_privileged` (`is_admin` or `is_delegated_admin`; the 2-step verification, suspended-admin, stale and never-signed-in rules use it, while the super-admin counts use `is_admin` alone and count active accounts only), `archived` and `creation_time`. `is_admin` and `is_delegated_admin` are left out when Google did not return a boolean; `google.evidence_unknown:user_admin_flag` then names the rules that could not be judged. A users list that names no account is a failed (live) or partial (replayed) `malformed_response` read.
@@ -3084,8 +3104,13 @@ Each pinned event stream is read over the Reports API retention window with a 20
 `normalized/google_org_units.json` contains OU IDs, parent IDs and the root marker, with a read-state record. Directory `allIncludingParent` supplies the root row at `/`, including for a tenant with one OU. A complete legacy tree can still identify the root from a top-level unit's parent. An empty list supplies no root ID. An OU target absent from a complete tree makes the policy read partial in live and offline runs. A Directory user whose `orgUnitPath` is absent from a complete tree cannot be placed: the run adds a `google_directory` coverage row `userPlacement`, status `partial`, `malformed_response`, with the number of such users, so the identity surface is a coverage gap and the run exits non-zero. COMMONCONTROLS.6.1 is then `not_assessed` (`data_unavailable_org_unit_lineage`) for the unplaceable privileged account unless an external SSO assignment on one of its own groups proves the violation (a Google-only group assignment leaves it unplaceable), or another privileged account is read signing in through an external identity provider; both give `not_met`. Verdicts that need no user placement (the super admin count of COMMONCONTROLS.6.2, unit policies) are kept. Without a complete org unit read (no `orgUnits` section, or a partial or malformed one) no target is called absent: policies that target an org unit stay `unclassified` and the 2SV status is `unknown`. An `orgUnits` section that is present but malformed (not a list, or rows or a tree that cannot be read) makes the Directory collector and the run partial, with a non-zero exit.
 
 `normalized/google_two_step_policies.json` retains the legacy 2SV fields and classifies placement as `organisation`, `org_unit`, `group` or `unclassified`. An organisation-wide result requires readable enforcement evidence for the independently identified root. The snapshot reports `enforcing` when the root policy is in force, `partial` when only subordinate or group policies enforce, `scheduled` when no policy is in force and a readable date is in the future, `not_enforced` when readable policies show no enforcement, or `unknown` when evidence is insufficient. Enforcement timestamps are converted to UTC and compared to the run's evaluation instant at nanosecond precision. The per-user `isEnforcedIn2Sv` flag determines whether an individual is covered.
+The status and findings use the highest `sort_order` of each supported unit and group. Conflicting dates at the
+deciding rank, or dates whose precedence cannot be established, leave the status `unknown`.
 
 **Devices.** Mobile devices (`google_mobile_devices`) gain `encryption_status` and `encryption` (`encrypted` or `not_encrypted`), `device_lock_status` and `device_lock_policy` (`enabled` or `disabled`), `security_patch_level` and `security_patch_date`, `os_release` and `device_type`; ChromeOS devices gain `auto_update_expiration` (from `autoUpdateThrough`, else the deprecated `autoUpdateExpiration`) with `auto_update_source`, `platform_version`, `model`, `boot_mode`, `org_unit_path` and `support_end_date`. The Directory API does not enumerate the values of `encryptionStatus` and `devicePasswordStatus`: a value this tool does not recognise leaves `encryption` or `device_lock_policy` absent (unknown) and keeps the raw text beside it. The device list requests the posture fields by name with the `FULL` projection, so installed-app and recent-user telemetry is not collected. The lock fields avoid the word the bundle's sensitive-key scanner rejects.
+
+Unreadable device dates leave the normalized date absent. ChromeOS still uses a valid deprecated expiration date when
+the current field cannot be converted.
 
 **Rules.** An absent field is unknown, never a pass: one `google.evidence_unknown` finding per check (`user_login_time`, `user_2sv_enforcement`, `user_admin_flag`, `mobile_encryption`, `mobile_compromised_status`, `mobile_last_sync`, `chromeos_last_sync`, `chromeos_auto_update_expiration`, `dns_dmarc_policy`, `dns_dmarc_pct`) gives the number of objects without the field and cites the first of them. The two DNS checks count the domains whose DMARC record was read but is ambiguous.
 
@@ -3349,8 +3374,8 @@ historical session failures remain failures.
 After two Exchange Online reads in a row that got no session or timed out (the whole-tenant mailbox counts aside),
 the remaining Exchange Online reads are not started; their rows are `failed` with error class `session_not_connected`
 and `duration_ms` 0. A failed connect has that class as well, with PowerShell's own error in the payload's `stderr`.
-Real Exchange/DNS failures remain partial, with collection exit 0 when these are
-the only failures; partial runs still block coverage gates by default.
+Real Exchange/DNS failures remain partial. Collection exits 0 when these are the only failures and bundle validation
+passes. Partial runs block coverage gates by default.
 
 Explicitly array-wrapped Exchange policy list reads serialise zero rows as `[]`.
 Only lists that can legitimately be empty use this wrapper: transport rules,

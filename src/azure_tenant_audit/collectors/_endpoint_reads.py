@@ -35,6 +35,7 @@ from ..collection_gaps import (
     TRUNCATION_ERROR_CLASS,
     section_was_cut,
 )
+from ..distinct_records import canonical_text
 from ..endpoint_posture import (
     PROTECTION_FIELDS,
     READ_FAILED,
@@ -116,16 +117,24 @@ def _unreadable(endpoint: str, *, rows: bool) -> ObjectRead:
     return _failure(200, f"The reply carried no {'list' if rows else 'object'}; evidence withheld.", INCOMPLETE_EVIDENCE, endpoint)
 
 
+def _read_list(values: Any, endpoint: str, *, body: dict[str, Any] | None = None) -> ObjectRead:
+    if not isinstance(values, list):
+        return _unreadable(endpoint, rows=True)
+    if any(not isinstance(row, dict) for row in values):
+        return _failure(200, "The reply contained a list member that was not an object.", INCOMPLETE_EVIDENCE, endpoint)
+    return ObjectRead(STATUS_OK, body=body, rows=list(values))
+
+
 def _from_batch(result: Any, endpoint: str, *, rows: bool) -> ObjectRead:
     status = result.get("status") if isinstance(result, dict) else None
     body = result.get("body") if isinstance(result, dict) else None
     if status == 200 and isinstance(body, dict):
         if not rows and not error_only_body(body):
             return ObjectRead(STATUS_OK, body=body)
-        if not isinstance(body.get("value"), list):
-            # An answer without its list, or an error object, says nothing about the object: it is not an empty list.
-            return _unreadable(endpoint, rows=rows)
-        return ObjectRead(STATUS_OK, body=body, rows=[row for row in body["value"] if isinstance(row, dict)])
+        if rows:
+            # A missing or malformed list says nothing about the object: only a real empty list reads as empty.
+            return _read_list(body.get("value"), endpoint, body=body)
+        return _unreadable(endpoint, rows=False)
     error_code = result.get("error_code") if isinstance(result, dict) else None
     message = result.get("error") if isinstance(result, dict) else None
     if isinstance(body, dict):
@@ -145,9 +154,7 @@ def _read_one(client: Any, endpoint: str, *, api_version: str, rows: bool, top: 
         if rows:
             target = graph_url(endpoint, api_version) if api_version != "v1.0" else endpoint
             values = client.get_all(target, params={"$top": top} if top else {})
-            if not isinstance(values, list):
-                return _unreadable(endpoint, rows=True)
-            return ObjectRead(STATUS_OK, rows=[row for row in values if isinstance(row, dict)])
+            return _read_list(values, endpoint)
         if api_version != "v1.0":
             return ObjectRead(STATUS_OK, body=client.get_json(graph_url(endpoint, api_version), full_url=True))
         return ObjectRead(STATUS_OK, body=client.get_json(endpoint))
@@ -208,8 +215,9 @@ def _read_later_pages(client: Any, result: ObjectRead) -> None:
         return
     try:
         for row in client.iter_items(link):
-            if isinstance(row, dict):
-                result.rows.append(row)
+            if not isinstance(row, dict):
+                raise GraphError("A later page contained a list member that was not an object.", error_code=INCOMPLETE_EVIDENCE)
+            result.rows.append(row)
     except Exception as exc:  # noqa: BLE001
         result.status, result.later_page_failed = STATUS_FAILED, True
         result.error_class, result.error = _classify_graph_error(exc)
@@ -243,6 +251,34 @@ def input_rows(source: Any, run_dir: Any) -> tuple[list[dict[str, Any]], list[di
     issues: list[dict[str, Any]] = []
     rows = list(iter_endpoint_records(section, run_dir, issues=issues)) if section else []
     return rows, issues, (not section) or bool(section.get("error")), section_was_cut(section)
+
+
+def _eligible_inputs(
+    rows: list[dict[str, Any]], eligible: Callable[[dict[str, Any]], bool] | None,
+) -> tuple[list[dict[str, Any]], int]:
+    # The cap counts distinct eligible observations. Conflicting rows with one ID remain separate observations.
+    held: dict[str, dict[str, Any] | set[str]] = {}
+    selected = []
+    input_count = 0
+    for row in rows:
+        identifier = row.get("id")
+        if not isinstance(identifier, str) or not identifier or (eligible is not None and not eligible(row)):
+            continue
+        input_count += 1
+        previous = held.get(identifier)
+        if previous is None:
+            held[identifier] = row
+        else:
+            # Only repeated IDs need serialization, so a large inventory of unique rows stays inexpensive.
+            if isinstance(previous, dict):
+                previous = {canonical_text(previous)}
+                held[identifier] = previous
+            content = canonical_text(row)
+            if content in previous:
+                continue
+            previous.add(content)
+        selected.append(row)
+    return selected, input_count
 
 
 def _fanout_summary(
@@ -344,7 +380,7 @@ def assignment_fanout(
     """Read ``.../assignments`` for each selected row of ``source``; return the section and its coverage rows."""
     started = time.perf_counter()
     rows, issues, failed_input, cut = input_rows(source, run_dir)
-    selected = [row for row in rows if isinstance(row.get("id"), str) and row["id"] and (rows_filter is None or rows_filter(row))]
+    selected, input_count = _eligible_inputs(rows, rows_filter)
     targets = [] if (issues or failed_input) else selected[:limit]
     results = read_endpoints(client, [endpoint_for(str(row["id"])) for row in targets], rows=True, api_version=api_version)
     values: list[dict[str, Any]] = []
@@ -357,7 +393,7 @@ def assignment_fanout(
         else:
             failures.append(result)
     summary = _fanout_summary(
-        scope=scope, limit=limit, input_count=len(selected), selected=len(selected), expanded=len(targets),
+        scope=scope, limit=limit, input_count=input_count, selected=len(selected), expanded=len(targets),
         issues=issues, failed_input=failed_input, cut=cut, failed_reads=len(failures),
     )
     omitted = summary["fanout_omitted_count"]
@@ -393,7 +429,7 @@ def protection_state_fanout(
     """
     started = time.perf_counter()
     rows, issues, failed_input, cut = input_rows(source, run_dir)
-    selected = [row for row in rows if isinstance(row.get("id"), str) and row["id"] and windows_only(row)]
+    selected, input_count = _eligible_inputs(rows, windows_only)
     if failed_input or issues:
         # The device list itself is unreadable, so an empty result here would read as "no Windows devices".
         error_section = {
@@ -405,7 +441,7 @@ def protection_state_fanout(
         # A refused or unreadable chunk: a section-scoped derived row carries the constant-code issues so the gap reaches
         # the section-gap records. The collector status follows the section-scoped rule; nothing is requested.
         summary = _fanout_summary(
-            scope="windows_managed_devices", limit=limit, input_count=len(selected), selected=0, expanded=0,
+            scope="windows_managed_devices", limit=limit, input_count=input_count, selected=0, expanded=0,
             issues=issues, failed_input=failed_input, cut=cut, failed_reads=0,
         )
         return error_section, [_derived_row(collector, name, summary, omitted=0)]
@@ -427,7 +463,7 @@ def protection_state_fanout(
             values.append({**base, "read_status": READ_FAILED, "error_class": result.error_class})
             failures.append(result)
     summary = _fanout_summary(
-        scope="windows_managed_devices", limit=limit, input_count=len(selected), selected=len(selected), expanded=len(targets),
+        scope="windows_managed_devices", limit=limit, input_count=input_count, selected=len(selected), expanded=len(targets),
         issues=issues, failed_input=failed_input, cut=cut, failed_reads=len(failures),
     )
     section: dict[str, Any] = {"value": values, "fanout": summary, "collection_truncated": summary["collection_truncated"]}

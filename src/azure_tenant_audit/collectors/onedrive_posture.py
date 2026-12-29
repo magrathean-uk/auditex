@@ -45,7 +45,7 @@ class OneDrivePostureCollector(Collector):
             self.name,
             client,
             {
-                "sharePointSettings": {"endpoint": "/admin/sharepoint/settings", "page": False, "params": {}},
+                "sharePointSettings": {"endpoint": "/admin/sharepoint/settings", "page": False, "validate_object": True, "params": {}},
                 "sites": {"endpoint": "/sites", "params": {"$select": "id,displayName,name,webUrl,createdDateTime"}},
             },
             top=context.get("top"),

@@ -17,12 +17,17 @@ _GOOGLE_SURFACES = {
     "google_directory": ("identity",),
     "google_reports": ("audit_logs",),
     "google_alert_center": ("security",),
+    "google_breach_events": ("audit_logs", "security"),
     "google_gmail_settings": ("mail",),
     "google_devices": ("devices",),
     "google_dns_posture": ("dns",),
     "google_drive_posture": ("collaboration", "data_exposure"),
     "google_groups_settings": ("collaboration",),
     "google_calendar_posture": ("calendar", "collaboration", "data_exposure"),
+    "google_policies": ("security", "governance"),
+    "google_setting_events": ("audit_logs",),
+    "google_sso_assignments": ("identity", "security"),
+    "google_token_authorize_events": ("audit_logs", "apps"),
 }
 
 _M365_SURFACES = {

@@ -1,40 +1,30 @@
 """The lab identity seeders follow the configuration and count what they skipped. Synthetic data, no tenant."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import re
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from lab_test_support import load_lab_script
 
 ROOT = Path(__file__).resolve().parents[1]
 LAB_TENANT = "11111111-1111-1111-1111-111111111111"
 CORE_TEAM_GROUPS = ["MG-IT-Collab", "MG-Sales-Collab", "MG-Finance-Collab"]
 
 
-def load_script(name: str):  # noqa: ANN201
-    spec = importlib.util.spec_from_file_location(f"identity_configuration_{name.replace('-', '_')}", ROOT / "scripts" / f"{name}.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module  # dataclasses look their module up by name
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.fixture(scope="module")
 def identity():  # noqa: ANN201
-    return load_script("identity_seed_az")
+    return load_lab_script("identity_seed_az.py")
 
 
 @pytest.fixture(scope="module")
 def workload():  # noqa: ANN201
-    return load_script("seed-workload-az")
+    return load_lab_script("seed-workload-az.py")
 
 
 class Log:
@@ -127,7 +117,7 @@ def test_owners_teams_and_the_verifier_use_the_same_team_groups(identity, worklo
     ids = {name: name for name in cfg["groupNames"].values()}
     assert workload.seed_teams(client, Log(), {**cfg, "teamChannels": []}, ids, dry_run=False) == expected
 
-    verifier = load_script("verify-population-az")
+    verifier = load_lab_script("verify-population-az.py")
     assert verifier._load_expected_definitions(cfg, ROOT / "scripts", ROOT / "policies")["expectedTeamSourceGroups"] == expected
 
 

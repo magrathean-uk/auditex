@@ -128,6 +128,8 @@ def test_runner_calls_legacy_collector_and_writes_result_surfaces() -> None:
                 "message": "ok",
                 "error": None,
                 "coverage_rows": 1,
+                "since": "2026-04-01T00:00:00Z",
+                "until": None,
             },
         )
     ]
@@ -157,8 +159,37 @@ def test_runner_turns_collector_crash_into_checkpoint_row() -> None:
     }
     assert writer.raw == []
     assert writer.coverage == []
-    assert writer.checkpoints == [("security", run.result_row)]
+    assert writer.checkpoints == [("security", {**run.result_row, "since": None, "until": None})]
     assert [event[0] for event in writer.events] == ["collector.started", "collector.failed"]
+
+
+def test_restart_can_judge_the_window_from_the_first_checkpoint(tmp_path) -> None:
+    import json
+
+    from azure_tenant_audit.cli import _window_changed
+
+    checkpoint = tmp_path / "first-checkpoint.json"
+
+    class Finished:
+        name = "defender"
+
+        def run(self, context):
+            return CollectorResult(name=self.name, status="ok", payload={}, item_count=0, message="ok", coverage=[])
+
+    class InterruptedWriter(_FakeWriter):
+        def write_checkpoint(self, collector_name, payload):
+            checkpoint.write_text(json.dumps(payload), encoding="utf-8")
+            raise InterruptedError("stop after the first checkpoint")
+
+    since, until = "2026-04-01T00:00:00Z", "2026-04-02T00:00:00Z"
+    with pytest.raises(InterruptedError, match="first checkpoint"):
+        CollectorRunner(InterruptedWriter()).run(Finished(), CollectorRunContext(client=None, top=None, since=since, until=until))
+
+    state = json.loads(checkpoint.read_text(encoding="utf-8"))
+    assert state["status"] == "ok"
+    assert not _window_changed(state, since, until)
+    assert _window_changed(state, since, None)
+    assert _window_changed(state, None, None)
 
 
 def test_context_exposes_checkpoint_and_adapter_hooks_to_existing_collectors() -> None:

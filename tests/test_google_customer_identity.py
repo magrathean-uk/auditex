@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from auditex.google_workspace.client import GoogleWorkspaceClient
 from auditex.google_workspace.customer_id import WITHHELD, CustomerIds
 
 CUSTOMER = "C00000000"
@@ -102,9 +104,26 @@ def test_an_id_outside_the_explicit_field_is_not_learnt() -> None:
     assert ids.values == set()
 
 
-def _live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activities: list[dict[str, Any]]) -> tuple[int, Path]:
+def _run_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: Any) -> tuple[int, Path]:
     from auditex.google_workspace import run as google_run
     from auditex.google_workspace.run import GoogleRunConfig, run_google_live
+
+    monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
+    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
+    monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: client)
+    rc = run_google_live(
+        GoogleRunConfig(
+            tenant_name="Example", out=tmp_path, run_name="live", domain="example.com", customer_id="my_customer",
+            subject="admin@example.com", service_account_key=tmp_path / "service-account.json",
+            collectors="google_reports",
+        ),
+        command_line=["auditex", "google", "run", "--domain", "example.com"],
+    )
+    return rc, tmp_path / "Example-live"
+
+
+def _live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activities: list[dict[str, Any]]) -> tuple[int, Path]:
+    from auditex.google_workspace import run as google_run
     from azure_tenant_audit.collectors.base import CollectorResult
 
     class _FakeReports:
@@ -120,24 +139,46 @@ def _live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activities: list[
             )
 
     monkeypatch.setattr(google_run, "REGISTRY", {"google_reports": _FakeReports()})
-    monkeypatch.setattr(google_run, "google_dependency_status", lambda: {"available": True, "missing": [], "install_hint": ""})
-    monkeypatch.setattr(google_run, "build_google_credentials", lambda _config: object())
-    monkeypatch.setattr(google_run, "GoogleWorkspaceClient", lambda *_args, **_kwargs: object())
-    rc = run_google_live(
-        GoogleRunConfig(
-            tenant_name="Example", out=tmp_path, run_name="live", domain="example.com", customer_id="my_customer",
-            subject="admin@example.com", service_account_key=tmp_path / "service-account.json",
-            collectors="google_reports",
-        ),
-        command_line=["auditex", "google", "run", "--domain", "example.com"],
-    )
-    return rc, tmp_path / "Example-live"
+    return _run_reports(tmp_path, monkeypatch, object())
 
 
 def _withheld_rows(run_dir: Path) -> list[dict[str, Any]]:
     coverage = json.loads((run_dir / "coverage.json").read_text(encoding="utf-8"))
     rows = coverage if isinstance(coverage, list) else coverage.get("coverage", [])
     return [row for row in rows if row.get("name") == "customer_id_withheld"]
+
+
+def _assert_customer_id_absent(run_dir: Path) -> None:
+    assert [str(path.relative_to(run_dir)) for path in run_dir.rglob("*")
+            if path.is_file() and CUSTOMER.encode() in path.read_bytes()] == []
+
+
+def test_live_reports_requests_and_writes_only_the_admin_projection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    activity = _activity({"customerIdentity": {"id": CUSTOMER}}, actor={"email": "admin@example.com"})
+    activity["events"][0]["parameters"] = [{"name": "NOTE", "value": CUSTOMER}]
+    activity["id"]["customerId"] = CUSTOMER
+    projected = {
+        "id": {name: activity["id"][name] for name in ("time", "uniqueQualifier")},
+        "actor": activity["actor"],
+        "events": [{"name": event["name"]} for event in activity["events"]],
+    }
+    calls = []
+
+    def report(**kwargs: Any) -> Any:
+        calls.append(kwargs)
+        rows = [projected] if kwargs["applicationName"] == "admin" else []
+        return SimpleNamespace(execute=lambda: {"items": rows})
+
+    client = GoogleWorkspaceClient(object(), customer_id="my_customer")
+    client._services["admin", "reports_v1"] = SimpleNamespace(activities=lambda: SimpleNamespace(list=report))
+    rc, run_dir = _run_reports(tmp_path, monkeypatch, client)
+
+    (request,) = [request for request in calls if request["applicationName"] == "admin"]
+    assert request["fields"] == "nextPageToken,items(id(time,uniqueQualifier),actor(email),events(name))"
+    raw = json.loads((run_dir / "raw" / "google_reports.json").read_text(encoding="utf-8"))
+    assert raw["adminActivities"]["value"] == [projected]
+    assert _withheld_rows(run_dir) == [] and rc == 0
+    _assert_customer_id_absent(run_dir)
 
 
 def test_live_run_with_customer_identity_rows_is_not_partial(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,8 +190,7 @@ def test_live_run_with_customer_identity_rows_is_not_partial(tmp_path: Path, mon
     assert _withheld_rows(run_dir) == []
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert [(row["name"], row["status"]) for row in summary["collectors"]] == [("google_reports", "ok")]
-    assert [str(path.relative_to(run_dir)) for path in run_dir.rglob("*")
-            if path.is_file() and CUSTOMER.encode() in path.read_bytes()] == []
+    _assert_customer_id_absent(run_dir)
     assert rc == 0
 
 
@@ -165,6 +205,10 @@ def test_live_run_with_the_id_elsewhere_in_evidence_stays_partial(tmp_path: Path
     ]
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert [(row["name"], row["status"]) for row in summary["collectors"]] == [("google_reports", "partial")]
+    raw = json.loads((run_dir / "raw" / "google_reports.json").read_text(encoding="utf-8"))
+    (event,) = raw["adminActivities"]["value"][0]["events"]
+    assert event["parameters"] == [{"name": "NOTE", "value": f"for {WITHHELD}"}]
+    _assert_customer_id_absent(run_dir)
     assert rc == 1
 
 

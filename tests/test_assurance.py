@@ -63,6 +63,21 @@ def test_surface_coverage_map_groups_google_collectors() -> None:
     assert by_surface["calendar"]["status"] == "complete"
 
 
+def test_failed_google_sso_read_makes_identity_and_security_incomplete() -> None:
+    rows = build_surface_coverage_map(
+        collector_rows=[
+            {"name": "google_directory", "status": "ok"},
+            {"name": "google_alert_center", "status": "ok"},
+            {"name": "google_reports", "status": "ok"},
+            {"name": "google_sso_assignments", "status": "failed"},
+        ],
+        platform="google_workspace",
+    )
+    assert {row["surface"]: row["status"] for row in rows} == {
+        "identity": "partial", "security": "partial", "audit_logs": "complete",
+    }
+
+
 def test_surface_coverage_map_groups_m365_collectors() -> None:
     rows = build_surface_coverage_map(
         collector_rows=[
@@ -226,6 +241,8 @@ def test_a_collector_that_skipped_every_read_is_not_complete_evidence(name: str)
 
 
 def test_every_registered_collector_has_a_surface() -> None:
+    from auditex.google_workspace.collectors import REGISTRY as GOOGLE_REGISTRY
     from azure_tenant_audit.collectors import REGISTRY
 
     assert [name for name in REGISTRY if assurance._collector_surfaces(name, "m365") == ("other",)] == []
+    assert [name for name in GOOGLE_REGISTRY if assurance._collector_surfaces(name, "google_workspace") == ("other",)] == []

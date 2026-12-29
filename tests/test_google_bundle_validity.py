@@ -358,7 +358,8 @@ def test_two_unreadable_mailbox_addresses_give_each_its_own_placeholder_and_a_va
         {"userEmail": "admin@example.com", "autoForwarding": {"enabled": False}},
     ]
     rc, run_dir = _run(tmp_path, _sample(google_gmail_settings={"mailboxSettings": {"value": mailboxes}}))
-    assert rc in {0, 1}
+    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
+    assert (rc, manifest["overall_status"]) == (1, "partial")
     _assert_valid_with_pack(tmp_path, run_dir)
     records = _records(run_dir, "google_mailbox_settings")
     keys = [row["key"] for row in records]
@@ -370,6 +371,17 @@ def test_two_unreadable_mailbox_addresses_give_each_its_own_placeholder_and_a_va
     assert sorted(row["id"] for row in unreadable) == [first, f"{first}-2"]
     # The placeholder never carries the unreadable text itself.
     assert {row["user_email"] for row in unreadable} == {"redacted:mailbox"}
+
+
+def test_readable_mailbox_replay_completes(tmp_path: Path) -> None:
+    sample = _sample(google_gmail_settings={"mailboxSettings": {"value": [
+        {"userEmail": "admin@example.com", "autoForwarding": {"enabled": False}},
+    ]}})
+    rc, run_dir = _run(tmp_path, sample)
+    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
+    assert (rc, manifest["overall_status"]) == (0, "ok")
+    (mailbox,) = _records(run_dir, "google_mailbox_settings")
+    assert mailbox["user_email"] == "admin@example.com"
 
 
 def test_an_invalid_bundle_makes_the_offline_run_exit_1_not_0(tmp_path: Path, monkeypatch, caplog) -> None:

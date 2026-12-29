@@ -234,6 +234,7 @@ class CollectorRunner:
         options = options or CollectorRunOptions()
         collector_name = name or getattr(collector, "name", collector.__class__.__name__)
         legacy_context = self._legacy_context(context)
+        window = {field: legacy_context[field] for field in ("since", "until") if field in legacy_context}
         self._log(legacy_context, "collector.started", "Collector started", {"collector": collector_name})
         # A probe or a staged re-run writes no checkpoint, so it has nothing to continue.
         open_progress = getattr(self.writer, "progress", None) if options.write_checkpoint else None
@@ -284,7 +285,7 @@ class CollectorRunner:
                 if options.write_raw:
                     self._write_raw(collector_name, payload)
             if options.write_checkpoint:
-                self._write_checkpoint(collector_name, row)
+                self._write_checkpoint(collector_name, row, window)
             return CollectorRunOutput(
                 result=CollectorResult(
                     name=collector_name,
@@ -336,7 +337,7 @@ class CollectorRunner:
             # In the first checkpoint already: a session stopped right after it must not make kept items look new.
             row["collected_at"] = progress.kept_since
         if options.write_checkpoint:
-            self._write_checkpoint(collector_name, row)
+            self._write_checkpoint(collector_name, row, window)
         if progress is not None:
             if progress.unused and result.status != "ok":
                 # The user list, say, could not be read, so stored mailboxes were never asked for: the next resume needs them.
@@ -398,6 +399,6 @@ class CollectorRunner:
         if self.writer is not None and hasattr(self.writer, "write_index_records"):
             self.writer.write_index_records(coverage_rows)
 
-    def _write_checkpoint(self, collector_name: str, row: ResultRow) -> None:
+    def _write_checkpoint(self, collector_name: str, row: ResultRow, window: Mapping[str, Any]) -> None:
         if self.writer is not None and hasattr(self.writer, "write_checkpoint"):
-            self.writer.write_checkpoint(collector_name, dict(row))
+            self.writer.write_checkpoint(collector_name, {**row, **window})

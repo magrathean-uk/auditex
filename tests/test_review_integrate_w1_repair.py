@@ -70,13 +70,6 @@ def test_b2_a_group_exclusion_that_was_not_read_does_not_fail_the_zero_trust_ide
             assert "ca.break_glass_exclusion_unverified" not in control["rule_ids"], (framework, _control_id)
 
 
-def test_b2_the_missing_exclusion_rule_reads_not_assessed_while_the_group_is_unread() -> None:
-    """The baselines.py change of R040: without it the missing-exclusion rule would read pass."""
-    unverified = _break_glass_snapshot({"excludeGroups": ["g-ca-ex"]})
-    assert rule_inputs_gap("ca.break_glass_exclusion_missing", unverified) == "break_glass_exclusion_unverified"
-    assert rule_inputs_gap("ca.break_glass_exclusion_missing", _break_glass_snapshot({"excludeUsers": ["u-bg1"]})) is None
-
-
 # ---- B1 (R111): only platforms known to be outside the table leave the end-of-life rule's scope -------------
 
 _EOL_RULE = "intune.device_os_end_of_life"

@@ -112,7 +112,7 @@ def _partial_workload_notice(collectors: Collection[str]) -> str | None:
     names = sorted(NON_FATAL_COLLECTORS.intersection(collectors))
     if not names:
         return None
-    return f"Partial: {', '.join(names)} did not finish; run status partial, exit 0; see diagnostics"
+    return f"Partial: {', '.join(names)} did not finish. See diagnostics."
 
 
 def _contract_exit_code(finalized: Any, exit_code: int) -> int:
@@ -978,8 +978,8 @@ def run_live(
     for notice in collector_activity_notices(selected, "live", doh_endpoint):
         LOG.info("%s", notice)
     if NON_FATAL_COLLECTORS.intersection(selected):
-        LOG.info("Exchange/DNS failures leave overall status partial, process exit 0 when these are the only failures; "
-                 "coverage gates reject partial runs unless --allow-partial is supplied.")
+        LOG.info("Exchange/DNS failures leave the run partial. Collection may succeed if these are the only failures "
+                 "and the bundle passes validation. Coverage gates reject partial runs unless --allow-partial is supplied.")
     execution_plane = plan.execution_plane
 
     resume_from = Path(args.resume_from).expanduser().resolve() if args.resume_from else None

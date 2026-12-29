@@ -17,6 +17,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Verdicts that change
 
+- **SCuBA evidence.** Teams federation with malformed partner domains or conflicting allow-list aliases stays unknown.
+  Google group coverage cannot prove administrator sign-in when a member read failed. Duplicate Microsoft 365 settings
+  must agree on JSON types. Malformed cloud discovery withholds only the SCuBA answers that depend on the cloud.
+- **MFA baseline controls.** An older or incomplete MFA record can no longer pass a narrower control when that control's
+  own administrator, phishing-resistant or single-policy verdict is missing or unreadable.
+- **Identity verdicts.** Conditional Access policies that share guest exclusions no longer establish complete MFA or
+  legacy authentication coverage. Conflicting authentication strengths and empty combinations withhold MFA evidence,
+  and repeating a single factor does not establish MFA. Unreadable consent assignments cannot establish restricted consent.
 - **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
   neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.
@@ -102,6 +110,14 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- eDiscovery replay keeps only the reviewed case fields even when there are no child sections. Collection reads each
+  distinct case once within the fan-out limit (#410).
+- Google assurance groups SSO, policy, and activity evidence under their relevant surfaces (#400).
+- Unreadable licensing entries no longer establish that an Intune licence is absent (#401).
+- Invalid collector configuration, non-object service-account files, and PowerShell start failures return diagnostics (#386).
+- The first collector checkpoint records its time window. Partial workload notices leave exit status to final validation,
+  and a timeout preserves the output and resume hint even when a multibyte character is cut (#385).
+- Bundle validation diagnoses malformed gap containers, legacy findings and report-pack findings (#522).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
@@ -214,6 +230,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### DNS and mail records
 
+- Conflicting Exchange DKIM rows for a domain retain evidence that signing is disabled and report it once. Unreadable
+  signing state or an unnamed authoritative domain prevents a clean assessment. Unreadable numeric text stays unknown.
 - The public lookups close the connection of an answer that is longer than the limit or cannot be read to its end.
 - A verified subdomain without a DMARC record of its own is judged by the policy it inherits from its parent domain,
   and no longer reported as having no DMARC.
@@ -383,6 +401,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Google Workspace
 
+- The organisation's two-step verification status and finding use the highest-ranked enforcement policy per unit and
+  group. Conflicting top ranks remain unknown. Repeated domain rows retain all listed aliases, and an unreadable device
+  date leaves its normalized date unknown without interrupting the rest of the inventory.
 - An active user without an email address counts as an unread Gmail mailbox, so the Gmail settings read is partial. It was
   left out without a word before.
 - A Google list whose continuation cursor comes back a second time stops there and is partial. It could repeat rows or never
@@ -778,6 +799,10 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 - Replaying a missing, malformed or conflicting service principal owner list leaves the delegated grant's owner count
   unknown. A complete empty list still records zero owners. Provider rows are compared by content only when their ID repeats.
+- Repeated Intune policy or device rows no longer displace other targets at the fan-out limit. A non-object member
+  of a per-object Graph list is now an incomplete read, including when the only member is null.
+- Graph collection records a gap when its safety ceiling discards rows from the same page that exhausts the operator's
+  window. A non-object list member or empty SharePoint settings reply leaves the corresponding read incomplete.
 - A SharePoint administration call that no collector declared is named in the validation and gate warnings, like the other
   calls. Before, it was only counted.
 - The MFA registration report (`auth_methods`) needs `AuditLog.Read.All`. Auditex named `Reports.Read.All`, which does not
@@ -794,6 +819,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   that time wait, or are recorded as throttled gaps.
 - A throttled or failed batch request no longer discards the answers already read, nor sends up to 100 single requests
   in its place.
+- Graph batch replies with a repeated request ID withhold that item while keeping the other replies. A throttle hold
+  expires at the deadline from the original reply. A bounded item iterator stops before fetching an extra page.
 - Single Graph reads honour Retry-After on server errors.
 - A run goes on with a new token after the computer slept, and a refused token is replaced once.
 - One missing permission no longer stops reads that need another one: without `AuditLog.Read.All`, the mailbox,
@@ -839,6 +866,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - PowerShell's own usage data and update check are switched off in every PowerShell process that Auditex starts.
 - The PowerShell read guard refuses a method call with white space after the dot, the `foreach` alias after a pipe,
   and three more ways to name message content in a Graph property list.
+- The PowerShell read guard checks only the four preceding significant tokens when recognizing a `foreach` loop (#528).
 - Power Platform DLP policy records count the connector groups that the service calls Confidential and General; they
   always showed zero. A policy whose groups cannot be counted shows no count.
 - The two Power Platform DLP checks use less memory on large exports. They read one policy at a time and stop

@@ -35,6 +35,9 @@ class _InvalidCollectionPage(ValueError):
     pass
 
 
+_INVALID_COLLECTION_MEMBER = "Collection reply contained a member that was not an object; evidence withheld."
+
+
 STRICT_MAX_PAGES = 5000
 # Rows asked for in one page when neither the operator nor the list's own spec names a page size.
 DEFAULT_PAGE_SIZE = 100
@@ -219,6 +222,11 @@ def record_truncation(
         row["error"] = truncation_message(list_name, rows, reason, limit)
 
 
+def _require_object_members(values: list[Any]) -> None:
+    if any(not isinstance(item, dict) for item in values):
+        raise _InvalidCollectionPage(_INVALID_COLLECTION_MEMBER)
+
+
 def _bounded_pages(
     client: GraphClient,
     endpoint: str,
@@ -238,19 +246,23 @@ def _bounded_pages(
         if not isinstance(values, list):
             # A page without its list is an unreadable answer, never an empty list.
             raise GraphError(f"Non-list response from {endpoint}", request=endpoint, error_code=INCOMPLETE_EVIDENCE)
-        page_values = [item for item in values if isinstance(item, dict)]
+        _require_object_members(values)
+        page_values = values
         limited_values, window = window.take(page_values)
         remaining = max(max_rows - rows_so_far, 0) if max_rows is not None else len(limited_values)
         selected = limited_values[:remaining]
         rows_so_far += len(selected)
         empty_pages = empty_pages + 1 if not page_values else 0
         next_link = bool(page_payload.get("@odata.nextLink"))
-        if window.exhausted:
+        if len(selected) < len(limited_values):
+            # The safety ceiling discarded rows even if the same page reached the operator's limit.
+            truncated, reason, stop = True, REASON_PAGINATION_NOT_FOLLOWED, True
+        elif window.exhausted:
             truncated = len(limited_values) < len(page_values) or next_link
             reason = REASON_OPERATOR_LIMIT if truncated else None
             stop = True
-        elif max_rows is not None and (len(selected) < len(limited_values) or rows_so_far >= max_rows):
-            truncated = len(selected) < len(limited_values) or next_link
+        elif max_rows is not None and rows_so_far >= max_rows:
+            truncated = next_link
             reason = REASON_PAGINATION_NOT_FOLLOWED if truncated else None
             stop = True
         elif max_empty_pages is not None and empty_pages >= max_empty_pages and next_link:
@@ -400,10 +412,15 @@ def run_graph_endpoints(
                         probe = None if collection_limit is None else collection_limit + 1
                         # Collected one by one so the rows read before a failed later page are kept.
                         for streamed in client.iter_items(endpoint, params=query, result_limit=probe):
+                            if not isinstance(streamed, dict):
+                                raise _InvalidCollectionPage(_INVALID_COLLECTION_MEMBER)
                             streamed_rows.append(streamed)
                         rows = streamed_rows
                     else:
                         rows = client.get_all(endpoint, params=query)
+                        members = rows.get("value") if isinstance(rows, dict) else rows
+                        if isinstance(members, list):
+                            _require_object_members(members)
                     if isinstance(rows, list):
                         rows, cut_at_limit = limit_rows(rows, collection_limit)
                         collection_truncated |= cut_at_limit

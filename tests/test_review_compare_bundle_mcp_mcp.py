@@ -237,6 +237,56 @@ def test_the_command_timeout_is_configurable_and_names_the_resumable_run(monkeyp
     assert "AUDITEX_MCP_COMMAND_TIMEOUT_SECONDS" in result["error"]
 
 
+def test_timeout_retains_multibyte_output_and_the_partial_run_directory(tmp_path: Path) -> None:
+    import sys
+
+    from auditex.command_runner import RUN_DIR_RECORD_ENV, run_cli_command
+
+    run = tmp_path / "partial-run"
+    code = (
+        "import os, sys, time\n"
+        "from pathlib import Path\n"
+        "Path(os.environ[sys.argv[2]]).write_bytes(os.fsencode(sys.argv[1]) + bytes([0]))\n"
+        "output = bytes.fromhex('e29883f09f')\n"
+        "os.write(1, output)\n"
+        "os.write(2, output)\n"
+        "time.sleep(30)\n"
+    )
+    result = run_cli_command([sys.executable, "-c", code, str(run), RUN_DIR_RECORD_ENV], timeout_seconds=2, resumable=True)
+
+    assert result["error_class"] == "timeout"
+    assert result["stdout"] == result["stderr"] == "☃�"
+    assert result["partial_run_dir"] == str(run)
+    assert f"--resume-from {run}" in result["error"]
+
+
+def test_a_second_timeout_during_output_collection_still_reports_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    import io
+    import subprocess
+
+    from auditex import command_runner
+
+    class Unfinished:
+        def __init__(self):
+            self.stdout = io.StringIO()
+            self.stderr = io.StringIO()
+            self.waited = False
+
+        def communicate(self, *, timeout):
+            raise subprocess.TimeoutExpired(["synthetic"], timeout)
+
+        def wait(self):
+            self.waited = True
+
+    process = Unfinished()
+    monkeypatch.setattr(command_runner, "_kill_process_group", lambda _: None)
+    with pytest.raises(subprocess.TimeoutExpired) as caught:
+        command_runner._collect(["synthetic"], process, timeout=2)
+    assert caught.value.timeout == 2
+    assert caught.value.stdout == caught.value.stderr == ""
+    assert process.waited and process.stdout.closed and process.stderr.closed
+
+
 def test_a_command_without_resume_does_not_advise_resume_on_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     from auditex.command_runner import run_cli_command
 

@@ -89,6 +89,16 @@ class CollectorConfig:
     def from_path(cls, path: str | Path) -> CollectorConfig:
         from .resources import read_selected_resource
         payload = json.loads(read_selected_resource(path, default="configs/collector-definitions.json", field="config"))
+        if not isinstance(payload, dict):
+            raise ValueError("Collector configuration must be an object.")
+        definitions = payload.get("collectors", {})
+        if not isinstance(definitions, dict):
+            raise ValueError("Collector definitions must be an object.")
+        if not all(isinstance(value, dict) for value in definitions.values()):
+            raise ValueError("Each collector definition must be an object.")
+        order = payload.get("default_order", list(definitions))
+        if not isinstance(order, list) or not all(isinstance(name, str) for name in order):
+            raise ValueError("Collector default_order must be a list of names.")
         collectors = {
             key: CollectorDefinition(
                 description=value.get("description", ""),
@@ -97,6 +107,6 @@ class CollectorConfig:
                 query_plan=value.get("query_plan", []),
                 command_collectors=value.get("command_collectors"),
             )
-            for key, value in payload.get("collectors", {}).items()
+            for key, value in definitions.items()
         }
-        return cls(collectors=collectors, default_order=payload.get("default_order", list(collectors.keys())))
+        return cls(collectors=collectors, default_order=order)

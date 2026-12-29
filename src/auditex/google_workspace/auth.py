@@ -633,6 +633,8 @@ def read_service_account_summary(path: Path | None) -> dict[str, Any]:
         return {"present": path.expanduser().exists(), "error": exc.strerror or type(exc).__name__}
     except ValueError as exc:  # JSONDecodeError and UnicodeDecodeError: the message holds a position, not a path
         return {"present": True, "error": str(exc)}
+    if not isinstance(payload, dict):
+        return {"present": True, "error": "Service account data must be a JSON object."}
     return {
         "present": True,
         "type": payload.get("type"),

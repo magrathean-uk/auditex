@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
@@ -116,7 +117,9 @@ def test_the_collector_reads_each_stream_once_and_records_the_window() -> None:
     client._services["admin", "reports_v1"] = SimpleNamespace(activities=lambda: service)
     result = GoogleBreachEventsCollector().run({"client": client})
     assert result.status == "ok" and result.item_count == 1
-    assert {call["eventName"] for call in service.calls} == set(BREACH_ADMIN_EVENTS)
+    assert Counter(call["eventName"] for call in service.calls) == Counter({
+        "AUTHORIZE_API_CLIENT_ACCESS": 1, "REMOVE_API_CLIENT_ACCESS": 1, "GRANT_ADMIN_PRIVILEGE": 1, "ASSIGN_ROLE": 1,
+    })
     assert {call["applicationName"] for call in service.calls} == {"admin"} and all(call["userKey"] == "all" for call in service.calls)
     section = result.payload["breachEvents"]
     start, end = (datetime.fromisoformat(section[key].replace("Z", "+00:00")) for key in ("window_start", "window_end"))
@@ -387,12 +390,13 @@ def test_removal_coverage_needs_the_removal_streams_own_complete_row_for_the_bou
 )
 def test_saved_bounds_that_are_short_stale_or_beyond_retention_read_partial(tmp_path, start, end, reason) -> None:
     run_dir, _ = _findings(tmp_path, _sample([], start=start, end=end))
-    sweep = json.loads((run_dir / "reports" / "report-pack.json").read_text())["breach_sweep"]
-    row = next(r for r in sweep["signals"] if r["id"] == "gws.dwd_client")
+    row = _sweep_row(run_dir)
     assert (row["status"], row["reason"]) == ("partial", reason)
-    fresh, _ = _findings(tmp_path / "fresh", _sample([]))
-    sweep = json.loads((fresh / "reports" / "report-pack.json").read_text())["breach_sweep"]
-    assert next(r for r in sweep["signals"] if r["id"] == "gws.dwd_client")["status"] == "clear"
+
+
+def test_fresh_saved_bounds_read_clear(tmp_path) -> None:
+    run_dir, _ = _findings(tmp_path, _sample([]))
+    assert _sweep_row(run_dir)["status"] == "clear"
 
 
 def _sweep_row(run_dir, signal="gws.dwd_client"):

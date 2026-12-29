@@ -18,9 +18,11 @@ from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.identity_controls import (
     AdminScope,
     Evidence,
+    compact_targeting,
     evaluate_administrator_mfa,
     evaluate_effective_mfa,
     evaluate_legacy_authentication_block,
+    policy_targeting,
 )
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -28,7 +30,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 GLOBAL_ADMIN = "62e90394-69f5-4237-9190-012177145e10"
 EXCHANGE_ADMIN = "29232cdf-9323-42fd-ade2-1d097af3e4de"
 PHISHING_RESISTANT = "00000000-0000-0000-0000-000000000004"
-MFA_STRENGTH = "00000000-0000-0000-0000-000000000002"
 ALL_STAFF = "g-all-staff"
 BREAK_GLASS_USER = "u-bg"
 BREAK_GLASS_GROUP = "g-bg"
@@ -74,11 +75,16 @@ def _defaults(enabled: bool = False) -> Evidence:
     return _collected({"id": "00000000-0000-0000-0000-000000000005", "isEnabled": enabled})
 
 
-def _mfa(*policies: dict[str, Any], sanctioned: frozenset[str] = frozenset(), defaults: bool = False) -> dict[str, Any]:
+def _mfa(
+    *policies: dict[str, Any],
+    sanctioned: frozenset[str] = frozenset(),
+    defaults: bool = False,
+    strengths: Evidence | None = None,
+) -> dict[str, Any]:
     return evaluate_effective_mfa(
         policies=_collected(*policies),
         security_defaults=_defaults(defaults),
-        authentication_strengths=_collected(),
+        authentication_strengths=strengths if strengths is not None else _collected(),
         lookups=LOOKUPS,
         sanctioned=sanctioned,
     )
@@ -175,6 +181,78 @@ def test_legacy_authentication_block_that_excludes_a_group_is_blocked_with_exclu
     assert verdict["verdict"] == "blocked_with_exclusions"
     assert verdict["unsanctioned_exclusion_count"] == 1
     assert _legacy(_block(users=_all_users(excludeGroups=[ALL_STAFF])), sanctioned=frozenset({ALL_STAFF}))["verdict"] == "blocked"
+
+
+@pytest.mark.parametrize(("make_policy", "evaluate", "positive"), [(_policy, _mfa, "enforced"), (_block, _legacy, "blocked")])
+@pytest.mark.parametrize(
+    ("left_types", "right_types", "shared"),
+    [
+        ("b2bCollaborationGuest,internalGuest", "internalGuest,b2bCollaborationGuest", "b2bCollaborationGuest,internalGuest"),
+        ("b2bCollaborationGuest,internalGuest", "internalGuest", "internalGuest"),
+        ("internalGuest,internalGuest", "internalGuest", "internalGuest"),
+        ("b2bCollaborationGuest", "internalGuest", None),
+        ("none", "internalGuest", None),
+    ],
+)
+def test_guest_exclusion_covers_shared_types_independent_of_their_order(
+    make_policy: Any, evaluate: Any, positive: str, left_types: str, right_types: str, shared: str | None,
+) -> None:
+    policies = [
+        make_policy(policy_id, users=_all_users(excludeGuestsOrExternalUsers={"guestOrExternalUserTypes": types}))
+        for policy_id, types in (("first", left_types), ("second", right_types))
+    ]
+    for pair in (policies, policies[::-1]):
+        record = evaluate(*pair)
+        assert record["verdict"] == (f"{positive}_with_exclusions" if shared else positive)
+        rows = record["unsanctioned_exclusions"]
+        assert [row["id"] for row in rows] == ([shared] if shared else [])
+        if shared:
+            assert set(rows[0]["policy_ids"]) == {"first", "second"}
+
+
+@pytest.mark.parametrize(("make_policy", "evaluate", "positive"), [(_policy, _mfa, "enforced"), (_block, _legacy, "blocked")])
+@pytest.mark.parametrize(
+    ("right_tenants", "overlap", "possible"),
+    [
+        ({"membershipKind": "all"}, True, False),
+        ({"membershipKind": "enumerated", "members": ["tenant-a", "tenant-c"]}, True, False),
+        ({"membershipKind": "enumerated", "members": ["tenant-c"]}, False, False),
+        ({"membershipKind": "enumerated"}, True, True),
+        ({"membershipKind": "unknownFutureValue", "members": ["tenant-c"]}, True, True),
+    ],
+)
+def test_guest_exclusion_compares_external_tenant_scope_without_publishing_members(
+    make_policy: Any, evaluate: Any, positive: str, right_tenants: dict[str, Any], overlap: bool, possible: bool,
+) -> None:
+    left_tenants = {"membershipKind": "enumerated", "members": ["tenant-a", "tenant-b"]}
+    policies = [
+        make_policy(policy_id, users=_all_users(excludeGuestsOrExternalUsers={
+            "guestOrExternalUserTypes": "b2bCollaborationGuest", "externalTenants": tenants,
+        }))
+        for policy_id, tenants in (("first", left_tenants), ("second", right_tenants))
+    ]
+    record = evaluate(*policies)
+    assert record["verdict"] == (f"{positive}_with_exclusions" if overlap else positive)
+    expected = {
+        "type": "guests_or_external_users", "id": "b2bCollaborationGuest", "resolved": False,
+        "sanctioned": False, "policy_ids": ["first", "second"],
+    }
+    if possible:
+        expected["possible"] = True
+    assert record["unsanctioned_exclusions"] == ([expected] if overlap else [])
+    targeting = compact_targeting(policy_targeting(policies[0]))
+    assert targeting["exclude_guests_or_external_users"] == {"types": ["b2bCollaborationGuest"], "tenants": "enumerated"}
+
+
+def test_legacy_guest_exclusion_overlaps_an_explicit_guest_type() -> None:
+    legacy = _policy("legacy", users=_all_users(excludeUsers=["GuestsOrExternalUsers"]))
+    explicit = _policy("explicit", users=_all_users(excludeGuestsOrExternalUsers={"guestOrExternalUserTypes": "internalGuest"}))
+
+    verdict = _mfa(legacy, explicit)
+    assert verdict["verdict"] == "enforced_with_exclusions"
+    assert [(row["type"], row["id"]) for row in verdict["unsanctioned_exclusions"]] == [
+        ("guests_or_external_users", "internalGuest"),
+    ]
 
 
 # --- the administrator MFA verdict ---------------------------------------------------------------------
@@ -376,6 +454,69 @@ def test_a_custom_strength_of_only_phishing_resistant_methods_counts_and_and_wit
     assert both["phishing_resistant_verdict"] == "enforced"
 
 
+@pytest.mark.parametrize("conflicting_mode", ["password", "deviceBasedPush"])
+def test_conflicting_strength_rows_never_depend_on_collection_order(conflicting_mode: str) -> None:
+    policy = _policy(grant=_strength_grant("custom-1"))
+    independent = _policy("independent")
+    rows = [
+        {"id": "custom-1", "allowedCombinations": ["fido2"]},
+        {"id": "custom-1", "allowedCombinations": [conflicting_mode]},
+    ]
+    for evaluate in (_mfa, _admin):
+        verdict = evaluate(policy, strengths=_collected(*rows))
+        assert verdict == evaluate(policy, strengths=_collected(*reversed(rows)))
+        assert verdict["verdict"] == "unknown"
+        assert verdict["reasons"] == ["authentication_strength_unverified"]
+        assert [row["id"] for row in verdict["unverified_policies"]] == ["ca-1"]
+        proven = evaluate(policy, independent, strengths=_collected(*rows))
+        assert proven == evaluate(policy, independent, strengths=_collected(*reversed(rows)))
+        assert proven["verdict"] == "enforced"
+        assert [row["id"] for row in proven["qualifying_policies"]] == ["independent"]
+    assert verdict["phishing_resistant_verdict"] == "unknown"
+    assert proven["phishing_resistant_policy_ids"] == []
+
+
+def test_strength_definitions_agree_after_normalizing_case_and_combination_order() -> None:
+    policy = _policy(grant=_strength_grant("custom-1"))
+    rows = [
+        {"id": "custom-1", "requirementsSatisfied": "mfa", "allowedCombinations": ["Fido2", "WindowsHelloForBusiness"]},
+        {"id": "CUSTOM-1", "requirementsSatisfied": "MFA", "allowedCombinations": ["windowsHelloForBusiness", "fido2", "fido2"]},
+    ]
+    assert _mfa(policy, strengths=_collected(*rows))["verdict"] == "enforced"
+    verdict = _admin(policy, strengths=_collected(*rows))
+    assert verdict == _admin(policy, strengths=_collected(*reversed(rows)))
+    assert verdict["phishing_resistant_verdict"] == "enforced"
+    assert verdict["phishing_resistant_policy_ids"] == ["ca-1"]
+
+
+@pytest.mark.parametrize(
+    ("combinations", "expected", "resistant"),
+    [
+        ([None], "unknown", "unknown"),
+        ([""], "unknown", "unknown"),
+        ([" , "], "unknown", "unknown"),
+        (["fido2", ""], "unknown", "unknown"),
+        (["password,password"], "not_enforced", "not_enforced"),
+        (["password,hardwareOath"], "enforced", "not_enforced"),
+    ],
+)
+@pytest.mark.parametrize("embedded", [False, True])
+def test_strength_requires_nonempty_combinations_with_distinct_factors(
+    combinations: list[str | None], expected: str, resistant: str, embedded: bool,
+) -> None:
+    fields = {"requirementsSatisfied": "mfa", "allowedCombinations": combinations}
+    grant = _strength_grant("custom-1", **(fields if embedded else {}))
+    strengths = _collected() if embedded else _collected({"id": "custom-1", **fields})
+    policy = _policy(grant=grant)
+
+    assert _mfa(policy, strengths=strengths)["verdict"] == expected
+    administrator = _admin(policy, strengths=strengths)
+    assert administrator["verdict"] == expected
+    assert administrator["phishing_resistant_verdict"] == resistant
+    normalized_strength = compact_targeting(policy_targeting(policy))["grant"]["authentication_strength"]
+    assert "allowed_combinations_input" not in normalized_strength
+
+
 def test_a_phishing_resistant_policy_that_excludes_a_group_is_enforced_with_exclusions() -> None:
     policy = _policy(grant=_strength_grant(), users=_all_users(excludeGroups=[ALL_STAFF]))
 
@@ -470,7 +611,7 @@ def test_excluding_the_global_administrator_role_fails_the_mfa_controls_it_used_
     assert rules["ca.admin_mfa_not_enforced"]["severity"] == "high"
 
 
-def test_an_all_staff_group_and_all_guests_excluded_fail_the_user_controls_but_not_the_administrator_ones() -> None:
+def test_excluding_all_staff_and_all_guests_fails_user_and_administrator_mfa_controls() -> None:
     policy = _policy(
         users=_all_users(
             excludeGroups=[ALL_STAFF],

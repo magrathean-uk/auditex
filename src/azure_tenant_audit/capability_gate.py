@@ -54,30 +54,49 @@ def _sku_is_active(sku: Mapping[str, Any]) -> bool:
     return status in {"", "enabled", "warning"}
 
 
-def _sku_has_intune(sku: Mapping[str, Any]) -> bool:
-    part = _text(sku.get("skuPartNumber") or sku.get("sku_part_number")).upper()
+def _sku_intune_state(sku: Any) -> str:
+    if not isinstance(sku, Mapping):
+        return "unknown"
+    raw_status = sku.get("capabilityStatus", sku.get("capability_status"))
+    if raw_status is not None and not isinstance(raw_status, str):
+        return "unknown"
+    status = _text(raw_status).lower()
+    if status in {"suspended", "deleted", "lockedout", "disabled"}:
+        return "absent"
+    if status not in {"", "enabled", "warning"}:
+        return "unknown"
+
+    raw_part = sku.get("skuPartNumber", sku.get("sku_part_number"))
+    part = _text(raw_part).upper() if isinstance(raw_part, str) else ""
     if part in _INTUNE_SKU_PART_NUMBERS or "INTUNE" in part:
-        return True
-    plans = sku.get("servicePlans") or sku.get("service_plans") or []
+        return "present"
+    plans = sku.get("servicePlans", sku.get("service_plans"))
+    if plans is None:
+        plans = []
     if not isinstance(plans, list):
-        return False
+        return "unknown"
+    unreadable = (raw_part is not None and not isinstance(raw_part, str)) or not (part or plans)
     for plan in plans:
         if not isinstance(plan, Mapping):
+            unreadable = True
             continue
-        name = _text(plan.get("servicePlanName") or plan.get("service_plan_name")).upper()
-        provisioning = _text(plan.get("provisioningStatus") or plan.get("provisioning_status")).lower()
+        raw_name = plan.get("servicePlanName", plan.get("service_plan_name"))
+        provisioning = plan.get("provisioningStatus", plan.get("provisioning_status"))
+        if not isinstance(raw_name, str) or not raw_name.strip() or (provisioning is not None and not isinstance(provisioning, str)):
+            unreadable = True
+            continue
+        name = raw_name.strip().upper()
         if name in _NOT_INTUNE_SERVICE_PLANS:
             continue
-        if name.startswith(_INTUNE_SERVICE_PLAN_PREFIXES) and provisioning != "disabled":
-            return True
-    return False
+        if name.startswith(_INTUNE_SERVICE_PLAN_PREFIXES) and _text(provisioning).lower() != "disabled":
+            return "present"
+    return "unknown" if unreadable else "absent"
 
 
 def intune_license_state(collector_payloads: Mapping[str, Any] | None) -> str:
     """Return "present", "absent", or "unknown" for Intune-capable licensing.
 
-    "unknown" means licensing was not collected, or the subscribedSkus read failed or was cut before an
-    Intune licence appeared, in which case callers must not infer a licence gap.
+    "unknown" means licensing was not collected or the subscribedSkus evidence was unreadable or incomplete.
     """
     licensing = (collector_payloads or {}).get("licensing")
     if not isinstance(licensing, Mapping):
@@ -85,10 +104,13 @@ def intune_license_state(collector_payloads: Mapping[str, Any] | None) -> str:
     section = licensing.get("subscribedSkus")
     if not isinstance(section, Mapping) or "error" in section or not isinstance(section.get("value"), list):
         return "unknown"
-    skus = [item for item in section["value"] if isinstance(item, Mapping)]
-    if any(_sku_is_active(sku) and _sku_has_intune(sku) for sku in skus):
-        return "present"
-    return "unknown" if section_was_cut(section) else "absent"
+    incomplete = section_was_cut(section)
+    for sku in section["value"]:
+        state = _sku_intune_state(sku)
+        if state == "present":
+            return "present"
+        incomplete = incomplete or state == "unknown"
+    return "unknown" if incomplete else "absent"
 
 
 def _is_intune_forbidden(row: Mapping[str, Any]) -> bool:

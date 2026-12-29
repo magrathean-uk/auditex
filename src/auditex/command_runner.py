@@ -294,7 +294,7 @@ def _run_process(
     del text, capture_output, check  # always text, captured and unchecked, as every caller asks
     process = _start_process(
         command, cwd=cwd, env=env, stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        start_new_session=True,
+        errors="replace", start_new_session=True,
     )
     try:
         return _collect(command, process, timeout)

@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit.adapters import ADAPTERS
+from azure_tenant_audit.adapters import ADAPTERS, read_guard
 from azure_tenant_audit.adapters.m365_cli import M365CLIAdapter
 from azure_tenant_audit.adapters.m365dsc import COMPATIBILITY_SCRIPT, M365DSCAdapter
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
@@ -465,6 +465,27 @@ def test_loops_and_conditions_are_still_allowed() -> None:
     assert check_command("powershell_graph", "foreach ($d in Get-AcceptedDomain) { $d.Name }") == ("Get-AcceptedDomain",)
 
 
+@pytest.mark.parametrize("newline", ["\r", "\n", "\r\n"])
+def test_multiline_foreach_enumerates_the_same_read_command(newline: str) -> None:
+    script = newline.join(("foreach (", "$d IN", "Get-AcceptedDomain) { $d.Name }"))
+    assert check_command("powershell_graph", script) == ("Get-AcceptedDomain",)
+
+
+def test_foreach_position_inspects_only_the_four_preceding_significant_tokens() -> None:
+    class CountingTokens(list):
+        reads = 0
+
+        def __getitem__(self, index):
+            result = super().__getitem__(index)
+            self.reads += len(result) if isinstance(index, slice) else 1
+            return result
+
+    script = "Get-AcceptedDomain; " * 256 + "foreach ($d in Get-AcceptedDomain)"
+    tokens = CountingTokens(read_guard._tokenize(script, "powershell_graph"))
+    assert read_guard._after_foreach_in(tokens, len(tokens) - 2)
+    assert tokens.reads == 4
+
+
 def test_m365_adapter_refuses_a_stray_word_before_execution(monkeypatch) -> None:
     started = _forbid_execution(monkeypatch)
 
@@ -708,12 +729,17 @@ def test_short_password_and_pin_names_never_reach_the_pwsh_child() -> None:
 
 def test_the_certificate_password_variable_is_consumed_before_any_child_starts(monkeypatch) -> None:
     """Impact prediction 3: an operator-named password variable (any name) is popped when the key is loaded."""
+    import os
+
     from azure_tenant_audit import certificate_auth
     from azure_tenant_audit.adapters.powershell_graph import child_environment
 
-    monkeypatch.setenv("PFX_PIN", "key-password")
-    assert certificate_auth._password("PFX_PIN", None, __import__("os").environ) == b"key-password"
-    assert "PFX_PIN" not in child_environment()
+    variable = "LAB_VALUE"
+    monkeypatch.setenv(variable, "key-password")
+    assert child_environment()[variable] == "key-password"
+    assert certificate_auth._password(variable, None, os.environ) == b"key-password"
+    assert variable not in os.environ
+    assert variable not in child_environment()
 
 
 @pytest.mark.parametrize("start", ["adapter", "probe", "doctor"])

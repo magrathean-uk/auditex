@@ -22,9 +22,12 @@ def _run_full(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[s
     log = tmp_path / "python.log"
     for name in ("python3", "az", "m365"):
         target = fake_bin / name
-        target.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"{name} $*\" >> {log!s}\n", encoding="utf-8")
+        target.write_text(f'#!/usr/bin/env bash\nprintf \'%s\\n\' "{name} $*" >> "$AUDITEX_TEST_SCRIPT_LOG"\n', encoding="utf-8")
         target.chmod(0o755)
-    env = {**os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}"}
+    env = {
+        **os.environ, "PATH": f"{fake_bin}:{os.environ['PATH']}",
+        "AUDITEX_PYTHON": str(fake_bin / "python3"), "AUDITEX_TEST_SCRIPT_LOG": str(log),
+    }
     result = subprocess.run(["bash", str(FULL), *args], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
     return result, log
 
@@ -42,8 +45,11 @@ def test_select_python_prefers_repo_venv() -> None:
     assert script.index("repo_venv_python=") < script.index("for candidate in")
 
 
-def test_tenant_audit_full_runs_the_engine_with_the_certificate_and_no_sign_in(tmp_path: Path) -> None:
-    result, log = _run_full(tmp_path, *CERTIFICATE_ARGS, "--certificate-password-env", "READER_KEY_PASSWORD",
+def test_tenant_audit_full_runs_the_engine_with_the_certificate_and_no_sign_in(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("AUDITEX_PYTHON", str(tmp_path / "unused-interpreter"))
+    work_dir = tmp_path / "work dir with spaces"
+    work_dir.mkdir()
+    result, log = _run_full(work_dir, *CERTIFICATE_ARGS, "--certificate-password-env", "READER_KEY_PASSWORD",
                             "--tenant-name", "CONTOSO", "--collectors", "identity", "--top", "5")
 
     assert result.returncode == 0, result.stderr

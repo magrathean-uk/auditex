@@ -194,15 +194,25 @@ def _validate_required_json_fields(run_dir: Path, issues: list[dict[str, Any]]) 
 def _load_findings(
     run_dir: Path, supplied: list[dict[str, Any]] | None, issues: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    if supplied is not None:
-        return [dict(item) for item in supplied if isinstance(item, Mapping)]
-    path = run_dir / "findings" / "findings.json"
-    if not os.path.lexists(path):  # a run with no findings writes none; a manifest that names a missing file is reported
+    relative = "findings/findings.json"
+    if supplied is None:
+        path = run_dir / relative
+        if not os.path.lexists(path):  # a run with no findings writes none; a declared missing file is reported separately
+            return []
+        payload = _read_json(path, fallback=_NOT_JSON, run_dir=run_dir)
+        rows = payload.get("findings", []) if isinstance(payload, Mapping) else payload
+    else:
+        rows = supplied
+    if not isinstance(rows, list):
+        issues.append(_issue("invalid_json_artifact", path=relative))
         return []
-    payload = _read_json(path, fallback=_NOT_JSON, run_dir=run_dir)
-    if not isinstance(payload, (list, Mapping)):
-        issues.append(_issue("invalid_json_artifact", path="findings/findings.json"))
-    return [dict(item) for item in payload if isinstance(item, Mapping)] if isinstance(payload, list) else []
+    findings = []
+    for index, row in enumerate(rows):
+        if isinstance(row, Mapping):
+            findings.append(dict(row))
+        else:
+            issues.append(_issue("invalid_finding_row", path=relative, details={"row_index": index}))
+    return findings
 
 
 # Finding statuses the engine writes: ``open``, and ``accepted_risk`` (with the waiver that matched) only.
@@ -347,36 +357,24 @@ def _validate_evidence_refs(
 
 
 def _validate_record_key_uniqueness(run_dir: Path, issues: list[dict[str, Any]]) -> None:
-    normalized_dir = run_dir / "normalized"
-    if not normalized_dir.exists():
-        return
-    for path in sorted(normalized_dir.glob("*.json")):
-        payload = _read_json(path, fallback={}, run_dir=run_dir)
-        if not isinstance(payload, Mapping):
+    for path in sorted((run_dir / "normalized").glob("*.json")):
+        _validate_normalized_section(path, run_dir, issues=None, duplicate_issues=issues)
+
+
+def _validate_section_key_uniqueness(
+    section_name: str, relative: str, records: list[Any], issues: list[dict[str, Any]],
+) -> None:
+    seen: dict[str, int] = {}
+    duplicates: list[dict[str, Any]] = []
+    for index, record in enumerate(records):
+        if not isinstance(record, Mapping):
             continue
-        records = payload.get("records")
-        if not isinstance(records, list) or not records:
-            continue
-        section_name = str(payload.get("kind") or path.stem)
-        seen: dict[str, int] = {}
-        duplicates: list[dict[str, Any]] = []
-        for index, record in enumerate(records):
-            if not isinstance(record, Mapping):
-                continue
-            key = _record_key(record, section_name, index)
-            previous = seen.get(key)
-            if previous is None:
-                seen[key] = index
-                continue
+        key = _record_key(record, section_name, index)
+        previous = seen.setdefault(key, index)
+        if previous != index:
             duplicates.append({"record_key": key, "first": previous, "second": index})
-        if duplicates:
-            issues.append(
-                _issue(
-                    "duplicate_record_key",
-                    path=str(path.relative_to(run_dir)),
-                    details=duplicates[:25],
-                )
-            )
+    if duplicates:
+        issues.append(_issue("duplicate_record_key", path=relative, details=duplicates[:25]))
 
 
 def known_finding_collectors() -> frozenset[str] | None:
@@ -493,18 +491,30 @@ def _validate_normalized_records(run_dir: Path, issues: list[dict[str, Any]]) ->
     if not normalized_dir.exists():
         issues.append(_issue("missing_artifact_directory", path="normalized"))
         return
+    duplicate_issues: list[dict[str, Any]] = []
     for path in sorted(normalized_dir.glob("*.json")):
-        payload = _read_json(path, fallback=_NOT_JSON, run_dir=run_dir)
-        if not isinstance(payload, Mapping):
-            issues.append(_issue("invalid_json_artifact", path=str(path.relative_to(run_dir))))
-            continue
-        records = payload.get("records")
-        if records is None:
-            continue
-        if not isinstance(records, list):
-            issues.append(_issue("invalid_records_shape", path=str(path.relative_to(run_dir))))
-            continue
-        bad: list[int] = []
+        _validate_normalized_section(path, run_dir, issues, duplicate_issues)
+    issues.extend(duplicate_issues)
+
+
+def _validate_normalized_section(
+    path: Path, run_dir: Path, issues: list[dict[str, Any]] | None, duplicate_issues: list[dict[str, Any]],
+) -> None:
+    relative = str(path.relative_to(run_dir))
+    payload = _read_json(path, fallback=_NOT_JSON, run_dir=run_dir)
+    if not isinstance(payload, Mapping):
+        if issues is not None:
+            issues.append(_issue("invalid_json_artifact", path=relative))
+        return
+    records = payload.get("records")
+    if records is None:
+        return
+    if not isinstance(records, list):
+        if issues is not None:
+            issues.append(_issue("invalid_records_shape", path=relative))
+        return
+    if issues is not None:
+        bad = []
         for index, record in enumerate(records):
             if not isinstance(record, Mapping):
                 bad.append(index)
@@ -520,7 +530,8 @@ def _validate_normalized_records(run_dir: Path, issues: list[dict[str, Any]]) ->
             if key is None or not str(key).strip():
                 bad.append(index)
         if bad:
-            issues.append(_issue("bad_record_keys", path=str(path.relative_to(run_dir)), details=bad[:25]))
+            issues.append(_issue("bad_record_keys", path=relative, details=bad[:25]))
+    _validate_section_key_uniqueness(str(payload.get("kind") or path.stem), relative, records, duplicate_issues)
 
 
 def ai_safe_key_is_sensitive(key: str) -> bool:
@@ -666,8 +677,31 @@ def _validate_manifest_artifact_paths(run_dir: Path, issues: list[dict[str, Any]
     return dict(manifest)
 
 
+def _recorded_gap_memberships(
+    manifest: Mapping[str, Any], issues: list[dict[str, Any]],
+) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+    sections: set[tuple[str, str]] = set()
+    truncated: set[tuple[str, str]] = set()
+    coverage_gaps = manifest.get("coverage_gaps", [])
+    if not isinstance(coverage_gaps, list):
+        issues.append(_issue("invalid_manifest_gap_container", path="run-manifest.json", details="coverage_gaps"))
+        return sections, truncated
+    for index, gap in enumerate(coverage_gaps):
+        if not isinstance(gap, Mapping):
+            continue
+        for field, key, membership in (("section_gaps", "section", sections), ("truncated_lists", "list", truncated)):
+            rows = gap.get(field, [])
+            if not isinstance(rows, list):
+                issues.append(_issue("invalid_manifest_gap_container", path="run-manifest.json",
+                                     details=f"coverage_gaps[{index}].{field}"))
+                continue
+            membership.update((str(row.get("collector")), str(row.get(key))) for row in rows if isinstance(row, Mapping))
+    return sections, truncated
+
+
 def _validate_collection_gaps(run_dir: Path, manifest: Mapping[str, Any], issues: list[dict[str, Any]]) -> None:
     """A list cut short is a coverage gap: the run is not ``ok`` and the manifest names the list."""
+    recorded_sections, recorded_truncations = _recorded_gap_memberships(manifest, issues)
     coverage_path = manifest.get("coverage_path")
     if not coverage_path:
         return
@@ -682,14 +716,7 @@ def _validate_collection_gaps(run_dir: Path, manifest: Mapping[str, Any], issues
     unrecorded_sections = [
         item
         for item in section_gap_records(coverage_rows)
-        if (item["collector"], item["section"])
-        not in {
-            (str(entry.get("collector")), str(entry.get("section")))
-            for gap in manifest.get("coverage_gaps") or []
-            if isinstance(gap, Mapping)
-            for entry in gap.get("section_gaps") or []
-            if isinstance(entry, Mapping)
-        }
+        if (item["collector"], item["section"]) not in recorded_sections
     ]
     if unrecorded_sections:
         issues.append(
@@ -702,14 +729,7 @@ def _validate_collection_gaps(run_dir: Path, manifest: Mapping[str, Any], issues
         return
     if manifest.get("overall_status") == "ok":
         issues.append(_issue("truncated_list_reported_ok", path="run-manifest.json", details=truncations[:25]))
-    recorded = {
-        (str(item.get("collector")), str(item.get("list")))
-        for gap in manifest.get("coverage_gaps") or []
-        if isinstance(gap, Mapping)
-        for item in gap.get("truncated_lists") or []
-        if isinstance(item, Mapping)
-    }
-    missing = [item for item in truncations if (item["collector"], item["list"]) not in recorded]
+    missing = [item for item in truncations if (item["collector"], item["list"]) not in recorded_truncations]
     if missing:
         issues.append(_issue("collection_gap_not_recorded", path="run-manifest.json", details=missing[:25]))
 
@@ -902,6 +922,17 @@ def _validate_report_pack(
                     },
                 )
             )
+    findings_rows = payload.get("findings", [])
+    finding_ids: set[str] = set()
+    if not isinstance(findings_rows, list):
+        issues.append(_issue("invalid_report_pack_findings", path=relative, details="findings_not_list"))
+    else:
+        for row_index, row in enumerate(findings_rows):
+            if not isinstance(row, Mapping):
+                issues.append(_issue("invalid_report_pack_findings", path=relative, details={"row_index": row_index}))
+            elif row.get("id"):
+                finding_ids.add(str(row["id"]))
+
     proof_table = payload.get("proof_table")
     if proof_table is None:
         return
@@ -909,12 +940,6 @@ def _validate_report_pack(
         issues.append(_issue("invalid_report_proof_table", path=relative, details="proof_table_not_list"))
         return
 
-    findings_rows = payload.get("findings", [])
-    if not isinstance(findings_rows, list):  # M18-T03d: the proof table cannot be checked against a findings list
-        issues.append(_issue("invalid_report_pack_findings", path=relative, details="findings_not_list"))
-        findings_rows = []
-    findings = [dict(item) for item in findings_rows if isinstance(item, Mapping)]
-    finding_ids = {str(item.get("id")) for item in findings if item.get("id")}
     covered_ids: set[str] = set()
     for row_index, row in enumerate(proof_table):
         if not isinstance(row, Mapping):
@@ -1100,7 +1125,6 @@ def _build_validation_report(
     )
     _validate_evidence_refs(loaded_findings, issues, evidence_index, legacy=legacy)
     _validate_normalized_records(run_path, issues)
-    _validate_record_key_uniqueness(run_path, issues)
     _validate_finding_collectors(loaded_findings, issues)
     _validate_finding_statuses(loaded_findings, issues)
     _validate_finding_framework_mappings(loaded_findings, issues)

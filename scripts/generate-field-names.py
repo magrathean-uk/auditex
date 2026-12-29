@@ -37,6 +37,8 @@ MASKABLE = frozenset({
     "confidential", "general", "mitigated", "always", "progress",
     # Words that the masking looks for in the error text of a failed policy read.
     "certificate", "resolve",
+    # Conditional Access evidence used in memory for exclusion and strength comparison only.
+    "allowedcombinationsinput", "guestscopes", "tenantmembers", "tenantmembershipunreadable",
 })
 
 # Names the scan does not find: Google and Microsoft settings the code holds as values, keys it builds or reads in
@@ -133,6 +135,7 @@ def scanned_field_names() -> set[str]:
             "src/azure_tenant_audit/federation_evidence.py": {"_UNASSESSED_REASONS", "_ROW_ERRORS", "_REFUSAL_CLASSES"},
             "src/azure_tenant_audit/scuba_assessment.py": {"COLLECTOR_ERROR_CLASSES"},
             "src/auditex/report_html.py": {"_STATUS_TONES", "_SEVERITY_TONES"},
+            "src/auditex/scuba_adapters_teams.py": {"_OPEN_FEDERATION"},
             # Gmail search operators are parsed in memory and never written as keys.
             "src/auditex/google_workspace/security_senders.py": {"_NON_SENDER_OPERATORS"},
             "src/azure_tenant_audit/value_rules/gws/reduce.py": {"_ENTRY_FIELDS"},

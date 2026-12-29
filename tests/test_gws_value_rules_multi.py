@@ -449,6 +449,7 @@ WALK = [
       for app in _APPS],
 ]
 VARIANTS = ("absent", "null", "wrong_type", "blank", "empty_record", "contradictory")
+WALK_BASELINES = list(dict.fromkeys((policy_id, base) for policy_id, base, *_ in WALK))
 
 
 def _variant_records(unit: str, records: dict, section: str, field: str, other, variant: str) -> list[dict]:
@@ -476,6 +477,12 @@ def _walk_status(policy_id: str) -> list[dict]:
     return [_p("ou:root", f"{service}_service_status", {"serviceState": "ENABLED"})] if service else []
 
 
+@pytest.mark.parametrize(("policy_id", "base"), WALK_BASELINES)
+def test_r2_each_clean_policy_baseline_is_compliant(policy_id, base):
+    assert _cell(policy_id, [*_walk_status(policy_id), *[_p("ou:root", name, value)
+                                                          for name, value in _BASE[base].items()]]) == MET
+
+
 @pytest.mark.parametrize("variant", VARIANTS)
 @pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent"), WALK,
                          ids=[f"{case[0]}:{case[1]}:{case[2]}.{case[3]}" for case in WALK])
@@ -485,9 +492,6 @@ def test_r2_every_participating_field_at_the_top_unit(policy_id, base, section, 
     expected = top_absent if variant == "absent" else UNUSABLE_CELL
     assert _cell(policy_id, [*_walk_status(policy_id), *_variant_records(
         "ou:root", _BASE[base], section, field, other, variant)]) == expected
-    # The untouched baseline is compliant.
-    assert _cell(policy_id, [*_walk_status(policy_id), *[_p("ou:root", name, value)
-                                                          for name, value in _BASE[base].items()]]) == MET
 
 
 @pytest.mark.parametrize("variant", VARIANTS)

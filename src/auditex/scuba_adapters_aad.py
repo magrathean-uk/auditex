@@ -132,15 +132,15 @@ def _scope(value: Any, applies_to: list[dict[str, str]] | None = None, *, enforc
         return None
     _require(isinstance(value, dict), kind="invalid_type")
     result = {}
-    for key in ("passwordCredentials", "keyCredentials"):
+    for key, output in (("passwordCredentials", "PasswordCredentials"), ("keyCredentials", "KeyCredentials")):
         if key not in value:
             continue
         entries = value[key]
         if entries is None:
-            result[key] = None
+            result[output] = None
             continue
         _require(isinstance(entries, list), key, "invalid_type")
-        result[key] = []
+        result[output] = []
         for entry in entries:
             item = _select(entry, _ENTRY_KEYS)
             # Review R042 (proposed D114): actors an excludeActors exemption names can still add or keep the credential, so
@@ -151,8 +151,8 @@ def _scope(value: Any, applies_to: list[dict[str, str]] | None = None, *, enforc
                 _require(_blank(entry.get("excludeActors")), "ExcludeActors", "unexpected_field")
             if applies_to is not None:
                 item["AppliesTo"] = _pascal(applies_to)
-            result[key].append(item)
-    return _pascal(result)
+            result[output].append(item)
+    return result
 
 
 def _default_app_policy(bundle: Bundle) -> Any:

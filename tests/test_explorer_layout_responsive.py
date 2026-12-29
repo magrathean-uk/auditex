@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import textwrap
+from collections import Counter
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -81,7 +82,7 @@ def _inflate(bundle: dict[str, Any], count: int) -> dict[str, Any]:
     for index in range(count):
         row = copy.deepcopy(seed)
         severity = SEVERITIES[index % 3 if index % 7 else 3]
-        row.update(id=f"SYN-{index:04d}", severity=severity, status="open", proof="supported",
+        row.update(id=f"SYN-{index:04d}", severity=severity, status="open", acceptance=None, proof="supported",
                    title=f"Synthetic finding {index:04d} {severity}", object=f"object-{index:04d}", affected_objects=[f"object-{index:04d}"],
                    rule_id="synthetic.rule", evidence_refs=[{"artifact_path": "synthetic/evidence.json", "record_key": f"key-{index:04d}", "collector": "synthetic"}])
         rows.append(row)
@@ -90,8 +91,22 @@ def _inflate(bundle: dict[str, Any], count: int) -> dict[str, Any]:
         row["n"], row["ordinal"] = f"F-{number:04d}", number
     run["findings"] = rows
     run["counts"] = {sev: sum(1 for r in rows if r["severity"] == sev) for sev in SEVERITIES}
+    run["open_counts"] = dict(run["counts"])
+    run["accepted_counts"] = dict.fromkeys(SEVERITIES, 0)
+    run["open_count"], run["accepted_count"] = len(rows), 0
     run["evidence"] = {f"synthetic/evidence.json#key-{i:04d}": {"field": "value", "id": i} for i in range(count)}
     return big
+
+
+def test_inflated_finding_counts_and_ordinals_follow_the_rows(single: dict[str, Any]) -> None:
+    run = _inflate(single, 45)["runs"][0]
+    rows = run["findings"]
+    for field, status in (("counts", None), ("open_counts", "open"), ("accepted_counts", "accepted")):
+        counts = Counter(row["severity"] for row in rows if status is None or row["status"] == status)
+        assert run[field] == {severity: counts[severity] for severity in SEVERITIES}
+    assert run["open_count"] == sum(row["status"] == "open" for row in rows) == 45
+    assert run["accepted_count"] == sum(row["status"] == "accepted" for row in rows) == 0
+    assert [(row["n"], row["ordinal"]) for row in rows] == [(f"F-{i:04d}", i) for i in range(1, 46)]
 
 
 def _route(hops: int) -> dict[str, Any]:
@@ -202,13 +217,15 @@ def test_severity_counts_say_whether_they_are_the_run_or_the_matches(single: dic
         const whole = counts();
         a.input(root.querySelectorAll('input')[0], 'Synthetic finding 00');
         a.runTimers();
-        return { whole, scoped: counts(), rows: JSON.parse(bundle).runs[0].findings.filter((f) => f.title.startsWith('Synthetic finding 00')).map((f) => f.severity) };
+        return { whole, scoped: counts() };
     """)
 
-    assert out["whole"] == big["runs"][0]["counts"] | {} or out["whole"].items() <= big["runs"][0]["counts"].items()
-    for sev in SEVERITIES:
-        if sev in out["scoped"]:
-            assert out["scoped"][sev] == out["rows"].count(sev)
+    findings = big["runs"][0]["findings"]
+    counts = Counter(row["severity"] for row in findings)
+    shown = {severity for severity in SEVERITIES if counts[severity] or severity not in {"info", "unknown"}}
+    matched = Counter(row["severity"] for row in findings if row["title"].startswith("Synthetic finding 00"))
+    assert out["whole"] == {severity: counts[severity] for severity in shown}
+    assert out["scoped"] == {severity: matched[severity] for severity in shown}
 
 
 # Keys and widths for the details beside the list.
@@ -667,7 +684,10 @@ def test_a_single_run_print_has_no_comparison_page_and_keeps_every_finding(singl
         const a = boot({ bundle, script, view: 'findings' });
         a.click(a.get('ax-print'));
         const sections = ['overview', 'findings', 'paths', 'detection', 'baselines', 'access', 'compare'].map((v) => [v, a.get('view-' + v).hidden, a.text(a.get('view-' + v))]);
-        return { sections, cards: a.cards(), tech: a.get('view-findings').querySelectorAll('.ax-evtable').length };
+        const root = a.get('view-findings');
+        const expanded = root.querySelectorAll('.ax-card').filter((card) => card.querySelector('.ax-card-btn').getAttribute('aria-expanded') === 'true');
+        const evidence = root.querySelectorAll('.ax-ev-table').map((table) => table.getAttribute('aria-label'));
+        return { sections, cards: a.cards(), expanded: expanded.map((card) => card.getAttribute('data-fid')), evidence };
     """)
 
     compare = next(row for row in out["sections"] if row[0] == "compare")
@@ -675,6 +695,9 @@ def test_a_single_run_print_has_no_comparison_page_and_keeps_every_finding(singl
     assert not any(hidden for name, hidden, _ in out["sections"] if name in ("overview", "findings"))
     assert all(text for _, hidden, text in out["sections"] if not hidden), "no visible section is empty"
     assert out["cards"] == 45, "print lists every finding, not the first twenty"
+    expanded = [row for row in bundle["runs"][0]["findings"] if row["severity"] in {"critical", "high"}]
+    assert expanded and out["expanded"] == [row["id"] for row in expanded]
+    assert out["evidence"] == [f"Evidence record {row['evidence_refs'][0]['record_key']}" for row in expanded]
 
 
 @needs_node

@@ -10,6 +10,16 @@ from pathlib import Path
 import pytest
 from support import RunBundleBuilder
 
+_SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src"
+
+
+def _run_with_checkout(script: str, *args: str) -> subprocess.CompletedProcess[str]:
+    bootstrap = "import sys\nsys.path.insert(0, sys.argv.pop(1))\n"
+    return subprocess.run(
+        [sys.executable, "-I", "-c", bootstrap + script, str(_SOURCE_ROOT), *args],
+        capture_output=True, text=True, check=False,
+    )
+
 # Keep a text scan as a second net alongside the AST scan below.
 _PRODUCT_IMPORT = re.compile(
     r"\bfrom\s+auditex\b"
@@ -115,11 +125,10 @@ def test_google_finalizer_warns_only_when_provider_catalogue_is_empty(monkeypatc
         assert not caplog.records
 
 
-def test_engine_runs_with_product_imports_blocked(tmp_path: Path) -> None:
+def test_engine_runs_with_product_imports_blocked() -> None:
     script = '''
 import base64
 import json
-import os
 import sys
 from pathlib import Path
 
@@ -133,6 +142,7 @@ class NoProduct:
 
 sys.meta_path.insert(0, NoProduct())
 import azure_tenant_audit
+assert Path(azure_tenant_audit.__file__).resolve() == Path(sys.path[0]) / "azure_tenant_audit" / "__init__.py"
 assert "main" in dir(azure_tenant_audit)
 from azure_tenant_audit import main, auth_context, auth_runtime, contracts, scope_catalog
 from azure_tenant_audit.cli import main as cli_main
@@ -165,10 +175,7 @@ assert not any(name == "auditex" or name.startswith("auditex.") for name in sys.
 assert not attempted_product_imports, f"Product imports attempted: {attempted_product_imports}"
 print("engine standalone: ok")
 '''
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", script, str(tmp_path)],
-        capture_output=True, text=True, check=False,
-    )
+    result = _run_with_checkout(script)
     assert result.returncode == 0, result.stdout + result.stderr
     assert "engine standalone: ok" in result.stdout
 
@@ -181,12 +188,16 @@ def test_product_entry_points_register_google_metadata(entry_point: str) -> None
 import importlib
 import json
 import sys
+from pathlib import Path
+import azure_tenant_audit
 from azure_tenant_audit.scope_catalog import build_google_scope_catalog
 from azure_tenant_audit.contracts import _validate_finding_collectors
 from azure_tenant_audit.provider_registry import provider_collectors
 
 assert build_google_scope_catalog() == {}
 importlib.import_module(sys.argv[1])
+assert Path(azure_tenant_audit.__file__).resolve() == Path(sys.path[0]) / "azure_tenant_audit" / "__init__.py"
+assert Path(sys.modules["auditex"].__file__).resolve() == Path(sys.path[0]) / "auditex" / "__init__.py"
 if sys.argv[1] == "auditex":
     assert "auditex.google_workspace.collectors" not in sys.modules
 catalog = build_google_scope_catalog()
@@ -198,10 +209,7 @@ issues = []
 _validate_finding_collectors([{"id": name, "collector": name} for name in REGISTRY], issues)
 assert issues == [], issues
 '''
-    result = subprocess.run(
-        [sys.executable, "-I", "-c", script, entry_point],
-        capture_output=True, text=True, check=False,
-    )
+    result = _run_with_checkout(script, entry_point)
     assert result.returncode == 0, result.stdout + result.stderr
 
 

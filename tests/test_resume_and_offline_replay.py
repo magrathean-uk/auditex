@@ -367,10 +367,7 @@ def test_blocked_mfa_evidence_in_a_replay_does_not_read_pass(tmp_path: Path) -> 
     }
     assert clean_rc == 0 and blocked_rc == 1
     blocked_statuses = _rule_statuses(blocked)
-    for rule in mfa_rules & set(blocked_statuses):
-        assert "pass" not in blocked_statuses[rule], (rule, blocked_statuses[rule])
-        assert "fail" not in blocked_statuses[rule]
-    assert mfa_rules & set(blocked_statuses)
+    assert {rule: blocked_statuses.get(rule) for rule in mfa_rules} == {rule: {"not_assessed"} for rule in mfa_rules}
 
 
 def test_the_gate_blocks_a_replay_with_a_cut_list(tmp_path: Path) -> None:

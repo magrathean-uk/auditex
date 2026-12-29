@@ -45,6 +45,21 @@ from azure_tenant_audit.contracts import contract_schema_manifest
 from azure_tenant_audit.profiles import get_profile, profile_choices
 
 
+def _write_historical_success_validation(run_dir: Path) -> None:
+    version = "2026-04-21"
+    write_json(
+        run_dir / "validation.json",
+        {
+            "schema_version": version,
+            "contract_version": version,
+            "valid": True,
+            "issue_count": 0,
+            "error_count": 0,
+            "warning_count": 0,
+        },
+    )
+
+
 def test_profile_choices_include_global_reader() -> None:
     assert "global-reader" in profile_choices()
     assert "reports-reader" in profile_choices()
@@ -762,17 +777,7 @@ def test_enterprise_handoff_indexes_customer_review_artifacts(tmp_path: Path) ->
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
 
     make_contract_valid(run_dir)
     result = enterprise_handoff(str(run_dir))
@@ -858,17 +863,7 @@ def test_report_handoff_marks_collector_issue_findings_as_limitations(tmp_path: 
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
 
     make_contract_valid(run_dir)
     result = enterprise_handoff(str(run_dir))
@@ -918,8 +913,8 @@ def test_a_damaged_run_file_is_named_and_never_read_as_an_empty_one(tmp_path: Pa
     from auditex.mcp_server import tool_handlers
 
     run_dir = (RunBundleBuilder(tmp_path).blockers([{"collector": "identity"}]).findings([{"id": "f"}])
-               .api_inventory({"declared_collectors": []}).build())
-    (run_dir / "audit-plan.json").write_text("{}", encoding="utf-8")
+               .api_inventory({"declared_collectors": [{"collector": "identity", "required_permissions": ["User.Read.All"]}]}).build())
+    write_json(run_dir / "audit-plan.json", {"evidence_gates": [{"collector": "licensing", "status": "blocked"}]})
     damaged, value = {
         "auditex_list_blockers": ("blockers/blockers.json", "blockers"),
         "auditex_api_inventory": ("api-inventory.json", "declared_collectors"),
@@ -929,6 +924,8 @@ def test_a_damaged_run_file_is_named_and_never_read_as_an_empty_one(tmp_path: Pa
     handler = tool_handlers()[tool]
     whole = handler(run_dir=str(run_dir))
     assert "unreadable_artifacts" not in whole and damaged in whole["citation_summary"]["artifacts"]
+    if tool == "auditex_permissions_ledger":
+        assert [row["collector"] for row in whole["collectors"]] == ["identity", "licensing"]
     (run_dir / damaged).write_text(_CUT_JSON, encoding="utf-8")
 
     result = handler(run_dir=str(run_dir))
@@ -936,9 +933,13 @@ def test_a_damaged_run_file_is_named_and_never_read_as_an_empty_one(tmp_path: Pa
     assert result["unreadable_artifacts"] == [damaged]
     assert result["evidence_missing"] == ([damaged] if tool == "auditex_summarize_run" else True)
     assert damaged not in result["citation_summary"]["artifacts"]
-    assert value not in result
+    if value is not None:
+        assert value not in result
     if tool == "auditex_api_inventory":
         assert result["present"] is False
+    if tool == "auditex_permissions_ledger":
+        assert result["collectors"] == [whole["collectors"][0]]
+        assert result["required_permissions"] == ["User.Read.All"]
 
 
 def test_report_api_calls_command_prints_markdown(tmp_path: Path, capsys) -> None:
@@ -992,7 +993,7 @@ def test_report_proof_table_command_prints_markdown(tmp_path: Path, capsys) -> N
                             "artifact_path": "summary.json",
                             "artifact_kind": "summary",
                             "collector": "auth_methods",
-                            "record_key": "admin",
+                            "record_key": "fixture:proof:089",
                         }
                     ],
                 }
@@ -1007,9 +1008,11 @@ def test_report_proof_table_command_prints_markdown(tmp_path: Path, capsys) -> N
 
     assert rc == 0
     assert "# Auditex Proof Table" in output
-    assert "identity.admin_mfa_missing" in output
-    assert "auth_methods" in output
-    assert "admin" in output
+    proof = next(line for line in output.splitlines() if line.startswith("| finding-1 |"))
+    cells = [cell.strip() for cell in proof.strip("|").split("|")]
+    assert cells[1] == "identity.admin_mfa_missing"
+    assert cells[3] == "auth_methods"
+    assert cells[5] == "fixture:proof:089"
 
 
 def test_report_handoff_command_prints_markdown(tmp_path: Path, capsys) -> None:
@@ -1038,17 +1041,7 @@ def test_report_handoff_command_prints_markdown(tmp_path: Path, capsys) -> None:
         .report_pack(summary={"tenant_name": "acme", "overall_status": "ok"}, findings=[], evidence_paths=[])
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
 
     make_contract_valid(run_dir)
     rc = auditex_cli.main(["report", "handoff", str(run_dir), "--format", "md"])
@@ -1056,7 +1049,7 @@ def test_report_handoff_command_prints_markdown(tmp_path: Path, capsys) -> None:
 
     assert rc == 0
     assert "# Auditex Enterprise Handoff" in output
-    assert "Status: ready" in output
+    assert [line for line in output.splitlines() if line.startswith("- Status:")] == ["- Status: ready"]
     assert "api-inventory.json" in output
     assert "auditex report proof-table" in output
 
@@ -1121,17 +1114,7 @@ def test_report_handoff_marks_missing_permissions_and_blocked_collectors_as_limi
             ],
         },
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
 
     make_contract_valid(run_dir)
     rc = auditex_cli.main(["report", "handoff", str(run_dir), "--format", "md"])
@@ -1170,17 +1153,7 @@ def test_report_customer_docs_can_write_output_files(tmp_path: Path, capsys) -> 
         .report_pack(summary={"tenant_name": "acme", "overall_status": "ok"}, findings=[], evidence_paths=[])
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     handoff_path = tmp_path / "handoff.md"
     api_path = tmp_path / "api-calls.json"
     permissions_path = tmp_path / "permissions.md"
@@ -1239,17 +1212,7 @@ def _build_customer_pack_run(tmp_path: Path) -> Path:
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     return make_contract_valid(run_dir)
 
 
@@ -1419,17 +1382,7 @@ def test_enterprise_handoff_flags_stale_accepted_risk(tmp_path: Path) -> None:
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
 
     make_contract_valid(run_dir)
     result = enterprise_handoff(str(run_dir))
@@ -1475,17 +1428,7 @@ def test_enterprise_handoff_exposes_reviewer_and_validation_summaries(tmp_path: 
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
 
     make_contract_valid(run_dir)
     result = enterprise_handoff(str(run_dir))
@@ -1544,17 +1487,7 @@ def test_report_verify_pack_fails_for_stale_accepted_risk(tmp_path: Path, capsys
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)
@@ -1599,17 +1532,7 @@ def test_report_verify_pack_fails_for_missing_report_pack_citations(tmp_path: Pa
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)
@@ -1655,17 +1578,7 @@ def test_report_verify_pack_fails_for_missing_report_pack_citation_summary(tmp_p
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)
@@ -1750,17 +1663,7 @@ def test_report_verify_pack_fails_when_generated_helper_proof_record_key_missing
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)
@@ -1844,17 +1747,7 @@ def test_report_verify_pack_fails_when_proof_artifact_missing_from_citations(tmp
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)
@@ -1918,17 +1811,7 @@ def test_report_verify_pack_fails_when_proof_record_key_missing_from_citations(t
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)
@@ -1999,17 +1882,7 @@ def test_report_verify_pack_fails_when_proof_json_pointer_missing_from_citations
         )
         .build()
     )
-    write_json(
-        run_dir / "validation.json",
-        {
-            "schema_version": "2026-04-21",
-            "contract_version": "2026-04-21",
-            "valid": True,
-            "issue_count": 0,
-            "error_count": 0,
-            "warning_count": 0,
-        },
-    )
+    _write_historical_success_validation(run_dir)
     output_dir = tmp_path / "customer-pack"
 
     make_contract_valid(run_dir)

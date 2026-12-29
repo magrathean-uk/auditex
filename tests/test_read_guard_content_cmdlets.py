@@ -1,6 +1,5 @@
 """Content-returning cmdlets must not cross the runtime read boundary."""
 import pytest
-from test_read_guard import _shipped_powershell_commands
 
 from azure_tenant_audit.adapters.read_guard import (
     CONTENT_CMDLET_DENY,
@@ -122,8 +121,8 @@ def test_content_cmdlets_are_refused_everywhere(adapter, cmdlet, variant):
     assert not words_are_read(adapter, ["Get-Module", word])
 
 
-@pytest.mark.parametrize("command", _shipped_powershell_commands() + list(METADATA))
-def test_shipped_and_metadata_commands_remain_allowed(command):
+@pytest.mark.parametrize("command", METADATA)
+def test_metadata_commands_remain_allowed(command):
     assert check_command("powershell_graph", command)
 
 

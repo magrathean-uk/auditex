@@ -537,6 +537,26 @@ def test_no_user_consent_is_restricted(assigned: list[str], mode: str) -> None:
     assert verdict["consent_mode"] == mode
 
 
+@pytest.mark.parametrize("unreadable", [None, "", " \t", 42])
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [
+        ([], "unknown"),
+        (["ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team"], "unknown"),
+        (["ManagePermissionGrantsForSelf.microsoft-user-default-low"], "limited"),
+        (["ManagePermissionGrantsForSelf.microsoft-user-default-legacy"], "unrestricted"),
+    ],
+)
+def test_an_unreadable_consent_assignment_does_not_prove_restricted_consent(
+    unreadable: Any, other: list[str], expected: str,
+) -> None:
+    verdict = _consent(_authorization([unreadable, *other]))
+
+    assert verdict["verdict"] == expected
+    assert verdict["permission_grant_policies_assigned"] == other
+    assert verdict["reasons"] == ([] if expected == "unrestricted" else ["permission_grant_policy_not_recognised"])
+
+
 @pytest.mark.parametrize(
     ("assigned", "mode"),
     [
