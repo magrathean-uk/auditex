@@ -2515,12 +2515,13 @@ def test_google_rules_have_framework_mapping_floor() -> None:
     from auditex.google_workspace import findings as google_findings
 
     source = Path(google_findings.__file__).read_text(encoding="utf-8")
-    rule_ids = sorted(set(re.findall(r'rule_id="(google\.[a-z0-9_]+)"', source)))
+    emitted_ids = set(re.findall(r'rule_id="(google\.[a-z0-9_]+)"', source))
+    catalogue = google_findings.google_rule_metadata()
 
-    assert rule_ids
-    for rule_id in rule_ids:
-        mapping = google_findings._GOOGLE_FRAMEWORK_MAPPINGS.get(rule_id)
-        assert mapping is not None, f"{rule_id} missing framework mapping"
+    assert emitted_ids and emitted_ids <= catalogue.keys()
+    assert len(catalogue) >= 64
+    for rule_id, metadata in sorted(catalogue.items()):
+        mapping = metadata.get("framework_mappings") or {}
         assert mapping.get("google_workspace_baseline"), f"{rule_id} missing Google baseline mapping"
         assert mapping.get("nist_800_53") or mapping.get("iso_27001"), f"{rule_id} missing NIST or ISO mapping"
 

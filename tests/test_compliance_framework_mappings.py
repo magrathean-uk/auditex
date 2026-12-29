@@ -36,11 +36,10 @@ def test_dns_findings_include_cis_m365_and_mitre_attack_mappings() -> None:
     findings = _findings_for_dns_missing_dmarc()
     finding = next(f for f in findings if f["id"] == "dns_posture:contoso.com:dmarc_missing")
     mappings = finding["framework_mappings"]
-    assert mappings["cis_m365_v7"] == ["2.1.10"]
-    assert mappings["cisa_scuba"] == ["MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.4v1"]
+    assert "2.1.10" in mappings["cis_m365_v7"]
+    assert {"MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.4v1"} <= set(mappings["cisa_scuba"])
     assert "cis_m365_v3" not in mappings
-    assert "mitre_attack" in mappings
-    assert any(token.startswith("T1566") for token in mappings["mitre_attack"])
+    assert {"T1566", "T1566.002"} <= set(mappings["mitre_attack"])
 
 
 def test_external_inbox_rule_has_t1114_attack_mapping() -> None:
@@ -71,7 +70,7 @@ def test_external_inbox_rule_has_t1114_attack_mapping() -> None:
     finding = next(f for f in findings if f["id"] == "mailbox_forwarding:u1:rule-1:external_forward")
     mappings = finding["framework_mappings"]
     assert "T1114.003" in mappings.get("mitre_attack", [])
-    assert "nist_800_53" in mappings
+    assert {"AC-4", "AC-20", "AU-12", "IR-4"} <= set(mappings["nist_800_53"])
 
 
 def test_app_credential_secret_expired_has_iso_27001_mapping() -> None:
@@ -102,8 +101,8 @@ def test_app_credential_secret_expired_has_iso_27001_mapping() -> None:
     findings = build_findings([], normalized_snapshot=snapshot)
     finding = next(f for f in findings if f["id"] == "app_credentials:app-1:secret_expired")
     mappings = finding["framework_mappings"]
-    assert "iso_27001" in mappings
-    assert "nis2" in mappings
+    assert {"A.5.16", "A.5.17", "A.8.5"} <= set(mappings["iso_27001"])
+    assert {"Article 21(2)(d)", "Article 21(2)(h)"} <= set(mappings["nis2"])
 
 
 def test_cross_tenant_partner_no_mfa_has_t1199_attack_mapping() -> None:
@@ -134,7 +133,7 @@ def test_cross_tenant_partner_no_mfa_has_t1199_attack_mapping() -> None:
     )
     mappings = finding["framework_mappings"]
     assert "T1199" in mappings.get("mitre_attack", [])
-    assert "soc2" in mappings
+    assert {"CC6.1", "CC6.3"} <= set(mappings["soc2"])
 
 
 def test_every_cisa_scuba_id_is_a_current_scuba_policy() -> None:
