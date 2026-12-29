@@ -30,7 +30,15 @@ _FINDINGS_UNSORTED = [
         "evidence_refs": [{"record_key": "section:medium-1"}],
     },
     {
-        "id": "rule.high:obj-2",
+        "id": "rule.high:obj-3",
+        "title": "High 3",
+        "severity": "high",
+        "status": "open",
+        "rule_id": "rule.high",
+        "evidence_refs": [{"record_key": "section:high-2"}],
+    },
+    {
+        "id": "rule.high:obj-0",
         "title": "High 2",
         "severity": "high",
         "status": "open",
@@ -53,6 +61,14 @@ _FINDINGS_UNSORTED = [
         "evidence_refs": [{"record_key": "section:crit-1"}],
     },
     {
+        "id": "rule.earlier:obj-1",
+        "title": "High from an earlier rule",
+        "severity": "high",
+        "status": "open",
+        "rule_id": "rule.earlier",
+        "evidence_refs": [{"record_key": "section:zz-last"}],
+    },
+    {
         "id": "rule.high:obj-1",
         "title": "High 1",
         "severity": "high",
@@ -62,7 +78,7 @@ _FINDINGS_UNSORTED = [
         "impact": "High impact 1",
         "remediation": "Fix high 1.",
         "affected_objects": ["obj-1"],
-        "evidence_refs": [{"record_key": "section:high-1"}],
+        "evidence_refs": [{"record_key": "section:high-1"}, {"record_key": "section:zz-last"}],
     },
     {
         "id": "rule.low:obj-1",
@@ -95,12 +111,13 @@ def test_csv_export_includes_actionable_audit_fields() -> None:
     assert '[""obj-1""]' in csv_output
 
 
-def test_csv_export_sorts_rows_severity_desc_then_rule_id_then_record_key() -> None:
+def test_csv_export_sorts_by_severity_rule_first_evidence_record_and_finding_id() -> None:
     csv_output = _render_csv({"findings": _FINDINGS_UNSORTED})
-    body_lines = csv_output.splitlines()[1:]  # skip header
-    titles = [line.split(",")[1] for line in body_lines]
-    # Critical first, then high (sorted by record_key within rule), then medium, then low.
-    assert titles == ["Crit", "High 1", "High 2", "Medium", "Low"]
+    rows = csv.DictReader(io.StringIO(csv_output))
+    assert [row["id"] for row in rows] == [
+        "rule.critical:obj-1", "rule.earlier:obj-1", "rule.high:obj-1", "rule.high:obj-0",
+        "rule.high:obj-3", "rule.medium:obj-1", "rule.low:obj-1",
+    ]
 
 
 def test_csv_export_is_byte_equal_across_renders() -> None:
@@ -127,7 +144,7 @@ def test_csv_export_handles_unknown_severity_at_end() -> None:
         {"id": "h", "title": "H", "severity": "high", "status": "open"},
     ]
     csv_output = _render_csv({"findings": findings})
-    titles = [line.split(",")[1] for line in csv_output.splitlines()[1:]]
+    titles = [row["title"] for row in csv.DictReader(io.StringIO(csv_output))]
     assert titles == ["C", "H", "X"]
 
 
@@ -151,6 +168,9 @@ def test_csv_export_quotes_fields_with_commas_and_newlines() -> None:
     # Both rows must be present without a tenant-supplied line break.
     assert '"Title, with comma"' in csv_output
     assert "Title<U+000A>with newline" in csv_output
+    assert [row["title"] for row in csv.DictReader(io.StringIO(csv_output))] == [
+        "Title, with comma", "Title<U+000A>with newline",
+    ]
 
 
 def test_csv_export_stable_with_no_rule_id_or_record_key() -> None:
@@ -161,7 +181,7 @@ def test_csv_export_stable_with_no_rule_id_or_record_key() -> None:
         {"id": "a", "title": "A", "severity": "medium", "status": "open"},
     ]
     csv_output = _render_csv({"findings": findings})
-    titles = [line.split(",")[1] for line in csv_output.splitlines()[1:]]
+    titles = [row["title"] for row in csv.DictReader(io.StringIO(csv_output))]
     assert titles == ["A", "B"]
 
 
