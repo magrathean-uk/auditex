@@ -7,8 +7,8 @@ Engine: Atheris (libFuzzer with Python coverage) when it imports; otherwise a pl
 harnesses, same crash recording and, on Python 3.12+, line coverage from sys.monitoring. Crashes are recorded and the
 run continues (a unique traceback site is written once); `--stop-on-crash` restores libFuzzer's stop-at-first-crash.
 Exit code: 0 clean, 77 a new crash was recorded (one not in fuzz/known-crashes.txt; `--strict` counts those too), 2 bad
-usage, setup failure or a worker that ended without readable statistics. A one-line JSON summary (`FUZZ-SUMMARY`) ends the
-output and is also written to `<crashes>/summary.json`.
+usage, setup failure or a worker that exited 0 without readable statistics; any other exit code of the worker is passed
+on. A one-line JSON summary (`FUZZ-SUMMARY`) ends the output and is also written to `<crashes>/summary.json`.
 """
 from __future__ import annotations
 

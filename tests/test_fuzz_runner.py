@@ -367,9 +367,13 @@ def test_direct_targets_judge_at_the_instant_of_an_offline_replay() -> None:
     assert parse_as_of(common.AS_OF) == common.AS_OF_INSTANT
 
 
-@pytest.mark.parametrize(("hours", "status"), [(-1, "enforcing"), (6, "enforcing"), (12, "enforcing"), (13, "scheduled")])
-def test_direct_and_offline_google_paths_classify_an_enforcement_time_alike(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                                          hours: int, status: str) -> None:
+@pytest.mark.parametrize(("hours", "marker", "status"), [
+    (-1, {}, "enforcing"), (6, {}, "enforcing"), (12, {}, "enforcing"), (13, {}, "scheduled"),
+    (6, {"collection_truncated": True}, "unknown"), (6, {"error": "constructed"}, "unknown"),
+])
+def test_direct_and_offline_google_paths_classify_an_enforcement_time_alike(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hours: int, marker: dict[str, Any], status: str) -> None:
+    """``marker`` is what the sample says of its policy read: complete, cut or failed."""
     from fuzz import common, seeds
     from fuzz.targets import google_normalise, offline_replay
 
@@ -380,6 +384,7 @@ def test_direct_and_offline_google_paths_classify_an_enforcement_time_alike(tmp_
         for row in sample["google_policies"][section]["value"]:
             if row["setting"]["type"] == "settings/security.two_step_verification_enforcement":
                 row["setting"]["value"] = {"enforcedFrom": stamp}
+    sample["google_policies"]["policySettings"].update(marker)
     direct: list[dict[str, Any]] = []
     real = google_normalise.build_google_normalized_snapshot
     monkeypatch.setattr(google_normalise, "build_google_normalized_snapshot",
