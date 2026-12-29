@@ -25,11 +25,12 @@ def _nested(value: Any, depth: int) -> Any:
 
 
 def test_deeply_nested_section_is_withheld_in_bounded_memory() -> None:
+    shallow = [{"AllowAnonymousUsersToStartMeeting": False, "Identity": "Global"}]
     export = {
         "tenant_id": "11111111-1111-4111-8111-111111111111",
         "teams_successful_commands": ["Get-CsTeamsMeetingPolicy"],
         "teams_unsuccessful_commands": [],
-        "meeting_policies": _nested([{"AllowAnonymousUsersToStartMeeting": False, "Identity": "Global"}], 22),
+        "meeting_policies": _nested(shallow, 22),
     }
 
     tracemalloc.start()
@@ -40,7 +41,11 @@ def test_deeply_nested_section_is_withheld_in_bounded_memory() -> None:
         tracemalloc.stop()
 
     assert peak < 40_000_000
+    assert result["MS.TEAMS.1.2v2"] == {"verdict": "not_assessed", "reason_code": "data_unavailable_section_empty"}
     assert json.dumps(result, allow_nan=False)
+    assert assess_export_in_memory({**export, "meeting_policies": shallow}, policies=["MS.TEAMS.1.2v2"]) == {
+        "MS.TEAMS.1.2v2": {"verdict": "met", "reason_code": "no_violation_found"},
+    }
 
 
 def test_shape_depth_limit_admits_every_shape_the_pinned_pack_has_seen() -> None:

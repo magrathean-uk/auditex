@@ -25,6 +25,11 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - **Identity verdicts.** Conditional Access policies that share guest exclusions no longer establish complete MFA or
   legacy authentication coverage. Conflicting authentication strengths and empty combinations withhold MFA evidence,
   and repeating a single factor does not establish MFA. Unreadable consent assignments cannot establish restricted consent.
+- **ScubaGear reference results.** Conflicting verdict rows are recorded as `not_assessed`. Results files with duplicate
+  fields are unreadable, and both export formats apply the configured verdict map consistently. The manual control is
+  listed under the shipped catalogue.
+- **ScubaGear export evidence.** Ambiguous privileged-user identities and repaired configuration are withheld. Every copy
+  of a repeated accepted-domain section is validated. Conflicting tenant identifiers prevent results binding.
 - **MFA.** A Conditional Access policy that exempts locations, trusted ones included, no longer counts as enforced MFA;
   neither does one with an application filter, or with terms of use as an alternative to MFA. Role policies no longer
   cover an administrator who is only eligible for the role in Privileged Identity Management. Both raise high findings.

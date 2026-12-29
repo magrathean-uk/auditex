@@ -13,6 +13,7 @@ import subprocess
 import sys
 from copy import deepcopy
 from hashlib import sha256
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -37,12 +38,14 @@ from auditex.scubagear_export import (
     SECTION_LEDGERS,
     UNMAPPABLE_REGO_POLICIES,
     VERDICT_MAP,
+    assess_export_in_memory,
     build_baseline,
     canonicalise_privileged_users,
     load_export,
     project_export,
     prune_section,
     qualifier_check,
+    record_verdict,
     redaction_key,
     resolve_output_directory,
 )
@@ -87,6 +90,15 @@ def _save(tmp_path, value, name="export.json"):
     return path
 
 
+def _cases(projection, catalogue, selected):
+    cases = []
+    for pid in selected:
+        case = rule_assessment.build_case(pid, projection, "unused", catalogue=catalogue)
+        cases.append({"policy_id": pid, "case": case,
+                      "case_sha256": sha256(canonical(case).encode("utf-8", "surrogatepass")).hexdigest()})
+    return cases
+
+
 def _assess(tmp_path, source=PROVIDER, **kwargs):
     tmp_path.mkdir(parents=True, exist_ok=True)
     out = tmp_path / "assessment"
@@ -99,12 +111,7 @@ def _assess(tmp_path, source=PROVIDER, **kwargs):
         load_export(source), catalogue["policies"], redact=True,
         max_items=kwargs.get("projection_max_items", DEFAULT_MAX_ITEMS),
         max_chars=kwargs.get("projection_max_chars", DEFAULT_MAX_CHARS))
-    cases = []
-    for pid in selected:
-        case = rule_assessment.build_case(pid, projection, "unused", catalogue=catalogue)
-        cases.append({"policy_id": pid, "case": case,
-                      "case_sha256": sha256(canonical(case).encode("utf-8", "surrogatepass")).hexdigest()})
-    return result, sidecar, cases
+    return result, sidecar, _cases(projection, catalogue, selected)
 
 
 
@@ -126,10 +133,12 @@ def test_manual_export_selection_uses_baseline_schema(tmp_path):
 
 def test_fixture_ceiling_and_policy_disposition(tmp_path):
     catalogue = policy_catalogue()["policies"]
+    complete_catalogue = policy_catalogue(include_manual=True)["policies"]
     assert len(catalogue) == 102
+    assert len(complete_catalogue) == 103
     assert set(SECTION_LEDGERS) == {s for p in catalogue.values() for s in p["sections"]} - {"scuba_config"}
     assert len({pid for pid, p in catalogue.items() if "scuba_config" in p["sections"]}) == 19
-    assert set(UNMAPPABLE_REGO_POLICIES).isdisjoint(catalogue)
+    assert set(UNMAPPABLE_REGO_POLICIES).isdisjoint(complete_catalogue)
     for source, disposition_file, expected in ((PROVIDER, "policy-disposition.json", 44),
                                                (REAL, "policy-disposition-realformat.json", 43)):
         result, sidecar, prompts = _assess(tmp_path / source.stem, source)
@@ -149,7 +158,10 @@ def test_fixture_ceiling_and_policy_disposition(tmp_path):
                 pid for pid, item in catalogue.items() if all(section in PACK_SHAPE_DIGESTS for section in item["sections"])}
         assert sidecar["pruning"]["totals"]["pruned_keys"] == sum(
             row["pruned_keys"] for row in sidecar["pruning"]["sections"].values())
-        assert set(sidecar["unmappable"]["ids"]) >= set(UNMAPPABLE_REGO_POLICIES)
+        assert set(sidecar["unmappable"]["ids"]) == {
+            "MS.AAD.2.2v1", "MS.AAD.4.1v1", "MS.AAD.8.3v1", "MS.POWERPLATFORM.3.2v1",
+            "MS.POWERPLATFORM.4.1v1", "MS.SECURITYSUITE.3.5v1", "MS.SECURITYSUITE.4.2v1",
+        }
     clean = {p["policy_id"]: p["case_sha256"] for p in _assess(tmp_path / "clean-prompts")[2]}
     real = {p["policy_id"]: p["case_sha256"] for p in _assess(tmp_path / "real-prompts", REAL)[2]}
     assert {pid for pid in clean if clean[pid] != real[pid]} == {
@@ -282,12 +294,12 @@ def test_repair_scan_is_linear_for_many_matches_after_large_string(tmp_path):
     raw = json.loads(PROVIDER.read_text())
     raw["tenant_details"]["Padding"] = "x" * 3_000_000
     raw["tenant_details"]["Nested"] = {f"Field{i}": [] for i in range(800)}
-    content = json.dumps(raw)
-    for i in range(800):
-        content = content.replace(f'"Field{i}": []', f'"Field{i}": ', 1)
+    original = json.dumps(raw)
+    content, damaged = re.subn(r'("Field[0-9]+": )\[\]', r'\g<1>', original)
+    assert damaged == 800 and len(content) == len(original) - 2 * damaged
     start = perf_counter()
     loaded = load_export(_save_text(tmp_path, content))
-    assert loaded.repaired and loaded.repaired_masked_count >= 800
+    assert loaded.repaired and loaded.repaired_masked_count == damaged
     assert perf_counter() - start < 12
 
 
@@ -411,6 +423,38 @@ def test_duplicate_accepted_domains_and_other_keys(tmp_path):
             load_export(_save_text(tmp_path, bad))
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_accepted_domain_copies_receive_the_same_validation(tmp_path, reverse):
+    raw = json.loads(PROVIDER.read_text())
+    raw.pop("accepted_domains")
+    suffix = json.dumps(raw)[1:]
+    valid = '[{"DomainName":"mocktenant.invalid","Name":[]}]'
+
+    def duplicate(other):
+        copies = (other, valid) if reverse else (valid, other)
+        return '{"accepted_domains":' + copies[0] + ',"accepted_domains":' + copies[1] + ',' + suffix
+
+    catalogue = policy_catalogue(include_manual=True)["policies"]
+    clean = duplicate(valid)
+    clean_source = _save_text(tmp_path, clean)
+    loaded = load_export(clean_source)
+    projection, _ = project_export(loaded, catalogue)
+    assert loaded.sha256 == sha256(clean.encode()).hexdigest()
+    assert projection.rule_sections["accepted_domains"] == [{"DomainName": "mocktenant.invalid", "Name": []}]
+    repaired = duplicate(valid.replace('"Name":[]', '"Name":'))
+    repaired_source = _save_text(tmp_path, repaired)
+    loaded = load_export(repaired_source)
+    projection, _ = project_export(loaded, catalogue)
+    assert loaded.sha256 == sha256(repaired.encode()).hexdigest()
+    assert repaired_source.read_text() == repaired
+    assert not loaded.differing_accepted_domains
+    assert loaded.repaired_keys == ["accepted_domains"]
+    assert projection.rule_sections["accepted_domains"] == NOT_COLLECTED
+    assert projection.report["sections"]["accepted_domains"]["reason"] == "incomplete_shape"
+    with pytest.raises(ValueError, match="^Invalid ScubaGear export$"):
+        load_export(_save_text(tmp_path, duplicate(valid.replace('"Name":[]', '"Name":[],"Name":[]'))))
+
+
 def _save_text(tmp_path, text):
     path = tmp_path / "source.json"
     path.write_text(text)
@@ -503,6 +547,30 @@ def test_canonicaliser_key_determinism_and_gate(tmp_path):
     changed[new] = changed.pop(key)
     changed[new]["id"] = new
     assert redaction_key(*_key_inputs(changed)) != expected_key
+
+
+@pytest.mark.parametrize("shape", ["distinct_guids", "numbered", "same_guid_case", "repeated_claims", "numbered_repeated_claims"])
+def test_export_admin_counts_require_distinct_identity_rows(tmp_path, shape):
+    raw = json.loads(PROVIDER.read_text())
+    ids = [key for key, entry in raw["privileged_users"].items() if "Global Administrator" in entry["roles"]]
+    first = "a0000000-0000-4000-8000-000000000001"
+    second = first.upper() if shape == "same_guid_case" else "b0000000-0000-4000-8000-000000000001"
+    users = {new: {**raw["privileged_users"][old], "id": new} for new, old in zip((first, second), ids, strict=True)}
+    if shape in {"repeated_claims", "numbered_repeated_claims"}:
+        users[second]["id"] = first
+    if shape == "numbered":
+        users = canonicalise_privileged_users(users)[0]
+    elif shape == "numbered_repeated_claims":
+        users = {f"User{i}": entry for i, entry in enumerate(users.values(), 1)}
+    raw["privileged_users"] = users
+    policy_id = "MS.AAD.7.1v1"
+    result, _, _ = _assess(tmp_path / "assessment", _save(tmp_path, raw), policies=[policy_id])
+    expected = {"verdict": "met", "reason_code": "ga_count_in_range"}
+    if shape not in {"distinct_guids", "numbered"}:
+        expected = {"verdict": "not_assessed", "reason_code": "required_evidence_section_not_collected"}
+        assert first not in json.dumps(result)
+    assert record_verdict(result["policies"][0]) == expected
+    assert assess_export_in_memory(raw, policies=[policy_id]) == {policy_id: expected}
 
 
 def test_redaction_key_blocks_output_only_name_dictionary(tmp_path):
@@ -649,6 +717,42 @@ def test_a_configured_forwarding_allow_list_reaches_the_rule_only(tmp_path, allo
     assert "other.example" not in json.dumps([result, sidecar])
     projection, _ = project_export(load_export(source), policy_catalogue()["policies"])
     assert policy_section(projection, policy_id, "scuba_config") is None
+
+
+@pytest.mark.parametrize("field", ["AllowedForwardingDomains", "CapExclusions"])
+def test_repaired_scuba_configuration_does_not_reach_rule_views(tmp_path, field):
+    from auditex.scuba_projection import rule_policy_section
+
+    raw = json.loads(PROVIDER.read_text())
+    forwarding = "MS.EXO.1.1v2"
+    unrelated = "MS.EXO.13.1v1"
+    raw["remote_domains"] = [{"DomainName": "mocktenant.invalid", "AutoForwardEnabled": False}]
+    raw["scuba_config"]["Exo"] = {forwarding: {"AllowedForwardingDomains": []}}
+    raw["scuba_config"]["CapExclusions"] = []
+    text = json.dumps(raw)
+    prefix = f'"{field}": '
+    corrupt = text.replace(prefix + '[]', prefix, 1)
+    source = _save_text(tmp_path, corrupt)
+    loaded = load_export(source)
+    catalogue = policy_catalogue(include_manual=True)["policies"]
+    projection, _ = project_export(loaded, catalogue)
+    assert projection.report["sections"]["scuba_config"]["reason"] == "incomplete_shape"
+    for policy_id, entry in catalogue.items():
+        if "scuba_config" in entry["sections"]:
+            assert rule_policy_section(projection, policy_id, "scuba_config") == NOT_COLLECTED
+    result, report, _ = _assess(tmp_path / "repaired", source, policies=[forwarding, unrelated])
+    expected_unrelated = {"verdict": "met", "reason_code": "no_violation_found"}
+    assert {row["policy_id"]: record_verdict(row) for row in result["policies"]} == {
+        forwarding: {"verdict": "not_assessed", "reason_code": "required_evidence_section_not_collected"},
+        unrelated: expected_unrelated,
+    }
+    assert report["parse"]["repaired_keys"] == []
+    assert report["parse"]["masked_repaired_keys"] == 1
+    assert field not in json.dumps(report)
+    assert report["configuration"]["forwarding_allow_list"] == "unreadable"
+    clean = assess_export_in_memory(raw, policies=[forwarding, unrelated])
+    assert clean[forwarding]["verdict"] == "met"
+    assert clean[unrelated] == expected_unrelated
 
 
 def test_export_names_the_rule_view_kept_for_a_withheld_section_in_its_written_assessment(tmp_path):
@@ -821,6 +925,84 @@ def test_baselines_map_and_reasons():
             build_baseline(rows, raw, kind="testresults", verdict_map=invalid)
 
 
+@pytest.mark.parametrize("format_name", ["embedded", "scubaresults", "testresults"])
+def test_repeated_reference_results_resolve_independently_of_order(tmp_path, format_name):
+    policy_id = "MS.EXO.13.1v1"
+    wrapper = json.loads(RESULTS.read_text())
+    expected, _, _ = _assess(tmp_path / "without-reference", PROVIDER, policies=[policy_id])
+    assessment = expected["policies"][0]
+    assert assessment["comparison"]["model_status"] == "pass"
+    orders = {
+        row for source in (("Pass", "Fail"), ("Pass", "Fail", "Pass"), ("Pass", "Fail", "Fail"))
+        for row in permutations(source)
+    } | {("Pass", "Pass"), ("Fail", "Fail", "Fail")}
+    for index, labels in enumerate(sorted(orders)):
+        reference = {**wrapper, "Results": {"EXO": [{"Controls": [
+            {"Control ID": policy_id, "Result": label} for label in labels
+        ]}]}}
+        if format_name == "testresults":
+            reference = [{"PolicyId": policy_id, "Criticality": "Shall", "Commandlet": ["Get-Mock"],
+                          "RequirementMet": label == "Pass"} for label in labels]
+        path = _save(tmp_path, reference, f"reference-{index}.json")
+        source, kwargs = (path, {}) if format_name == "embedded" else (PROVIDER, {"results_path": path})
+        result, report, _ = _assess(tmp_path / f"reference-{index}", source, policies=[policy_id], **kwargs)
+        row = result["policies"][0]
+        assert row["rule_precheck"] == assessment["rule_precheck"]
+        assert row["claims"] == assessment["claims"]
+        conflict = len(set(labels)) > 1
+        status = "not_assessed" if conflict else labels[0].lower()
+        comparison = "not_assessed" if conflict else "agree" if status == "pass" else "disagree"
+        assert row["comparison"] == {
+            "baseline_status": status, "baseline_match": "exact", "model_status": "pass", "result": comparison,
+        }
+        assert report["verdicts"]["counts"] == {status: 1}
+        assert report["verdicts"]["not_assessed_reasons"] == ({policy_id: "conflicting_results"} if conflict else {})
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_duplicate_fields_make_separate_results_unreadable_without_changing_auditex(tmp_path, reverse):
+    policy_id = "MS.EXO.13.1v1"
+    expected, _, _ = _assess(tmp_path / "without-reference", PROVIDER, policies=[policy_id])
+    yes, no = ("false", "true") if reverse else ("true", "false")
+    tenant, other = ("other", "tenant") if reverse else ("tenant", "other")
+    testresults = (
+        '[{"PolicyId":"' + policy_id + '","Criticality":"Shall","Commandlet":["Get-Mock"],'
+        '"RequirementMet":' + yes + ',"RequirementMet":' + no + '}]'
+    )
+    scubaresults = (
+        '{"MetaData":{"TenantId":"' + tenant + '","TenantId":"' + other + '"},'
+        '"Results":{"EXO":[{"Controls":[{"Control ID":"' + policy_id + '","Result":"Pass"}]}]}}'
+    )
+    for index, document in enumerate((testresults, scubaresults)):
+        path = tmp_path / f"separate-{index}.json"
+        path.write_text(document, encoding="utf-8")
+        result, report, _ = _assess(tmp_path / f"rejected-{index}", PROVIDER, policies=[policy_id], results_path=path)
+        assert result["policies"] == expected["policies"]
+        assert report["verdicts"]["source"] == "results_file"
+        assert report["verdicts"]["state"] == "unreadable_file"
+        assert report["verdicts"]["counts"] == report["verdicts"]["not_assessed_reasons"] == {}
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_verdict_map_applies_pass_and_fail_consistently_to_both_result_formats(custom):
+    raw = json.loads(PROVIDER.read_text())
+    ids = ("MS.AAD.7.1v1", "MS.AAD.7.2v1", "MS.AAD.7.3v1", "MS.AAD.7.4v1")
+    scuba_rows = {"AAD": [{"Controls": [
+        {"Control ID": pid, "Result": label} for pid, label in zip(ids, ("Pass", "Fail", "Warning", "N/A"), strict=True)
+    ]}]}
+    test_rows = [
+        {"PolicyId": pid, "RequirementMet": index == 0, "Commandlet": ["Get-Mock"], "Criticality": criticality}
+        for index, (pid, criticality) in enumerate(zip(ids, ("Shall", "Shall", "Should", "May"), strict=True))
+    ]
+    mapping = {**VERDICT_MAP, "Pass": "not_assessed", "Fail": "not_assessed"} if custom else VERDICT_MAP
+    scuba = build_baseline(scuba_rows, raw, kind="scubaresults", verdict_map=mapping)
+    test = build_baseline(test_rows, raw, kind="testresults", verdict_map=mapping)
+    assert scuba == test
+    statuses = ("not_assessed", "not_assessed", "fail", "not_assessed") if custom else ("pass", "fail", "fail", "not_assessed")
+    reasons = {ids[0]: "other", ids[1]: "other", ids[3]: "manual"} if custom else {ids[3]: "manual"}
+    assert scuba == (dict(zip(ids, statuses, strict=True)), reasons, [])
+
+
 def test_verdict_precedence_and_dropped_criticality(tmp_path):
     _, embedded, _ = _assess(tmp_path / "embedded", RESULTS)
     _, overridden, _ = _assess(tmp_path / "overridden", RESULTS,
@@ -880,6 +1062,22 @@ def test_a_results_file_from_another_tenant_or_run_is_refused(tmp_path):
     tests = FIXTURES / "mocktenant-testresults.json"
     _, unbound, _ = _assess(tmp_path / "unbound", results_path=tests)
     assert unbound["verdicts"]["results_file"] == {"sha256": sha256(tests.read_bytes()).hexdigest(), "binding": "not_bound"}
+
+
+@pytest.mark.parametrize("conflict", [None, "raw.details", "wrapped.metadata"])
+def test_matching_report_uuid_does_not_override_conflicting_export_tenant_ids(tmp_path, conflict):
+    wrapper = json.loads(RESULTS.read_text())
+    result_path = _save(tmp_path, wrapper, "results.json")
+    tenant = wrapper["Raw"]["tenant_id"]
+    other = "33333333-3333-4333-8333-333333333333"
+    wrapper["Raw"].setdefault("tenant_details", {})["TenantId"] = other if conflict == "raw.details" else tenant
+    if conflict == "wrapped.metadata":
+        wrapper["MetaData"]["TenantId"] = other
+    source = _save(tmp_path, wrapper)
+    _, report, _ = _assess(tmp_path / "assessment", source, policies=["MS.EXO.13.1v1"], results_path=result_path)
+    assert report["verdicts"]["results_file"]["binding"] == ("not_bound" if conflict else "report")
+    projection, _ = project_export(load_export(source), policy_catalogue(include_manual=True)["policies"])
+    assert projection.rule_sections["tenant_id"] == (NOT_COLLECTED if conflict else tenant)
 
 
 def test_scubaresults_other_labels_and_testresults_criticalities():
@@ -2117,29 +2315,36 @@ def test_export_environment_is_retained_only_when_recognised(tmp_path, environme
 def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour(
         tmp_path, monkeypatch, source, environment, redact):
     from auditex import scubagear_export
-    from auditex.rule_assessment import build_case, precheck_case
+    from auditex.rule_assessment import precheck_case
     from azure_tenant_audit.value_rules.catalogue import row_for
 
     monkeypatch.delenv('AUDITEX_DISABLE_VALUE_RULES', raising=False)
     raw = json.loads(source.read_text())
     raw['scuba_config']['M365Environment'] = environment
     export = _save(tmp_path, raw)
+    catalogue = policy_catalogue()
+    source_names = {entry['DisplayName'] for entry in raw['privileged_users'].values()}
 
-    def signatures(label):
-        projection, _ = project_export(load_export(export), policy_catalogue()['policies'], redact=redact)
-        prompts = _assess(tmp_path / label, export)[2]
+    def signatures():
+        projection, _ = project_export(load_export(export), catalogue['policies'], redact=redact)
+        prompts = _cases(projection, catalogue, catalogue['policies'])
         assert len(prompts) == 102
         prechecks = {}
         for prompt in prompts:
             pid = prompt['policy_id']
             row = row_for(pid)
             rule_input = {s: deepcopy(rule_policy_section(projection, pid, s)) for s in row['sections']} if row else None
-            precheck = precheck_case(build_case(pid, projection, 'unused'), absent_fields=True, empty_lists=True,
+            precheck = precheck_case(prompt['case'], absent_fields=True, empty_lists=True,
                                      value_rules=True, rule_projection=rule_input)
             prechecks[pid] = precheck['rule_precheck'] if precheck else None
+            if pid == 'MS.AAD.7.1v1':
+                observed = next(item['observed'] for item in prompt['case']['evidence'] if item['section'] == 'privileged_users')
+                observed_names = {entry['DisplayName'] for entry in observed.values()}
+                assert len(observed_names) == len(source_names)
+                assert observed_names.isdisjoint(source_names) if redact else observed_names == source_names
         return projection, {p['policy_id']: p['case_sha256'] for p in prompts}, prechecks
 
-    projection, prompts, prechecks = signatures('current')
+    projection, prompts, prechecks = signatures()
     config_view = scubagear_export._config_view
 
     def without_environment_retention(raw, catalogue, max_items, max_chars, *, rule_view=False):
@@ -2149,7 +2354,7 @@ def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour
 
     with monkeypatch.context() as baseline_patch:
         baseline_patch.setattr(scubagear_export, '_config_view', without_environment_retention)
-        baseline_projection, baseline_prompts, baseline_prechecks = signatures('baseline')
+        baseline_projection, baseline_prompts, baseline_prechecks = signatures()
     assert prompts == baseline_prompts
     changed = {pid for pid in prechecks if prechecks[pid] != baseline_prechecks[pid]}
     teams = {'MS.TEAMS.2.2v2', 'MS.TEAMS.2.3v2', 'MS.TEAMS.4.1v1'}
@@ -2172,7 +2377,9 @@ def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour
         assert prechecks['MS.AAD.9.1v1']['reason_code'] == 'data_unavailable_no_licence'
         assert prechecks['MS.AAD.9.1v1']['section'] == ['service_plans']
 
-    result = assess_scubagear_export(export, tmp_path / 'assessed')
+    out = tmp_path / 'assessed'
+    result = assess_scubagear_export(export, out)
+    assert result == json.loads((out / 'model_assessment.json').read_text())
     actual = {row['policy_id']: row.get('rule_precheck') for row in result['policies']}
     manual = actual.pop('MS.SECURITYSUITE.5.2v1')
     assert manual['cell'] == 'manual_check'
