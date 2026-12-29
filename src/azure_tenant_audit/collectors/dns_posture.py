@@ -123,6 +123,10 @@ class DnsPostureCollector(Collector):
             domains_status = "failed"
             domains_error_class, domains_error = _classify_graph_error(exc)
             domains_error = safe_resolver_diagnostic(domains_error)
+        if any(type(entry.get("isVerified")) is not bool for entry in domains_payload):
+            # Whether such a domain belongs to the tenant is unknown, so nothing is looked up for it and the list has a gap.
+            domains_status, domains_error_class = "partial", "malformed_response"
+            domains_error = "Graph returned a domain without a readable verification state; that domain was not looked up."
         duration_ms = round((time.perf_counter() - start) * 1000, 2)
         coverage.append(
             {
@@ -151,9 +155,7 @@ class DnsPostureCollector(Collector):
                 },
             )
 
-        verified_domains = [
-            entry for entry in domains_payload if isinstance(entry, dict) and entry.get("isVerified")
-        ]
+        verified_domains = [entry for entry in domains_payload if entry.get("isVerified") is True]
 
         accepted = self._accepted_record_domains(context.get("exchange_accepted_domains"))
         mail_domains = {name.casefold() for name in (self._graph_mail_domains(verified_domains) if accepted is None else accepted)}
@@ -228,10 +230,14 @@ class DnsPostureCollector(Collector):
 
         record_coverage: list[dict[str, Any]] = []
         records = self._scuba_records(
-            verified_domains, resolver, record_coverage, domains_status, domains_error_class, domains_error,
+            # The accepted domains do not depend on the Graph list, so a gap in it does not touch their records.
+            verified_domains, resolver, record_coverage, "ok" if domains_status == "partial" and accepted is not None else domains_status,
+            domains_error_class, domains_error,
             accepted_domains=context.get("exchange_accepted_domains"),
         )
         payload["domains"] = {"value": domains_payload}
+        if domains_status == "partial":
+            payload["domains"].update(status="partial", error_class=domains_error_class, error=domains_error)
         payload["domainPosture"] = {"value": assessments}
         if https_fetcher is not None and verified_domains:
             payload["publicFootprint"] = {
