@@ -50,26 +50,20 @@ _GOOGLE_PRODUCT_FAMILIES = {
 }
 
 
-def _read_rules(path: Path) -> list[Mapping[str, Any]]:
+def _read_rules_and_packs(path: Path) -> tuple[list[Mapping[str, Any]], list[dict[str, Any]]]:
+    """The rules and the packs of a rule pack file, from one read, so that both come from the same revision of it."""
     path = resolve_resource_path(path)
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError):
-        return []
-    rows = payload.get("rules") if isinstance(payload, Mapping) else []
-    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
-
-
-def _read_packs(path: Path) -> list[dict[str, Any]]:
-    path = resolve_resource_path(path)
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError):
-        return []
-    rows = payload.get("packs") if isinstance(payload, Mapping) else []
-    if not isinstance(rows, list):
-        return []
-    return [dict(row) for row in rows if isinstance(row, Mapping) and row.get("name")]
+        return [], []
+    if not isinstance(payload, Mapping):
+        return [], []
+    rules, packs = payload.get("rules"), payload.get("packs")
+    return (
+        [row for row in rules if isinstance(row, Mapping)] if isinstance(rules, list) else [],
+        [dict(row) for row in packs if isinstance(row, Mapping) and row.get("name")] if isinstance(packs, list) else [],
+    )
 
 
 def _read_registry(path: Path) -> dict[str, Mapping[str, Any]]:
@@ -119,7 +113,7 @@ def _google_product_family(rule_id: str, mappings: Mapping[str, Any]) -> str:
 def _framework_mappings(value: Mapping[str, Any] | None) -> dict[str, list[str]]:
     if not isinstance(value, Mapping):
         return {}
-    return {str(key): _string_list(items) for key, items in value.items() if _string_list(items)}
+    return {str(key): names for key, items in value.items() if (names := _string_list(items))}
 
 
 def _metadata_fields(source: Mapping[str, Any]) -> dict[str, Any]:
@@ -297,12 +291,14 @@ def build_rule_packs() -> list[dict[str, Any]]:
 
 
 def list_rule_packs(path: Path | None = None) -> list[dict[str, Any]]:
-    return sorted(_read_packs(path or DEFAULT_RULE_PACKS_PATH), key=lambda row: str(row.get("name")))
+    _, packs = _read_rules_and_packs(path or DEFAULT_RULE_PACKS_PATH)
+    return sorted(packs, key=lambda row: str(row.get("name")))
 
 
 def _all_rule_rows(path: Path | None = None) -> list[dict[str, Any]]:
     by_name: dict[str, dict[str, Any]] = {}
-    rows = [_rule_row(item) for item in _read_rules(path or DEFAULT_RULE_PACKS_PATH)]
+    rules, packs = _read_rules_and_packs(path or DEFAULT_RULE_PACKS_PATH)
+    rows = [_rule_row(item) for item in rules]
     if path is None:
         rows.extend(_generated_m365_rows())
         rows.extend(_generated_google_rows())
@@ -313,7 +309,7 @@ def _all_rule_rows(path: Path | None = None) -> list[dict[str, Any]]:
         existing = by_name.get(name)
         by_name[name] = _merge_rows(existing, row) if existing else dict(row)
     membership: dict[str, list[str]] = {}
-    for pack in _read_packs(path or DEFAULT_RULE_PACKS_PATH):
+    for pack in packs:
         for rule_name in pack.get("rules") or []:
             membership.setdefault(str(rule_name), []).append(str(pack["name"]))
     for name, row in by_name.items():

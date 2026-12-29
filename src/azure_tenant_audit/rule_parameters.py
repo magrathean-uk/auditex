@@ -142,17 +142,18 @@ def recorded_product_version(manifest: Mapping[str, Any] | None) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
-def rule_only_in(rule_id: str, having: Mapping[str, Any] | None, lacking: Mapping[str, Any] | None) -> bool:
+def rule_only_in(rule_id: str, having: frozenset[str] | None, lacking: frozenset[str] | None) -> bool:
     """Whether the run of ``lacking`` was made by a release that does not have ``rule_id``.
 
-    The rule list of ``lacking`` decides. A rule that the list of ``having`` does not name either is not one of the
-    listed rules, so its absence says nothing.
+    Both are rule lists from ``recorded_rule_ids``, which a caller reads once for a pair of runs. The list of
+    ``lacking`` decides. A rule that the list of ``having`` does not name either is not one of the listed rules, so its
+    absence says nothing.
     """
-    listed, other = _rule_ids(lacking), _rule_ids(having)
-    return listed is not None and rule_id not in listed and (other is None or rule_id in other)
+    return lacking is not None and rule_id not in lacking and (having is None or rule_id in having)
 
 
-def _rule_ids(manifest: Mapping[str, Any] | None) -> frozenset[str] | None:
+def recorded_rule_ids(manifest: Mapping[str, Any] | None) -> frozenset[str] | None:
+    """The rules a manifest recorded, or ``None`` when it lists none: which rules that release had is then unknown."""
     value = manifest.get(RULE_IDS_KEY) if isinstance(manifest, Mapping) else None
     return frozenset(str(item) for item in value) if isinstance(value, list) and value else None
 

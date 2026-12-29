@@ -36,6 +36,7 @@ from azure_tenant_audit.diffing import (
 )
 from azure_tenant_audit.rule_parameters import (
     recorded_product_version,
+    recorded_rule_ids,
     recorded_rule_parameters,
     rule_only_in,
     rule_parameter_gap,
@@ -921,11 +922,19 @@ def _section_gap(finding: Mapping[str, Any], manifest: Mapping[str, Any]) -> str
 class LaterRun:
     """The later run of a pair, read once, to say why a baseline finding it does not raise is not resolved.
 
-    ``auditex compare`` and ``auditex gate-drift`` both ask it, so that they give one answer.
+    ``auditex compare`` and ``auditex gate-drift`` both ask it, so that they give one answer. ``rule_ids`` holds the
+    rules that the baseline's and the later run's manifests list (``recorded_rule_ids``).
     """
 
-    def __init__(self, baseline: Mapping[str, Any], bundle: RunBundle | None, rows: list[dict[str, Any]]) -> None:
-        self._baseline = baseline
+    def __init__(
+        self,
+        baseline: Mapping[str, Any],
+        bundle: RunBundle | None,
+        rows: list[dict[str, Any]],
+        *,
+        rule_ids: tuple[frozenset[str] | None, frozenset[str] | None],
+    ) -> None:
+        self._rule_ids = rule_ids
         self._manifest = bundle.manifest() if bundle else {}
         self._coverage = rule_coverage(bundle) if bundle else {}
         self._sections = NormalizedSections(bundle) if bundle else None
@@ -937,7 +946,7 @@ class LaterRun:
 
     def gap(self, finding: dict[str, Any]) -> str | None:
         rule_id = str(finding.get("rule_id") or "")
-        if rule_only_in(rule_id, self._baseline, self._manifest):
+        if rule_only_in(rule_id, *self._rule_ids):
             return "rule_not_in_current"
         if self._overlaps:
             return "run_evidence_overlaps"
@@ -1078,7 +1087,8 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
     left_manifest = left_bundle.manifest() if left_bundle else {}
     right_manifest = right_bundle.manifest() if right_bundle else {}
     parameters = (recorded_rule_parameters(left_manifest), recorded_rule_parameters(right_manifest))
-    later = LaterRun(left_manifest, right_bundle, right_rows)
+    left_rules, right_rules = recorded_rule_ids(left_manifest), recorded_rule_ids(right_manifest)
+    later = LaterRun(left_manifest, right_bundle, right_rows, rule_ids=(left_rules, right_rules))
     left_coverage = rule_coverage(left_bundle) if left_bundle else {}
     left_sections = NormalizedSections(left_bundle) if left_bundle else None
     right = {_finding_key(row): row for row in right_rows}
@@ -1103,7 +1113,7 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         # run without coverage reassesses nothing on the resolved side.
         # The later run is the reference here: a baseline that judged the rule with a larger window (or a window
         # either run did not record) could not have raised a finding the later, stricter window did.
-        if rule_only_in(str(right[key].get("rule_id") or ""), right_manifest, left_manifest):
+        if rule_only_in(str(right[key].get("rule_id") or ""), right_rules, left_rules):
             gap: str | None = "rule_not_in_baseline"
         else:
             gap = reassessment_gap(

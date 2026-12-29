@@ -515,6 +515,7 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - `compare` with three or more runs names every pair that could not be compared, in the Markdown and on stderr, and
   counts only the runs that were compared.
 - `compare` with two runs reads and compares them once instead of twice.
+- `compare` and `gate-drift` prepare the rule list of each run once instead of once for each finding (#513).
 - `auditex rules inventory --license-tier` hid the rules that apply to every tier. They are now listed, and a tier
   that no rule names is refused with exit status 2 and the list of known tiers.
 - An external assessment whose timestamp cannot be expressed in UTC is refused with a message instead of a traceback.
@@ -648,6 +649,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 #### Commands and runs
 
 - Tenant text repair allocates a replacement container only when a key or value needs repair (#531).
+- `auditex rules inventory` could show a rule from one revision of the rule pack file with the packs of another when the
+  file changed during the request. It now reads the file once. Reports and Google assessments read the policy catalogue
+  once for all their explanations instead of once for each (#513).
 - Response features (off by default, lab only). The message trace uses `Get-MessageTraceV2`, which replaced
   `Get-MessageTrace`. The audit history of a user needs `--since` and `--until`, without which its command could only fail. The
   probe checks that the module can open a session: the trace cmdlet exists only inside one, so the check always failed.

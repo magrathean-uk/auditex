@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import math
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 from typing import Any
 
@@ -64,6 +67,37 @@ def policy_catalogue(baseline: str = M365_BASELINE, *, include_manual: bool = Fa
     if include_manual and baseline == M365_BASELINE:
         data["policies"].update(data["manual"])
     return data
+
+
+# The policies per baseline that the explanations of the current operation have read; None outside an operation.
+_OPERATION_POLICIES: ContextVar[dict[str, dict[str, Any]] | None] = ContextVar("policies", default=None)
+
+
+@contextmanager
+def shared_policy_sections() -> Iterator[None]:
+    """Let every ``derive_explainer`` call inside the block use one read of each policy catalogue.
+
+    Nothing outlives the outermost block, so the next operation reads the resource root that is then in force.
+    """
+    if _OPERATION_POLICIES.get() is not None:
+        yield
+        return
+    token = _OPERATION_POLICIES.set({})
+    try:
+        yield
+    finally:
+        _OPERATION_POLICIES.reset(token)
+
+
+def _policy_section_order(policy_id: str) -> list[str]:
+    baseline = GWS_BASELINE if policy_id.startswith("GWS.") else M365_BASELINE
+    shared = _OPERATION_POLICIES.get()
+    policies = shared.get(baseline) if shared is not None else None
+    if policies is None:
+        policies = policy_catalogue(baseline, include_manual=True)["policies"]
+        if shared is not None:
+            shared[baseline] = policies
+    return list(policies[policy_id]["sections"])
 
 
 SCAN_BOUND_FIELDS = frozenset({"scan_max_rows", "scan_max_bytes", "scan_max_chunks"})
@@ -260,9 +294,7 @@ def derive_explainer(row: dict[str, Any]) -> dict[str, Any] | None:
         if row["reason"] != "rule_precheck" or detail.get("class") != "value_rule":
             return None
         pid = row["policy_id"]
-        catalogue = policy_catalogue(GWS_BASELINE if pid.startswith("GWS.") else M365_BASELINE,
-                                     include_manual=True)["policies"]
-        order = list(catalogue[pid]["sections"])
+        order = _policy_section_order(pid)
         requirement = next(c for c in row["claims"] if c["id"] == "requirement_met")
         present = set(requirement["evidence_ids"])
         # Placeholders only mark which cited sections the case carried; the explainer never renders their content.

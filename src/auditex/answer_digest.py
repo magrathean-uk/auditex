@@ -421,10 +421,10 @@ def _withheld_sections(row: Mapping[str, Any], sections: Mapping[str, Any]) -> l
             if not isinstance(sections.get(name), Mapping) or sections[name].get("status") != "projected"]
 
 
-def _gate_row(row: Mapping[str, Any], withheld: list[str]) -> dict[str, Any]:
+def _gate_row(row: Mapping[str, Any], withheld: list[str], policies: Mapping[str, Any]) -> dict[str, Any]:
     """The row the Google rules write for this policy when ``withheld`` was not collected: its gate answer (not
-    assessed, required evidence not collected), with its explanation, built by the assessment writer itself."""
-    from azure_tenant_audit.scuba_assessment import GWS_BASELINE, policy_catalogue
+    assessed, required evidence not collected), with its explanation, built by the assessment writer itself.
+    ``policies`` are those of the Google policy catalogue."""
     from azure_tenant_audit.value_rules.gws.catalogue import row_for
 
     from .gws_assessment import _assess_policy
@@ -434,7 +434,7 @@ def _gate_row(row: Mapping[str, Any], withheld: list[str]) -> dict[str, Any]:
     # A section left out of the rule's input is not collected; the others are present (their content is never read,
     # the gate answers first).
     sections = {name: {} for name in row_for(pid)["sections"] if name not in withheld}
-    rebuilt = _assess_policy(pid, policy_catalogue(GWS_BASELINE)["policies"][pid], sections)
+    rebuilt = _assess_policy(pid, policies[pid], sections)
     rebuilt["comparison"] = _comparison(pid, rebuilt, {})
     return rebuilt
 
@@ -447,7 +447,12 @@ def admit_assessment(assessment: Mapping[str, Any], manifest: Any) -> Mapping[st
     out). Anything else is DigestError. A Google row that answers from a section its own projection withheld is shown
     as the rules answer it without that section: not assessed, required evidence not collected. A Microsoft 365
     assessment is returned as it is."""
-    from azure_tenant_audit.scuba_assessment import GWS_BASELINE, M365_BASELINE
+    from azure_tenant_audit.scuba_assessment import (
+        GWS_BASELINE,
+        M365_BASELINE,
+        policy_catalogue,
+        shared_policy_sections,
+    )
 
     if not isinstance(manifest, Mapping) or assessment.get("run_id") != manifest.get("run_id"):
         raise DigestError("the assessment belongs to another run")
@@ -458,9 +463,16 @@ def admit_assessment(assessment: Mapping[str, Any], manifest: Any) -> Mapping[st
         return assessment
     sections = assessment["projection"]["sections"]
     rows = []
-    for row in assessment["policies"]:
-        withheld = _withheld_sections(row, sections)
-        rows.append(_gate_row(row, withheld) if withheld else row)
+    policies: Mapping[str, Any] | None = None  # read once, and only when a row needs it
+    with shared_policy_sections():
+        for row in assessment["policies"]:
+            withheld = _withheld_sections(row, sections)
+            if not withheld:
+                rows.append(row)
+                continue
+            if policies is None:
+                policies = policy_catalogue(GWS_BASELINE)["policies"]
+            rows.append(_gate_row(row, withheld, policies))
     return {**assessment, "policies": rows}
 
 
