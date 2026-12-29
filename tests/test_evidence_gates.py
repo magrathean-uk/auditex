@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import MappingProxyType
+
 import pytest
 
 from azure_tenant_audit.evidence_gates import build_evidence_gate_summary
@@ -194,3 +196,24 @@ def test_successful_reads_including_empty_and_mixed_stay_trusted(item_count: int
     assert summary["trust_level"] == "live_verified"
     assert summary["trusted_collectors"] == ["other"]
     assert summary["statement"] == "Live evidence is verified for all selected collectors."
+
+
+@pytest.mark.parametrize("recovered", [True, False])
+def test_latest_section_gap_preserves_gate_order_and_input(recovered):
+    selected = ["scope", "identity", "derived"]
+    capabilities = [MappingProxyType({"collector": name, "status": "complete"}) for name in selected]
+    attempt = {"collector": "scope", "name": "settings", "type": "graph", "section_scoped": True}
+    first = MappingProxyType({**attempt, "status": "failed"})
+    second = MappingProxyType({**attempt, "status": "ok"})
+    prefix = [None, MappingProxyType({"collector": "scope", "name": "roles", "type": "graph", "status": "ok"}),
+              MappingProxyType({"collector": "identity", "type": "graph", "status": "ok"}),
+              MappingProxyType({"collector": "derived", "type": "derived", "status": "ok"})]
+    history = [first, second] if recovered else [second, first]
+    coverage = [*prefix, *history]
+    original = list(coverage)
+    gate = build_evidence_gate_summary(selected_collectors=selected, capability_rows=capabilities, coverage_rows=coverage)
+    assert [row["collector"] for row in gate["evidence_gates"]] == selected
+    assert [row["status"] for row in gate["evidence_gates"]] == ["complete" if recovered else "partial", "complete", "unverified"]
+    assert gate["can_trust"] == (["scope", "identity"] if recovered else ["identity"])
+    assert gate["cannot_trust"] == (["derived"] if recovered else ["scope", "derived"])
+    assert coverage == original

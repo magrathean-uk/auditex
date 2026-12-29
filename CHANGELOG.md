@@ -154,6 +154,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
   ID-only privileged roles keep their canonical names, and relationship replay retains readable evidence from
   repeated rows and reports incomplete relationship counts (#414).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
+- Audit runs retain less data in memory while reusing Google Directory lists, building evidence gates and indexes,
+  and sampling usage reports. Usage CSVs are still validated through the last row (#455).
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.
 - A cached Google sign-in is never used for, or replaced by, another customer's OAuth client.
 - A login in `.netrc` never replaces a token or reaches a service, on any client that Auditex uses.
