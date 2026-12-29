@@ -116,6 +116,9 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 ### Fixed
 
+- Notifications label Microsoft 365 and Google Workspace probes as access checks and explain their scope (#444).
+- Stored local answers reject contradictory item and summary details. A reopened answer preserves the check codes
+  from rejected model responses and validates its schema once. Model jobs share the prompt prefix (#440).
 - Detection coverage withholds scores and findings for individual signals supported only by unreadable risk
   conditions, contradictory mailbox audit bypass counts, or failed sign-in log reads (#409).
 - Teams federation distinguishes the full allow-all marker from domain text in an allow list.
