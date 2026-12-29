@@ -282,7 +282,8 @@ class SecurityCollector(Collector):
         row["duration_ms"] = round(sum(float(item.get("duration_ms") or 0) for item in sub_coverage), 2)
         section["item_count"] = len(section["value"])
         if all_reads_failed:
-            row.update(status="failed", error_class=sub_coverage[0].get("error_class"), error="; ".join(errors))
+            first_error = section["activities"][0].get("error_class")
+            row.update(status="failed", error_class=first_error, error="; ".join(errors))
             section.update(error=row["error"], error_class=row["error_class"])
         elif errors:
             row.update(status="partial", error_class="incomplete_evidence", error="; ".join(errors))

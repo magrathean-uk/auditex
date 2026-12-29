@@ -433,6 +433,33 @@ def test_a_live_stream_with_a_non_list_value_is_a_failed_stream_and_id_less_rows
     assert result.status == "ok" and next(r for r in result.coverage if r["name"] == "breachAudits")["status"] == "partial"
 
 
+@pytest.mark.parametrize("malformed_stream", [0, 1])
+def test_all_failed_breach_streams_report_the_first_classified_error(monkeypatch, malformed_stream: int) -> None:
+    real = security.run_graph_endpoints
+    activities = ["Consent to application", "Update application"]
+    permission_failure = activities[1 - malformed_stream]
+
+    def with_malformed_reply(collector, client, specs, *args, **kwargs):
+        payload, coverage = real(collector, client, specs, *args, **kwargs)
+        if set(specs) == {"breachAudits.0", "breachAudits.1"}:
+            payload[f"breachAudits.{malformed_stream}"] = {"value": {}}
+        return payload, coverage
+
+    monkeypatch.setattr(security, "run_graph_endpoints", with_malformed_reply)
+    result = _run(_AuditClient(fail={permission_failure}), entra_retention_days=30, breach_audit_activities=activities)
+
+    section = result.payload["breachAudits"]
+    coverage = next(row for row in result.coverage if row["name"] == "breachAudits")
+    classes = ["insufficient_permissions", "insufficient_permissions"]
+    classes[malformed_stream] = "malformed_response"
+    assert section["value"] == []
+    assert [(row["activity"], row["status"], row["error_class"]) for row in section["activities"]] == [
+        (activity, "failed", error_class) for activity, error_class in zip(activities, classes, strict=True)
+    ]
+    assert (coverage["status"], coverage["error_class"], section["error_class"]) == ("failed", classes[0], classes[0])
+    assert coverage["error"] == section["error"]
+
+
 def test_an_unknown_licence_is_labelled_a_default_not_a_licence() -> None:
     extra = cli._collector_extra("security", {}, None, None)
     section = _run(_AuditClient(), **extra).payload["breachAudits"]
