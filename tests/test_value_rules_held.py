@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from test_scuba_adapters_defender import bundle, cases, fixture_document, operation  # noqa: F401 (fixtures)
+from test_value_rules_replay import expected_named_limitations
 from test_value_rules_s4 import _serve_rule
 
 from auditex.rule_assessment import (
@@ -102,7 +103,8 @@ def test_fixture_covers_the_three_policies_and_every_cell():
 def test_every_vector_through_the_serving_dispatcher(policy, monkeypatch):
     """Rule dispatch, closed-contract checker, precheck detail, pack response and the served claim all agree."""
     monkeypatch.delenv("AUDITEX_DISABLE_VALUE_RULES", raising=False)
-    criticality = policy_catalogue()["policies"][policy]["policy_item"]["criticality"]
+    policy_spec = policy_catalogue()["policies"][policy]
+    criticality = policy_spec["policy_item"]["criticality"]
     rows = [row for row in VECTORS if row["policy"] == policy]
     reached, mismatches, failures = set(), [], []
     for row in rows:
@@ -117,10 +119,9 @@ def test_every_vector_through_the_serving_dispatcher(policy, monkeypatch):
         if actual != _expected(row, policy) or (record["verdict"], record["cell"]) != (
                 row["rule_verdict"], row["rule_cell"]):
             mismatches.append(row["vector_id"])
-        claim = served["claims"][0]
-        assert (claim["status"], claim["value"]) == (
-            ("unknown", None) if row["rule_verdict"] == "not_assessed" else ("confirmed", row["rule_verdict"] == "met"))
-        assert as_pack_response(record, criticality, list(policy_catalogue()["policies"][policy]["sections"])), row["vector_id"]
+        pack = as_pack_response(record, criticality, list(policy_spec["sections"]))
+        expected = {**pack, "limitations": expected_named_limitations(pack, row["rule_reason_code"], _expected(row, policy)[3])}
+        assert {field: served[field] for field in expected} == expected, row["vector_id"]
         reached.add(detail["cell"])
     assert not failures
     assert not mismatches

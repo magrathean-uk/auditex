@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -55,12 +56,12 @@ def bundle(tmp_path, *, users=USERS, domains=DOMAINS, name="partner-rules"):
 
 def without_binding(view, root):
     """SS 2.1's private view also carries the same snapshot's TargetedUsersCoverageBinding (SS 2.1 product)."""
-    block = dict(view["SecuritySuite"][SS21])
-    binding = block.pop("TargetedUsersCoverageBinding")
+    complete = deepcopy(view)
+    binding = complete["SecuritySuite"][SS21].pop("TargetedUsersCoverageBinding")
     metadata = json.loads((root / "run-manifest.json").read_text())["operator_inputs"]["sensitive_users"]
     assert binding == {"input_count": metadata["count"], "input_hmac_sha256": metadata["hmac_sha256"]}
     assert binding["input_count"] == len(USERS)
-    return {"SecuritySuite": {SS21: block}}
+    return complete
 
 def rule_view(projection, policy):
     from auditex.scuba_projection import rule_policy_section
