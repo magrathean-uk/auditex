@@ -1050,7 +1050,9 @@ def build_finding_delta(left_run: dict[str, Any], right_run: dict[str, Any]) -> 
     return _finding_delta_and_drift(left_run, right_run)[0]
 
 
-def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+def _finding_delta_and_drift(
+    left_run: dict[str, Any], right_run: dict[str, Any], *, include_rename_matches: bool = False,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """The finding delta, and the drift of the findings both runs raised, from one reading of the findings.
 
     A finding that is absent from the later run is ``resolved`` only if its collector
@@ -1151,6 +1153,8 @@ def _finding_delta_and_drift(left_run: dict[str, Any], right_run: dict[str, Any]
         "risk_before": _risk_snapshot(left_run, left_rows),
         "risk_after": _risk_snapshot(right_run, right_rows),
     }
+    if include_rename_matches:
+        delta["rename_matches"] = {key: _finding_key(row) for key, row in left.items() if key != _finding_key(row)}
     return delta, shared
 
 
