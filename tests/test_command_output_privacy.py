@@ -346,14 +346,14 @@ def test_output_mask_handles_maximum_local_part_at_cut(local) -> None:
 def test_output_mask_only_scans_sample_and_safety_margin(monkeypatch) -> None:
     from azure_tenant_audit import secret_hygiene
 
-    original = secret_hygiene.redact_text
+    original = secret_hygiene._redact_prepared_text
     lengths = []
 
-    def observe(value, sensitive_values):
+    def observe(value, replacements):
         lengths.append(len(value))
-        return original(value, sensitive_values)
+        return original(value, replacements)
 
-    monkeypatch.setattr(secret_hygiene, "redact_text", observe)
+    monkeypatch.setattr(secret_hygiene, "_redact_prepared_text", observe)
     # The final unterminated run is dropped even when it fills the whole window.
     assert redact_output("x" * 1_048_576) == ""
     assert lengths == [500 + 2048, 500 + 2048]

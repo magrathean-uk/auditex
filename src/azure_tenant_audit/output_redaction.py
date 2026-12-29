@@ -12,6 +12,7 @@ import unicodedata
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
@@ -364,6 +365,10 @@ class RedactionContext:
         if not isinstance(self.key, bytes) or len(self.key) != PSEUDONYM_KEY_BYTES:
             raise ValueError("A redaction context needs a 32-byte pseudonym key.")
 
+    @cached_property
+    def _identifier_pattern(self) -> tuple[dict[str, str], re.Pattern[str] | None]:
+        return _prepare_identifier_pattern(self.protected_ids)
+
 
 def new_pseudonym_key() -> bytes:
     """A fresh random pseudonym key."""
@@ -604,7 +609,6 @@ class _Found:
     ids: set[str] = field(default_factory=set)
     person_ids: dict[str, str] = field(default_factory=dict)
     vocabulary: set[str] = field(default_factory=set)
-    keys: set[str] = field(default_factory=set)
     persons: set[_Person] = field(default_factory=set)
     limit_hits: int = 0  # JSON-looking strings above ``_MAX_EMBEDDED_JSON_CHARS`` that were not parsed
 
@@ -614,7 +618,6 @@ class _Found:
         self.ids |= other.ids
         self.person_ids |= other.person_ids
         self.vocabulary |= other.vocabulary
-        self.keys |= other.keys
         self.limit_hits += other.limit_hits
 
 
@@ -998,6 +1001,7 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
             if names:
                 normed = {_norm(k): v for k, v in item.items()}
                 privileged = _privileged_keys(normed)
+                group = str(normed.get("principaltype", "")).lower() == "group"
                 found.ids.update(_drive_ids(normed))
                 found.person_ids.update(_person_ids(normed))
                 if _is_directory_person(normed):
@@ -1010,8 +1014,6 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     found.persons.update(_site_owners(owner, [normed.get(k) for k in ("displayname", "sitename", "name")]))
                 for key, member in item.items():
                     norm = _norm(key)
-                    if isinstance(key, str) and len(key) <= 64 and "@" not in key:
-                        found.keys.add(key.lower())
                     if privileged and norm == "displayname" and isinstance(member, str) and member and not _PSEUDONYM_RE.match(member):
                         found.names.add(member)
                     if norm in _IDENTITY_KEYS and isinstance(member, str) and member and not _PSEUDONYM_RE.match(member):
@@ -1020,7 +1022,7 @@ def _collect(value: Any, found: _Found, *, names: bool) -> None:
                     # under its own key.
                     if norm in _CUSTOMER_ID_KEYS and google_customer_id(member):
                         found.ids.add(member)
-                    if norm in _ROLE_KEYS or (norm == "displayname" and str(normed.get("principaltype", "")).lower() == "group"):
+                    if norm in _ROLE_KEYS or (norm == "displayname" and group):
                         if isinstance(member, str) and member:
                             found.vocabulary.add(member.lower())
                         elif isinstance(member, (list, tuple)):
@@ -2553,6 +2555,19 @@ def _contextual_child_key(record: Mapping[Any, Any], field: Any) -> str | None:
     return None
 
 
+def _prepare_identifier_pattern(ids: Iterable[str]) -> tuple[dict[str, str], re.Pattern[str] | None]:
+    """Match immutable IDs as whole tokens while preserving the spelling used for their pseudonyms."""
+    canonical = {
+        identifier.lower(): identifier for identifier in sorted(ids, reverse=True)
+        if len(identifier) >= _MIN_NARRATIVE_ID and not _PSEUDONYM_RE.match(identifier)
+    }
+    if not canonical:
+        return canonical, None
+    ordered = sorted(canonical.values(), key=len, reverse=True)
+    pattern = _PSEUDONYM_KEEP + r"|(?<!\w)(?P<hit>" + "|".join(re.escape(identifier) for identifier in ordered) + r")(?!\w)"
+    return canonical, re.compile(pattern, re.IGNORECASE)
+
+
 class _Redactor:
     def __init__(self, context: RedactionContext, value: Any, markup: bool) -> None:
         self.markup = markup
@@ -2568,11 +2583,14 @@ class _Redactor:
                 size_limit=context.scan_size_exceeded,
             )
         found = _Found()
-        ids = set(context.protected_ids)
         _collect(value, found, names=True)
         if found.limit_hits:
             raise ContextIncompleteError((("<output value>", REASON_LIMIT),))
-        ids |= found.ids
+        if isinstance(context.protected_ids, frozenset) and found.ids <= context.protected_ids:
+            self.id_canonical, self.id_re = context._identifier_pattern
+        else:
+            # A newly discovered spelling, even one differing only in case, can change the canonical ID.
+            self.id_canonical, self.id_re = _prepare_identifier_pattern(set(context.protected_ids) | found.ids)
         self.person_ids = {**context.person_ids, **found.person_ids}
         # D5: the context's index (built once per context) plus an overlay for people found only in this value. A
         # role or group name found only in the value protects the same words at lookup time.
@@ -2600,22 +2618,6 @@ class _Redactor:
             del found_index
         del found, persons  # this frame's last references to the value's discovery sets
         self.matcher = _NameMatcher(base.table, self.key, overlay, value_vocabulary, [index.spelled for index in self.indexes])
-        # Immutable ids are protected by value, whatever their shape and case (``planted_immutable_id`` is as much an id
-        # as a base64 one); the pseudonym is that of the id as discovered, so every spelling gets the same one. The only
-        # boundary is a word character (so ``key=ID``, ``/users/ID/`` and ``a-ID`` are all caught); the only floor is
-        # ``_MIN_NARRATIVE_ID`` characters for free text, because a shorter value would rewrite ordinary words and
-        # numbers (a structured ``immutable_id`` is pseudonymised whatever its length).
-        self.id_canonical = {
-            i.lower(): i for i in sorted(ids, reverse=True) if len(i) >= _MIN_NARRATIVE_ID and not _PSEUDONYM_RE.match(i)
-        }
-        self.ids = sorted(self.id_canonical.values(), key=len, reverse=True)
-        self.id_re = (
-            re.compile(
-                _PSEUDONYM_KEEP + r"|(?<!\w)(?P<hit>" + "|".join(re.escape(i) for i in self.ids) + r")(?!\w)",
-                re.IGNORECASE,
-            )
-            if self.ids else None
-        )
     # -- text ---------------------------------------------------------------------------------------------
     def text(self, value: str, *, key: bool = False) -> str:
         """``value`` as text. ``key`` is a mapping key: identifiers, credential assignments and person names (unless
