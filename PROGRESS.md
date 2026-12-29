@@ -45,10 +45,7 @@ Nothing after `2026.12.1` is released.
 - [x] Warnings for what depends on Microsoft's own SMS and voice MFA before it ends on 1 February 2027
 - [x] The Dependabot rule that keeps `atheris` 3.1 out works (#302), and #299 is closed
 
-## Open, each with an issue
-
-- [ ] Map CIS Microsoft 365 Foundations 8.0.0 beside 7.0.0 (#303). Needs a full list of its numbers first: the CIS PDF, or published
-  audit files. Several 7.0.0 numbers mean something else in 8.0.0, so nothing can be carried over unchecked.
+- [x] Map CIS Microsoft 365 Foundations 8.0.0 alongside 7.0.0 using the published 8.0.0 audit files (#303).
 
 ## For the owner
 

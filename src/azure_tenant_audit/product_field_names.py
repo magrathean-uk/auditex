@@ -2417,6 +2417,7 @@ limitationids
 limitations
 limitationsdeclared
 limitcount
+limited
 limitedpolicies
 limitedtonamedsenders
 limits
@@ -4617,6 +4618,7 @@ unresolvedreason
 unresolvedrecords
 unresolvedreference
 unresolvedusercount
+unrestricted
 unrestrictedpolicies
 unsanctionedexclusioncount
 unsanctionedexclusions

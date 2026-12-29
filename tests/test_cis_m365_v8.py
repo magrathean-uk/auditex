@@ -12,6 +12,23 @@ _READ = [{"collector": "consent_policy", "coverage_status": "complete_exact_scop
 _REVIEWERS = [{"query": "/users/synthetic-reviewer", "queryType": "MicrosoftGraph"}]
 
 
+@pytest.mark.parametrize(("setting", "expected"), [
+    ("everyone", "fail"),
+    ("adminsGuestInvitersAndAllMembers", "fail"),
+    ("adminsAndGuestInviters", "pass"),
+    ("unknownFutureValue", "not_assessed"),
+])
+def test_saved_guest_invite_evidence_drives_both_control_versions(setting, expected):
+    snapshot = {"external_identity_objects": {"records": [
+        {"source_name": "authorizationPolicy", "allow_invites_from": setting},
+    ]}}
+    coverage = [{"collector": "external_identity", "coverage_status": "complete_exact_scope"}]
+    alignment = build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=coverage)
+    for version in ("cis_m365_v7", "cis_m365_v8"):
+        control, = [row for row in alignment["frameworks"][version]["controls"] if row["control_id"] == "5.1.6.3"]
+        assert control["status"] == expected
+
+
 @pytest.mark.parametrize(("settings", "finding", "v7", "v8"), [
     ({"isEnabled": False}, _DISABLED_RULE, "fail", "fail"),
     ({"isEnabled": True}, None, "pass", "not_assessed"),

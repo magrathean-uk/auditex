@@ -1634,17 +1634,19 @@ def _lifetime_cap_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
     return APP_POLICY_NOT_READ
 
 
-def _guest_invite_inputs_gap(snapshot: Mapping[str, Any] | None) -> str | None:
+def _guest_invite_evidence(snapshot: Mapping[str, Any] | None) -> tuple[bool | None, str | None]:
     if snapshot is None:
-        return "inputs_not_available"
-    values = [
+        return None, "inputs_not_available"
+    values = {
         _lower(row.get("allow_invites_from"))
         for row in _records(snapshot, "external_identity_objects")
         if row.get("source_name") == "authorizationPolicy"
-    ]
-    if values and all(value in BROAD_GUEST_INVITE_SETTINGS | _LIMITED_GUEST_INVITE_SETTINGS for value in values):
-        return None
-    return "guest_invite_setting_not_read"
+    }
+    if values & BROAD_GUEST_INVITE_SETTINGS:
+        return False, None
+    if values and values <= _LIMITED_GUEST_INVITE_SETTINGS:
+        return True, None
+    return None, "guest_invite_setting_not_read"
 
 
 _STANDING_PRIVILEGE_RULE = "identity_governance.standing_privilege_only"
@@ -1798,7 +1800,7 @@ def _inputs_gap(
     if rule_id == _SERVICE_ISSUE_RULE:
         return _service_issue_inputs_gap(snapshot)
     if rule_id == _GUEST_INVITE_RULE:
-        return _guest_invite_inputs_gap(snapshot)
+        return _guest_invite_evidence(snapshot)[1]
     if rule_id in (_ADMIN_CONSENT_RULE, _CIS_V8_CONSENT_REVIEW_RULE):
         return _admin_consent_evidence(rule_id, snapshot)[1]
     if rule_id in _USER_CONSENT_BREACH_VERDICTS:
@@ -1915,6 +1917,8 @@ def _saved_rule_evidence(
         return _admin_consent_evidence(rule_id, snapshot)
     if rule_id in _USER_CONSENT_BREACH_VERDICTS:
         return _user_consent_evidence(rule_id, snapshot)
+    if rule_id == _GUEST_INVITE_RULE:
+        return _guest_invite_evidence(snapshot)
     if rule_id in _CIS_V8_STRENGTH_RULES.values():
         gap = _verdict_inputs_gap(snapshot, rule_id)
         if gap:
