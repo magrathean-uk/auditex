@@ -1032,6 +1032,10 @@ These changes make up version `2026-12-25`. A line says so where a field was rem
   exit status stays 2.
 - The constant notice in `audit-debug.log` now reads `INFO: Evidence index read in place, without a temporary copy.`
 
+- Google Workspace assurance reports policy collection under security and governance, and SSO assignments under identity
+  and security. Activity collectors contribute audit-log coverage. Breach activity also contributes security coverage, and
+  token authorization activity contributes apps coverage.
+
 #### Devices, detection and scores
 
 - `secure_score.low_overall` compares the score before it is rounded. Its `returned_value` ends in `(under 50%)` for a score
