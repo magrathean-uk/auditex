@@ -86,6 +86,7 @@ CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     "cap of 90 days": (_policy([_entry(days="P90D")]), None, (), "pass", "met"),
     "cap of 180 days": (_policy([_entry()]), None, (), "pass", "met"),
     "cap of 182 days": (_policy([_entry(days="P182D")]), None, (), "fail", "not_met"),
+    "cap of 180 days with final newline": (_policy([_entry(days="P180D\n")]), None, (), "pass", "met"),
     "cap of 365 days": (_policy([_entry(days="P365D")]), None, (), "fail", "not_met"),
     "cap of 730 days": (_policy([_entry(days="P730D")]), None, (), "fail", "not_met"),
     "policy switched off": (_policy(enabled=False), None, (), "fail", "not_met"),
@@ -111,6 +112,8 @@ CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     # CISA accepts 181 days; whether CIS does is not settled.
     "cap of 181 days": (_policy([_entry(days="P181D")]), None, (), "not_assessed", "met"),
     "cap of 181 days with a leading zero": (_policy([_entry(days="P0181D")]), None, (), "not_assessed", "met"),
+    "cap of 181 days with final newline": (_policy([_entry(days="P181D\n")]), None, (), "not_assessed", "met"),
+    "cap of 181 days with a leading zero and final newline": (_policy([_entry(days="P0181D\n")]), None, (), "not_assessed", "met"),
     "a custom limit of 181 days for an app": (_policy([_entry()]), _custom(_entry(days="P181D")), ("app-1",), "not_assessed", "met"),
     "new passwords blocked everywhere": (_policy([BLOCKED]), None, (), "not_assessed", "not_applicable"),
     "new passwords blocked, principals unknown": (_policy([BLOCKED], []), None, (), "not_assessed", "not_assessed"),
@@ -209,6 +212,16 @@ def test_an_answer_that_cannot_be_read_decides_nothing(sections: dict[str, Any])
 
 def test_the_readable_payload_beside_them_is_a_cap() -> None:
     assert app_lifetime_cap(_payload())["lifetime_cap"] == "capped"
+
+
+@pytest.mark.parametrize("value", [[], {}, True, None, ""])
+def test_malformed_policy_status_and_id_withhold_the_cap(value: Any) -> None:
+    expected = {"lifetime_cap": "unknown", "lifetime_cap_reason": "app_management_policy_not_read"}
+    assert app_lifetime_cap(_payload(appManagementPolicies={"value": [], "status": value})) == expected
+    assert app_lifetime_cap(_payload(
+        appManagementPolicies={"value": [{**_custom(), "id": value}]},
+        appManagementPolicyAppliesTo={"value": [{"policyId": "custom-1", "appliesTo": [], "appliesToTruncated": False}]},
+    )) == expected
 
 
 def test_a_run_from_before_the_field_is_not_assessed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
