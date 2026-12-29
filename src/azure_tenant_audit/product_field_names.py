@@ -3870,6 +3870,7 @@ scopecount
 scopedgap
 scopenarrowed
 scopenote
+scopenotice
 scopepostcheck
 scoperisk
 scopes
