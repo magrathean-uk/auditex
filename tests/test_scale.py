@@ -18,10 +18,10 @@ class _LargePagedClient:
 
 
 def test_run_graph_endpoints_streams_large_tenant_results_into_chunks() -> None:
-    chunk_calls: list[tuple[int, int, dict[str, int]]] = []
+    chunk_calls: list[tuple[int, int, int, str, str]] = []
 
     def chunk_writer(collector, name, page_number, records, metadata=None):  # noqa: ANN001
-        chunk_calls.append((page_number, len(records), metadata or {}))
+        chunk_calls.append((page_number, metadata["page_number"], len(records), records[0]["id"], records[-1]["id"]))
         return f"chunks/{collector}/{name}-{page_number:05d}.jsonl"
 
     payload, coverage = run_graph_endpoints(
@@ -37,9 +37,9 @@ def test_run_graph_endpoints_streams_large_tenant_results_into_chunks() -> None:
     assert coverage[0]["item_count"] == 10_000
     assert payload["users"]["item_count"] == 10_000
     assert payload["users"]["sample_truncated"] is True
-    assert len(payload["users"]["value"]) == 20
-    assert len(payload["users"]["chunk_files"]) == 100
-    assert len(chunk_calls) == 100
-    assert all(record_count == 100 for _, record_count, _ in chunk_calls)
-    assert chunk_calls[0][2]["page_number"] == 1
-    assert chunk_calls[-1][2]["page_number"] == 100
+    assert [row["id"] for row in payload["users"]["value"]] == [f"user-{offset}" for offset in range(20)]
+    assert payload["users"]["chunk_files"] == [f"chunks/identity/users-{number:05d}.jsonl" for number in range(1, 101)]
+    assert chunk_calls == [
+        (number, number, 100, f"user-{(number - 1) * 100}", f"user-{number * 100 - 1}")
+        for number in range(1, 101)
+    ]
