@@ -19,8 +19,9 @@ from azure_tenant_audit import output_redaction as redaction
 
 GLOBAL_ADMIN = "62e90394-69f5-4237-9190-012177145e10"
 FORMATS = ("json", "md", "csv", "html", "sarif", "oscal")
-# A qualifier in brackets, two characters, a separator, and one name that free text matching does follow.
-PEOPLE = {"rashdown": "Robin Ashdown (External)", "wli": "李伟", "kfarrow": "Kim Farrow / HR", "dana.whitlock": "Dana Whitlock"}
+# The export scan needs aliases distinct from ordinary words and rule IDs that appear in the same files.
+# The names cover a bracketed qualifier, two characters, a separator, and a plain full name.
+PEOPLE = {"rashdown": "Robin Ashdown (External)", "auditfixturewli": "李伟", "kfarrow": "Kim Farrow / HR", "dana.whitlock": "Dana Whitlock"}
 LEAVERS = {"mbrandreth": "Morgan Brandreth (Payroll)", "ocastle": "Oakley Castleton"}  # a personal site, no directory user
 
 
