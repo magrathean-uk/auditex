@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pim_support import DEFINITIONS, snapshot
 from test_privileged_roles import collect
 
@@ -25,11 +26,37 @@ from auditex.google_workspace.collectors import (
     SHARED_PARENT_ERROR_CLASS,
 )
 from auditex.google_workspace.normalize import shared_parent_rows
+from azure_tenant_audit import normalize
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 SHARED_ID = "cal-1@example.com"
 SHARED_GROUP = "team@example.com"
 FORBIDDEN = {"error_class": "insufficient_permissions", "error": "Forbidden"}
+
+
+def test_conflict_check_only_serializes_repeated_ids_and_compares_typed_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    serialize = normalize._row_content
+    calls = []
+
+    def recorded(row: dict[str, Any]) -> str:
+        calls.append(row["id"])
+        return serialize(row)
+
+    monkeypatch.setattr(normalize, "_row_content", recorded)
+    rows = [
+        {"id": "unique", "enabled": True},
+        {"id": "conflict", "enabled": True},
+        {"id": "repeat", "enabled": False},
+        {"id": "conflict", "enabled": 1},
+        {"id": "repeat", "enabled": False, "@odata.type": "annotation"},
+        {"id": "conflict", "enabled": True, "@odata.etag": "changed"},
+    ]
+
+    assert normalize._conflicting_row_counts(rows) == {"conflict": 2}
+    assert calls == ["conflict", "conflict", "repeat", "repeat", "conflict"]
+    calls.clear()
+    assert normalize._conflicting_row_counts(rows[::-1]) == {"conflict": 2}
+    assert sorted(calls) == ["conflict", "conflict", "conflict", "repeat", "repeat"]
 
 
 def _calendars(*ids: str) -> dict[str, Any]:

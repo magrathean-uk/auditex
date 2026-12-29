@@ -94,6 +94,10 @@ def test_conditional_access_graph_builds_relationships_and_findings() -> None:
     assert not any(finding["finding_type"] == "ca_break_glass_exclusion" and finding.get("policy_id") for finding in findings)
 
     assert normalized["snapshot"]["object_counts"]["conditional_access_graph"] == 2
+    assert any(
+        row["source"] == "conditional_access.authenticationContextClassReferences" and row["complete"]
+        for row in normalized["normalization_coverage"]["records"]
+    )
 
 
 def test_conditional_access_relationships_have_citable_keys_and_grant_auth_strength() -> None:
@@ -157,3 +161,73 @@ def test_built_in_condition_values_are_not_unresolved_objects() -> None:
         "GuestsOrExternalUsers": "built_in", "Office365": "built_in", "AllTrusted": "built_in",
         "deleted-user": "unresolved", "deleted-location": "unresolved",
     }
+
+
+def test_relationships_keep_both_directions_for_repeated_targets() -> None:
+    policy = {
+        "id": "ca-1",
+        "conditions": {
+            "users": {"includeUsers": ["user-1"] * 2, "excludeUsers": ["user-1"] * 2,
+                      "includeGroups": ["group-1"] * 2, "excludeGroups": ["group-1"] * 2},
+            "applications": {"includeApplications": ["app-1"] * 2, "excludeApplications": ["app-1"] * 2},
+            "locations": {"includeLocations": ["loc-1"] * 2, "excludeLocations": ["loc-1"] * 2},
+        },
+    }
+
+    rows = _policy_record(policy, namedLocations={"value": [{"id": "loc-1", "displayName": "HQ"}]})["relationships"]
+
+    assert len(rows) == 8
+    assert {(row["target_type"], row["target_id"], row["direction"]) for row in rows} == {
+        (target_type, target_id, direction)
+        for target_type, target_id in (("user", "user-1"), ("group", "group-1"), ("application", "app-1"), ("named_location", "loc-1"))
+        for direction in ("include", "exclude")
+    }
+
+
+def test_policies_without_an_id_make_coverage_partial_without_creating_relationships() -> None:
+    rows = [
+        {**identity, "conditions": {"users": {"excludeGroups": [f"group-{index}"]}}}
+        for index, identity in enumerate(({}, {"id": None}, {"id": ""}, {"id": "  "}, {"id": "ca-1"}))
+    ]
+    snapshot = build_normalized_snapshot(
+        tenant_name="acme", run_id="r",
+        collector_payloads={"conditional_access": {"conditionalAccessPolicies": {"value": rows}}},
+    )
+
+    (policy,) = snapshot["conditional_access_graph"]["records"]
+    (edge,) = snapshot["relationships"]["records"]
+    assert (policy["id"], edge["source_id"], edge["target_id"]) == ("ca-1", "ca-1", "group-4")
+    source = "conditional_access.conditionalAccessPolicies"
+    assert snapshot["snapshot"]["normalization_incomplete_sections"] == [source]
+    report = next(row for row in snapshot["normalization_coverage"]["records"] if row["source"] == source)
+    assert report["status"] == "partial"
+    assert report["issues"] == [{"code": "missing_policy_id"}]
+
+
+def test_conflicting_policy_rows_own_their_relationships_in_either_order() -> None:
+    rows = [
+        {"id": "ca-1", "displayName": name, "conditions": {"users": {"excludeGroups": [name, "shared"]}}}
+        for name in ("group-a", "group-b")
+    ]
+
+    def normalized(policies: list[dict]) -> dict:
+        return build_normalized_snapshot(
+            tenant_name="acme", run_id="r",
+            collector_payloads={
+                "identity": {"groups": {"value": [{"id": "shared", "displayName": "Shared"}]}},
+                "conditional_access": {"conditionalAccessPolicies": {"value": policies}},
+            },
+        )
+
+    graph_by_name = []
+    for policies in (rows, rows[::-1]):
+        snapshot = normalized(policies)
+        graph = {policy["display_name"]: policy for policy in snapshot["conditional_access_graph"]["records"]}
+        assert set(graph) == {"group-a", "group-b"}
+        for name, policy in graph.items():
+            assert [edge["target_id"] for edge in policy["relationships"]] == [name, "shared"]
+        assert {edge["target_id"] for edge in snapshot["relationships"]["records"]} == {"group-a", "group-b", "shared"}
+        assert len(snapshot["relationships"]["records"]) == 3
+        assert snapshot["snapshot"]["normalization_incomplete_sections"] == ["conditional_access.conditionalAccessPolicies"]
+        graph_by_name.append(graph)
+    assert graph_by_name[0] == graph_by_name[1]
