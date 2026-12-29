@@ -96,7 +96,7 @@ Write-Output $rows.Count
     assert int(result.stdout.strip()) == len(cases)
 
 
-def test_only_whole_executable_units_are_exempt_from_word_limit():
+def test_only_whole_executable_units_are_exempt_from_word_limit(monkeypatch):
     import sys
     sys.path.insert(0, str(ROOT / 'tests'))
     from explainer_checks.chk_e import check_e
@@ -120,6 +120,21 @@ def test_only_whole_executable_units_are_exempt_from_word_limit():
     out = Output(obj={'explanation': 'The requirement differs from the baseline.', 'remediation_steps': [command], 'evidence_refs': ['e0']})
     for check in (check_s, check_e, check_e3):
         assert check(ctx, out)['pass'], check(ctx, out)
+    recognition_calls = []
+    recognise = ctx.whole_command
+
+    def count_recognition(step):
+        recognition_calls.append(step)
+        return recognise(step)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ctx, 'whole_command', count_recognition)
+        steps = [command, '# New heading', 'Read https://example.invalid/docs', 'Review settings\x07', command]
+        checked = check_s(ctx, Output(obj=dict(out.obj, remediation_steps=steps, evidence_refs=['e0', 'e0'])))
+    assert recognition_calls == steps
+    assert [failure['code'] for failure in checked['failures']] == [
+        'refs_duplicate', 'markdown_heading', 'url', 'control_character',
+    ]
     assert not check_s(ctx, Output(obj=dict(out.obj, remediation_steps=[command] * 7)))['pass']
     from azure_tenant_audit.explainer.render import _validate_output
     _validate_output(out.obj, 'not_met', command_units=[command])

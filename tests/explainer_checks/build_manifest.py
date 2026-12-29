@@ -33,13 +33,28 @@ def input_pins():
     return pins
 
 
+def mutation_pins(rows):
+    by_group = collections.Counter()
+    by_benign = collections.Counter()
+    types = set()
+
+    def counted_rows():
+        for row in rows:
+            by_group[row["group"]] += 1
+            by_benign[row["benign"]] += 1
+            types.add(row["mutant"])
+            yield row
+
+    digest = corpus.stream_sha256(counted_rows())
+    return {"rows": sum(by_benign.values()), "harmful": by_benign[False], "benign": by_benign[True],
+            "types": len(types), "by_group": dict(sorted(by_group.items())), "stream_sha256": digest}
+
+
 def build():
     old = corpus.load_manifest() if corpus.MANIFEST.exists() else {}
     testset = corpus.testset()
     pairs = corpus.base_pairs()
-    rows = list(corpus.mutation_rows())
     vectors = pool.pool()
-    harmful = [r for r in rows if not r["benign"]]
     return {
         "schema_version": 1,
         "note": "Pins for generated test material. Nothing listed here is stored: the pool is the allowed value-rule vector "
@@ -54,10 +69,7 @@ def build():
         "pairs": {"base": len(pairs), "shared": len(corpus.shared_pairs()), "twins_per_pair": 5,
                   "by_verdict": dict(sorted(collections.Counter(p["prompt"]["record"]["verdict"] for p in pairs).items())),
                   "stream_sha256": corpus.stream_sha256(corpus.pair_rows_for_manifest())},
-        "mutations": {"rows": len(rows), "harmful": len(harmful), "benign": len(rows) - len(harmful),
-                      "types": len({r["mutant"] for r in rows}),
-                      "by_group": dict(sorted(collections.Counter(r["group"] for r in rows).items())),
-                      "stream_sha256": corpus.stream_sha256(rows),
+        "mutations": {**mutation_pins(corpus.mutation_rows()),
                       "known_misses": old.get("mutations", {}).get("known_misses", []),
                       "known_miss_note": old.get("mutations", {}).get("known_miss_note", "")},
     }
