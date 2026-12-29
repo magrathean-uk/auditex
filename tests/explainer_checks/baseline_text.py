@@ -32,6 +32,18 @@ def plain(s):
     return re.sub(r"\s+", " ", s).strip()
 
 
+
+def fence_after(line, fence):
+    """The active Markdown fence after this line, independent of the product reader."""
+    match = re.fullmatch(r"(`{3,}|~{3,})(.*)", line.strip())
+    if match is None:
+        return fence
+    marker, suffix = match.groups()
+    if fence is None:
+        return marker
+    return None if marker.startswith(fence) and not suffix.strip() else fence
+
+
 def load(read_text):
     """Parse a {relative_file: raw_markdown} mapping, or callable plus .files.
 
@@ -44,17 +56,18 @@ def load(read_text):
         if filename.rsplit("/", 1)[-1] == "removedpolicies.md":
             continue
         cur = None
-        fence = False
+        fence = None
         for line in read(filename).splitlines():
-            m = _HEAD.match(line)
-            if m:
-                cur = (m[1], bool(m[2]))
-                (instr if cur[1] else pols).setdefault(cur[0], [])
-                fence = False
-                continue
-            if _ANYHEAD.match(line):
-                cur = None
-                continue
+            if fence is None:
+                m = _HEAD.match(line)
+                if m:
+                    cur = (m[1], bool(m[2]))
+                    (instr if cur[1] else pols).setdefault(cur[0], [])
+                    continue
+                if _ANYHEAD.match(line):
+                    cur = None
+                    continue
+            fence = fence_after(line, fence)
             if cur is None:
                 continue
             (instr if cur[1] else pols)[cur[0]].append(line)
@@ -74,7 +87,7 @@ def load(read_text):
             if line.strip():
                 stmt.append(plain(line))
         lines = []
-        fence = False
+        fence = None
         cur_item = None
         item_start = re.compile(r"^\s*(?:\d+\.|[-*])\s+")
 
@@ -87,9 +100,10 @@ def load(read_text):
                 cur_item = None
         for line in instr.get(pid, []):
             st = line.strip()
-            if st.startswith("```"):
+            next_fence = fence_after(line, fence)
+            if next_fence != fence:
                 flush()
-                fence = not fence
+                fence = next_fence
                 continue
             if "<pre>" in st or "</pre>" in st:
                 st = re.sub(r"</?pre>", "", st).strip()
@@ -138,20 +152,21 @@ def instruction_range(raw, policy_id, labels=None):
     labels=None keeps the preamble as well as every numbered item. This tests
     ranges, rather than merely proving a chosen substring exists in a target.
     """
-    lines, active, selected, fence = [], False, labels is None, False
+    lines, active, selected, fence = [], False, labels is None, None
     labels = None if labels is None else set(labels)
     for line in raw.splitlines():
-        heading = _HEAD.match(line)
-        if heading:
-            active = heading[1] == policy_id and bool(heading[2])
-            continue
-        if active and _ANYHEAD.match(line):
-            break
+        if fence is None:
+            heading = _HEAD.match(line)
+            if heading or _ANYHEAD.match(line):
+                if active:
+                    break
+                active = bool(heading and heading[1] == policy_id and heading[2])
+                continue
+        in_fence = fence is not None
+        fence = fence_after(line, fence)
         if not active:
             continue
-        if line.strip().startswith('```'):
-            fence = not fence
-        numbered = None if fence else re.match(r'^(\d+)\.\s+', line)
+        numbered = re.match(r'^(\d+)\.\s+', line) if not in_fence and fence is None else None
         if numbered and labels is not None:
             selected = numbered[1] in labels
         if selected:

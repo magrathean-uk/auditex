@@ -151,6 +151,17 @@ def test_classifier(verdict, text, want, note):
     assert result["pass"] is want, (note, result)
 
 
+
+@pytest.mark.parametrize("verdict", ["met", "not_met", "not_assessed", "not_applicable"])
+@pytest.mark.parametrize("apostrophe", ["'", "’"])
+def test_cant_has_the_same_verdict_and_no_conclusion_phrases_as_cannot(verdict, apostrophe):
+    full = "The evidence is missing. This policy cannot be assessed."
+    contraction = full.replace("cannot", f"can{apostrophe}t")
+    assert vc.verdict_words(contraction) == vc.verdict_words(full)
+    expected = verdict == "not_assessed"
+    assert run(verdict, contraction)["pass"] is run(verdict, full)["pass"] is expected
+
+
 def test_quoted_requirement_exempt_and_reported():
     req = "The tenant is compliant with the policy if X is less than or equal to one."
     result = run("not_met", "What the evidence shows: x is wrong. That differs from the baseline requirement: " + req, requirement=req)
