@@ -405,10 +405,9 @@ def _organization(run_dir: Path) -> dict[str, Any]:
     return {}
 
 
-def _tenant_meta(run_dir: Path, manifest: dict[str, Any]) -> dict[str, Any]:
-    from .run_bundle import RunBundle
-
-    metadata = RunBundle(run_dir).metadata()
+def _tenant_meta(bundle: RunBundle, manifest: dict[str, Any]) -> dict[str, Any]:
+    run_dir = bundle.run_dir
+    metadata = bundle.metadata()
     organization = _organization(run_dir)
     domain = ""
     for row in _records(_read_json(run_dir / "normalized" / "domain_hybrid_objects.json", {})):
@@ -485,10 +484,13 @@ def _section_gap_text(gap: dict[str, Any]) -> str:
     return f"{_text(gap.get('section')) or 'section'} ({why}{count})"
 
 
-def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict[str, Any]) -> list[dict[str, Any]]:
+def _collector_rows(
+    run_dir: Path, manifest: dict[str, Any], data_handling: dict[str, Any], *, bundle: RunBundle | None = None,
+) -> list[dict[str, Any]]:
+    bundle = bundle if bundle is not None else RunBundle(run_dir)
     selected = collector_names(manifest.get("selected_collectors")) or collector_names(data_handling.get("collectors"))
     # One that a preflight found blocked, or that an earlier session of a resumed run read, was selected as well.
-    selected = list(dict.fromkeys([*selected, *selected_collectors(RunBundle(run_dir))]))
+    selected = list(dict.fromkeys([*selected, *selected_collectors(bundle)]))
     definitions = collector_definitions()
     preset = _text(manifest.get("collector_preset"))
     # A run that records no selection cannot say what it left out.
@@ -498,14 +500,14 @@ def _collector_rows(run_dir: Path, manifest: dict[str, Any], data_handling: dict
     coverage = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "coverage_ledger.json", {}))}
     capability = {_text(row.get("collector")): row for row in _records(_read_json(run_dir / "normalized" / "capability_matrix.json", {}))}
     offline = _text(manifest.get("mode")) == "offline"
-    _, readiness = RunBundle(run_dir).live_readiness()
+    _, readiness = bundle.live_readiness()
     untrusted_rows = readiness.get("cannot_trust") if isinstance(readiness, dict) else []
     untrusted = {_text(name) for name in untrusted_rows} if isinstance(untrusted_rows, list) else set()
     read_coverage = _read_json(run_dir / "coverage.json", [])
     successful_reads = collectors_with_successful_reads(read_coverage)
     section_gaps = _section_gaps(manifest)
     # A Microsoft 365 probe writes no ledger; its summary says of each surface whether the sample could be read.
-    probed = {_text(row.get("name")): row for row in RunBundle(run_dir).summary().get("collectors") or [] if isinstance(row, dict)}
+    probed = {_text(row.get("name")): row for row in bundle.summary().get("collectors") or [] if isinstance(row, dict)}
     rows = []
     for name in universe:
         definition = definitions.get(name) if isinstance(definitions.get(name), dict) else {}
@@ -1361,11 +1363,15 @@ def _path_headline(foothold: str, target: str, hop_count: int) -> str:
 @guarded_operation
 def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     """Return the explorer payload for one finalized run directory."""
-    run_dir = Path(run_dir)
-    current_context().bind_run(run_dir)
+    path = Path(run_dir)
+    current_context().bind_run(path)
+    return _build_explorer_data(RunBundle(path))
+
+
+def _build_explorer_data(bundle: RunBundle) -> dict[str, Any]:
     from .run_bundle import summarize_recomputed_validation
 
-    bundle = RunBundle(run_dir)
+    run_dir = bundle.run_dir
     manifest = bundle.manifest()
     pack_path, report_pack = bundle.report_pack()
     if manifest.get("report_pack_path") and pack_path and bundle.unreadable_finding_source() == pack_path.relative_to(run_dir).as_posix():
@@ -1400,7 +1406,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
     detection_raw = report_pack.get("detection_coverage") if isinstance(report_pack.get("detection_coverage"), dict) else {}
     detection = _detection(detection_raw, run_dir)
     baselines = _baselines(report_pack.get("baseline_alignment") if isinstance(report_pack.get("baseline_alignment"), dict) else {})
-    collectors = _collector_rows(run_dir, manifest, data_handling)
+    collectors = _collector_rows(run_dir, manifest, data_handling, bundle=bundle)
     # A retired collector of an older run keeps its row; the counts are those of the collectors that can be selected.
     counted = [row for row in collectors if row["collector"] not in RETIRED_COLLECTORS]
     coverage = {
@@ -1487,7 +1493,7 @@ def build_explorer_data(run_dir: Path | str) -> dict[str, Any]:
         "platform_label": {"m365": "Microsoft 365", "google_workspace": "Google Workspace"}.get(platform, _humanise(platform)),
         "plane": _text(manifest.get("plane")),
         "preset": preset,
-        "meta": _tenant_meta(run_dir, manifest),
+        "meta": _tenant_meta(bundle, manifest),
         "synthetic": synthetic,
         "provenance": provenance,
         "contract_valid": bool(validation.get("valid")) and recomputed.get("valid") is not False,
@@ -1557,12 +1563,14 @@ def _identity_guard(runs: list[dict[str, Any]]) -> dict[str, Any]:
     return gate
 
 
-def _classify_pair(before_dir: Path, after_dir: Path) -> dict[str, Any] | None:
+def _classify_pair(before: Path | RunBundle, after: Path | RunBundle) -> dict[str, Any] | None:
     """The comparison's own classification of the two run folders (``auditex compare``), or ``None`` when unavailable."""
     from .compare import _finding_delta_and_drift
 
+    left = before if isinstance(before, RunBundle) else RunBundle(before)
+    right = after if isinstance(after, RunBundle) else RunBundle(after)
     try:
-        delta, _ = _finding_delta_and_drift({"path": str(before_dir)}, {"path": str(after_dir)}, include_rename_matches=True)
+        delta, _ = _finding_delta_and_drift({"_bundle": left}, {"_bundle": right}, include_rename_matches=True)
     except UnsafeRunFileError:
         raise
     except (OSError, ValueError, KeyError, TypeError):
@@ -1764,7 +1772,8 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
         raise ExplorerCompareError("at least one run directory is required")
     for path in dirs:
         current_context().bind_run(path)
-    runs = [build_explorer_data(path) for path in dirs]
+    bundles = [RunBundle(path) for path in dirs]
+    runs = [_build_explorer_data(bundle) for bundle in bundles]
     if len(runs) > 1:
         _identity_guard(runs)
     primary = runs[0]
@@ -1775,8 +1784,7 @@ def build_explorer_bundle(run_dirs: Path | str | Sequence[Path | str]) -> dict[s
     else:
         order = list(range(len(runs)))
     ordered = [runs[index] for index in order]
-    ordered_dirs = [dirs[index] for index in order]
-    classification = _classify_pair(ordered_dirs[0], ordered_dirs[-1]) if len(ordered) > 1 else None
+    classification = _classify_pair(bundles[order[0]], bundles[order[-1]]) if len(ordered) > 1 else None
     return {
         "format": "auditex-explorer",
         "format_version": FORMAT_VERSION,

@@ -463,6 +463,29 @@ def test_comparison_marks_each_legacy_run_without_hashes_unverified(tmp_path: Pa
     assert "Bundle check passed" not in text
 
 
+def test_explorer_reuses_the_same_bundle_for_each_runs_projection_and_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from auditex import explorer
+    from auditex.run_bundle import RunBundle
+
+    first = _comparison_run(tmp_path, "first", "2026-10-01T00:00:00Z", [])
+    second = _comparison_run(tmp_path, "second", "2026-10-02T00:00:00Z", [])
+    created = []
+
+    class MeasuredBundle(RunBundle):
+        def __init__(self, run_dir: Path) -> None:
+            super().__init__(run_dir)
+            created.append(run_dir)
+
+    monkeypatch.setattr(explorer, "RunBundle", MeasuredBundle)
+
+    bundle = explorer.build_explorer_bundle([first, second])
+
+    assert created == [first, second]
+    assert (bundle["compare"]["a"]["run_id"], bundle["compare"]["b"]["run_id"]) == ("first", "second")
+
+
 @needs_node
 @pytest.mark.parametrize("location", ["default", "relocated", "conflicting-default"])
 def test_complete_explorer_reads_insights_and_illustrative_sequences_from_the_admitted_pack(tmp_path: Path, location: str) -> None:

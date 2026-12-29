@@ -188,10 +188,9 @@
     return h('span', { 'class': 'ax-pill pc-ok', title: 'Evidence: every reference resolves to a record in this run' }, icon('check', 14, { sw: 2 }), h('span', { 'class': 'ax-sr', text: STATUS.supported[2] }));
   }
   function fwTag(label, code) { return h('span', { 'class': 'ax-fwtag' }, h('span', { 'class': 'k', text: label }), h('span', { 'class': 'v', text: code })); }
-  function statTile(label, value, sub, tone, unit) {
+  function statTile(label, value, sub, tone) {
     return bp('div', 'ax-tile', null,
-      h('span', { 'class': 'lab', text: label }),
-      h('span', { 'class': 'val' }, h('span', { 'class': 'v' + (tone ? ' ' + tone : ''), text: value }), unit ? h('span', { 'class': 'u', text: unit }) : null),
+      h('span', { 'class': 'lab', text: label }), h('span', { 'class': 'val' }, h('span', { 'class': 'v' + (tone ? ' ' + tone : ''), text: value })),
       sub ? h('span', { 'class': 'sub', text: sub }) : null);
   }
   function meter(verified, total, okLabel, gapLabel) {
@@ -329,7 +328,6 @@
       fwKeys: fwKeys,
       supported: findings.filter(function (f) { return f.proof === 'supported'; }).length,
       proofCount: function (state) { return findings.filter(function (f) { return (f.proof || 'missing') === state; }).length; },
-      paths: r.attack_paths || [],
       routes: (r.attack_paths || []).filter(function (p) { return p.kind !== 'sequence'; }),
       sequences: (r.attack_paths || []).filter(function (p) { return p.kind === 'sequence'; })
     };
@@ -724,8 +722,7 @@
     sec.appendChild(frame);
 
     // What is on the page: the filter signature it was built for, the severity groups and the findings in them.
-    var drawn = { sig: null, groups: {}, items: [] };
-    CARDS = {};
+    var drawn = { sig: null, groups: {}, items: [], matches: null };
     function byId(id) { return drawn.items.filter(function (f) { return f.id === id; })[0] || null; }
     function swapCard(f) {
       var old = f && CARDS[f.id];
@@ -804,12 +801,9 @@
       g = drawn.groups[sv] = { el: el, cnt: cnt };
       return g;
     }
-    function refresh(focusFinding) {
-      if (pendingFind) { clearTimeout(pendingFind); pendingFind = null; }
-      SEVS.forEach(function (sv) { if (chipEls[sv]) chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
+    function matchingFindings(all, q) {
       // One pass over the run: what matches, how many per severity, and what each severity chip would add.
-      // A print is the whole selected run (see filtered()): no search or filter narrows it.
-      var all = S.printing, q = all ? '' : S.q.trim().toLowerCase(), rows = [], rowSev = {}, facet = {};
+      var rows = [], rowSev = {}, facet = {};
       m.findings.forEach(function (f) {
         if (!all && !matchesBase(f, q)) return;
         facet[f.severity] = (facet[f.severity] || 0) + 1;
@@ -817,6 +811,16 @@
         rows.push(f);
         rowSev[f.severity] = (rowSev[f.severity] || 0) + 1;
       });
+      return { rows: ordered(rows), rowSev: rowSev, facet: facet };
+    }
+    function refresh(focusFinding) {
+      if (pendingFind) { clearTimeout(pendingFind); pendingFind = null; }
+      SEVS.forEach(function (sv) { if (chipEls[sv]) chipEls[sv].setAttribute('aria-pressed', S.sev.indexOf(sv) >= 0 ? 'true' : 'false'); });
+      // A print is the whole selected run. Showing more keeps the same filtered and sorted findings.
+      var all = S.printing, q = all ? '' : S.q.trim().toLowerCase();
+      var sig = JSON.stringify([q, S.sev.slice().sort(), S.area, S.fw, S.status, all, S.sort, S.dir]);
+      var matches = drawn.sig === sig ? drawn.matches : matchingFindings(all, q);
+      var rows = matches.rows, rowSev = matches.rowSev, facet = matches.facet;
       var scoped = !all && !!(q || S.area || S.fw || S.status);
       SEVS.forEach(function (sv) {
         if (!chipEls[sv]) return;
@@ -824,7 +828,6 @@
         chipCnt[sv].textContent = String(n);
         chipEls[sv].disabled = n === 0 && S.sev.indexOf(sv) < 0;
       });
-      rows = ordered(rows);
       Object.keys(sorts).forEach(function (k) {
         var on = S.sort === k;
         sorts[k].btn.classList.toggle('on', on); sorts[k].btn.classList.toggle('up', on && S.dir > 0);
@@ -838,14 +841,13 @@
         + (rows.length !== total ? ' (' + rows.length + ' match)' : '');
       clearBtn.hidden = all || !(q || S.sev.length || S.area || S.fw || S.status);
 
-      var sig = JSON.stringify([q, S.sev.slice().sort(), S.area, S.fw, S.status, S.printing, S.sort, S.dir]);
       var fresh = limited;
       if (drawn.sig === sig && drawn.items.length <= limited.length && drawn.items.every(function (f, i) { return limited[i] === f; })) {
         fresh = limited.slice(drawn.items.length);   // same filters, a longer limit: only the new cards are built
       } else {
         clear(list); drawn.groups = {}; CARDS = {};
       }
-      drawn.sig = sig; drawn.items = limited;
+      drawn.sig = sig; drawn.items = limited; drawn.matches = matches;
       var focusButton = null;
       fresh.forEach(function (f) {
         var g = groupFor(f.severity, rowSev[f.severity] || 0);
@@ -1396,6 +1398,8 @@
   }
   function renderAll(animate) {
     if (pendingFind) { clearTimeout(pendingFind); pendingFind = null; }
+    // A full redraw detaches the previous findings view and its callbacks.
+    CARDS = {}; findingsHook = null; findingsLayout = null;
     DOC.setAttribute('data-theme', S.printing ? 'light' : S.theme);
     renderChrome();
     renderCover();
