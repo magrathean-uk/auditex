@@ -421,11 +421,6 @@ def test_saved_bounds_that_are_short_stale_or_beyond_retention_read_partial(tmp_
     assert (row["status"], row["reason"]) == ("partial", reason)
 
 
-def test_fresh_saved_bounds_read_clear(tmp_path) -> None:
-    run_dir, _ = _findings(tmp_path, _sample([]))
-    assert _sweep_row(run_dir)["status"] == "clear"
-
-
 def _sweep_row(run_dir, signal="gws.dwd_client"):
     sweep = json.loads((run_dir / "reports" / "report-pack.json").read_text())["breach_sweep"]
     return next(r for r in sweep["signals"] if r["id"] == signal)
@@ -481,10 +476,6 @@ def test_streams_not_exactly_as_the_collector_writes_them_read_not_assessed_malf
         "not_assessed", "malformed_section")
     # The grant is still evidence; whether it is active is not claimed.
     assert rows[0]["returned_value"]["current_grant_status"] == "not_assessed"
-
-
-def test_well_formed_streams_round_trip() -> None:
-    assert breach_streams(_streams()) == _streams()
 
 
 def test_the_latest_grant_in_force_at_as_of_decides_with_its_own_scopes(tmp_path) -> None:

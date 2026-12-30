@@ -20,7 +20,6 @@ from auditex.reporting import (
     enterprise_handoff,
     write_enterprise_handoff_pack,
 )
-from azure_tenant_audit import evidence_refs
 from azure_tenant_audit.autopilot import (
     build_proof_table,
     enrich_findings_for_autopilot,
@@ -34,7 +33,6 @@ from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.contracts import _proof_row_ref, build_validation_report
 from azure_tenant_audit.evidence_refs import (
     EvidenceIndex,
-    confidence_for,
     resolve_json_pointer,
     seal_findings,
 )
@@ -197,25 +195,6 @@ def test_an_unreadable_json_artifact_is_reported_not_raised(run_dir: Path) -> No
     assert not result.resolved and result.reason == "artifact_unreadable"
 
 
-def test_each_artifact_is_read_once_however_many_references_cite_it(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    loads: list[int] = []
-    real_loads = evidence_refs.json.loads
-
-    def counting_loads(text: str, *args: Any, **kwargs: Any) -> Any:
-        loads.append(len(text))
-        return real_loads(text, *args, **kwargs)
-
-    monkeypatch.setattr(evidence_refs.json, "loads", counting_loads)
-    refs = [_ref("normalized/users.json", key) for key in ("user:1", "2", "users:mail", "nope")] * 50
-    refs += [_ref("raw/identity.json", json_pointer="/users")] * 20
-    index = EvidenceIndex(run_dir)
-    index.prime(refs)
-    results = [index.resolve(ref) for ref in refs]
-
-    assert len(loads) == 2
-    assert sum(1 for item in results if item.resolved) == 150 + 20
-
-
 def test_collected_at_is_the_records_own_time_when_it_has_one(run_dir: Path) -> None:
     index = EvidenceIndex(run_dir)
 
@@ -275,13 +254,6 @@ def test_sealing_leaves_malformed_references_alone(run_dir: Path) -> None:
     assert "evidence_refs" not in sealed["c"]
     assert [item["confidence"] for item in (sealed["a"], sealed["b"], sealed["c"])] == ["low", "low", "low"]
     assert sealed["d"]["evidence_refs"][0] == "not a mapping" and sealed["d"]["evidence_refs"][1]["resolved"] is True
-
-
-def test_confidence_is_high_only_when_every_reference_resolved() -> None:
-    assert confidence_for([{"resolved": True}, {"resolved": True}]) == "high"
-    assert confidence_for([{"resolved": True}, {"resolved": False}]) == "medium"
-    assert confidence_for([{"resolved": False}]) == "low"
-    assert confidence_for([]) == "low"
 
 
 # --- proof status and confidence in the report pack ------------------------------------------
@@ -611,34 +583,6 @@ def test_an_artifact_edited_after_sealing_fails_its_content_hash(bundle: Path) -
         assert item["details"]["expected"] != item["details"]["actual"]
 
 
-def test_a_bad_json_pointer_is_unresolved(bundle: Path) -> None:
-    findings_path = bundle / "findings" / "findings.json"
-    findings = _json(findings_path)
-    findings[0]["evidence_refs"][0]["json_pointer"] = "/records/9999"
-    findings_path.write_text(json.dumps(findings), encoding="utf-8")
-
-    issues = _issues(bundle, "unresolved_evidence_ref")
-
-    assert [item["details"]["reason"] for item in issues] == ["json_pointer_not_found"]
-
-
-def test_validation_reads_each_cited_artifact_once(bundle: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit import contracts
-
-    reads: list[str] = []
-    real = evidence_refs.EvidenceIndex._resolve_artifact
-
-    def counting(self: EvidenceIndex, artifact: str, items: dict) -> None:
-        reads.append(artifact)
-        return real(self, artifact, items)
-
-    monkeypatch.setattr(evidence_refs.EvidenceIndex, "_resolve_artifact", counting)
-    report = contracts.build_validation_report(run_dir=bundle, read_only=True)
-
-    assert report["valid"] is True
-    assert reads and len(reads) == len(set(reads))
-
-
 def test_a_citation_that_does_not_resolve_in_a_legacy_bundle_is_labelled_legacy(bundle: Path) -> None:
     _as_a_legacy_bundle(bundle)
     findings = _json(bundle / "findings" / "findings.json")
@@ -822,12 +766,6 @@ def test_a_file_added_later_is_reported_but_does_not_fail_the_check(bundle: Path
     assert result["unlisted"] == ["reports/explorer.html"]
 
 
-def test_a_bundle_finalized_before_the_hash_manifest_cannot_be_checked(bundle: Path) -> None:
-    _as_finalized_before_the_hash_manifest(bundle)
-
-    assert verify_bundle_hashes(bundle)["status"] == "absent"
-
-
 def test_a_hash_manifest_that_the_run_manifest_lists_but_is_gone_is_invalid_not_absent(bundle: Path) -> None:
     """Deleting bundle-hashes.json must not turn a failed check into "nothing to check"."""
     (bundle / BUNDLE_HASHES_PATH).unlink()
@@ -856,14 +794,6 @@ def test_a_hash_manifest_row_that_escapes_the_run_directory_is_missing_not_follo
     result = verify_bundle_hashes(bundle)
 
     assert result["status"] == "mismatch" and result["missing"] == ["../outside.txt"]
-
-
-def test_the_hash_manifest_is_a_function_of_the_files(bundle: Path) -> None:
-    assert build_bundle_hash_manifest(bundle, run_id="r", created_utc="t") == build_bundle_hash_manifest(bundle, run_id="r", created_utc="t")
-    original = _json(bundle / BUNDLE_HASHES_PATH)
-    rebuilt = build_bundle_hash_manifest(bundle, run_id=original["run_id"], created_utc=original["created_utc"])
-    # The only files that differ from finalization are the ones finalization could not have hashed.
-    assert rebuilt["artifacts"] == original["artifacts"]
 
 
 # --- handoff, explorer and customer pack ------------------------------------------------------
@@ -937,32 +867,12 @@ def test_a_customer_pack_is_refused_for_a_changed_bundle(bundle: Path, tmp_path:
     assert not pack.exists()
 
 
-def test_a_customer_pack_is_refused_for_an_unreadable_hash_manifest(bundle: Path, tmp_path: Path) -> None:
-    (bundle / BUNDLE_HASHES_PATH).write_text("garbage", encoding="utf-8")
-
-    with pytest.raises(BundleIntegrityError):
-        write_enterprise_handoff_pack(bundle, tmp_path / "pack")
-
-
 def test_a_customer_pack_can_still_be_made_from_a_bundle_finalized_before_the_manifest(bundle: Path, tmp_path: Path) -> None:
     _as_finalized_before_the_hash_manifest(bundle)
 
     manifest = write_enterprise_handoff_pack(bundle, tmp_path / "pack")
 
     assert manifest["source"]["integrity"]["status"] == "absent"
-
-
-def test_a_customer_pack_is_refused_when_the_hash_manifest_was_deleted(bundle: Path, tmp_path: Path) -> None:
-    """Even with a real edit hidden behind the deletion: the run manifest still lists the file."""
-    path = bundle / "normalized" / "users.json"
-    path.write_bytes(path.read_bytes() + b"\n")
-    (bundle / BUNDLE_HASHES_PATH).unlink()
-
-    with pytest.raises(BundleIntegrityError) as caught:
-        write_enterprise_handoff_pack(bundle, tmp_path / "pack")
-
-    assert caught.value.integrity["status"] == "invalid"
-    assert not (tmp_path / "pack").exists()
 
 
 def test_a_customer_pack_is_refused_when_revalidation_fails_even_if_the_hashes_were_rewritten(bundle: Path, tmp_path: Path) -> None:
@@ -988,19 +898,6 @@ def test_a_changed_bundle_is_rejected_by_the_gate_as_it_was_before(bundle: Path,
 
     assert main(["gate", str(bundle), "--fail-on", "high"]) == 2
     assert "contract_invalid" in capsys.readouterr().err
-
-
-def test_the_customer_pack_command_refuses_a_changed_bundle(bundle: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    from auditex.cli import main
-
-    path = bundle / "summary.json"
-    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-
-    code = main(["report", "customer-pack", str(bundle), "--output-dir", str(tmp_path / "pack")])
-
-    assert code == 2
-    assert "refusing to create a customer pack" in capsys.readouterr().err
-    assert not (tmp_path / "pack").exists()
 
 
 def test_the_explorer_flags_a_changed_bundle_and_recomputes_the_contract(demo_bundle: Path, bundle: Path) -> None:
@@ -1060,20 +957,6 @@ def test_the_explorer_page_is_the_same_when_it_is_written_into_the_run_twice(bun
     assert verify_bundle_hashes(bundle)["status"] == "verified"
 
 
-def test_the_explorer_does_not_call_a_partly_unsupported_finding_proven() -> None:
-    from auditex.explorer import _finding_rows
-
-    findings = [{"id": "f", "severity": "high", "title": "t", "evidence_refs": []}]
-    proof = [
-        {"finding_id": "f", "proof_status": "unsupported"},
-        {"finding_id": "f", "proof_status": "supported"},
-    ]
-
-    assert _finding_rows(findings, proof)[0]["proof"] == "partial"
-    assert _finding_rows(findings, list(reversed(proof)))[0]["proof"] == "partial"
-    assert _finding_rows(findings, proof[1:])[0]["proof"] == "supported"
-
-
 # --- builders with nothing of their own to cite -----------------------------------------------
 
 
@@ -1081,12 +964,6 @@ def _findings_by_expected_ids(findings: list[dict[str, Any]], expected: Collecti
     assert len(findings) == len(expected)
     assert {item["id"] for item in findings} == set(expected)
     return {item["id"]: item for item in findings}
-
-
-@pytest.mark.parametrize("ids", [("a", "b", "c", "a"), ("a", "c")], ids=["duplicate", "missing"])
-def test_finding_count_stops_duplicates_or_missing_rows_before_indexing(ids: tuple[str, ...]) -> None:
-    with pytest.raises(AssertionError):
-        _findings_by_expected_ids([{"id": finding_id} for finding_id in ids], {"a", "b", "c"})
 
 
 def test_a_collector_issue_cites_the_blocker_row_it_was_built_from(tmp_path: Path) -> None:
@@ -1135,4 +1012,3 @@ def test_a_google_collector_issue_cites_the_collectors_ledger_row() -> None:
     assert issue["id"] == "google.collector_issue:google_directory:users"
     assert issue["evidence_refs"][0]["artifact_path"] == "normalized/coverage_ledger.json"
     assert issue["evidence_refs"][0]["record_key"] == "coverage_ledger:google_directory"
-

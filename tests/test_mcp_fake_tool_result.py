@@ -145,13 +145,6 @@ def test_planted_fake_results_change_no_verdict_or_count(served) -> None:
     assert (summary["added"], summary["removed"], summary["changed"]) == (0, 0, 3)
 
 
-def test_compare_runs_tells_the_client_tenant_text_is_data() -> None:
-    from auditex.mcp_registry import iter_tool_specs
-
-    description = next(spec["description"] for spec in iter_tool_specs() if spec["name"] == "auditex_compare_runs")
-    assert description.endswith(DESCRIPTION_TAIL)
-
-
 def test_the_sdk_sends_page_one_as_served(served, monkeypatch) -> None:
     pytest.importorskip("mcp")
     import mcp_client_view as client

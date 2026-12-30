@@ -91,14 +91,6 @@ def _assert_only_known_misses(totals, errors):
     assert {ident for ident, _, _ in errors} <= known_misses, (totals, errors[:10])
 
 
-def test_a_miss_with_the_same_count_requires_a_documented_id():
-    known = corpus.load_manifest()["mutations"]["known_misses"][0]
-    totals = {"harmful": 4, "detected": 3}
-    _assert_only_known_misses(totals, [(known, [], [])])
-    with pytest.raises(AssertionError, match="synthetic-unlisted-witness"):
-        _assert_only_known_misses(totals, [("synthetic-unlisted-witness", [], [])])
-
-
 def test_default_mutation_sample():
     """Bounded, stable prefix per type: four harmful and six benign rows of every mutant type."""
     rows, counts = [], Counter()

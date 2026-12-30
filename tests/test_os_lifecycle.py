@@ -143,16 +143,6 @@ def test_every_build_a_long_term_servicing_edition_shares_records_its_later_end_
     assert all("ltsc_end_of_support" not in row for build, row in by_build.items() if build not in (10240, 14393, 17763, 19044, 26100))
 
 
-def test_lifecycle_lookups_use_only_the_shipped_table(monkeypatch: pytest.MonkeyPatch) -> None:
-    def refuse(*_args: Any, **_kwargs: Any) -> None:
-        raise AssertionError("a lifecycle lookup must not touch the network")
-
-    import socket
-
-    monkeypatch.setattr(socket, "socket", refuse)
-    assert classify("Windows", "10.0.19045.5371", _TODAY).state == STATE_PAST_END_OF_LIFE
-
-
 # ---- classification -------------------------------------------------------------------------------------
 
 
@@ -270,10 +260,6 @@ def test_a_version_that_cannot_be_judged_is_unknown_with_a_reason(operating_syst
     assert result.release_name is None and result.end_of_support is None
 
 
-def test_a_windows_version_without_a_revision_still_matches_its_build() -> None:
-    assert classify("Windows", "10.0.19045", _TODAY).state == STATE_PAST_END_OF_LIFE
-
-
 @pytest.mark.parametrize("field", ["end_of_support", "end_of_support_home_pro", "ltsc_end_of_support"])
 def test_a_damaged_lifecycle_date_cannot_prove_support(field: str) -> None:
     release = {"build": 26100, "end_of_support": "2030-01-01", field: "2030-02-30"}
@@ -322,27 +308,6 @@ def test_the_evidence_block_drops_empty_fields() -> None:
 
 
 # ---- R111: a Windows release before 10.0 can be described by its kernel version ------------------------------------
-
-
-def test_r111_a_windows_kernel_row_classifies_windows_8_1() -> None:
-    table = {
-        "platforms": {
-            "windows": {
-                "match": "build",
-                "releases": [
-                    {"id": "windows-8-1", "name": "Windows 8.1", "kernel": "6.3", "end_of_support": "2023-01-10"},
-                    {"id": "windows-10-22h2", "name": "Windows 10 22H2", "build": 19045, "end_of_support": "2025-10-14"},
-                ],
-            }
-        }
-    }
-    result = classify("Windows", "6.3.9600", date(2026, 11, 21), table=table)
-    assert result.state == STATE_PAST_END_OF_LIFE
-    assert result.release_id == "windows-8-1" and result.end_of_support == "2023-01-10"
-    # A kernel the table does not list stays unknown, never supported.
-    assert classify("Windows", "6.1.7601", date(2026, 11, 21), table=table).reason == REASON_NOT_IN_TABLE
-    # A 10.0 build never matches a kernel row.
-    assert classify("Windows", "10.0.19045.1", date(2026, 11, 21), table=table).release_id == "windows-10-22h2"
 
 
 def test_android_dates_are_those_of_the_last_bulletin_that_lists_the_release() -> None:

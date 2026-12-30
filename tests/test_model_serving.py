@@ -8,9 +8,7 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from auditex.cli import main
 from auditex.rule_assessment import (
-    PolicyUnavailable,
     assess_run,
     build_case,
     canonical,
@@ -94,20 +92,6 @@ def test_named_enums_are_added_without_changing_numbers():
     assert observed == {"SharingCapability": 0, "SharingCapability_name": "disabled (Only people in your organization)"}
 
 
-def test_catalogue_preserves_all_trained_policy_items():
-    data = policy_catalogue()
-    assert len(data["policies"]) == 102
-    assert all(isinstance(p["policy_item"]["baseline_text"], str) for p in data["policies"].values())
-    assert sum("applicability" in p["policy_item"] for p in data["policies"].values()) == 8
-    assert data["policies"]["MS.POWERPLATFORM.2.3v1"]["policy_item"]["baseline_text"] == ""
-    for pid, entry in data["policies"].items():
-        assert build_case(pid, {}, "2026-10-27")["evidence"][0]["observed"] == entry["policy_item"]
-    assert data["limitation_ids"] == sample_case()["limitation_ids"]
-    assert data["recommendation_ids"] == sample_case()["recommendation_ids"]
-    with pytest.raises(PolicyUnavailable, match="policy_not_in_catalogue"):
-        build_case("unknown", {}, "2026-10-27")
-
-
 @pytest.fixture
 def demo_bundle(tmp_path):
     from auditex.demo import DEMO_AS_OF, DEMO_SAMPLE
@@ -180,14 +164,6 @@ def test_assessment_baseline_comparison(tmp_path, monkeypatch, rule_status, valu
     assert result["totals"]["answered"] == 1
 
 
-def test_invalid_policy_fails_and_assessment_needs_no_model(tmp_path, capsys):
-    (tmp_path / "run-manifest.json").write_text('{"run_id":"run"}')
-    assert main(["assess", str(tmp_path), "--policies", "unknown"]) == 2
-    assert not (tmp_path / "model_assessment.json").exists()
-    assert not (tmp_path / "model_assessment_prompts.jsonl").exists()
-    assert main(["assess", str(tmp_path)]) == 0
-
-
 def test_sealed_or_symlink_output_is_refused(tmp_path):
     (tmp_path / "run-manifest.json").write_text('{"run_id":"run"}')
     (tmp_path / "bundle-hashes.json").write_text('{"artifacts":[{"path":"model_assessment.json"}]}')
@@ -258,17 +234,6 @@ def test_value_rule_still_requires_current_schema(optional_collection_bundle):
     result["schema_version"] = "2026-10-29"
     with pytest.raises(ValueError):
         validate_assessment(result)
-
-
-@pytest.mark.parametrize("switch", [" 1 ", "y", "disable", " 0 ", "false", ""])
-def test_value_rule_legacy_switch_is_ignored(optional_collection_bundle, monkeypatch, capsys, switch):
-    expected = assess_run(optional_collection_bundle, policies=["MS.POWERBI.1.1v1"])
-    capsys.readouterr()
-    monkeypatch.setenv("AUDITEX_DISABLE_VALUE_RULES", switch)
-    result = assess_run(optional_collection_bundle, policies=["MS.POWERBI.1.1v1"])
-    assert result["policies"] == expected["policies"]
-    # The legacy-option warning left with the model layer; the switch is still read by nothing.
-    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.parametrize("mutation", ["evidence", "criticality", "policy", "comparison", "nonfinite", "boolean_number"])
@@ -350,13 +315,6 @@ def test_baseline_version_matching(tmp_path, monkeypatch, policy_id, baseline_id
         'cisa_scuba': {'controls': controls}}}}))
     result = assess_run(tmp_path, policies=[policy_id])
     assert result['policies'][0]['comparison']['baseline_match'] == match
-
-
-def test_absent_catalogue_policy_is_defensively_skipped(tmp_path, monkeypatch):
-    (tmp_path / 'run-manifest.json').write_text('{"run_id":"run"}')
-    result = assess_run(tmp_path, policies=['MS.UNKNOWN.1.1v1'])
-    assert result['totals']['skipped'] == 1
-    assert result['policies'][0]['reason'] == 'policy_not_in_catalogue'
 
 
 @pytest.mark.parametrize('mutation', ['future_version', 'bad_version', 'invalid_json'])

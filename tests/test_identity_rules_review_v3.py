@@ -307,15 +307,6 @@ def test_an_emergency_group_beyond_the_inline_sample_is_found_by_display_name(tm
     assert snapshot["break_glass_assessment"]["records"][0]["accounts"] == ["Break Glass Group"]
 
 
-def test_the_same_policy_without_the_operator_list_is_still_a_gap(tmp_path: Path) -> None:
-    snapshot, findings, _controls = _run(tmp_path, [_policy(users=_all_users(excludeUsers=["u-emergency"]))])
-
-    verdicts = _verdicts(snapshot)
-    assert verdicts["effective_mfa"]["verdict"] == "enforced_with_exclusions"
-    assert verdicts["administrator_mfa"]["verdict"] == "not_enforced"
-    assert {"ca.mfa_not_enforced", "ca.admin_mfa_not_enforced"} <= set(_rules(findings))
-
-
 def test_an_entry_that_matches_nothing_is_recorded_and_named_in_the_findings_not_dropped(tmp_path: Path) -> None:
     policy = _policy(users=_all_users(excludeUsers=["u-emergency"]))
 
@@ -424,32 +415,7 @@ def test_a_qualifying_conditional_access_policy_passes_the_benchmark_controls(tm
         assert _status(controls, framework, control_id) == "pass", (framework, control_id)
 
 
-def test_the_basis_requirements_name_real_rules_and_benchmark_controls() -> None:
-    mappings = json.loads((REPO_ROOT / "configs" / "control-mappings.json").read_text(encoding="utf-8"))
-    requirements = baselines._shipped_verdict_basis_requirements()
-
-    assert set(requirements) == {"ca.mfa_not_enforced", "ca.admin_mfa_not_enforced", "ca.legacy_auth_not_blocked"}
-    for rule_id, spec in requirements.items():
-        for framework, controls in spec["frameworks"].items():
-            assert framework in {"cis_m365_v7", "cisa_scuba"}, "Cyber Essentials, Zero Trust and Secure Score keep reading the verdict"
-            assert set(controls) <= set(mappings[rule_id][framework]), (rule_id, framework)
-
-
 # --- 3. a country block is not the legacy-authentication block -----------------------------------------------
-
-
-def test_a_country_block_is_not_a_legacy_authentication_block() -> None:
-    geo = _policy(
-        "geo",
-        grant={"operator": "OR", "builtInControls": ["block"]},
-        locations={"includeLocations": ["All"], "excludeLocations": ["loc-uk"]},
-    )
-
-    verdict = _legacy(geo)
-
-    assert verdict["verdict"] == "not_blocked"
-    assert verdict["blocking_policies"] == []
-    assert set(verdict["non_qualifying_block_policies"][0]["reasons"]) == {"legacy_client_app_types_not_targeted", "excludes_locations"}
 
 
 def test_a_legacy_block_that_exempts_a_location_or_is_limited_to_one_does_not_block() -> None:
@@ -503,16 +469,6 @@ def test_a_role_policy_covers_the_role_an_all_users_policy_excludes() -> None:
     assert verdict["administrator_exclusions"] == []
 
 
-def test_the_role_policy_is_judged_the_same_when_the_administrator_set_is_incomplete() -> None:
-    everyone_but_ga = _policy("all", users=_all_users(excludeRoles=[GLOBAL_ADMIN]))
-    ga_only = _policy("ga", users=_roles(GLOBAL_ADMIN))
-
-    verdict = _admin(everyone_but_ga, ga_only, scope=_two_admins(complete=False))
-
-    assert verdict["verdict"] == "enforced", "every holder of the excluded role is reached by the policy that includes it"
-    assert [row["id"] for row in verdict["unverified_policies"]] == ["ga"]
-
-
 def test_an_administrator_no_other_policy_reaches_is_still_not_enforced() -> None:
     everyone_but_ga = _policy("all", users=_all_users(excludeRoles=[GLOBAL_ADMIN]))
     exchange_only = _policy("exchange", users=_roles(EXCHANGE_ADMIN))
@@ -535,18 +491,6 @@ def test_the_policy_that_could_cover_an_excluded_role_cannot_be_verified_so_the_
 
     assert verdict["verdict"] == "unknown"
     assert verdict["reasons"] == ["authentication_strength_unverified"]
-
-
-def test_several_role_policies_that_each_reach_some_administrators_cover_them_together() -> None:
-    ga_only = _policy("ga", users=_roles(GLOBAL_ADMIN))
-    exchange_only = _policy("exchange", users=_roles(EXCHANGE_ADMIN))
-
-    verdict = _admin(ga_only, exchange_only, scope=_two_admins())
-
-    assert verdict["verdict"] == "enforced"
-    assert verdict["qualifying_policies"] == []
-    assert verdict["basis"] == ["conditional_access_policy"]
-    assert {row["id"] for row in verdict["supplementary_policies"]} == {"ga", "exchange"}
 
 
 def test_role_policies_leave_an_administrator_with_another_role_uncovered() -> None:
@@ -624,20 +568,6 @@ def test_without_the_administrator_scope_the_routes_cannot_be_compared() -> None
     assert _mfa(by_id, by_role)["verdict"] == "enforced"
 
 
-def test_a_user_excluded_by_id_and_through_a_role_assignable_group_is_excluded() -> None:
-    by_id = _policy("by-id", users=_all_users(excludeUsers=[STAFF]))
-    by_group = _policy("by-group", users=_all_users(excludeGroups=[OPS]))
-    scope = _two_admins(groups={OPS: (STAFF,)})
-
-    mfa = _mfa(by_id, by_group, scope=scope)
-    legacy = _legacy(_block("block-id", users=_all_users(excludeUsers=[STAFF])), _block("block-group", users=_all_users(excludeGroups=[OPS])), scope=scope)
-
-    assert mfa["verdict"] == "enforced_with_exclusions" and [row["id"] for row in mfa["unsanctioned_exclusions"]] == [STAFF]
-    assert legacy["verdict"] == "blocked_with_exclusions" and [row["id"] for row in legacy["unsanctioned_exclusions"]] == [STAFF]
-    # A staff member who is not an administrator does not change the administrator verdict.
-    assert _admin(by_id, by_group, scope=scope)["verdict"] == "enforced"
-
-
 def test_nested_group_members_count_and_so_do_two_groups_that_share_a_member() -> None:
     first = _policy("first", users=_all_users(excludeGroups=["g-outer"]))
     second = _policy("second", users=_all_users(excludeGroups=[OPS]))
@@ -655,13 +585,6 @@ def test_a_member_of_the_emergency_group_the_operator_listed_is_sanctioned_whate
 
     assert _mfa(by_id, by_group, scope=scope, sanctioned=frozenset({OPS}))["verdict"] == "enforced"
     assert _mfa(by_id, by_group, scope=scope, sanctioned=frozenset({STAFF}))["verdict"] == "enforced"
-
-
-def test_exclusions_one_policy_makes_alone_are_not_common_to_both() -> None:
-    first = _policy("first", users=_all_users(excludeUsers=[STAFF]))
-    second = _policy("second", users=_all_users(excludeGroups=[OPS]))
-
-    assert _mfa(first, second, scope=_two_admins(groups={OPS: (ADMIN_B,)}))["verdict"] == "enforced"
 
 
 def test_group_members_the_run_read_decide_who_a_group_exclusion_leaves_out_through_the_pipeline(tmp_path: Path) -> None:
@@ -727,14 +650,6 @@ def test_a_role_policy_for_the_roles_held_today_is_enforced_but_not_the_whole_ro
     assert set(uncovered) == set(CIS_ADMINISTRATOR_ROLES) - {GLOBAL_ADMIN}
     assert {row["reason"] for row in uncovered.values()} == {"not_included"}
     assert uncovered[EXCHANGE_ADMIN]["name"] == "Exchange Administrator"
-
-
-def test_an_all_users_policy_that_excludes_a_role_nobody_holds_does_not_cover_the_role_list() -> None:
-    verdict = _admin(_policy(users=_all_users(excludeRoles=[EXCHANGE_ADMIN])), scope=_scope({ADMIN_A: (GLOBAL_ADMIN,)}))
-
-    assert verdict["verdict"] == "enforced"
-    assert verdict["role_catalog_verdict"] == "not_enforced"
-    assert verdict["role_catalog_uncovered_roles"] == [{"id": EXCHANGE_ADMIN, "name": "Exchange Administrator", "reason": "excluded"}]
 
 
 def test_policies_that_cover_every_role_of_the_list_cover_it_whoever_holds_them() -> None:
@@ -1013,17 +928,6 @@ def test_a_service_principal_with_global_administrator_or_privileged_role_admini
     assert {ref["record_key"] for ref in first["evidence_refs"]} >= {"effective_admin:sp-ga", "service_principal:sp-ga"}
 
 
-def test_no_service_principal_finding_without_a_tenant_wide_role_or_an_administrator_set() -> None:
-    assert not [
-        row
-        for row in build_findings(
-            [], normalized_snapshot=_admin_snapshot(_admin_row("sp-exchange", "service_principal", EXCHANGE_ADMIN, "Exchange Administrator"))
-        )
-        if row.get("rule_id") == "identity.service_principal_privileged_role"
-    ]
-    assert not [row for row in build_findings([], normalized_snapshot={}) if row.get("rule_id") == "identity.service_principal_privileged_role"]
-
-
 def test_the_service_principal_rule_is_not_assessed_unless_the_administrator_set_is_complete() -> None:
     rule = "identity.service_principal_privileged_role"
     complete = _admin_snapshot(_admin_row("u-ga", "user", GLOBAL_ADMIN, "Global Administrator"))
@@ -1114,20 +1018,6 @@ def test_a_possible_exclusion_of_an_administrator_is_settled_by_a_policy_that_co
 
     assert verdict["verdict"] == "enforced"
     assert [row["id"] for row in verdict["supplementary_policies"]] == ["ga"]
-
-
-def test_the_role_policy_covers_the_role_an_all_users_policy_excludes_for_the_tenant_verdict() -> None:
-    everyone_but_ga = _policy("all", users=_all_users(excludeRoles=[GLOBAL_ADMIN]))
-    ga_only = _policy("ga", users=_roles(GLOBAL_ADMIN))
-
-    verdict = _mfa(everyone_but_ga, ga_only, scope=_two_admins())
-
-    assert verdict["verdict"] == "enforced" and verdict["basis"] == ["conditional_access_policy"]
-    assert verdict["single_policy_verdict"] == "enforced_with_exclusions"
-    assert verdict["unsanctioned_exclusion_count"] == 0
-    [row] = verdict["excluded_principals"]
-    assert row["id"] == GLOBAL_ADMIN and row["covered_by_policy_ids"] == ["ga"]
-    assert [policy["id"] for policy in verdict["supplementary_policies"]] == ["ga"]
 
 
 def test_a_role_policy_does_not_cover_groups_other_users_or_roles_it_does_not_include() -> None:

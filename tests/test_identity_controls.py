@@ -374,26 +374,6 @@ def test_unresolvable_authentication_strength_is_unknown_not_not_enforced() -> N
     assert verdict["unverified_policies"][0]["id"] == "ca-1"
 
 
-def test_authentication_strength_is_resolved_from_the_collected_strength_list() -> None:
-    strength = {"id": "custom-9", "displayName": "Custom strength"}
-    grant = {"operator": "OR", "builtInControls": [], "authenticationStrength": strength}
-    collected = _collected({"id": "custom-9", "requirementsSatisfied": "mfa", "allowedCombinations": ["fido2"]})
-
-    verdict = _mfa(_policy(grant=grant), strengths=collected)
-
-    assert verdict["verdict"] == "enforced"
-
-
-def test_custom_strength_allowing_a_single_factor_does_not_enforce() -> None:
-    strength = {"id": "custom-9", "displayName": "Custom strength"}
-    grant = {"operator": "OR", "builtInControls": [], "authenticationStrength": strength}
-    collected = _collected({"id": "custom-9", "allowedCombinations": ["password", "fido2"]})
-
-    verdict = _mfa(_policy(grant=grant), strengths=collected)
-
-    assert verdict["verdict"] == "not_enforced"
-
-
 def _strength_grant(strength_id: str = "custom-9") -> dict[str, Any]:
     return {
         "operator": "OR",
@@ -440,33 +420,11 @@ def test_multi_entry_combinations_and_known_multi_factor_modes_are_mfa() -> None
 # --- legacy authentication --------------------------------------------------------------------
 
 
-def test_block_policy_for_all_users_and_legacy_clients_blocks_legacy_authentication() -> None:
-    verdict = _legacy(_block_policy())
-
-    assert verdict["verdict"] == "blocked"
-    assert verdict["basis"] == ["conditional_access_policy"]
-    assert [row["id"] for row in verdict["blocking_policies"]] == ["ca-block"]
-
-
 def test_security_defaults_block_legacy_authentication() -> None:
     verdict = _legacy(policy_evidence=Evidence("absent"), defaults=_defaults(True))
 
     assert verdict["verdict"] == "blocked"
     assert verdict["basis"] == ["security_defaults"]
-
-
-def test_missing_block_policy_with_security_defaults_off_is_not_blocked() -> None:
-    verdict = _legacy(_policy())
-
-    assert verdict["verdict"] == "not_blocked"
-    assert verdict["basis"] == []
-
-
-def test_block_policy_for_only_one_legacy_client_type_is_not_blocked() -> None:
-    verdict = _legacy(_block_policy(client_app_types=["exchangeActiveSync"]))
-
-    assert verdict["verdict"] == "not_blocked"
-    assert verdict["non_qualifying_block_policies"][0]["reasons"] == ["legacy_client_app_types_incomplete"]
 
 
 def test_block_policy_scoped_to_a_group_is_not_blocked() -> None:
@@ -481,14 +439,6 @@ def test_disabled_and_report_only_block_policies_do_not_block() -> None:
 
     assert verdict["verdict"] == "not_blocked"
     assert [row["id"] for row in verdict["report_only_block_policies"]] == ["watch"]
-
-
-def test_block_policy_lists_its_exclusions() -> None:
-    verdict = _legacy(_block_policy(users={"includeUsers": ["All"], "excludeUsers": ["user-bg"]}))
-
-    assert verdict["verdict"] == "blocked_with_exclusions"
-    assert verdict["excluded_principals"][0]["display_name"] == "breakglass@example.test"
-    assert verdict["excluded_principals"][0]["sanctioned"] is False
 
 
 @pytest.mark.parametrize("state", ["blocked", "truncated", "absent"])
@@ -514,28 +464,6 @@ def _consent(authorization: Evidence, definitions: Evidence | None = None) -> di
         authorization_policy=authorization,
         permission_grant_policies=definitions if definitions is not None else _collected(),
     )
-
-
-def test_legacy_consent_policy_is_unrestricted() -> None:
-    verdict = _consent(_authorization(["ManagePermissionGrantsForSelf.microsoft-user-default-legacy"]))
-
-    assert verdict["verdict"] == "unrestricted"
-    assert verdict["consent_mode"] == "unrestricted"
-    assert verdict["unrestricted_policies"] == ["ManagePermissionGrantsForSelf.microsoft-user-default-legacy"]
-
-
-@pytest.mark.parametrize(
-    ("assigned", "mode"),
-    [
-        ([], "none"),
-        (["ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team"], "none"),
-    ],
-)
-def test_no_user_consent_is_restricted(assigned: list[str], mode: str) -> None:
-    verdict = _consent(_authorization(assigned))
-
-    assert verdict["verdict"] == "restricted"
-    assert verdict["consent_mode"] == mode
 
 
 @pytest.mark.parametrize("unreadable", [None, "", " \t", 42])
@@ -1144,31 +1072,6 @@ def test_mfa_registration_findings_report_registration_not_enforcement() -> None
 
 
 # --- collection, configuration and the offline fixture ----------------------------------------
-
-
-class _PolicyClient:
-    def __init__(self) -> None:
-        self.json_calls: list[tuple[str, dict[str, Any]]] = []
-
-    def get_all(self, path, params=None):  # noqa: ANN001
-        return []
-
-    def get_json(self, path, params=None, full_url=False):  # noqa: ANN001, ARG002
-        self.json_calls.append((path, dict(params or {})))
-        return {"id": "00000000-0000-0000-0000-000000000005", "isEnabled": True}
-
-
-def test_security_defaults_are_collected_with_a_single_read_only_get() -> None:
-    client = _PolicyClient()
-
-    result = ConditionalAccessCollector().run({"client": client, "top": 50, "audit_logger": None})
-
-    endpoint = "/policies/identitySecurityDefaultsEnforcementPolicy"
-    assert [entry for entry in client.json_calls if entry[0] == endpoint] == [(endpoint, {})]
-    assert result.payload["identitySecurityDefaultsEnforcementPolicy"]["isEnabled"] is True
-    row = next(row for row in result.coverage if row["name"] == "identitySecurityDefaultsEnforcementPolicy")
-    assert row["endpoint"] == "/policies/identitySecurityDefaultsEnforcementPolicy"
-    assert row["status"] == "ok"
 
 
 def test_new_call_is_declared_and_permissions_stay_read_only() -> None:

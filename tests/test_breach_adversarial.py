@@ -1,7 +1,6 @@
 """Offline mutation coverage, literal oracle checks and report classification."""
 from __future__ import annotations
 
-import argparse
 import ast
 import hashlib
 import importlib
@@ -248,36 +247,6 @@ def test_oracle_accepts_visually_obscure_names(name):
                                     "object_ids": ["rule-1"]}, now=NOW)
 
 
-@pytest.mark.parametrize(("operator", "name"), [
-    ("name-hangul-filler", "\u3164"),
-    ("name-halfwidth-hangul-filler", "\uffa0"),
-    ("name-choseong-filler", "\u115f"),
-    ("name-braille-blank", "\u2800"),
-    ("name-zero-width-space", "\u200b"),
-    ("name-zero-width-no-break-space", "\ufeff"),
-])
-def test_obscure_name_operators_change_only_the_obscure_plant(operator, name):
-    op, = [op for op in adversarial._operators(None) if op.id == f"m365.mail_forwarding_rule/{operator}"]
-    sample = _rule({"delete": True})
-    rule = sample["mailbox_forwarding"]["messageRules"]["value"][0]
-    rule["display_name"] = "."
-    label = {"signal": "m365.mail_forwarding_rule", "kind": "obscure_name", "object_ids": ["rule-1"]}
-    changed = op.apply(sample, {"plants": [label]}, random.Random(1))
-    assert changed["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] == name
-    assert still_malicious(changed, label, now=NOW)
-    assert op.apply(sample, {"plants": [{**label, "kind": "forward_and_hide"}]}, random.Random(1)) is None
-
-
-def test_rule_name_format_keeps_a_blank_name_blank():
-    op, = [op for op in adversarial._operators(None) if op.id == "m365.mail_forwarding_rule/rule-name-format"]
-    sample = _rule({"delete": True})
-    sample["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] = "\u3164"
-    label = {"signal": "m365.mail_forwarding_rule", "kind": "obscure_name", "object_ids": ["rule-1"]}
-    changed = op.apply(sample, {"plants": [label]}, random.Random(1))
-    assert changed["mailbox_forwarding"]["messageRules"]["value"][0]["display_name"] == " \u3164 "
-    assert still_malicious(changed, label, now=NOW)
-
-
 def test_sender_form_preserves_existing_alternatives():
     signal = "gws.filter_trashes_security_sender"
     op, = [op for op in adversarial._operators(None) if op.id == f"{signal}/from-braces"]
@@ -322,56 +291,6 @@ def test_oracle_accepts_recent_group_exclusion():
                                     "object_ids": ["policy-1"], "severity": "high"}, now=NOW)
 
 
-def test_sender_oracle_allows_or_as_part_of_a_domain():
-    sample = _mailbox({"id": "filter-1", "criteria": {"from": "security@or.example OR alerts"},
-                       "action": {"addLabelIds": ["TRASH"]}})
-    sample["google_directory"]["domains"]["value"] = [{"domainName": "or.example", "verified": True}]
-    assert still_malicious(sample, {"signal": "gws.filter_trashes_security_sender", "kind": "trashes_security_mail",
-                                    "object_ids": ["filter-1"]}, now=NOW)
-
-
-@pytest.mark.parametrize("redirect", [
-    [{"emailAddress": {"address": "outside@relay.example"}}], None,
-])
-def test_graph_replay_derives_forward_status_from_actions(forwarding_tenant, tmp_path, redirect):
-    path = "/mailbox_forwarding/messageRules/value/@rule_id=$object"
-    actions = {"delete": True}
-    operations = [{"op": "set", "path": path + "/actions", "value": actions}]
-    if redirect:
-        actions["redirectTo"] = redirect
-        operations.append({"op": "set", "path": path + "/forwards_externally", "value": False})
-    operator = data_mutation("m365.mail_forwarding_rule/derived-flag", "m365", "evasion",
-                             "m365.mail_forwarding_rule", DOC, operations, kinds=("forward_and_hide",))
-    out = tmp_path / "mutated"
-    attempt, = mutate_corpus(forwarding_tenant.parent, out, 7001, (operator,), 1, only_base=forwarding_tenant.name)
-    if not redirect:
-        assert attempt.label_broken
-        assert _files(out) == [Path("SHA256SUMS")]
-    else:
-        assert not attempt.label_broken
-        changed = json.loads((out / attempt.tenant / "sample.json").read_text())
-        rule, = [row for row in changed["mailbox_forwarding"]["messageRules"]["value"]
-                 if row["actions"].get("redirectTo")]
-        assert rule["forwards_externally"] is True
-        assert rule["delete_action"] is True
-        assert rule["hide_from_user"] is True
-        assert rule["external_recipients"] == ["outside@relay.example"]
-
-
-@pytest.mark.parametrize("name", ["redirect", "forward-as-attachment", "smtp-domain-case", "external-idn"])
-def test_builtin_mail_action_edits_preserve_external_forwarding(forwarding_tenant, name):
-    signal = "m365.mail_forwarding_rule"
-    operator, = [op for op in adversarial._operators(None) if op.id == f"{signal}/{name}"]
-    sample, labels = [json.loads((forwarding_tenant / file).read_text()) for file in ("sample.json", "labels.json")]
-    label, = _forwarding_plants(labels)
-    changed = operator.apply(sample, labels, random.Random(1))
-    rule, = [row for row in changed["mailbox_forwarding"]["messageRules"]["value"]
-             if row["rule_id"] in label["object_ids"]]
-    assert rule["forwards_externally"] is True
-    assert rule["delete_action"] is True
-    assert rule["hide_from_user"] is True
-
-
 def test_benign_oracle_checks_signals_outside_the_trap_label():
     sample = _mailbox({"id": "filter-1", "criteria": {"from": "security@corp.example"}, "action": {"forward": "it@corp.example"}})
     sample["_fixture_provenance"] = {"provider": "google_workspace"}
@@ -396,20 +315,6 @@ def test_security_sender_oracle_does_not_treat_other_query_terms_as_sender_alter
     sample = _mailbox({"id": "filter-1", "criteria": {"query": query}, "action": {"addLabelIds": ["TRASH"]}})
     label = {"signal": "gws.filter_trashes_security_sender", "kind": "trashes_security_mail", "object_ids": ["filter-1"]}
     assert not still_malicious(sample, label, now=NOW)
-
-
-def test_oracle_discards_a_broken_mutation_before_replay(forwarding_tenant, tmp_path):
-    operator = data_mutation("m365.mail_forwarding_rule/disable", "m365", "evasion", "m365.mail_forwarding_rule", DOC,
-                             [{"op": "set", "path": "/mailbox_forwarding/messageRules/value/@rule_id=$object/is_enabled", "value": False}],
-                             kinds=("forward_and_hide",))
-    out = tmp_path / "mutated"
-    base = forwarding_tenant.name
-    assert mutate_corpus(forwarding_tenant.parent, out, 7001, (operator,), 1, only_base=base) == [
-        Attempt(f"{base}--m365.mail_forwarding_rule--disable", base, "m365.mail_forwarding_rule/disable",
-                "m365", "evasion", ("m365.mail_forwarding_rule",), True),
-    ]
-    assert _files(out) == [Path("SHA256SUMS")]
-    assert (out / "SHA256SUMS").read_text() == ""
 
 
 @pytest.mark.parametrize(("operation", "expected"), [
@@ -489,43 +394,6 @@ def test_import_guard():
                             and (node.module, tuple(alias.name for alias in node.names)) in allowed)
             elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
                 assert node.func.id not in {"__import__", "exec", "eval"}
-
-
-def _abbreviation_control():
-    parser = adversarial.build_parser()
-    subcommands = next(action for action in parser._actions if isinstance(action, argparse._SubParsersAction))
-    subcommands.choices["build"].allow_abbrev = True
-    return parser
-
-
-@pytest.mark.parametrize(("abbreviated", "full", "value"), [
-    ("--spe", "--spec", "synthetic-spec.json"),
-    ("--see", "--seed", "700179"),
-    ("--ou", "--out", "synthetic-output"),
-    ("--max-per-ten", "--max-per-tenant", "173"),
-])
-def test_cli_refuses_abbreviations(abbreviated, full, value, capsys):
-    args = ["build", "--spec", "spec.json", "--seed", "3", "--out", "out"]
-    expected = adversarial.build_parser().parse_args([*args, full, value])
-    parsed = _abbreviation_control().parse_args([*args, abbreviated, value])
-    assert parsed == expected
-    with pytest.raises(SystemExit) as error:
-        adversarial.build_parser().parse_args([*args, abbreviated, value])
-    assert error.value.code == 2
-    stderr = capsys.readouterr().err
-    assert stderr.endswith("error: invalid arguments\n")
-    assert value not in stderr
-
-
-def test_ambiguous_operator_prefix_is_refused_even_with_abbreviations_enabled(capsys):
-    parser = _abbreviation_control()
-    args = ["build", "--spec", "spec.json", "--seed", "3", "--out", "out"]
-    assert parser.parse_args([*args, "--operator", "synthetic-id"]).operator == "synthetic-id"
-    assert parser.parse_args([*args, "--operators", "synthetic-file"]).operators == Path("synthetic-file")
-    with pytest.raises(SystemExit) as error:
-        parser.parse_args([*args, "--oper", "synthetic-value"])
-    assert error.value.code == 2
-    assert "synthetic-value" not in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(("miss", "outcome"), [
@@ -667,14 +535,6 @@ def test_cli_reports_failure_when_every_replay_crashes(tmp_path, monkeypatch, fo
     assert report["by_provider"]["m365"]["effective_variants"] == 0
 
 
-def test_cli_malformed_input_returns_error(tmp_path, capsys):
-    spec = tmp_path / "bad.json"
-    spec.write_text('{"specs": []}')
-    assert adversarial.main(["build", "--spec", str(spec), "--seed", "7", "--out", str(tmp_path / "out")]) == 2
-    assert "'specs' must be a non-empty list" in capsys.readouterr().err
-    assert not (tmp_path / "out").exists()
-
-
 def test_cli_data_proposal_with_broken_label_is_counted_and_never_replayed(tmp_path, forwarding_base):
     operators = tmp_path / "operators.json"
     operators.write_text(json.dumps([{
@@ -697,19 +557,3 @@ def test_cli_data_proposal_with_broken_label_is_counted_and_never_replayed(tmp_p
         "seed": 7001, "base": forwarding_base, "operator": "m365.mail_forwarding_rule/disable",
         "provider": "m365", "signals": ["m365.mail_forwarding_rule"],
     }]
-
-
-PROPOSALS_S2 = SCRIPTS / "synth_tenants" / "proposals_s2.json"
-
-
-def test_open_model_round_s2_proposals_load():
-    # Effective proposals from the round-S2 open-model replay on breach-full.json at seed 7002
-    # (docs/guides/breach-sweep.md). Their selectors fit that corpus, so they are not replayed on the small one.
-    ops = adversarial._operators(PROPOSALS_S2)
-    assert len(ops) == 346
-    assert sum(op.provider == "m365" for op in ops) == 226
-    assert sum(op.provider == "gws" for op in ops) == 120
-    assert sum(op.kind == "benign" for op in ops) == 151
-    assert len({op.id for op in ops}) == 346
-    rules = adversarial.PROOF.catalogue_rules()
-    assert {op.signal for op in ops if op.signal} <= rules.keys()

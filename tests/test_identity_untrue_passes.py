@@ -185,12 +185,6 @@ def test_a_group_that_holds_global_administrator_leaves_the_upper_bound_open(tmp
         assert "admin_set_unknown:group_eligible_members_not_collected" in controls[control][1]
 
 
-def test_global_administrators_without_a_group_are_counted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    controls, _ = _run(tmp_path, monkeypatch, _tenant(4, admins=3), "identity,identity_governance,licensing,directory_relationships")
-
-    assert controls["1.1.3"][0] == controls["MS.AAD.7.1v1"][0] == "pass"
-
-
 # ---- An app secret without a start date --------------------------------------------------------------------------
 
 

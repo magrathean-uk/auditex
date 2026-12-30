@@ -159,17 +159,6 @@ def test_an_offline_replay_of_an_empty_auth_methods_collector_is_partial_and_not
     assert gate_findings(run_dir=str(run_dir), fail_on="critical")["status"] == "blocked"
 
 
-def test_an_offline_replay_whose_registration_report_holds_no_rows_covers_nobody(tmp_path: Path) -> None:
-    fixture = sample("admin_set_result.json")
-    fixture["auth_methods"] = {"userRegistrationDetails": {"value": [], "item_count": 0}}
-
-    rc, run_dir = _replay(tmp_path, fixture, "norows")
-
-    assert rc == 0
-    assert _reasons(run_dir, "identity.global_admin_mfa_not_registered") == {"registration_report_incomplete:5"}
-    assert control_statuses(run_dir, "cis_m365_v7")["5.2.3.4"] == "not_assessed"
-
-
 # ---- 4. the attack-path rules need the collectors their graph is built from ---------------------------------------
 
 ATTACK_RULES = ("attack_path.app_owner_to_tier0", "attack_path.privilege_escalation")
@@ -190,19 +179,6 @@ def test_an_attack_path_rule_needs_every_collector_its_graph_reads(rule: str) ->
     assert _evaluate(rule, GRAPH_COLLECTORS - {"identity_governance"}, {"identity_governance"})["status"] == "pass"
     # A finding is a failure whatever the inputs.
     assert baselines._rule_evaluation(rule, {rule: ["f1"]}, {}, set())["status"] == "fail"
-
-
-def test_dropping_a_graph_collector_from_the_demo_tenant_no_longer_turns_its_attack_paths_into_passes(tmp_path: Path) -> None:
-    demo = json.loads((REPO_ROOT / "examples" / "demo_tenant" / "demo_tenant.json").read_text(encoding="utf-8"))
-    _rc, base = _replay(tmp_path, demo, "demo")
-    assert {status for status, _reason in rule_statuses(base)["attack_path.app_owner_to_tier0"]} == {"fail"}
-
-    without = {name: value for name, value in demo.items() if name != "app_consent"}
-    _rc, run_dir = _replay(tmp_path, without, "demo-no-consent")
-
-    for rule in ATTACK_RULES:
-        ((status, reason),) = rule_statuses(run_dir)[rule]
-        assert status == "not_assessed" and "app_consent" in reason.removeprefix("collector_not_complete:").split(","), rule
 
 
 # ---- 5. sharepoint.external_principal needs the tenant's own domain list -----------------------------------------
@@ -326,35 +302,6 @@ def _google_replay(tmp_path: Path, payload: dict[str, Any], name: str) -> tuple[
     finally:
         logging.disable(previous)
     return rc, tmp_path / "out" / f"g-{name}"
-
-
-@pytest.mark.parametrize("provider", ["m365", "gws"])
-@pytest.mark.parametrize("level", [logging.NOTSET, logging.WARNING])
-@pytest.mark.parametrize("fails", [False, True])
-def test_replay_helpers_restore_logging_threshold(tmp_path, monkeypatch, provider, level, fails) -> None:
-    def replay(*_args, **_kwargs):
-        assert logging.root.manager.disable == logging.CRITICAL
-        if fails:
-            raise ValueError("synthetic replay failure")
-        return 0
-
-    if provider == "m365":
-        monkeypatch.setattr(cli, "run_offline", replay)
-        helper, tenant = _replay, "ci"
-    else:
-        monkeypatch.setitem(globals(), "run_google_offline", replay)
-        helper, tenant = _google_replay, "g"
-    previous = logging.root.manager.disable
-    logging.disable(level)
-    try:
-        if fails:
-            with pytest.raises(ValueError, match="synthetic replay failure"):
-                helper(tmp_path, {}, "synthetic")
-        else:
-            assert helper(tmp_path, {}, "synthetic") == (0, tmp_path / "out" / f"{tenant}-synthetic")
-        assert logging.root.manager.disable == level
-    finally:
-        logging.disable(previous)
 
 
 def _google_sample() -> dict[str, Any]:

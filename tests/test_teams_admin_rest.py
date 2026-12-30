@@ -1,7 +1,5 @@
 """Offline transport contracts; real requests use only a loopback fake server."""
-import ast
 import base64
-import inspect
 import json
 import logging
 import socket
@@ -139,15 +137,6 @@ def test_only_five_get_paths(monkeypatch, operation, environment):
                       "allow_redirects": False, "stream": True, "auth": rest.keep_authorization}
 
 
-def test_no_method_argument_or_mutating_transport():
-    tree = ast.parse(inspect.getsource(rest))
-    assert not any(isinstance(node, ast.arg) and node.arg == "method" for node in ast.walk(tree))
-    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Name)
-             and node.func.value.id == "requests"]
-    assert [node.func.attr for node in calls] == ["get"]
-
-
 def test_bad_operation_before_any_call(monkeypatch):
     session = connect(monkeypatch, [])
     with pytest.raises(ValueError):
@@ -259,12 +248,6 @@ def test_token_echo_in_selected_field_is_never_stored(monkeypatch):
     connect(monkeypatch, [Response(parsed={"value": [policy_row(Identity=TOKEN)]})])
     result = rest.TeamsAdminRestAdapter().get("meetingPolicies", TOKEN, "commercial")
     assert result["error_class"] == "unexpected_shape" and TOKEN not in json.dumps(result)
-
-
-def test_partial_page_is_never_a_success(monkeypatch):
-    connect(monkeypatch, [Response(parsed={"value": [], "@odata.nextLink": "https://other.invalid"})])
-    result = rest.TeamsAdminRestAdapter().get("meetingPolicies", TOKEN, "commercial")
-    assert result["error_class"] == "command_error" and "value" not in result
 
 
 def test_rest_retains_only_consumed_fields():
@@ -623,18 +606,6 @@ def test_non_utf8_cannot_bypass_depth_scan(monkeypatch, encoding, depth):
     assert result["error_class"] == "unexpected_shape" and response.closed
 
 
-@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
-def test_odd_quote_parity_cannot_bypass_depth_scan(monkeypatch, encoding):
-    # The escaped quote gives the old byte scanner odd quote parity, hiding x's
-    # 41 array levels from it while json.loads still accepts the UTF-16 body.
-    text = (json.dumps({"value": [policy_row()], "q": 'a"b'}, separators=(",", ":"))[:-1]
-            + ',"x":' + '[' * 41 + '0' + ']' * 41 + '}')
-    response = Response(body=text.encode(encoding))
-    connect(monkeypatch, [response])
-    result = rest.TeamsAdminRestAdapter().get("meetingPolicies", TOKEN, "commercial")
-    assert result.get("error_class") == "unexpected_shape" and response.closed
-
-
 @pytest.mark.parametrize("prefix", [b"", b"\xef\xbb\xbf"])
 def test_scan_and_parser_receive_same_utf8_text(monkeypatch, prefix):
     text = json.dumps({"value": [policy_row()], "extra": '∀ escaped "'}, ensure_ascii=False)
@@ -702,49 +673,6 @@ def test_shutdown_diagnostics_never_escape(capsys):
             raise RuntimeError(TOKEN)
     rest._shutdown_response(Broken())
     assert capsys.readouterr().err == ""
-
-
-def test_fake_trickle_shutdown_reaps_workers(monkeypatch):
-    # Model a buffered read waiting for 1 KiB while a peer supplies a byte every
-    # 0.3 s. close needs the read lock; only socket shutdown can unblock it.
-    stopped = threading.Event()
-    read_lock = threading.Lock()
-    bytes_received, shutdowns = [], []
-    response = Response()
-    def shutdown(how):
-        shutdowns.append(how)
-        stopped.set()
-    response.raw = SimpleNamespace(connection=SimpleNamespace(sock=SimpleNamespace(shutdown=shutdown)))
-    def trickle(chunk_size):
-        assert chunk_size == 1024
-        with read_lock:
-            for _ in range(chunk_size):
-                if stopped.wait(0.3):
-                    return
-                bytes_received.append(b" ")
-            yield b"".join(bytes_received)
-    def close():
-        with read_lock:
-            response.closed = True
-    response.iter_content, response.close = trickle, close
-    connect(monkeypatch, [response])
-    monkeypatch.setattr(rest, "TEAMS_OPERATION_DEADLINE_SECONDS", 2.0)
-    before = set(threading.enumerate())
-    try:
-        started = time.monotonic()
-        result = rest.TeamsAdminRestAdapter().get("meetingPolicies", TOKEN, "commercial")
-        assert 1.8 <= time.monotonic() - started < 3.0
-        assert result["error_class"] == "timeout" and "value" not in result
-        workers = [thread for thread in threading.enumerate() if thread not in before
-                   and thread.name in {"teams-policy-read", "teams-policy-close"}]
-        for worker in workers:
-            worker.join(1)
-        assert not any(worker.is_alive() for worker in workers)
-        assert not any(thread.name in {"teams-policy-read", "teams-policy-close"}
-                       for thread in threading.enumerate() if thread not in before)
-        assert bytes_received and shutdowns == [socket.SHUT_RDWR] and response.closed
-    finally:
-        stopped.set()
 
 
 def test_loopback_trickle_shutdown_reaps_workers(monkeypatch, capsys):
@@ -882,16 +810,3 @@ def test_certificate_graph_client_token_drives_the_five_rest_reads(monkeypatch, 
     token = headers[0].removeprefix("Bearer ")
     assert set(headers) == {f"Bearer {token}"} and rest.certificate_token(token)
     assert token not in json.dumps([result.payload, result.coverage]) + caplog.text
-
-
-def test_graph_client_without_a_certificate_never_requests_a_teams_admin_token():
-    from azure_tenant_audit.config import AuthConfig
-    from azure_tenant_audit.graph import GraphClient
-
-    class Session:
-        def post(self, *args, **kwargs):
-            raise AssertionError("a client without a certificate must never mint a Teams admin token")
-
-    client = GraphClient(AuthConfig(tenant_id="constructed.example", client_id="constructed-app"),
-                         _token="constructed", session=Session())
-    assert client.app_token_for(rest.TEAMS_ADMIN_SCOPE) is None

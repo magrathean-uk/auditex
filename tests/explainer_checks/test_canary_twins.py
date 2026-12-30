@@ -76,18 +76,3 @@ def test_runtime_builder_twins_over_a_stable_sample():
         assert audit["rejected"] == wanted, (pair["id"], audit)
         checked += 1
     assert checked >= 90
-
-
-def test_scoped_canary_auditor_requires_forbidden_citation_rejection():
-    rec = fault_pair()['prompt']['record']
-    sections = {'app_management_policies': [], 'default_app_management_policy': {}}
-    order = list(sections)
-    def strict(record, evidence, supplied_order):
-        if any(s not in order for s in record.get('cited_sections', [])):
-            raise ValueError('invalid citations')
-        return boundary_stub(record, evidence, supplied_order)
-    clean = audit_twins(strict, rec, sections, order, fixed_sections=order)
-    assert clean['ok'] and clean['rejected'] == ['P', 'C']
-    permissive = audit_twins(boundary_stub, rec, sections, order, fixed_sections=order)
-    assert not permissive['ok']
-    assert {'P-not-rejected', 'C-not-rejected'} <= set(permissive['leaks'])

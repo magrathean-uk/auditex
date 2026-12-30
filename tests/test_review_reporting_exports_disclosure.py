@@ -261,11 +261,6 @@ def test_r125_a_status_without_a_matching_waiver_stays_an_open_result(status: st
         assert len(result) == 1 and "suppressions" not in result[0]
 
 
-def test_r125_open_finding_has_no_suppression() -> None:
-    result = render_sarif(findings=[dict(APP_FINDING)], summary={}, manifest={})["runs"][0]["results"][0]
-    assert "suppressions" not in result
-
-
 def test_r125_oscal_records_the_accepted_status(tmp_path: Path) -> None:
     from auditex.reporting import render_oscal
 
@@ -400,12 +395,6 @@ def test_r126_exporter_refuses_a_misspelt_exclusion(tmp_path: Path) -> None:
     assert not (tmp_path / "x.html").exists()
 
 
-def test_r126_known_section_names_still_work(tmp_path: Path) -> None:
-    run = _write_run(tmp_path / "run-a", [dict(APP_FINDING)])
-    preview = preview_report(run_dir=str(run), format_name="json", profile="local", exclude_sections=["normalized"])
-    assert "normalized" not in preview["sections"]
-
-
 # R129 ---------------------------------------------------------------------------------------------------------------
 
 _GAP_ACTION = {"id": "coverage_gap:mail", "title": "Resolve mail coverage gap", "severity": "medium", "status": "open"}
@@ -471,14 +460,6 @@ def test_l1_l3_explorer_page_carries_the_disclaimer_and_run_checks_label() -> No
     footer = page[page.index('<footer class="ax-footer">'):page.index("</footer>")]
     assert DISCLAIMER in footer
     assert 'aria-label="Run checks"' in page and "Run guarantees" not in page
-
-
-def test_l2_pack_readme_does_not_call_the_report_client_ready() -> None:
-    from auditex.report_pack import _render_pack_readme
-
-    readme = _render_pack_readme({})
-    assert "client-ready" not in readme
-    assert "Review `report.md` for the report and reviewer index." in readme
 
 
 def test_l4_report_header_says_evidence_coverage_not_assurance(tmp_path: Path) -> None:

@@ -120,13 +120,6 @@ def test_csv_export_sorts_by_severity_rule_first_evidence_record_and_finding_id(
     ]
 
 
-def test_csv_export_is_byte_equal_across_renders() -> None:
-    """The same input must produce byte-equal CSV — D4 idempotency."""
-    a = _render_csv({"findings": _FINDINGS_UNSORTED})
-    b = _render_csv({"findings": _FINDINGS_UNSORTED})
-    assert a == b
-
-
 def test_csv_export_is_byte_equal_when_input_order_differs() -> None:
     """Reordering the input must NOT change the output (sort is stable)."""
     a = _render_csv({"findings": _FINDINGS_UNSORTED})

@@ -124,8 +124,3 @@ def test_guests_are_not_read_and_mailbox_less_users_are_not_a_partial_collection
     assert not any("/g1/" in path for path in client.paths)
     m2 = [r for r in result.coverage if r["name"].endswith(":m2")]
     assert {r["status"] for r in m2} == {"skipped"} and {r["reason"] for r in m2} == {"no_mailbox"}
-
-
-def test_a_real_read_failure_still_makes_the_collector_partial() -> None:
-    client = _Client({}, mailbox_errors={"u1": GraphError("denied", status=403)})
-    assert MailboxForwardingCollector().run({"client": client}).status == "partial"

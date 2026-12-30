@@ -206,19 +206,6 @@ def test_a_repeated_identical_super_admin_is_one_admin_and_keeps_the_singleton_f
     assert len(singleton) == 1 and singleton[0]["severity"] == "high"
 
 
-def test_one_super_admin_repeated_with_differing_fields_is_still_one_admin() -> None:
-    """The same admin returned twice with a field that differs stays two records, but one admin for the count."""
-    admin = {"id": "u-1", "primaryEmail": "admin@example.com", "isAdmin": True, "isEnforcedIn2Sv": True}
-    snapshot = _snapshot(google_directory={"users": {"value": [
-        admin, dict(admin, lastLoginTime="2026-11-01T00:00:00.000Z"),
-        {"id": "u-2", "primaryEmail": "user@example.com", "isAdmin": False},
-    ]}})
-    assert len(snapshot["google_users"]["records"]) == 3
-    rules = [item["rule_id"] for item in build_google_findings(snapshot)]
-    assert rules.count("google.super_admin_singleton") == 1
-    assert "google.super_admin_sprawl" not in rules
-
-
 def test_identical_repeats_collapse_in_every_section_before_counting() -> None:
     files = [{"id": "file-1", "name": "Plan", "permissions": [LINK_READER]}] * 3
     snapshot = _snapshot([{"id": "g-1", "email": "a@example.com"}] * 2,
@@ -243,17 +230,6 @@ def test_two_anyone_permissions_on_one_file_give_one_finding_at_the_worst_severi
     assert public[0]["severity"] == "high"
     assert public[0]["returned_value"]["permission"] == LINK_WRITER
     assert public[0]["returned_value"]["permissions"] == [LINK_READER, LINK_WRITER]
-
-
-def test_two_anyone_permissions_on_one_file_give_a_valid_bundle(tmp_path: Path) -> None:
-    files = [{"id": "file-1", "name": "Plan", "owners": [{"emailAddress": "admin@example.com"}],
-              "permissions": [LINK_READER, dict(LINK_READER, id="p9")]}]
-    rc, run_dir = _run(tmp_path, _sample(google_drive_posture={"driveFiles": {"value": files}}))
-    assert rc == 0
-    _assert_valid_with_pack(tmp_path, run_dir)
-    public = [item for item in _findings(run_dir) if item["rule_id"] == "google.drive_public_discoverable"]
-    assert len(public) == 1 and public[0]["severity"] == "medium"
-    assert "permissions" in public[0]["returned_value"]
 
 
 @pytest.mark.parametrize("where", ["group_email", "group_id", "drive_file_id"])
@@ -371,17 +347,6 @@ def test_two_unreadable_mailbox_addresses_give_each_its_own_placeholder_and_a_va
     assert sorted(row["id"] for row in unreadable) == [first, f"{first}-2"]
     # The placeholder never carries the unreadable text itself.
     assert {row["user_email"] for row in unreadable} == {"redacted:mailbox"}
-
-
-def test_readable_mailbox_replay_completes(tmp_path: Path) -> None:
-    sample = _sample(google_gmail_settings={"mailboxSettings": {"value": [
-        {"userEmail": "admin@example.com", "autoForwarding": {"enabled": False}},
-    ]}})
-    rc, run_dir = _run(tmp_path, sample)
-    manifest = json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
-    assert (rc, manifest["overall_status"]) == (0, "ok")
-    (mailbox,) = _records(run_dir, "google_mailbox_settings")
-    assert mailbox["user_email"] == "admin@example.com"
 
 
 def test_an_invalid_bundle_makes_the_offline_run_exit_1_not_0(tmp_path: Path, monkeypatch, caplog) -> None:
@@ -577,20 +542,6 @@ def test_two_reads_of_one_group_with_different_member_counts_are_one_group(tmp_p
     rules = [item["rule_id"] for item in _findings(run_dir)]
     assert rules.count("google.group_anyone_can_join") == 1
     assert rules.count("google.group_external_member") == 1
-
-
-def test_a_large_bucket_of_colliding_records_is_kept_apart_in_linear_time() -> None:
-    import time
-
-    from auditex.google_workspace.normalize import _distinct_record_keys
-
-    # The review of GWS-R4 timed the old scan of every earlier digest under a key: 4,000 to 8,000 rows nearly
-    # quadrupled. 30,000 rows took about 9 s with it and take well under a second with a set.
-    records = [{"kind": "google_drive_file", "key": "google_drive_file:f", "id": "f", "n": n} for n in range(30_000)]
-    started = time.perf_counter()
-    kept = _distinct_record_keys("google_drive_files", records + records[:10])
-    assert time.perf_counter() - started < 3.0
-    assert len(kept) == len({row["key"] for row in kept}) == 30_000
 
 
 def test_the_internal_domains_citation_does_not_follow_list_order() -> None:

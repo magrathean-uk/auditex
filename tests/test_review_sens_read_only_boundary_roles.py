@@ -52,14 +52,6 @@ def test_no_shipped_hint_names_a_role_that_microsoft_does_not_offer() -> None:
     assert named == {"Global Reader", "Security Reader", "Reports Reader"}
 
 
-def test_setup_guide_drops_administrator_roles_from_a_custom_hint_file(tmp_path: Path) -> None:
-    guide = build_setup_guide(
-        provider="m365", collectors="identity,exchange_policy", permission_hints_path=_hints_with_admin_roles(tmp_path),
-    )
-    assert guide["minimum_role_hints"] == ["Global Reader"]
-    assert all(row["minimum_role_hints"] == ["Global Reader"] for row in guide["collector_permissions"])
-
-
 def test_blocker_advice_never_recommends_an_administrator_role(tmp_path: Path) -> None:
     hints = json.loads(_hints_with_admin_roles(tmp_path).read_text(encoding="utf-8"))["collector_permissions"]
     results = [

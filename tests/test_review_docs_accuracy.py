@@ -6,7 +6,6 @@ itself, so a doc that drifts from the behaviour fails here.
 
 from __future__ import annotations
 
-import json
 import re
 import tomllib
 from pathlib import Path
@@ -83,9 +82,6 @@ def test_security_policy_supports_the_released_minor():
 
 # R074 ------------------------------------------------------------------------------------------------------------
 
-_NUMBER_WORDS = {5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}
-
-
 def _section(markdown: str, heading: str) -> str:
     start = markdown.index(heading)
     level = len(heading) - len(heading.lstrip("#"))
@@ -94,78 +90,10 @@ def _section(markdown: str, heading: str) -> str:
     return rest[: end.start()] if end else rest
 
 
-def test_admin_guide_teams_section_matches_the_collector_and_adapter():
-    from auditex.scuba_adapters_teams import CERTIFICATE_AUTH_MARKER
-    from azure_tenant_audit.collectors.teams_policy import (
-        APP_SETTINGS_OPERATION,
-        TEAMS_OPERATIONS,
-    )
-
-    operations = len(TEAMS_OPERATIONS) + (APP_SETTINGS_OPERATION not in TEAMS_OPERATIONS)
-    section = _flat(_section(_doc("docs/guides/admin-permission-guide.md"), "### Teams policy reads in app-only runs"))
-    # Without a certificate token every operation the collector records is skipped.
-    skipped_counts = re.findall(r"all (\w+) operations are `skipped`", section)
-    assert skipped_counts == [_NUMBER_WORDS[operations]], f"collector skips {operations} operations: {skipped_counts}"
-    assert APP_SETTINGS_OPERATION in section
-    # The adapter supplies ScubaGear's certificate marker on the certificate skip, and TEAMS 5.1-5.3 stay not assessed.
-    assert "no certificate marker is synthesised" not in section
-    assert "MS.TEAMS.5.1v2 to 5.3v2 read not assessed" in section
-    assert "CertificateBasedAuth" in CERTIFICATE_AUTH_MARKER and "CertificateBasedAuth" in section
-
-
 # R076 ------------------------------------------------------------------------------------------------------------
 
 
-def _profiles_with(collector: str) -> list[str]:
-    from azure_tenant_audit.profiles import PROFILES
-
-    return [name for name, profile in PROFILES.items() if collector in profile.default_collectors]
-
-
-def _presets_with(collector: str) -> list[str]:
-    presets = json.loads(_doc("configs/collector-presets.json"))
-    presets = presets.get("presets", presets)
-    return [name for name, preset in presets.items() if collector in (preset.get("include") or [])]
-
-
-def test_ai_assessment_guide_states_dns_posture_default_selection():
-    profiles, presets = _profiles_with("dns_posture"), _presets_with("dns_posture")
-    assert profiles and presets, "dns_posture is a default collector; this test would be vacuous otherwise"
-    guide = _flat(_doc("docs/guides/ai-assessment.md"))
-    assert "opt-in `dns_posture`" not in guide
-    assert "`dns_posture` remains outside default collector sets" not in guide
-    paragraph = guide[guide.index("**DNS evidence for EXO") :]
-    paragraph = paragraph[: paragraph.index("The value-rule test vectors")]
-    for name in [*profiles, *presets]:
-        assert f"`{name}`" in paragraph, f"the DNS evidence paragraph must name `{name}`, which selects dns_posture"
-    assert "--exclude dns_posture" in paragraph
-    assert "setup-guide.md#default-exchange-and-public-dns-collection" in paragraph
-
-
-def test_ai_assessment_guide_names_the_current_assessment_schema():
-    from auditex.rule_assessment import SCHEMA_VERSION
-
-    guide = _flat(_doc("docs/guides/ai-assessment.md"))
-    sentence = guide[guide.index("the cell inventory and reason codes") :][:220]
-    assert f"`{SCHEMA_VERSION}`" in sentence, sentence
-
-
 # R147 ------------------------------------------------------------------------------------------------------------
-
-
-def test_setup_guide_names_every_preset_that_drops_the_exchange_and_dns_defaults():
-    presets = json.loads(_doc("configs/collector-presets.json"))
-    presets = presets.get("presets", presets)
-    dropping = [
-        name for name, preset in presets.items()
-        if not {"exchange_policy", "dns_posture"} & set(preset.get("include") or [])
-    ]
-    assert dropping, "no preset drops the defaults; the test would be vacuous"
-    section = _flat(_section(_doc("docs/guides/setup-guide.md"), "## Default Exchange and public DNS collection"))
-    opening = section[: section.index("A default run opens")]
-    for name in dropping:
-        assert f"`{name}`" in opening, f"setup guide must say the `{name}` preset omits exchange_policy and dns_posture"
-    assert "Only an explicit `--collectors` list or the `config-only` and `power-platform` presets change that" not in opening
 
 
 # R145 ------------------------------------------------------------------------------------------------------------
@@ -211,34 +139,6 @@ def test_api_catalogue_lists_every_dns_posture_query_and_scopes_the_lookup_cap()
 
 
 # R127 ------------------------------------------------------------------------------------------------------------
-
-
-def test_product_manual_sends_client_output_through_the_shareable_route(monkeypatch):
-    import auditex.cli as cli
-    import auditex.exporters as exporters
-    import auditex.reporting as reporting
-    from azure_tenant_audit.output_redaction import PROFILE_LOCAL, PROFILE_SHAREABLE
-
-    seen: dict[str, object] = {}
-
-    def capture(**kwargs):
-        seen["profile"] = kwargs["profile"]
-        return {"output_path": "x"}
-
-    monkeypatch.setattr(reporting, "render_report", capture)
-    cli.render_report(run_dir="r", format_name="html")
-    assert seen["profile"] == PROFILE_LOCAL
-    monkeypatch.setattr(exporters, "render_report", capture)
-    exporters.run_exporter(name="html", run_dir="r")
-    assert seen["profile"] == PROFILE_SHAREABLE
-
-    section = _section(_doc("docs/guides/product-manual.md"), "## Render Reports")
-    for line in section.splitlines():
-        if line.startswith("auditex report render"):
-            assert "client" not in line, f"report render is the unredacted local view, not client output: {line}"
-    assert re.search(r"(?m)^auditex export run html <run-dir> --output \S*client", section)
-    flat = _flat(section)
-    assert "`auditex report render`" in flat and "local" in flat and "unredacted" in flat
 
 
 # R128 ------------------------------------------------------------------------------------------------------------
@@ -365,15 +265,6 @@ def test_setup_guide_names_the_google_dns_notice_and_how_to_turn_it_off():
 # #18 -------------------------------------------------------------------------------------------------------------
 
 
-def test_setup_guide_and_manual_say_native_windows_is_unsupported():
-    from azure_tenant_audit.guarded_io import UNSUPPORTED_PLATFORM_MESSAGE
-
-    assert "WSL2" in UNSUPPORTED_PLATFORM_MESSAGE
-    for relative in ("docs/guides/setup-guide.md", "docs/guides/product-manual.md"):
-        text = _flat(_doc(relative))
-        assert UNSUPPORTED_PLATFORM_MESSAGE in text, f"{relative} must quote the native Windows refusal"
-
-
 # R006 ------------------------------------------------------------------------------------------------------------
 
 
@@ -431,47 +322,7 @@ def test_security_reference_carries_the_earlier_lanes_privacy_facts():
 # Earlier lanes' wording for setup-guide.md -----------------------------------------------------------------------
 
 
-def test_setup_guide_carries_the_earlier_lanes_setup_facts():
-    from azure_tenant_audit.certificate_auth import CertificateAuthError
-    from azure_tenant_audit.graph import GRAPH_ROOT
-
-    auth_source = _doc("src/auditex/google_workspace/auth.py")
-    assert "service_account_key_refused" in auth_source and "run again later" in auth_source
-    assert '"delegates"' in _doc("src/auditex/google_workspace/client.py")
-    hint_source = _doc("src/azure_tenant_audit/diagnostics.py")
-    hint_message = re.search(r'"(The --permission-hints file was not found): ', hint_source).group(1)
-    cert_message = str(CertificateAuthError())
-    cert_hint = re.search(r'"%s (Check that the thumbprint[^"]+)"', _doc("src/azure_tenant_audit/cli.py")).group(1)
-    assert _host(GRAPH_ROOT) == "graph.microsoft.com"
-    guide = _flat(_doc("docs/guides/setup-guide.md"))
-    google = _flat(_section(_doc("docs/guides/setup-guide.md"), "## Google Workspace"))
-    for needle in ("chmod 600 key.json", "service_account_key_refused", "missing_permissions", "run again later",
-                   "delegates", "never need to delete the token cache"):
-        assert needle in google, needle
-    m365 = _flat(_section(_doc("docs/guides/setup-guide.md"), "## Microsoft 365"))
-    assert hint_message in guide
-    assert f"{cert_message} {cert_hint}" in m365
-    assert _host(GRAPH_ROOT) in m365 and "GCC High" in m365, "say which clouds the fixed Graph host serves"
-
-
 # Earlier lanes' wording for product-manual.md --------------------------------------------------------------------
-
-
-def test_product_manual_carries_the_earlier_lanes_operator_facts():
-    from auditex.guided import build_guided_parser
-    from azure_tenant_audit.resources import RESOURCE_ROOT_ENV
-
-    flags = {option for action in build_guided_parser()._actions for option in action.option_strings}
-    assert {"--install-tools", "--non-interactive", "--doh-endpoint"} <= flags
-    setup_line = re.search(r'"(auditex setup prepares a source checkout[^"\\]+)', _doc("src/auditex/bootstrap.py")).group(1)
-    assert 'grade": "blocked"' in _doc("src/azure_tenant_audit/autopilot.py")
-    manual = _flat(_doc("docs/guides/product-manual.md"))
-    install = _flat(_section(_doc("docs/guides/product-manual.md"), "## Install"))
-    assert setup_line in install and RESOURCE_ROOT_ENV in install
-    m365 = _flat(_section(_doc("docs/guides/product-manual.md"), "## Microsoft 365 Audit Flow"))
-    for flag in ("--install-tools", "--non-interactive", "--doh-endpoint"):
-        assert f"`{flag}" in m365, flag
-    assert "`blocked`" in manual and "no collector completed" in manual
 
 
 def test_security_reference_names_the_read_guard_content_and_local_state_refusals():

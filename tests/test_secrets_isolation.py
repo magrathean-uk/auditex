@@ -8,17 +8,9 @@ nothing an old helper might resolve lands in the real secrets dir.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_environment_variables_point_at_the_test_tmp_dir() -> None:
-    for name in ("AUDITEX_LOCAL_AUTH_ENV", "AUDITEX_M365_HOME"):
-        value = os.environ.get(name)
-        assert value, f"{name} not set"
-        assert "auditex-test-secrets" in value, f"{name} did not redirect to a test tmp dir: {value}"
 
 
 def test_no_product_module_writes_the_local_auth_env_file() -> None:

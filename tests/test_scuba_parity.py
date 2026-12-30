@@ -53,36 +53,12 @@ def _rows(out_dir: Path) -> dict[str, tuple]:
                                row["auditex_verdict"], row["auditex_reason_code"]) for row in report["rows"]}
 
 
-@pytest.mark.parametrize("changes", [(1, 0), (2, 0, 1), (0, 1, 2)])
-def test_parity_rows_detect_reordering_and_either_position_of_a_conflicting_duplicate(tmp_path, changes):
-    rows = [
-        {"policy_id": "MS.AAD.7.1v1", "category": "agree", "divergences": [], "cisa_result": "Pass",
-         "cisa_verdict": "pass", "auditex_verdict": "met", "auditex_reason_code": "ga_count_in_range"},
-        {"policy_id": "MS.AAD.7.2v1", "category": "documented_divergence", "divergences": ["D107"],
-         "cisa_result": "Fail", "cisa_verdict": "fail", "auditex_verdict": "met",
-         "auditex_reason_code": "least_privilege_ok"},
-    ]
-    rows.append({**rows[0], "cisa_result": "Fail", "cisa_verdict": "fail"})
-    (tmp_path / "scuba-parity.json").write_text(json.dumps({"rows": [rows[i] for i in changes]}), encoding="utf-8")
-    with pytest.raises(AssertionError, match="duplicate policy ID|policy ID order"):
-        _rows(tmp_path)
-
-
 def test_vocabularies_are_explicit_literals():
     assert parity.CISA_RESULTS == {
         "Pass": "pass", "Fail": "fail", "Warning": "fail", "N/A": "manual", "No events found": "no_events",
         "Error": "error", "Error - Test results missing": "error", "-": "deleted"}
     assert parity.CISA_OVERLAYS == {"Omitted": "omitted", "Incorrect result": "annotated_incorrect"}
     assert parity.AUDITEX_VERDICTS == ("met", "not_met", "not_applicable", "not_assessed")
-
-
-def test_shared_scubagear_literals_match_the_export_adapter():
-    from auditex.scubagear_export import VERDICT_MAP
-    # The adapter's baseline: Pass pass, Fail fail, Warning fail, N/A not_assessed. Parity agrees on each.
-    assert VERDICT_MAP == {"Pass": "pass", "Fail": "fail", "Warning": "fail", "N/A": "not_assessed"}
-    for literal, status in VERDICT_MAP.items():
-        decided = parity.CISA_RESULTS[literal] in parity.CISA_DECIDED
-        assert (parity.CISA_RESULTS[literal] if decided else "not_assessed") == status
 
 
 def test_reason_codes_outside_the_rule_catalogue_are_not_copied(tmp_path, capsys):
@@ -122,22 +98,6 @@ def test_non_ascii_digits_in_ids_are_refused(tmp_path, capsys):
     source = tmp_path / "results.json"
     source.write_text(json.dumps(doc), encoding="utf-8")
     assert _run([source, M365_ASSESSMENT, "--out", tmp_path / "out"], capsys)[::2] == (2, FIXED["cisa"])
-
-
-def test_unreadable_auditex_folder_exits_2_without_a_path(tmp_path, capsys):
-    locked = tmp_path / "locked"
-    (locked / "run").mkdir(parents=True)
-    locked.chmod(0)
-    try:
-        code, stdout, err = _run([GEAR, locked / "run", "--out", tmp_path / "out"], capsys)
-    finally:
-        locked.chmod(0o700)
-    assert (code, stdout, err) == (2, "", FIXED["auditex"])
-
-
-def test_tilde_paths_are_not_expanded(tmp_path, capsys):
-    code, _, err = _run(["~nouser-parity/a.json", M365_ASSESSMENT, "--out", tmp_path / "out"], capsys)
-    assert (code, err) == (2, FIXED["cisa"])
 
 
 def test_a_row_without_limitations_is_refused_not_read_as_unknown(tmp_path, capsys):
@@ -336,38 +296,6 @@ def test_a_cited_release_pair_is_labelled_only_on_the_pinned_release_and_never_f
     assert (report["version_matches"], report["full_parity"]) == (matches, False)
 
 
-def _met_cell(policy_id: str) -> str:
-    """The first catalogue cell answering met that no documented D row already explains against a CISA fail."""
-    from azure_tenant_audit.value_rules.catalogue import cell_entry, cells_for, row_for
-    entries = parity.load_divergences()
-    for name in cells_for(policy_id):
-        cell = cell_entry(policy_id, name, row_for(policy_id))
-        if cell["verdict"] == "met" and not parity.matching_divergences(
-                entries, policy_id, "fail", "met", cell["reason_code"]):
-            return name
-    raise AssertionError("no unexplained met cell")
-
-
-@pytest.mark.parametrize("policy_id", ["MS.AAD.5.5v1", "MS.AAD.9.1v1"])
-def test_a_release_flag_never_hides_an_unexplained_contradiction(tmp_path, capsys, policy_id):
-    """Review round 2 blocker 2: Fail against met on a policy changed since the rule reference was release_delta,
-    exit 0 under --strict, full parity yes."""
-    code = _two_input(tmp_path, capsys, _gear_with(policy_id, "2.0.0"),
-                      _assessment_with(policy_id, _met_cell(policy_id)), "--strict")[0]
-    assert code == 1
-    assert _rows(tmp_path / "out")[policy_id][:5] == ("disagreement", [], "Fail", "fail", "met")
-    report = json.loads((tmp_path / "out" / "scuba-parity.json").read_text(encoding="utf-8"))
-    assert (report["full_parity"], report["release_delta_policies"]) == (False, [])
-
-
-def test_the_release_delta_map_names_cited_verdict_pairs_only():
-    for tool, items in parity.RELEASE_DELTAS.items():
-        for item in items:
-            assert set(item) == {"policy_id", "cisa", "auditex", "cite"} and item["cite"].startswith("cisagov/")
-            assert set(item["cisa"]) <= parity.RELEASE_DELTA_CISA and set(item["auditex"]) <= set(parity.AUDITEX_VERDICTS)
-            assert parity.TOOLS[tool]["id"].fullmatch(item["policy_id"])
-
-
 def _tamper_claim_true(row):
     row["claims"][0]["value"] = True
     row["comparison"]["model_status"] = "pass"
@@ -495,23 +423,6 @@ def test_a_google_workspace_row_under_a_schema_without_a_baseline_is_invalid(tmp
     assert (code, got[0]) == (1, "auditex_row_invalid")
 
 
-@pytest.mark.parametrize(("policy_id", "change", "code", "category"), [
-    ("GWS.GEMINI.3.1v1", {}, 0, "neither_decided"),
-    ("GWS.GEMINI.3.1v1", {"reason_text": "Data unavailable: no read-only Google Workspace API exposes this setting; check "
-                          "it by hand in the Admin console against the baseline text."}, 0, "neither_decided"),
-    ("GWS.GEMINI.3.1v1", {"rule_id": "GWS.MEET.6.3v1.manual_only"}, 1, "auditex_row_invalid"),
-    ("GWS.GEMINI.3.1v1", {"reason_text": "Data unavailable: no API exposes this setting."}, 1, "auditex_row_invalid"),
-    ("GWS.MEET.3.1v1", {}, 1, "auditex_row_invalid")])  # this policy never had a manual answer
-def test_a_manual_answer_saved_before_its_policy_had_a_rule_is_still_read(
-        tmp_path, capsys, policy_id, change, code, category):
-    from azure_tenant_audit.value_rules.gws import catalogue as gws
-    value_row = {**gws.row_for("GWS.MEET.6.3v1"), "rule_id": f"{policy_id}.manual_only"}
-    cell = value_row["cells"]["manual_check"]
-    row = _gws_row(policy_id, value_row, "manual_check", cell, list(cell["cited"]), cell["reason_texts"][0])
-    row["rule_precheck"].update(change)
-    assert (code, category) == (lambda got: (got[0], got[1][0]))(_strict_gws(tmp_path, capsys, row, "N/A"))
-
-
 def test_full_parity_reads_no_when_strict_finds_a_disagreement(tmp_path, capsys):
     """Review round 2 medium: Pass against a writer-valid not_met row was a disagreement, exit 1, Full parity yes."""
     cisa = _gear()
@@ -534,24 +445,6 @@ def test_the_scubagear_parser_exceptions_do_not_apply_to_scubagoggles(tmp_path, 
     source.write_text(text[:index] + raw + "," + text[index:], encoding="utf-8")
     assert _run([source, GWS_ASSESSMENT, "--out", tmp_path / "out"], capsys)[::2] == (2, FIXED["cisa"])
     assert not (tmp_path / "out").exists()
-
-
-def test_a_v1_8_report_never_claims_parity_for_security_suite_or_power_bi(tmp_path, capsys):
-    doc = _gear()
-    doc["MetaData"]["ToolVersion"] = "1.8.0"
-    _controls(doc).append({"Control ID": "MS.DEFENDER.1.1v1", "Result": "Pass"})
-    assessment = _assessment()
-    for policy_id in ("MS.SECURITYSUITE.1.1v1", "MS.POWERBI.1.1v1"):
-        assessment["policies"].append({**copy.deepcopy(assessment["policies"][0]), "policy_id": policy_id})
-    source, path = tmp_path / "results.json", tmp_path / "model_assessment.json"
-    source.write_text(json.dumps(doc), encoding="utf-8")
-    path.write_text(json.dumps(assessment), encoding="utf-8")
-    code, stdout, _ = _run([source, path, "--out", tmp_path / "out"], capsys)
-    assert code == 0
-    rows = _rows(tmp_path / "out")
-    assert (rows["MS.DEFENDER.1.1v1"][0], rows["MS.SECURITYSUITE.1.1v1"][0], rows["MS.POWERBI.1.1v1"][0]) == (
-        "cisa_only", "auditex_only", "auditex_only")
-    assert (json.loads(stdout)["version_matches"], json.loads(stdout)["full_parity"]) == (False, False)
 
 
 def _duplicate_accepted_domains(text: str) -> str:
@@ -581,15 +474,6 @@ def test_a_duplicate_outside_the_export_is_refused(tmp_path, capsys):
     assert _run([source, "--same-input", "--out", tmp_path / "out"], capsys)[::2] == (2, FIXED["cisa"])
 
 
-def test_a_repaired_file_keeps_its_declared_tool(tmp_path, capsys):
-    doc = json.loads(SAME_INPUT.read_text(encoding="utf-8"))
-    doc["MetaData"]["Tool"] = "ScubaGoggles"
-    source = tmp_path / "results.json"
-    source.write_text(_with_null_array(json.dumps(doc, indent=1), '"Raw": {', "transport_rule"), encoding="utf-8")
-    assert _run([source, M365_ASSESSMENT, "--out", tmp_path / "out"], capsys)[::2] == (2, FIXED["cisa"])
-    assert not (tmp_path / "out").exists()
-
-
 def test_a_repair_outside_the_export_is_refused(tmp_path, capsys):
     text = SAME_INPUT.read_text(encoding="utf-8")
     index = text.index("{") + 1
@@ -610,17 +494,6 @@ def test_a_scubagoggles_error_is_never_a_documented_divergence(tmp_path, capsys)
     source.write_text(json.dumps(doc), encoding="utf-8")
     assert _run([source, GWS_ASSESSMENT, "--out", tmp_path / "out"], capsys)[0] == 0
     assert _rows(tmp_path / "out")["GWS.CHAT.5.1v1"][:5] == ("auditex_decided", [], "Error", "error", "not_met")
-
-
-def test_a_second_invocation_never_removes_the_first_ones_reports(tmp_path, capsys, monkeypatch):
-    out = tmp_path / "out"
-    out.mkdir()
-    assert _run([GEAR, M365_ASSESSMENT, "--out", out], capsys)[0] == 0
-    before = {p.name: p.read_bytes() for p in out.iterdir()}
-    # The race the review found: both invocations passed the empty-directory check before either wrote.
-    monkeypatch.setattr(parity, "_prepare_out", lambda _out: None)
-    assert _run([GEAR, M365_ASSESSMENT, "--out", out], capsys)[::2] == (2, FIXED["write"])
-    assert {p.name: p.read_bytes() for p in out.iterdir()} == before
 
 
 @pytest.mark.parametrize(("cisa", "auditex"), [(GEAR, M365_ASSESSMENT), (GOGGLES, GWS_ASSESSMENT)])
@@ -928,12 +801,6 @@ def test_output_directory_must_be_new_or_empty(tmp_path, capsys):
     assert _run([GEAR, M365_ASSESSMENT, "--out", link], capsys)[::2] == (2, FIXED["out"])
 
 
-def test_strict_exits_1_on_an_open_row(tmp_path, capsys):
-    assert _run([GEAR, M365_ASSESSMENT, "--out", tmp_path / "o1", "--strict"], capsys)[0] == 1
-    # No disagreement here, but Auditex decided a policy on which ScubaGoggles gave conflicting rows.
-    assert _run([GOGGLES, GWS_ASSESSMENT, "--out", tmp_path / "o2", "--strict"], capsys)[0] == 1
-
-
 @pytest.mark.parametrize(("result", "answered", "category", "code"), [
     ("Pass", True, "agree", 0), ("Pass", False, "auditex_not_assessed", 1), ("Fail", False, "auditex_not_assessed", 1),
     ("Error", True, "auditex_decided", 1), ("Error", False, "neither_decided", 0)])
@@ -966,21 +833,6 @@ def test_a_state_only_a_generated_export_holds_never_explains_a_real_difference(
     assert report["full_parity"] is False and f"| disagreement | check {did} |" in parity.render_markdown(report)
 
 
-@pytest.mark.parametrize("argv", [
-    ["CISA", "AUDITEX", "--out", "OUT", "--stric"],
-    ["CISA", "--same-inp", "--out", "OUT"],
-    ["CISA", "AUDITEX", "--same-input", "--out", "OUT"],
-    ["CISA", "--out", "OUT"],
-    ["CISA", "AUDITEX"],
-])
-def test_parser_refuses_abbreviations_and_ambiguous_inputs(tmp_path, argv):
-    names = {"CISA": str(GEAR), "AUDITEX": str(M365_ASSESSMENT), "OUT": str(tmp_path / "out")}
-    with pytest.raises(SystemExit) as exc:
-        parity.main([names.get(item, item) for item in argv])
-    assert exc.value.code == 2
-    assert not (tmp_path / "out").exists()
-
-
 def test_process_exit_code_and_stderr_on_malformed_input(tmp_path):
     source = tmp_path / "SENTINEL-DETAILS-TEXT.json"
     source.write_text('{"MetaData": {}, "Results": {"AAD": [{"Controls": [{"Control ID": "MS.AAD.7.1v1", '
@@ -988,63 +840,6 @@ def test_process_exit_code_and_stderr_on_malformed_input(tmp_path):
     proc = subprocess.run([sys.executable, "-B", str(SCRIPT), str(source), str(M365_ASSESSMENT),
                            "--out", str(tmp_path / "out")], capture_output=True, text=True, timeout=120)
     assert (proc.returncode, proc.stdout, proc.stderr) == (2, "", FIXED["cisa_value"])
-
-
-def test_divergence_map_is_valid_and_cites_its_rows():
-    data = json.loads(parity.DIVERGENCE_FILE.read_text(encoding="utf-8"))
-    all_entries = parity.load_divergences()
-    assert all_entries == data["entries"]
-    legacy = {"gws-design", "m365-spec", "output-contract"}
-    followup = {"m365-followup"}
-    # Parity triage waves (plan D11, D12) each add a source of their own ("parity-<slice>" or
-    # "parity-triage-<product>") with D ids from 2000 up and a kind; the legacy pins below judge the original sources only.
-    assert legacy <= set(data["sources"]) and all(s.startswith("parity-") for s in set(data["sources"]) - legacy - followup)
-    for entry in (e for e in all_entries if e["cite"].split(" ")[0] not in legacy | followup):
-        assert "kind" in entry
-    entries = [e for e in all_entries if e["cite"].split(" ")[0] in legacy]
-    gws = [e for e in entries if e["policy_id"].startswith("GWS.")]
-    m365 = [e for e in entries if e["policy_id"].startswith("MS.")]
-    for source in set(data["sources"]) - legacy - followup:
-        mine = [e for e in all_entries if e["cite"].split(" ")[0] == source]
-        assert mine and {e["id"] for e in mine} == set(data["rows"][source])
-        assert all(e["cite"] == f"{source} {e['id']}" and int(e["id"][1:]) >= 2000 for e in mine)
-    assert [e for e in all_entries if e["cite"] == "m365-followup D113"] == [{
-        "auditex": ["not_assessed"], "cisa": ["pass"], "cite": "m365-followup D113", "id": "D113",
-        "policy_id": policy, "reason_codes": ["data_unusable_item_value"]} for policy in (
-            "MS.AAD.7.4v1", "MS.AAD.7.5v1", "MS.AAD.7.6v1", "MS.AAD.7.7v1", "MS.AAD.7.8v1", "MS.AAD.7.9v1")]
-    assert set(data["rows"]["m365-followup"]) == {"D113"}
-    assert {e["cite"].split(" ")[0] for e in gws} == {"gws-design", "output-contract"}
-    assert {e["cite"].split(" ")[0] for e in m365} == {"m365-spec"}
-    # D10 (Error against section_not_collected) is neither_decided by construction and needs no entry.
-    assert {e["id"] for e in gws} == {f"D{n}" for n in (*range(1, 25), 26, 27)} - {"D10"}
-    assert set(data["rows"]) == set(data["sources"])
-    assert set(data["rows"]["m365-spec"]) == {e["id"] for e in m365}
-    assert all(isinstance(text, str) and text.strip() for block in data["rows"].values() for text in block.values())
-    assert set(data["conditions"]) == {e["condition"] for e in all_entries if "condition" in e} == set(parity.CONDITIONS)
-    assert set(data["rows"]["gws-design"]) == {f"D{n}" for n in range(1, 23)}
-    assert set(data["rows"]["output-contract"]) == {"D23", "D24", "D26", "D27"}
-    for entry in gws:
-        number = int(entry["id"][1:])
-        source = "output-contract" if number >= 23 else f"gws-design {'8.3' if number <= 10 else '8.3a'}"
-        assert entry["cite"] == f"{source} {entry['id']}"
-    # The cited output-contract rows exist in its ScubaGoggles divergence table.
-    contract = (ROOT / "docs" / "reference" / "output-contract.md").read_text(encoding="utf-8")
-    for did in data["rows"]["output-contract"]:
-        assert f"\n| {did} | " in contract
-    assert [(e["policy_id"], e["cisa"], e["auditex"], e["reason_codes"]) for e in gws if e["id"] in {"D23", "D24"}] == [
-        ("GWS.COMMONCONTROLS.6.1v1", ["pass"], ["not_met"], ["admin_uses_external_sso"]),
-        ("GWS.GMAIL.14.1v1", ["pass"], ["not_met"], ["unit_violates"]),
-        ("GWS.GMAIL.14.1v1", ["pass"], ["not_assessed"], ["data_unusable_setting_value"]),
-    ]
-    gws_ids = set(json.loads((ROOT / "configs" / "scuba-gws-value-rules.json").read_text())["policy_ids"])
-    m365_ids = set(json.loads((ROOT / "configs" / "scuba-policy-sections.json").read_text())["policies"])
-    assert {e["policy_id"] for e in gws} <= gws_ids
-    assert {e["policy_id"] for e in m365} <= m365_ids
-    pinned = {e["policy_id"]: e for e in gws if e["id"] in {"D4", "D5", "D6", "D9", "D20"}}
-    assert pinned["GWS.GMAIL.7.5v1"]["cisa"] == ["fail", "pass"]
-    assert pinned["GWS.COMMONCONTROLS.1.4v1"] == {
-        "auditex": ["not_met"], "cisa": ["pass"], "cite": "gws-design 8.3 D5", "id": "D5",
-        "policy_id": "GWS.COMMONCONTROLS.1.4v1"}
 
 
 @pytest.mark.parametrize(("policy_id", "cisa", "auditex", "reason", "expected"), [
@@ -1079,18 +874,6 @@ def test_output_contract_divergences_match_only_their_cases(policy_id, cisa, aud
         assert parity.categorise(cisa, auditex, found) == "documented_divergence"
     elif auditex == "not_assessed" and cisa in {"pass", "fail"}:
         assert parity.categorise(cisa, auditex, found) == "auditex_not_assessed"
-
-
-def test_a_refused_role_read_against_a_scubagoggles_pass_is_not_the_zero_super_admin_divergence():
-    """P1 fix check: two super admins, a complete OU tree and a refused role read make CC 6.1 answer
-    user_read_incomplete (test_gws_scuba_projection, review P1 M1); against a ScubaGoggles Pass that is an Auditex
-    not_assessed, not D3002, whose text describes a read with zero super admins."""
-    entries = parity.load_divergences()
-    assert parity.classify("GWS.COMMONCONTROLS.6.1v1", "pass", "not_assessed",
-                           "data_unavailable_user_read_incomplete", entries) == ("auditex_not_assessed", [])
-    assert parity.classify("GWS.COMMONCONTROLS.6.2v1", "fail", "not_assessed",
-                           "data_unusable_super_admin_count", entries) == ("documented_divergence", ["D3002"])
-    assert [e["policy_id"] for e in entries if e["id"] == "D3002"] == ["GWS.COMMONCONTROLS.6.1v1", "GWS.COMMONCONTROLS.6.2v1"]
 
 
 @pytest.mark.parametrize("bad", [

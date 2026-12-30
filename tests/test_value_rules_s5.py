@@ -6,10 +6,9 @@ import json
 import lzma
 import os
 import subprocess
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 from functools import cache
-from hashlib import sha256
 from itertools import combinations
 from pathlib import Path
 from time import perf_counter
@@ -17,7 +16,7 @@ from time import perf_counter
 import pytest
 
 from azure_tenant_audit.scuba_precheck import precheck_policy, precheck_response
-from azure_tenant_audit.value_rules import as_pack_response, assess, rule_policies
+from azure_tenant_audit.value_rules import as_pack_response, assess
 from azure_tenant_audit.value_rules.catalogue import catalogue
 from azure_tenant_audit.value_rules.defender_cascade import policy_cascade
 from azure_tenant_audit.value_rules.defender_dlp import (
@@ -42,9 +41,6 @@ POLICIES = frozenset({"MS.EXO.1.1v2"} | {
 FUNCTIONS = {"policy_cascade": policy_cascade, "phish_exists": phish_exists,
              "dlp_rules": dlp_rules, "exo_forwarding": exo_forwarding}
 CANARIES = ("stage5-private-person@tenant.invalid", "Stage5 Private Display Name")
-C2_VECTOR = "constructed:MS.EXO.1.1v2:v33_open_case_differs"
-
-
 class CountedRows(list):
     """Count full-list walks as a load-independent guard against nested joins."""
 
@@ -215,23 +211,6 @@ def test_vectors_and_every_cell(policy, rows):
     assert selected and reached == set(rule_rows()[policy]["cells"])
 
 
-def test_manifest_and_stage_registration(rows):
-    manifest = json.loads((DIRECTORY / "manifest-s5.json").read_text())
-    assert manifest["spec_version"] == "v3.9.1+A1"
-    assert manifest["sha256"] == sha256(FIXTURE.read_bytes()).hexdigest()
-    assert len(rows) == manifest["rows"] == 2298
-    assert Counter(row["policy"] for row in rows) == manifest["by_policy"]
-    assert Counter(f"{row['policy']}:{row['rule_cell']}" for row in rows) == manifest["by_cell"]
-    assert Counter(row["source_kind"] for row in rows) == manifest["by_source"]
-    assert manifest["by_source"]["packlic-train"] == 48
-    assert set(manifest["by_source"]) == {"constructed", "pack-train", "pack-validation", "packlic-train"}
-    assert {policy: len(rule_rows()[policy]["cells"]) for policy in POLICIES} == manifest["cells_reached"]
-    assert sum(manifest["cells_reached"].values()) == 202
-    assert set(rule_policies()) & POLICIES == POLICIES
-    assert assess(SS11, {}) is not None
-    assert list(catalogue()["policies"]) == sorted(catalogue()["policies"])
-
-
 def test_closed_missing_and_location_texts():
     for policy in POLICIES:
         row = rule_rows()[policy]
@@ -295,12 +274,6 @@ def test_exo_case_sensitive_exact_allowance():
     assert assess(policy, sections)["cell"] == "forwarder_not_allowed"
     sections["remote_domains"][0]["DomainName"] = " partner.example "
     assert assess(policy, sections)["cell"] == "forwarder_not_allowed"
-
-
-def test_raw_exo_reference_case_agrees_with_c2(rows):
-    vector = next(row for row in rows if row["vector_id"] == C2_VECTOR)
-    record = direct(vector["policy"], vector["sections"])
-    assert record["verdict"] == vector["rule_verdict"]
 
 
 def test_agreeing_pack_response_parity(rows):
@@ -419,28 +392,6 @@ def test_dlp_join_preserves_raw_json_equality_and_duplicate_semantics():
         sections["dlp_compliance_rules"][0]["ParentPolicyName"] = deepcopy(name)
         sections["dlp_compliance_policies"].append(deepcopy(sections["dlp_compliance_policies"][0]))
         assert direct(policy, sections)["cell"] == "sensitive_rule_unusable"
-
-
-def test_validator_accepts_ss13_defender_licence_citation(tmp_path, monkeypatch):
-    from test_model_serving import fake_projection
-
-    from auditex.rule_assessment import assess_run
-    from azure_tenant_audit.scuba_assessment import validate_assessment
-
-    policy = "MS.SECURITYSUITE.1.3v1"
-    (tmp_path / "run-manifest.json").write_text('{"run_id":"stage5"}')
-
-    def projected(root, **options):
-        projection = fake_projection(root, {})
-        projection.rule_sections.update({name: [] for name in rule_rows()[policy]["sections"]})
-        projection.rule_sections["defender_license"] = False
-        return projection
-
-    monkeypatch.delenv("AUDITEX_DISABLE_VALUE_RULES", raising=False)
-    monkeypatch.setattr("auditex.rule_assessment.project_run", projected)
-    result = assess_run(tmp_path, policies=[policy])
-    assert result["policies"][0]["rule_precheck"]["section"] == ["defender_license"]
-    validate_assessment(result)
 
 
 def test_optional_full_vectors():

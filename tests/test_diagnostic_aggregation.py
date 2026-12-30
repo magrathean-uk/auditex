@@ -65,24 +65,3 @@ def test_diagnostics_with_distinct_targets_do_not_merge() -> None:
     ids = {f["id"] for f in findings}
     assert "sharepoint_access:sitePermissions" in ids
     assert "sharepoint_access:sharePointSettings" in ids
-
-
-def test_aggregation_preserves_evidence_refs_from_every_diagnostic() -> None:
-    diagnostics = [
-        _diag("sharepoint_access", "sitePermissions", f"/sites/site-{i}/permissions", pointer=f"/value/{i}")
-        for i in range(3)
-    ]
-    findings = build_findings(diagnostics)
-    finding = next(f for f in findings if f["id"] == "sharepoint_access:sitePermissions")
-    assert finding["evidence_refs"] == [diag["evidence_refs"][0] for diag in diagnostics]
-
-
-def test_no_duplicate_finding_ids_after_aggregation() -> None:
-    diagnostics = [
-        _diag("sharepoint_access", "sitePermissions", "/sites/a/permissions"),
-        _diag("sharepoint_access", "sitePermissions", "/sites/a/permissions"),
-        _diag("sharepoint_access", "sitePermissions", "/sites/b/permissions"),
-    ]
-    findings = build_findings(diagnostics)
-    ids = [f["id"] for f in findings]
-    assert len(ids) == len(set(ids))

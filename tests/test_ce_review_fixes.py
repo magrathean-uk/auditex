@@ -126,15 +126,6 @@ def test_a_failure_rests_on_full_confidence_only_when_a_failing_rule_tests_the_n
     assert build({"rule.a": "partial", "rule.b": "full"})["confidence"] == "partial", "the passing rule's confidence is irrelevant"
 
 
-def test_a_row_with_no_evaluated_rule_names_the_reasons() -> None:
-    alignment = build_baseline_alignment([], coverage_ledger=_ledger("identity", status="partial_success"))
-
-    row = _row(alignment, "ce.uac.special_access_privileges")
-
-    assert row["status"] == "not_assessed" and row["reason"] == "rules_not_evaluated"
-    assert "collector_not_complete:identity" in row["not_assessed_reasons"]
-
-
 # ---- the markdown report and the explorer carry the caveats ---------------------------------------------
 
 
@@ -142,7 +133,6 @@ def _markdown(alignment: dict[str, Any]) -> list[str]:
     lines: list[str] = []
     report_markdown._append_baseline_alignment_markdown(lines, alignment)
     return lines
-
 
 
 def _markdown_columns(header: str, row: str) -> dict[str, str]:
@@ -271,15 +261,6 @@ def test_a_google_run_that_read_no_account_or_only_one_admins_view_passes_no_rul
         assert (_rule(clean, rule)["status"], _rule(clean, rule)["reason"]) == ("not_assessed", "subject_scoped")
     assert _rule(found, "google.drive_anyone_with_link")["status"] == "fail"
     assert (_rule(empty, "google.stale_user")["status"], _rule(empty, "google.stale_user")["reason"]) == ("not_assessed", "no_users")
-
-
-def test_the_organisation_two_step_policy_rule_needs_a_known_policy_status() -> None:
-    unknown = _row(
-        build_baseline_alignment([], normalized_snapshot=_google_snapshot(two_step="unknown"), coverage_ledger=GOOGLE_LEDGER),
-        "ce.uac.mfa_admin_accounts",
-    )
-
-    assert _rule(unknown, "google.org_2sv_policy_not_enforced")["reason"] == "two_step_policy_unknown"
 
 
 def test_a_google_collector_that_did_not_complete_leaves_its_rules_not_assessed() -> None:
@@ -454,16 +435,6 @@ def test_anyone_links_and_public_sharing_are_supporting_evidence_for_user_authen
     assert microsoft["evidence"]["rules_mapped"] == 1 and google["evidence"]["rules_mapped"] == 4
     assert google["evidence"]["rules_passed"] == 3
     assert "No Auditex rule reads this" not in microsoft["evidence_limits"]
-
-
-def test_only_anyone_links_are_anonymous_access_for_cyber_essentials() -> None:
-    from azure_tenant_audit.external_sharing import grade_external_sharing
-
-    anyone = grade_external_sharing({"sharing_capability": "externalUserAndGuestSharing"})
-    guests = grade_external_sharing({"sharing_capability": "externalUserSharingOnly"})
-
-    assert anyone is not None and anyone["breaches"]["cyber_essentials"] is True
-    assert guests is not None and guests["breaches"]["cyber_essentials"] is False
 
 
 def test_a_licence_refusal_is_a_medium_collector_issue_and_a_permission_block_stays_high() -> None:

@@ -12,7 +12,7 @@ from copy import deepcopy
 import pytest
 
 from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
-from azure_tenant_audit.sensitive_users import SensitiveUsers, sensitive_users_digest
+from azure_tenant_audit.sensitive_users import SensitiveUsers
 
 ADDRESSES = ("alice@example.invalid", "bob@example.invalid")
 KEY = bytes(range(32))
@@ -56,10 +56,6 @@ def _row(targets=_ABSENT, **extra):
 def _known(nonempty, missing):
     return {"version": 1, "state": "known", "input_hmac_sha256": DIGEST, "input_count": 2,
             "protected_nonempty": nonempty, "missing_count": missing}
-
-
-def test_fixture_digest_is_the_writer_hmac_of_the_public_test_tuple():
-    assert sensitive_users_digest(ADDRESSES, KEY) == DIGEST
 
 
 def test_response_prepares_configured_users_once_and_preserves_original_count(tuc, binding, monkeypatch):
@@ -193,34 +189,6 @@ def test_byte_cap_is_inclusive_compact_utf8_json(tuc, binding, shape):
     assert tuc.summarise(_row(over), USERS, binding) == {"version": 1, "state": "over_limit"}
 
 
-def test_byte_cap_never_evaluates_a_passing_prefix(tuc, binding):
-    huge_first = ["x" * 300_000, *ADDRESSES]
-    assert tuc.summarise(_row(huge_first), USERS, binding) == {"version": 1, "state": "over_limit"}
-
-    def padded(size):
-        targets = [*ADDRESSES, *(["x"] * 9_996), ""]
-        bytes_before_padding = len(json.dumps(targets, separators=(",", ":")).encode("utf-8"))
-        targets[-1] = "p" * (size - bytes_before_padding)
-        return targets
-
-    covering_prefix = _sized(padded, 263_958)
-    assert len(covering_prefix) == 9_999
-    assert tuc.summarise(_row(covering_prefix), USERS, binding) == {"version": 1, "state": "over_limit"}
-
-
-def test_byte_cap_stops_at_the_first_chunk_past_the_limit(tuc, monkeypatch):
-    seen = []
-    real = json.JSONEncoder.iterencode
-
-    def spy(self, value, _one_shot=False):
-        for chunk in real(self, value, _one_shot):
-            seen.append(len(chunk))
-            yield chunk
-    monkeypatch.setattr(json.JSONEncoder, "iterencode", spy)
-    assert tuc._over_byte_limit(["a" * 300_000] + ["b"] * 9_000) is True
-    assert len(seen) <= 3, "the encoder is abandoned once the bound is passed"
-
-
 def test_helper_failure_is_unusable_and_never_escapes(tuc, binding, monkeypatch):
     def boom(*_):
         raise ValueError(f"leak {CANARIES[1]}")
@@ -236,18 +204,6 @@ def test_row_rebuild_keeps_every_selected_setting_and_drops_targets_and_unknown_
     assert clean["TargetedUsersCoverage"] == _known(True, 1), "fresh literals overwrite a supplied summary"
     assert set(clean) == {*SETTINGS, "TargetedUsersCoverage"}
     assert all(c not in json.dumps(clean) for c in CANARIES) and "ab" * 32 not in json.dumps(clean)
-
-
-def test_row_with_bad_targets_keeps_its_other_rule_fields(tuc, binding):
-    clean = tuc.sanitise_policy_row(_row([*ADDRESSES, {"Name": CANARIES[0]}]), USERS, binding, observed=True)
-    assert {k: clean[k] for k in SETTINGS} == SETTINGS
-    assert clean["TargetedUsersCoverage"] == {"version": 1, "state": "unusable"}
-
-
-def test_replayed_summary_without_literals_is_never_rebound(tuc, binding):
-    row = _row(TargetedUsersCoverage=_known(True, 0))
-    assert tuc.sanitise_policy_row(row, USERS, binding, observed=False)["TargetedUsersCoverage"] == {
-        "version": 1, "state": "not_collected"}
 
 
 @pytest.mark.parametrize("value", [

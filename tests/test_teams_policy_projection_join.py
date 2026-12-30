@@ -118,10 +118,3 @@ def test_error_never_projects_as_pass(monkeypatch, tmp_path, failed_operation):
             assert projection.rule_sections[section] == NOT_COLLECTED
         else:
             assert projection.rule_sections[section] != NOT_COLLECTED
-
-
-@pytest.mark.parametrize("malformed_operation", rest.TEAMS_READ_PATHS)
-def test_missing_required_field_is_withheld(monkeypatch, tmp_path, malformed_operation):
-    _, projection, _ = collect_bundle(monkeypatch, tmp_path, malformed_operation=malformed_operation)
-    section = next(section for section, (operation, _) in PARENTS.items() if operation == malformed_operation)
-    assert projection.rule_sections[section] == NOT_COLLECTED

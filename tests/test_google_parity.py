@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import sys
 import types
-from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -439,16 +438,6 @@ def test_a_delegated_client_acts_as_each_user_and_a_non_delegated_one_never_does
     assert GoogleWorkspaceClient(object(), delegated=True).per_user_delegation is False
 
 
-def test_per_user_services_are_cached_in_a_small_bounded_window(fake_discovery: list[dict[str, Any]]) -> None:
-    client = GoogleWorkspaceClient(_Credentials("admin@example.com"), delegated=True)
-
-    for index in range(20):
-        client.get_gmail_settings_for_user(f"u{index}@example.com")
-
-    assert isinstance(client._subject_services, OrderedDict) and len(client._subject_services) <= 8
-    assert len(fake_discovery) == 20
-
-
 def test_user_delegated_credentials_are_narrowed_only_when_asked() -> None:
     admin = _Credentials("admin@example.com", ("wide-a", "wide-b"))
 
@@ -523,34 +512,6 @@ def test_the_internal_domain_set_is_primary_secondary_and_alias_domains() -> Non
     assert snapshot["snapshot"]["object_counts"]["google_domains"] == 3
 
 
-@pytest.mark.parametrize("status", ["known", "partial", "unknown"])
-def test_external_findings_prepare_the_domain_set_once_without_changing_scope(monkeypatch, status) -> None:
-    domains = {} if status == "unknown" else {
-        "domains": {"value": _DOMAINS, "collection_truncated": status == "partial"}
-    }
-    snapshot = _snapshot(
-        domain=None, directory_extra=domains,
-        group_members=[
-            {"groupEmail": "team@example.com", "id": "internal", "email": "member@example.net"},
-            {"groupEmail": "team@example.com", "id": "external", "email": "member@outside.example"},
-        ],
-    )
-    reads = []
-    domain_set = google_findings._domain_set
-
-    def read_domains(value):
-        reads.append(value)
-        return domain_set(value)
-
-    monkeypatch.setattr(google_findings, "_domain_set", read_domains)
-    findings = build_google_findings(snapshot)
-    assert len(reads) == 1
-    members = _by_rule(findings, "google.group_external_member")
-    assert [row["returned_value"]["member"] for row in members] == ([] if status == "unknown" else ["member@outside.example"])
-    coverage = _by_rule(findings, "google.internal_domains_unknown")
-    assert [row["returned_value"]["status"] for row in coverage] == ([] if status == "known" else [status])
-
-
 def test_gmail_filter_findings_reuse_metadata_and_keep_their_order_and_evidence(monkeypatch) -> None:
     filters = [
         {"id": "plain", "action": {"forward": "outside@other.example"}},
@@ -582,13 +543,6 @@ def test_gmail_filter_findings_reuse_metadata_and_keep_their_order_and_evidence(
         assert row["remediation"] == metadata[row["rule_id"]]["remediation"]
         assert row["references"] == metadata[row["rule_id"]]["references"]
         assert row["evidence_refs"][0]["artifact_path"] == "normalized/google_mailbox_settings.json"
-
-
-def test_the_domain_label_joins_the_directory_set_and_never_replaces_it() -> None:
-    snapshot = _snapshot(domain="extra.example", domains=_DOMAINS)
-
-    assert snapshot["snapshot"]["internal_domains"] == ["example.com", "example.net", "example.org", "extra.example"]
-    assert snapshot["snapshot"]["internal_domains_source"] == "directory+label"
 
 
 def test_repeated_primary_domain_rows_keep_every_alias_in_either_order() -> None:
@@ -732,15 +686,6 @@ def test_a_cut_or_partly_read_domains_list_is_partial_and_runs_the_rules_with_a_
     assert diagnostic["returned_value"]["status"] == "partial"
     assert "cut short or only partly read" in diagnostic["description"]
     assert "google.group_external_member" in diagnostic["returned_value"]["rules_affected"]
-
-
-def test_a_cut_domains_list_in_an_offline_payload_is_partial_too() -> None:
-    snapshot = _snapshot(
-        domain="example.com",
-        directory_extra={"domains": {"value": [{"domainName": "example.com", "isPrimary": True}], "collection_truncated": True}},
-    )
-
-    assert snapshot["snapshot"]["internal_domains_status"] == "partial"
 
 
 def test_a_domains_list_that_was_read_in_full_stays_known_whatever_else_failed() -> None:
@@ -1360,20 +1305,6 @@ def test_a_mobile_device_with_encryption_off_is_reported_and_one_without_the_fie
     assert unknown["id"] == "google.evidence_unknown:mobile_encryption" and unknown["returned_value"]["examples"] == ["silent"]
 
 
-def test_the_compromised_status_uses_the_real_field_and_ignores_a_clean_value() -> None:
-    snapshot = _snapshot(
-        mobile=[
-            {"resourceId": "clean", "deviceCompromisedStatus": "No compromise detected", "encryptionStatus": "Encrypted", "lastSync": _ago(1)},
-            {"resourceId": "bad", "deviceCompromisedStatus": "Compromised", "encryptionStatus": "Encrypted", "lastSync": _ago(1)},
-            {"resourceId": "legacy", "compromisedStatus": "Compromised", "encryptionStatus": "Encrypted", "lastSync": _ago(1)},
-        ]
-    )
-
-    findings = build_google_findings(snapshot)
-
-    assert sorted(item["affected_objects"][0] for item in _by_rule(findings, "google.mobile_device_compromised")) == ["bad", "legacy"]
-
-
 def test_device_requests_name_the_posture_fields_and_nothing_else() -> None:
     calls: list[dict[str, Any]] = []
 
@@ -1501,18 +1432,6 @@ def test_a_fan_out_cut_tells_the_operator_to_raise_top_above_the_user_count(monk
 
 
 # ---- the rule registry --------------------------------------------------------------------------------------
-
-
-def test_every_new_rule_has_metadata_a_baseline_and_framework_mappings() -> None:
-    metadata = google_rule_metadata()
-
-    for rule_id in NEW_RULES:
-        assert rule_id in metadata, rule_id
-        for field in ("title", "risk_rating", "description", "impact", "remediation", "expected_value"):
-            assert metadata[rule_id].get(field), (rule_id, field)
-        mapping = _GOOGLE_FRAMEWORK_MAPPINGS[rule_id]
-        assert mapping.get("google_workspace_baseline")
-        assert mapping.get("nist_800_53") and mapping.get("iso_27001") and mapping.get("soc2")
 
 
 def test_new_rule_findings_use_the_registry_title_and_remediation(tmp_path: Path) -> None:

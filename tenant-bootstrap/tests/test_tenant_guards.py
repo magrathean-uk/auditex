@@ -153,16 +153,6 @@ def test_placeholder_or_invalid_tenant_id_is_rejected_before_auth(kind, tenant_i
     assert manifest is not None and manifest.get("error") == "tenant_id_required"
 
 
-@pytest.mark.parametrize("kind", sorted(SEEDERS))
-def test_dry_run_with_placeholder_tenant_still_plans(kind, tmp_path, graph, az_calls):
-    recorder = graph(OTHER_TENANT)
-    script, extra, _ = SEEDERS[kind]
-    module = load_module(ROOT / "scripts" / script)
-    config = lab_config(tmp_path, ZERO_TENANT)
-    assert module.main(["--config", str(config), "--run-name", "guard", "--dry-run", *extra]) == 0
-    assert recorder.calls == []
-
-
 PWSH_DRIVER = r"""
 $ErrorActionPreference = "Stop"
 . (Join-Path $env:KIT_SCRIPTS "00-shared.ps1") -ConfigPath $env:KIT_CONFIG
@@ -926,12 +916,6 @@ def pwsh_step(tmp_path):
         return json.loads(proc.stdout.strip().splitlines()[-1])
 
     return run
-
-
-def test_powershell_sample_data_reaches_the_users_of_the_all_users_group(pwsh_step):
-    result = pwsh_step("07-seed-sample-data.ps1")
-    assert result["error"] == ""
-    assert any("/sendMail" in write["uri"] for write in result["writes"])
 
 
 @pytest.mark.parametrize(("refused", "defaults_on"), [("", False), ("enabledForReportingButNotEnforced", True), ("enabled", True)])

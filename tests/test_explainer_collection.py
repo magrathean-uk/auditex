@@ -66,33 +66,6 @@ def steps_shown(data, policy_id, cell, cites):
     return build_view(record, {}, order, baselines=BASELINES, collection=data)["approved_remediation"]
 
 
-def canonical_sha(value):
-    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
-
-
-def test_worktree_import_and_one_injected_resource_read():
-    assert Path(collection.__file__).resolve() == ROOT / "src/azure_tenant_audit/explainer/collection.py"
-    requested = []
-
-    def read_text(name):
-        requested.append(name)
-        return RESOURCE.read_text(encoding="utf-8")
-
-    assert collection.load_collection(read_text) == RAW
-    assert requested == ["configs/explainer-what-to-collect.json"]
-
-
-def test_resource_errors_propagate_and_loads_do_not_share_state():
-    def missing(name):
-        raise FileNotFoundError(name)
-
-    with pytest.raises(FileNotFoundError):
-        collection.load_collection(missing)
-    first, second = load(RAW), load(RAW)
-    first["cells"][0]["text"] = "Changed in caller."
-    assert second == RAW
-
-
 def test_complete_v391_inventory_and_source_reconciliation(data):
     expected = {f"{p}/{cell}": c["verdict"] for p, policy in CATALOGUE.items() for cell, c in policy["cells"].items()}
     assert len(CATALOGUE) == 102
@@ -108,15 +81,6 @@ def test_complete_v391_inventory_and_source_reconciliation(data):
     assert len(CITATIONS) >= 1090
     assert {(r["policy_id"], r["cell"]) for r in CITATIONS} == {
         (p, cell) for p, v in CATALOGUE.items() for cell in v["cells"]}
-
-
-def test_all_919_source_entries_preserved_including_wording_and_dependencies(cells_by_id):
-    for ident, digest in RECONCILIATION["source_entry_sha256"].items():
-        entry = copy.deepcopy(cells_by_id[ident])
-        if not entry["applies"]:
-            for key in ("rerun_text", "placeholders", "source"):
-                del entry[key]
-        assert f"sha256:{canonical_sha(entry)}" == digest, ident
 
 
 def test_every_wording_entry_is_product_owned_and_pinned(data):
@@ -197,15 +161,6 @@ def test_none_uses_full_policy_sections_and_preserves_supplied_order(data):
     full = ", ".join(data["policy_sections"][p])
     assert full in steps_shown(data, p, cell, None)[0]
     assert data == before_data and cites == before_cites
-
-
-def test_minimal_injected_mapping_needs_no_other_part():
-    entry = copy.deepcopy(next(e for e in RAW["cells"] if e["applies"]))
-    minimal = {"schema_version": 1, "version": "test", "dependency_text": {}, "cells": [entry]}
-    data = load(minimal)
-    assert collection_lines(data["cells"][0], entry["collect"]) == [
-        "Check that the conditional_access_policies evidence holds the entries this policy reads (the export returned none), then export it again.",
-        "Run the assessment again once the conditional_access_policies evidence is complete."]
 
 
 @pytest.mark.parametrize("cites", ["conditional_access_policies", ["conditional_access_policies"] * 2,

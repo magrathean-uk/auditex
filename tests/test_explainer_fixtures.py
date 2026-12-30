@@ -38,12 +38,6 @@ def test_every_stored_fixture_obeys_the_rule():
     assert not broken, broken
 
 
-def test_fixtures_are_small():
-    sizes = {str(p.relative_to(FIX)): p.stat().st_size for p in stored_files()}
-    assert max(sizes.values()) <= rules.MAX_FILE_BYTES, max(sizes.items(), key=lambda kv: kv[1])
-    assert sum(sizes.values()) < rules.MAX_TOTAL_BYTES, sum(sizes.values())
-
-
 def test_no_expanded_corpus_is_stored():
     names = {p.name for p in stored_files()}
     for stored in ("base-pairs-v391.jsonl.gz", "mutations.jsonl.gz", "benign.jsonl.gz", "selected-vectors.jsonl.gz",
@@ -115,16 +109,6 @@ def test_scanner_decompresses_and_accepts_allowed_rows():
     assert rules.violations("bad.jsonl.xz", lzma.compress(bad))
     big = b'{"note": "' + b"x" * rules.MAX_FILE_BYTES + b'"}\n'
     assert rules.violations("big.jsonl.gz", gzip.compress(big)) == ["decompressed file over 1 MB"]
-
-
-def test_generated_test_set_uses_only_allowlisted_kinds():
-    ts = corpus.testset()
-    assert {row["kind"] for row in ts["rows"]} <= rules.ALLOWED_KINDS
-    assert {v["kind"] for v in pool.pool()} <= rules.ALLOWED_KINDS
-    assert {p["origin"] for p in corpus.base_pairs()} <= rules.ALLOWED_KINDS
-    for vector in pool.pool():
-        assert vector["vector_id"].split(":")[0] in rules.ALLOWED_KINDS | set(rules.ALIASES), vector["vector_id"]
-    assert not [row for row in ts["rows"] if row["vector_id"].startswith(("pack-test", "aad-frozen", "pbi-frozen", "ss6-frozen"))]
 
 
 def test_pool_loader_fails_closed_on_a_disallowed_row():

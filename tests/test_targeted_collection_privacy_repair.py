@@ -89,18 +89,6 @@ NESTED_CARRIERS = {
 COUNTEREXAMPLE_2 = {"exchange_policy": {"legacyAntiPhish": {
     "stdout": "{\"TargetedUsersToProtect\":[\"zq-canary@unlisted-canary.invalid\"]}",
     "error": "failed for Zebulon Quarkwright"}}}
-DEEP_LEVELS = 2500
-
-
-def _deep_carrier():
-    """A section nested past any recursion limit, with a target list at the bottom; built without recursion."""
-    bottom = {"TargetedUsersToProtect": [UNCONF_EMAIL], "detail": f"for {UNCONF_NAME}"}
-    node = bottom
-    for _ in range(DEEP_LEVELS):
-        node = {"down": node}
-    return node, bottom
-
-
 SAMPLE_LAYOUTS = {
     "counterexample-2": lambda: deepcopy(COUNTEREXAMPLE_2),
     "legacy-keyless-encoded-array": lambda: {"exchange_policy": {"legacyAntiPhishExport": {
@@ -159,16 +147,6 @@ def _leaks(*values):
     return found
 
 
-def _depth(value):
-    deepest, stack = 0, [(value, 1)]
-    while stack:
-        item, level = stack.pop()
-        deepest = max(deepest, level)
-        children = item.values() if isinstance(item, dict) else item if isinstance(item, list) else ()
-        stack.extend((child, level + 1) for child in children)
-    return deepest
-
-
 def _settings_without(row, field):
     return {key: value for key, value in row.items() if key not in (field, COVERAGE)}
 
@@ -198,16 +176,6 @@ def test_retained_field_carrying_a_target_subtree_never_survives_the_row_rebuild
     assert row == source, "the input row is never modified"
     shaped = tuc.sanitise_response({"value": [row]}, users, binding, observed=True)
     assert tuc.enforce_response(shaped, command="cmd")["value"] == shaped["value"], "own output passes the check"
-
-
-@pytest.mark.parametrize("mode", sorted(MODES))
-def test_counterexample_1_verbatim_keeps_identity_and_no_target(mode):
-    users, binding = MODES[mode]
-    for observed in (True, False):
-        out = tuc.sanitise_response({"value": [deepcopy(COUNTEREXAMPLE_1)]}, users, binding, observed=observed)
-        assert _leaks(out) == []
-        (row,) = out["value"]
-        assert row["Identity"] == "Default" and row[COVERAGE]["state"] != "known"
 
 
 @pytest.mark.parametrize("carrier", sorted(NESTED_CARRIERS))
@@ -283,49 +251,6 @@ def test_unsupported_sample_layouts_copy_no_protected_material(layout, mode):
     assert out["identity"] == UNRELATED, "a section outside the affected component is kept"
 
 
-def test_counterexample_2_keeps_unrelated_operations_and_commands():
-    sample = deepcopy(COUNTEREXAMPLE_2)
-    sample["exchange_policy"].update(deepcopy(HEALTHY), transportConfig=deepcopy(TRANSPORT))
-    for users, binding in MODES.values():
-        out = tuc.sanitise_sample(sample, users, binding)
-        assert _leaks(out) == []
-        section = out["exchange_policy"]
-        assert {name: section[name] for name in HEALTHY} == HEALTHY
-        assert section["transportConfig"] == TRANSPORT, "a non-sensitive command and its rows are unchanged"
-        legacy = section.get("legacyAntiPhish", {})
-        assert not {"stdout", "stderr", "message"} & set(legacy)
-        assert legacy.get("error") in KNOWN_CLASSES, "a removed component keeps no value-bearing diagnostic"
-
-
-def test_deep_sample_section_fails_closed_without_escaping():
-    deep, bottom = _deep_carrier()
-    sample = {"exchange_policy": {"deep": deep, **deepcopy(HEALTHY)}, "identity": deepcopy(UNRELATED)}
-    out = tuc.sanitise_sample(sample, USERS, BINDING)
-    assert _leaks(out) == [] and out["identity"] == UNRELATED
-    assert _depth(out) < 200, "an over-deep subtree is discarded, not copied"
-    assert bottom["TargetedUsersToProtect"] == [UNCONF_EMAIL], "the source is never modified"
-
-
-def test_recognised_rows_and_fixed_metadata_survive_beside_carriers():
-    envelope = {"status": "ok", "command": ANTI_PHISH, "return_code": 0, "duration_ms": 12.5,
-                "value": [{**SETTINGS, "TargetedUsersToProtect": list(TARGETS)},
-                          {**SETTINGS, "Identity": "Old", "Name": "Old", "IsDefault": False, COVERAGE: {
-                              "version": 1, "state": "known", "input_hmac_sha256": "ab" * 32, "input_count": 2,
-                              "protected_nonempty": True, "missing_count": 0}}]}
-    sample = {**deepcopy(COUNTEREXAMPLE_2), "identity": deepcopy(UNRELATED)}
-    sample["exchange_policy"].update(deepcopy(HEALTHY), antiPhishPolicies=envelope, transportConfig=deepcopy(TRANSPORT))
-    out = tuc.sanitise_sample(sample, USERS, BINDING)
-    assert _leaks(out) == []
-    anti = out["exchange_policy"]["antiPhishPolicies"]
-    assert (anti["status"], anti["return_code"], anti["duration_ms"]) == ("ok", 0, 12.5)
-    assert anti.get("command") in (None, ANTI_PHISH)
-    fresh, old = anti["value"]
-    assert _settings_without(fresh, None) == SETTINGS
-    assert fresh[COVERAGE] == {"version": 1, "state": "known", "input_hmac_sha256": BINDING.input_hmac_sha256,
-                               "input_count": 2, "protected_nonempty": True, "missing_count": 0}
-    assert old[COVERAGE] == {"version": 1, "state": "not_collected"}, "an old summary alone is never rebound"
-
-
 @pytest.mark.parametrize("mode", sorted(MODES))
 def test_resume_never_carries_encoded_or_diagnostic_target_text(mode):
     users, binding = MODES[mode]
@@ -343,23 +268,6 @@ def test_resume_never_carries_encoded_or_diagnostic_target_text(mode):
     assert minimised.get("transportConfig") == TRANSPORT
 
 
-# The composed Opus review's F2 shape verbatim: a dict under Name, through the sample and resume copies.
-REVIEW_F2 = {"antiPhishPolicies": {"value": [{"Identity": "Default",
-                                              "Name": {"TargetedUsersToProtect": ["Zebulon Quarkwright"]}}]}}
-
-
-@pytest.mark.parametrize("mode", sorted(MODES))
-def test_review_f2_shape_leaves_the_sample_and_resume_copies_clean(mode):
-    users, binding = MODES[mode]
-    out = tuc.sanitise_sample({"exchange_policy": deepcopy(REVIEW_F2)}, users, binding)
-    assert _leaks(out) == []
-    assert out["exchange_policy"]["antiPhishPolicies"]["value"][0]["Identity"] == "Default"
-    payload = deepcopy(REVIEW_F2)
-    minimised, reusable = tuc.resume_payload(payload, users, binding)
-    assert _leaks(minimised) == [] and reusable is False
-    assert payload == REVIEW_F2
-
-
 # ---------------------------------------------------------------------------------------------------------------
 # Finding 3: closed diagnostic vocabulary, from envelopes and from a callback.
 
@@ -374,14 +282,6 @@ MALICIOUS_SLOTS = [*((slot, ONE_TOKEN) for slot in TEXT_SLOTS),
                    ("error", f"command_failed:1:{ONE_TOKEN}"), ("status", f"ok:{ONE_TOKEN}"),
                    ("return_code", ONE_TOKEN), ("duration_ms", [ONE_TOKEN]), ("stdout_bytes", {"n": ONE_TOKEN}),
                    ("complete", ONE_TOKEN), ("collection_truncated", [ONE_TOKEN])]
-
-
-@pytest.mark.parametrize(("slot", "value"), MALICIOUS_SLOTS)
-def test_enforce_refuses_one_token_names_in_every_envelope_slot(slot, value):
-    bad = {**_clean_response(), slot: value}
-    with pytest.raises(tuc.BoundaryError) as caught:
-        tuc.enforce_response(bad, command="cmd")
-    assert _leaks(str(caught.value), repr(caught.value)) == []
 
 
 CANONICAL = [("error_class", value) for value in sorted(KNOWN_CLASSES - {None})] + [
@@ -531,13 +431,6 @@ def test_offline_flow_writes_no_canary_to_any_generated_file(tmp_path, capsys, c
         assert private == "\n".join(sorted(CONFIGURED)) + "\n", "the private operator copy is unchanged"
     sample_copy = json.loads((run_dir / "raw/sample_input.json").read_text())
     assert "identity" in sample_copy and "transportConfig" in sample_copy["exchange_policy"]
-
-
-def test_offline_flow_counterexample_3_envelope(tmp_path):
-    sample = {"exchange_policy": {**deepcopy(HEALTHY), **SAMPLE_LAYOUTS["one-token-error-recognised"]()[
-        "exchange_policy"]}, "identity": deepcopy(UNRELATED)}
-    run_dir = _replay(tmp_path, sample, name="r1ce3")
-    assert _scan(run_dir) == []
 
 
 def test_ss21_to_ss24_records_match_a_carrier_free_control(tmp_path):

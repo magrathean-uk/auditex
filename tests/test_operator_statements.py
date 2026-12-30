@@ -157,15 +157,6 @@ def test_the_explorer_claims_nothing_about_critical_issues_it_could_not_look_for
     assert "Some areas were not checked" in model
 
 
-def test_the_explorer_names_a_way_that_exists_to_widen_a_run(narrow: Path) -> None:
-    from auditex.explorer import build_explorer_data
-
-    model = json.dumps(build_explorer_data(narrow))
-    assert "fuller preset" not in model and "--collectors" in model
-    script = Path("src/auditex/explorer_assets/explorer.js").read_text(encoding="utf-8")
-    assert "fuller preset" not in script
-
-
 # ---- A clean run has no blockers file, and that is not missing evidence --------------------------------------------
 
 

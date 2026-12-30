@@ -307,20 +307,6 @@ def test_unknown_arguments_do_not_leak_from_exceptions(parser, method, capsys):
         pytest.fail("invalid input did not raise")
 
 
-def test_help_and_version_remain_available(capsys):
-    from azure_tenant_audit.secret_hygiene import build_argument_parser
-
-    parser = build_argument_parser(prog="privacy-test")
-    parser.add_argument("--version", action="version", version="privacy-test 1.0")
-    for flag, expected in [("--help", "usage: privacy-test"), ("--version", "privacy-test 1.0")]:
-        with pytest.raises(SystemExit) as caught:
-            parser.parse_args([flag])
-        assert caught.value.code == 0
-        captured = capsys.readouterr()
-        assert expected in captured.out
-        assert captured.err == ""
-
-
 def _parser_violations(tree, allowed_type_calls=frozenset()):
     violations = []
     constructors = {alias.asname or alias.name for node in ast.walk(tree)

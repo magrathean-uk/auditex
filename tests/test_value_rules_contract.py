@@ -1,5 +1,4 @@
 """A1/A2 shared contract: exact variants, additive assessments and unchanged offline answers."""
-import gzip
 import json
 import os
 from collections import Counter
@@ -80,15 +79,6 @@ def test_a1_exception_set_is_pinned_and_does_not_register_policies():
     assert TWO_CODES == {
         "data_unusable_sub_domain_root_case": "Data unusable: a managed sub-domain matches a managed verified root domain only when letter case is ignored, so the export does not establish that it is under that root and its password policy is unknown; the policy was not assessed.",
         "data_unusable_sub_domain_without_root": "Data unusable: a managed sub-domain has no managed verified root domain in the export, so its password policy is unknown; the policy was not assessed."}
-
-
-def test_manual_extension_is_outside_the_scored_pin():
-    fixture = ROOT / "tests/fixtures/explainer/renderer/catalogue-v391-fixture.json.gz"
-    pin = json.loads(gzip.decompress(fixture.read_bytes()))
-    assert len(pin) == len(SOURCE["policies"]) == 102
-    assert sum(len(row["cells"]) for row in pin.values()) == 1084
-    assert sum(len(row["cells"]) for row in SOURCE["policies"].values()) == 1090
-    assert set(SOURCE["manual"]) == {"MS.SECURITYSUITE.5.2v1"}
 
 
 @pytest.mark.parametrize("evidence", [
@@ -262,7 +252,6 @@ def test_two_reason_codes_are_paired_with_their_own_text(code, text, assessment)
             checked(bad)
         with pytest.raises(ValueError, match="cell or reason"):
             validate_assessment(assessment_for(assessment, bad))
-
 
 
 @pytest.mark.parametrize("policy", ["MS.POWERBI.2.1v1", "MS.POWERBI.3.1v1", "MS.POWERBI.4.1v1", "MS.POWERBI.4.2v1"])

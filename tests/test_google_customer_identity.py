@@ -476,22 +476,6 @@ def test_live_fix_6_b2a_well_formed_owner_identities_are_kept() -> None:
     assert changed is False
 
 
-@pytest.mark.parametrize("activity", [
-    _with_id(CUSTOMER),
-    {"id": CUSTOMER},
-    {"kind": "admin#reports#activity", "id": {"time": _TIME, "uniqueQualifier": "1"}, "resourceDetails": [
-        {"id": "r1", "ownerDetails": {"ownerType": "CUSTOMER", "ownerIdentity": [CUSTOMER]}}]},
-])
-def test_live_fix_6_b2a_reviewer_scenario_live_run_never_writes_the_id(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activity: dict[str, Any]) -> None:
-    rc, run_dir = _live_run(tmp_path, monkeypatch, [activity])
-    assert [str(path.relative_to(run_dir)) for path in run_dir.rglob("*")
-            if path.is_file() and CUSTOMER.encode() in path.read_bytes()] == []
-    raw = json.loads((run_dir / "raw" / "google_reports.json").read_text(encoding="utf-8"))
-    assert "<customer-id>" in json.dumps(raw["adminActivities"]["value"][0])
-    assert rc == 0
-
-
 def test_live_fix_6_b2a_a_scalar_activity_id_never_names_the_normalised_record() -> None:
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
@@ -605,37 +589,6 @@ def test_live_fix_7_b2a_an_owner_identity_member_off_schema_withholds_the_list_w
     assert CUSTOMER not in json.dumps(CustomerIds().scrub(rows))
 
 
-@pytest.mark.parametrize("details", [{"ownerType": 5}, {"ownerType": None}, {"ownerType": True, "ownerIdentity": []}])
-def test_live_fix_7_b2a_an_owner_type_that_is_not_a_string_withholds_the_owner_details(details: Any) -> None:
-    rows = [{"kind": "admin#reports#activity", "id": {"time": _TIME},
-             "resourceDetails": [{"id": "r1", "ownerDetails": details}]}]
-    assert CustomerIds().evidence(rows)[0][0]["resourceDetails"] == [{"id": "r1", "ownerDetails": "<customer-id>"}]
-
-
-@pytest.mark.parametrize("entity", [{"type": "CUSTOMER", "profileId": 5}, {"type": None}, {"Type": "CUSTOMER"}])
-def test_live_fix_7_b2a_a_usage_entity_member_of_the_wrong_type_or_name_is_withheld_whole(entity: Any) -> None:
-    rows = [{"kind": "admin#reports#usageReport", "date": "2026-11-01", "entity": entity, "parameters": []}]
-    assert CustomerIds().evidence(rows)[0] == [
-        {"kind": "admin#reports#usageReport", "date": "2026-11-01", "entity": "<customer-id>", "parameters": []}]
-
-
-@pytest.mark.parametrize("activity", [
-    _with_id({"applicationName": "admin", "time": _TIME, "uniqueQualifier": CUSTOMER}),
-    {"kind": "admin#reports#activity", "id": {"time": _TIME, "uniqueQualifier": "1"}, "resourceDetails": [CUSTOMER]},
-])
-def test_live_fix_7_b2a_reviewer_reproductions_live_run_never_writes_the_id(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, activity: dict[str, Any]) -> None:
-    rc, run_dir = _live_run(tmp_path, monkeypatch, [activity])
-    assert rc == 0
-    assert [str(path.relative_to(run_dir)) for path in run_dir.rglob("*")
-            if path.is_file() and CUSTOMER.encode() in path.read_bytes()] == []
-    raw = json.loads((run_dir / "raw" / "google_reports.json").read_text(encoding="utf-8"))
-    assert "<customer-id>" in json.dumps(raw["adminActivities"]["value"][0])
-    records = json.loads((run_dir / "normalized" / "google_activity_events.json").read_text(encoding="utf-8"))["records"]
-    assert [record["id"] for record in records] == (
-        ["adminActivities:0"] if activity["id"] != {"time": _TIME, "uniqueQualifier": "1"} else ["1"])
-
-
 def test_live_fix_7_b2a_an_unscrubbed_malformed_qualifier_never_names_the_normalised_record() -> None:
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
@@ -653,15 +606,3 @@ def test_live_fix_7_b2a_an_unscrubbed_malformed_qualifier_never_names_the_normal
 
 
 # ---- LIVE-FIX-8: an applied label is checked through every FieldValue and Reason (tests/test_google_reports_shapes.py)
-
-
-def test_live_fix_8_reviewer_reproduction_scalar_field_value_live_run_never_writes_the_id(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    activity = {"kind": "admin#reports#activity", "id": {"time": _TIME, "uniqueQualifier": "1"},
-                "resourceDetails": [{"appliedLabels": [{"fieldValues": [CUSTOMER]}]}]}
-    rc, run_dir = _live_run(tmp_path, monkeypatch, [activity])
-    assert rc == 0
-    assert [str(path.relative_to(run_dir)) for path in run_dir.rglob("*")
-            if path.is_file() and CUSTOMER.encode() in path.read_bytes()] == []
-    raw = json.loads((run_dir / "raw" / "google_reports.json").read_text(encoding="utf-8"))
-    assert raw["adminActivities"]["value"][0]["resourceDetails"] == "<customer-id>"

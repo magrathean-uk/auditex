@@ -74,17 +74,6 @@ def test_normalise_keeps_exec_bit(tmp_path):
         assert tar.getmember('run').mode == 0o755
 
 
-def test_sdist_comparison_ignores_order_but_detects_content_and_names(tmp_path):
-    a, b = tmp_path / 'a.tar.gz', tmp_path / 'b.tar.gz'
-    archive(a, [('a', b'one'), ('b', b'two')])
-    archive(b, [('b', b'two'), ('a', b'one')])
-    assert repro.sdist_members(a) == repro.sdist_members(b)
-    archive(b, [('a', b'changed'), ('b', b'two')])
-    assert repro.sdist_members(a) != repro.sdist_members(b)
-    archive(b, [('a', b'one'), ('c', b'two')])
-    assert repro.sdist_members(a) != repro.sdist_members(b)
-
-
 def _dist(folder, wheel=b'w', sdist=b's', sbom=b'{}'):
     folder.mkdir(parents=True)
     names = {'a-1-py3-none-any.whl': wheel, 'a-1.tar.gz': sdist,

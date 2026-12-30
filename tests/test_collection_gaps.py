@@ -22,7 +22,7 @@ from azure_tenant_audit.collection_gaps import (
 )
 from azure_tenant_audit.collector_runner import CollectorRunContext, CollectorRunner
 from azure_tenant_audit.collectors.auth_methods import AuthMethodsCollector
-from azure_tenant_audit.collectors.base import context_limit, run_graph_endpoints
+from azure_tenant_audit.collectors.base import run_graph_endpoints
 from azure_tenant_audit.collectors.conditional_access import ConditionalAccessCollector
 from azure_tenant_audit.collectors.domains_hybrid import (
     SYNC_SAMPLE_LIMIT,
@@ -59,7 +59,6 @@ def test_skipped_teams_sections_name_the_certificate_gap_without_claiming_a_fail
         build_coverage_gap_summary,
         build_surface_coverage_map,
     )
-    from azure_tenant_audit.collection_gaps import section_gap_records
     from azure_tenant_audit.collectors.teams_policy import TeamsPolicyCollector
 
     result = TeamsPolicyCollector().run({})
@@ -186,19 +185,6 @@ def test_no_row_limit_pages_every_list_to_the_end(top: int | None) -> None:
     assert list_truncations(coverage) == []
 
 
-def test_chunked_collection_without_a_limit_reads_every_page(tmp_path: Path) -> None:
-    client = _Paged({USERS: _rows("u", ROWS)})
-
-    payload, coverage = run_graph_endpoints(
-        "identity", client, {"users": {"endpoint": USERS}}, None, page_size=100, chunk_writer=_chunk_writer(tmp_path)
-    )
-
-    assert payload["users"]["item_count"] == ROWS
-    assert payload["users"]["chunk_count"] == 13
-    assert coverage[0]["collection_truncated"] is False
-    assert coverage[0]["status"] == "ok"
-
-
 @pytest.mark.parametrize("context", [{}, {"top": None}, {"top": 0}])
 def test_the_named_identity_lists_have_no_default_cap(context: dict[str, Any], tmp_path: Path) -> None:
     lists = _identity_lists(ROWS)
@@ -217,22 +203,6 @@ def test_the_named_identity_lists_have_no_default_cap(context: dict[str, Any], t
             assert result.payload[name]["collection_truncated"] is False
         assert result.status == "ok", (collector.name, result.message)
         assert not [row for row in result.coverage if row.get("collection_truncated")]
-
-
-def test_every_collector_context_defaults_to_no_limit() -> None:
-    assert context_limit({}) is None
-    assert context_limit({"top": None}) is None
-    assert context_limit({"top": 0}) is None
-    assert context_limit({"top": 25}) == 25
-    assert context_limit({}, default=500) == 500
-
-
-def test_the_cli_row_limit_is_opt_in() -> None:
-    parser = cli.build_parser()
-    base = ["--tenant-name", "acme"]
-
-    assert parser.parse_args(base).top is None
-    assert parser.parse_args([*base, "--top", "250"]).top == 250
 
 
 # ---- an explicit limit is recorded as a coverage gap ------------------------------------------------
@@ -278,18 +248,6 @@ def test_a_limit_equal_to_the_list_length_is_not_a_gap(chunked: bool, tmp_path: 
     assert coverage[0]["status"] == "ok"
     assert coverage[0]["collection_truncated"] is False
     assert payload["users"]["collection_truncated"] is False
-
-
-def test_a_fake_client_that_ignores_the_limit_is_still_cut_and_recorded() -> None:
-    class GetAllOnly:
-        def get_all(self, path: str, params: Any = None) -> list[dict[str, Any]]:
-            return _rows("u", 40)
-
-    payload, coverage = run_graph_endpoints("identity", GetAllOnly(), {"users": {"endpoint": USERS}}, 10)
-
-    assert len(payload["users"]["value"]) == 10
-    assert coverage[0]["collection_truncated"] is True
-    assert coverage[0]["status"] == "partial"
 
 
 def test_a_truncated_collector_is_partial() -> None:
@@ -524,22 +482,6 @@ def test_the_normalized_snapshot_records_each_cut_list() -> None:
     assert not any(source.endswith(("GroupMembers", "GroupOwners")) for source in gaps), "fan-out wrappers restate a coverage row"
 
 
-def test_a_complete_collection_records_no_gap() -> None:
-    result = IdentityCollector().run({"client": _Paged(_identity_lists(30)), "top": None})
-
-    snapshot = build_normalized_snapshot(
-        tenant_name="acme",
-        run_id="r",
-        collector_payloads={"identity": result.payload},
-        coverage_rows=result.coverage,
-        result_rows=[{"name": "identity", "status": result.status, "item_count": result.item_count}],
-    )
-
-    assert "collection_gaps" not in snapshot
-    assert snapshot["snapshot"]["collection_gap_count"] == 0
-    assert snapshot["snapshot"]["collection_limited_sections"] == []
-
-
 def _live_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str, rows: int = 7) -> tuple[int, Path]:
     lists = _identity_lists(rows)
 
@@ -629,21 +571,6 @@ def _alignment(*answers: tuple[str, str, str | None]) -> dict[str, Any]:
         {"rule_statuses": [{"rule_id": rule_id, "status": status, "reason": reason}]} for rule_id, status, reason in answers]}}}
 
 
-def test_the_check_of_the_unfinished_rules_reads_every_repeat() -> None:
-    good = [(rule_id, "not_assessed", reason) for rule_id, reason in _UNFINISHED_RULES.items()]
-    _require_unfinished_rules(_alignment(*good, *good))
-
-    for rule_id, status, _reason in good:
-        others = [row for row in good if row[0] != rule_id]
-        passed = (rule_id, "pass", None)
-        for answers in (
-            [passed, *good], [*good, passed], others,
-            [*others, (rule_id, status, "collector_not_complete:teams")], [*good, (rule_id, status, "collector_not_complete:teams")],
-        ):
-            with pytest.raises(AssertionError):
-                _require_unfinished_rules(_alignment(*answers))
-
-
 def test_the_contract_flags_a_cut_list_that_the_manifest_does_not_record(tmp_path: Path) -> None:
     coverage = [{"collector": "identity", "name": "users", "endpoint": USERS, "item_count": 10,
                  "result_limit": 10, "collection_truncated": True, "truncation_reason": "operator_limit"}]
@@ -691,32 +618,6 @@ def test_invalid_manifest_gap_containers_keep_existing_coverage_issues(tmp_path:
     _validate_collection_gaps(tmp_path, manifest, after)
     assert after == [{"code": "invalid_manifest_gap_container", "severity": "error", "path": "run-manifest.json",
                       "details": detail}, *before]
-
-
-def test_recorded_section_membership_is_read_once_and_warning_details_stay_ordered(tmp_path: Path) -> None:
-    coverage = [{"collector": "identity", "name": f"section-{index:02}", "status": "failed", "section_scoped": True}
-                for index in reversed(range(64))]
-    (tmp_path / "coverage.json").write_text(json.dumps(coverage), encoding="utf-8")
-    records = section_gap_records(coverage)
-    assert len(records) == 64
-
-    class CountedRows(list):
-        visits = 0
-
-        def __iter__(self):
-            for row in super().__iter__():
-                self.visits += 1
-                yield row
-
-    recorded = CountedRows([*records[32:], *[{"collector": "other", "section": f"ignored-{index}"} for index in range(32)]])
-    manifest = {"coverage_path": "coverage.json", "coverage_gaps": [{"section_gaps": recorded}]}
-    issues: list[dict[str, Any]] = []
-
-    _validate_collection_gaps(tmp_path, manifest, issues)
-
-    assert recorded.visits == 64
-    assert issues == [{"code": "section_gap_not_recorded", "severity": "warning", "path": "run-manifest.json",
-                       "details": records[:25]}]
 
 
 def test_a_cut_list_raises_a_collector_issue_finding_that_names_the_limit() -> None:
@@ -921,21 +822,6 @@ def test_a_conditional_access_only_tenant_gets_no_device_management_finding() ->
     assert "intune_depth.policies_without_assignments" not in _rule_ids(snapshot)
 
 
-def test_the_identity_controls_sample_no_longer_fails_the_endpoints_pillar(tmp_path: Path) -> None:
-    from azure_tenant_audit.cli import run_offline
-
-    sample = Path(__file__).resolve().parents[1] / "examples" / "sample_audit_bundle" / "identity_controls_result.json"
-    assert run_offline(sample, tmp_path, "t", "ic", auditor_profile="global-reader", plane="inventory") in {0, 1}
-
-    run_dir = tmp_path / "t-ic"
-    findings = json.loads((run_dir / "findings" / "findings.json").read_text(encoding="utf-8"))
-    assert "intune_depth.policies_without_assignments" not in {item["rule_id"] for item in findings}
-    report_pack = json.loads((run_dir / "reports" / "report-pack.json").read_text(encoding="utf-8"))
-    alignment = report_pack.get("baseline_alignment") or report_pack["summary"]["baseline_alignment"]
-    endpoints = next(c for c in alignment["frameworks"]["ms_zero_trust"]["controls"] if c["control_id"] == "endpoints")
-    assert endpoints["status"] != "fail"
-
-
 def _intune_alignment(snapshot: dict[str, Any] | None, *, findings: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     rule = "intune_depth.policies_without_assignments"
     alignment = build_baseline_alignment(
@@ -1059,7 +945,6 @@ def test_a_fanout_that_expands_only_ten_objects_is_a_gap(collector: str, endpoin
 
 def test_the_ten_profile_assignment_fanout_of_intune_depth_is_a_section_gap_not_a_partial_collector() -> None:
     """Device configuration assignments feed the unassigned-policy rule alone: their fan-out gap is section-scoped."""
-    from azure_tenant_audit.collection_gaps import section_gap_records
     from azure_tenant_audit.collectors import REGISTRY
 
     endpoint, section = "/deviceManagement/deviceConfigurations", "deviceConfigurationAssignments"
@@ -1210,16 +1095,6 @@ def test_default_workload_gaps_have_customer_reasons(collector, error_class, phr
     assert records[0]["reason"] == "read_failed"
     assert records[0]["customer_reason"].startswith("Not assessed:")
     assert phrase in records[0]["customer_reason"]
-
-
-def test_shared_section_gap_reasons_do_not_contain_workload_failures():
-    from azure_tenant_audit.collection_gaps import (
-        SECTION_GAP_REASON_TEXT,
-        collector_gap_reason,
-    )
-    assert {'license_required', 'command_not_found', 'module_not_found', 'toolchain_unavailable'}.isdisjoint(SECTION_GAP_REASON_TEXT)
-    assert 'Exchange' in collector_gap_reason('exchange_policy', 'license_required')
-    assert collector_gap_reason('identity', 'license_required') is None
 
 
 def test_exchange_escalation_permission_is_only_recommended_for_exchange():

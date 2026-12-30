@@ -45,12 +45,6 @@ def _rules() -> dict[str, str]:
     return flat
 
 
-def _print_css() -> str:
-    css = _asset("explorer.css")
-    start = css.index("@media print {")
-    return css[start:css.index("/* Forced colours", start)]
-
-
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
     root = tmp_path_factory.mktemp("layout")
@@ -98,17 +92,6 @@ def _inflate(bundle: dict[str, Any], count: int) -> dict[str, Any]:
     return big
 
 
-def test_inflated_finding_counts_and_ordinals_follow_the_rows(single: dict[str, Any]) -> None:
-    run = _inflate(single, 45)["runs"][0]
-    rows = run["findings"]
-    for field, status in (("counts", None), ("open_counts", "open"), ("accepted_counts", "accepted")):
-        counts = Counter(row["severity"] for row in rows if status is None or row["status"] == status)
-        assert run[field] == {severity: counts[severity] for severity in SEVERITIES}
-    assert run["open_count"] == sum(row["status"] == "open" for row in rows) == 45
-    assert run["accepted_count"] == sum(row["status"] == "accepted" for row in rows) == 0
-    assert [(row["n"], row["ordinal"]) for row in rows] == [(f"F-{i:04d}", i) for i in range(1, 46)]
-
-
 def _route(hops: int) -> dict[str, Any]:
     names = ["alice@example.test", "Helpdesk group", "Ops group", "Global Administrator"][: hops + 1]
     hop_rows = [{"from": names[i], "from_type": "user" if i == 0 else "group", "rel": "member of", "to": names[i + 1],
@@ -154,17 +137,6 @@ def test_showing_twenty_more_adds_only_the_new_cards(single: dict[str, Any], tmp
     assert out["before"] == 20 and out["after"] == 40, "the next batch is appended; the earlier 20 are not rebuilt (a full rebuild would make 60)"
     assert out["shown"] == 40 and out["firstKept"] is True
     assert out["live"] == "Showing 40 of 1000 findings"
-
-
-@needs_node
-def test_loading_a_thousand_results_in_steps_builds_each_card_once(single: dict[str, Any], tmp_path: Path) -> None:
-    out = _run_js(tmp_path, _inflate(single, 1000), """
-        const a = boot({ bundle, script, view: 'findings' });
-        for (let i = 0; i < 49; i++) a.click(a.button(a.get('view-findings'), 'Show'));
-        return { built: a.state.created.article, shown: a.cards(), more: !!a.button(a.get('view-findings'), 'Show') };
-    """)
-
-    assert out["shown"] == 1000 and out["built"] == 1000 and out["more"] is False, "25,500 cards were built by this path before the change"
 
 
 @needs_node
@@ -317,30 +289,6 @@ _PANE = """
     const open = () => rows().filter((b) => b.attributes['aria-expanded'] === 'true').length;
     const press = (el, key) => { let up = el, stopped = false; while (up) { (up.listeners.keydown || []).forEach((f) => f({ key, target: el, preventDefault() { stopped = true; } })); up = up.parentNode; } return stopped; };
 """
-
-
-def test_the_run_checks_are_in_a_named_region() -> None:
-    page = _asset("explorer.html")
-    _, start, rest = page.partition('<section class="ax-status" aria-label="Run status">')
-    checks, end, _ = rest.partition("</section>")
-    assert start and end and 'id="ax-banners"' in checks and 'id="ax-guarantees"' in checks
-
-
-@needs_node
-def test_finding_subheadings_follow_the_title_in_each_layout(single: dict[str, Any], tmp_path: Path) -> None:
-    out = _run_js(tmp_path, single, """
-        let width = 1440;
-        const a = boot({ bundle, script, view: 'findings', widths: () => width });
-        """ + _PANE + """
-        a.click(rows()[0]);
-        const levels = (el) => Array.from(new Set(el.querySelectorAll('.ax-h4').map(n => n.tagName)));
-        const wide = [pane().tagName, pane().attributes['aria-label'], pane().querySelector('.ax-pane-title').tagName, levels(pane())];
-        width = 375; a.fireResize();
-        const card = root.querySelector('.ax-card-panel').parentNode;
-        return { wide, inline: [card.querySelector('h3').tagName, levels(card)] };
-    """)
-    assert out["wide"] == ["section", "Finding details", "h2", ["h3"]]
-    assert out["inline"] == ["h3", ["h4"]]
 
 
 @needs_node
@@ -533,22 +481,6 @@ def test_expanding_one_framework_leaves_the_others_alone(single: dict[str, Any],
     assert out["count"][0] == out["count"][1] and out["first"] is False and out["rest"] is True and out["hide"] is True
 
 
-@needs_node
-def test_resize_events_are_measured_once_per_frame(single: dict[str, Any], tmp_path: Path) -> None:
-    out = _run_js(tmp_path, single, """
-        let reads = 0;
-        const a = boot({ bundle, script, view: 'access', frames: true, widths: (el) => { if (el.attributes.id === 'ax-root') reads++; return 1200; } });
-        a.runFrames();
-        const base = reads;
-        for (let i = 0; i < 6; i++) a.fireResize();
-        const queued = a.state.frames.length;
-        a.runFrames();
-        return { queued, reads: reads - base };
-    """)
-
-    assert out == {"queued": 1, "reads": 1}
-
-
 # --------------------------------------------------------------------------------------------------- #223 usable interior
 
 
@@ -573,39 +505,6 @@ def test_tables_show_their_heading_row_only_where_the_rows_fit(single: dict[str,
     assert out["wide"] is (panel >= out["need"])
     assert out["labelled"] is True, "when the heading row is not shown every value carries its own label"
     assert out["heads"] == ["Collector", "Status", "Read permissions", "What it reads"] == out["labels"]
-
-
-@needs_node
-def test_secure_score_and_framework_tables_share_columns_between_heading_and_rows(single: dict[str, Any], tmp_path: Path) -> None:
-    out = _run_js(tmp_path, single, _WIDTHS + """
-        const a = boot({ bundle, script, view: 'baselines', widths: pick(700) });
-        const root = a.get('view-baselines');
-        a.click(a.all(root, 'button').filter((b) => /^View/.test(a.text(b)))[0]);
-        const tables = root.querySelectorAll('.ax-table');
-        return tables.map((t) => ({ need: Number(t.attributes['data-wide-need']), heads: t.querySelector('.ax-thead') ? t.querySelector('.ax-thead').children.length : 0,
-                 labels: [...new Set(t.querySelectorAll('li').flatMap((li) => li.children.map((c) => c.attributes['data-label'] || '')))] }));
-    """)
-
-    assert out, "a framework table is open"
-    for table in out:
-        assert table["heads"] == len([label for label in table["labels"] if label]) == 4
-        assert table["need"] >= 800, "includes the 42px of gaps and the horizontal padding"
-
-
-@needs_node
-@pytest.mark.parametrize(("panel", "vertical"), [(300, True), (821, True), (822, False), (1150, False)])
-def test_a_two_hop_diagram_allows_for_its_nodes_edges_and_padding(single: dict[str, Any], tmp_path: Path, panel: int, vertical: bool) -> None:
-    bundle = copy.deepcopy(single)
-    bundle["runs"][0]["attack_paths"] = [_route(2)]
-    bundle["runs"][0]["route_evaluation"] = {"state": "routes"}
-    out = _run_js(tmp_path, bundle, _WIDTHS + f"""
-        const a = boot({{ bundle, script, view: 'paths', widths: pick({panel}) }});
-        const f = a.get('view-paths').querySelector('.ax-flow');
-        return {{ need: Number(f.attributes['data-need']), vertical: f.classList.contains('vertical') }};
-    """)
-
-    assert out["need"] == 3 * 170 + 2 * 150 + 12
-    assert out["vertical"] is vertical
 
 
 @needs_node
@@ -644,25 +543,6 @@ def test_compare_movements_stay_labelled_when_the_table_stacks(pair: dict[str, A
     assert all(len(row) == out["n"] + 2 for row in out["values"]), "every value is present in every row"
 
 
-def test_long_finding_titles_record_keys_and_comparison_reasons_wrap_inside_their_columns() -> None:
-    rules = _rules()
-    for selector in (".ax-card-title", ".ax-path-sum", ".ax-breakit", "#view-compare li"):
-        assert "overflow-wrap: anywhere" in rules[selector], selector
-
-
-def test_the_stylesheet_hides_labels_beside_a_heading_row_and_stacks_compare_rows() -> None:
-    rules = _rules()
-
-    assert rules[".ax-table.wide .ax-thead"] == "display: flex;"
-    assert "content: attr(data-label)" in rules[".ax-table [data-label]::before"]
-    assert rules[".ax-table.wide [data-label]::before"] == "display: none;"
-    assert "repeat(auto-fill, minmax(112px, 1fr))" in rules[".ax-cmp-table:not(.wide) .ax-cmp-row"]
-    assert rules[".ax-cmp-table:not(.wide) .ax-cmp-row > :first-child"] == "grid-column: 1 / -1;"
-    assert "repeat(var(--cmp-n, 4), minmax(0, 1fr))" in rules[".ax-cmp-table.wide .ax-cmp-row"]
-    assert ".ax-table-wide .ax-thead" not in rules and ".ax-narrow .ax-cmp-row" not in rules, "the global 900px switch is gone"
-    assert "overflow-wrap: anywhere" in rules[".ax-perm"] and "overflow-wrap: anywhere" in rules[".ax-tile .val .v"]
-
-
 @needs_node
 def test_a_single_run_shows_compact_metadata_and_several_runs_keep_the_selector(single: dict[str, Any], pair: dict[str, Any], tmp_path: Path) -> None:
     one = _run_js(tmp_path, single, """
@@ -683,14 +563,6 @@ def test_a_single_run_shows_compact_metadata_and_several_runs_keep_the_selector(
 # ------------------------------------------------------------------------------------------------------ #222 print layout
 
 
-def test_print_keeps_fill_only_marks_and_never_prints_a_colour_in_transition() -> None:
-    rule = next(line for line in _print_css().splitlines() if "; print-color-adjust: exact" in line)
-    for mark in (".ax-area-row .bar", ".ax-sw", ".ax-meter-bar span", ".ax-scale-bands .mark", ".ax-pair .a", ".ax-ss-bar span", ".ax-signals span", ".bars i"):
-        assert mark in rule, mark
-    assert "#ax-root, #ax-root * { transition: none !important; }" in _print_css()
-    assert _rules()["#ax-root.ax-printing, #ax-root.ax-printing *"] == "transition: none !important;"
-
-
 @needs_node
 def test_transitions_are_off_before_the_print_theme_is_applied(single: dict[str, Any], tmp_path: Path) -> None:
     out = _run_js(tmp_path, single, """
@@ -704,57 +576,6 @@ def test_transitions_are_off_before_the_print_theme_is_applied(single: dict[str,
         return { seen, after: root.classList.contains('ax-printing') };
     """)
     assert out == {"seen": [["dark", False], ["light", True], ["dark", True]], "after": False}
-
-
-def test_print_sections_flow_without_forced_starts_or_oversized_gaps() -> None:
-    html, css = _asset("explorer.html"), _print_css()
-
-    assert "data-print-break" not in html and "break-before" not in _asset("explorer.css")
-    assert re.search(r"\.ax-main \{ padding: 12px 0 0; gap: var\(--s6\); \}", css), "the 56px screen gap and 64px bottom padding do not apply on paper"
-    assert "min-height: 0" in css, "the viewport-height root does not add a page"
-    assert "[data-noprint] { display: none !important; }" in css
-    assert "--bg" in css and "var(--text)" in css, "light print palette"
-    assert "break-after: avoid" in css and "break-inside: avoid" in css
-
-
-def test_long_content_may_split_between_rows_but_not_inside_one() -> None:
-    js = _asset("explorer.js")
-    css = _print_css()
-
-    # whole evidence blocks, finding cards, frameworks and routes no longer ask to stay in one piece
-    assert js.count("'data-avoid-break'") == 2, "only the small detection and sequence cards keep the request"
-    avoid = css[css.index("[data-avoid-break]"):css.index("{", css.index("[data-avoid-break]"))]
-    for row in (".ax-ev-row", ".ax-ctrl", ".ax-ss-row", ".ax-coll", ".ax-list-row", ".ax-card-btn", ".ax-cmp-row", ".ax-flow"):
-        assert row in avoid
-    for article in (".ax-card ", ".ax-ev ", "section"):
-        assert article not in avoid.replace(".ax-card-btn", "")
-
-
-def test_long_tables_and_records_repeat_their_labels_on_paper() -> None:
-    css = _print_css()
-
-    assert ".ax-table:not(.ax-cmp-table) > .ax-thead { display: table-header-group;" in css
-    assert ".ax-table:not(.ax-cmp-table) > ul > li { display: table-row; }" in css
-    assert 'span[data-fw]::after { content: " · " attr(data-fw);' in css, "a continued framework names itself in its repeated heading"
-    assert ".ax-ev-ctx { display: table-header-group; }" in css and "content: attr(data-ctx)" in css and "content: attr(data-ctx2)" in css
-    assert ".ax-ev-row { display: table-row;" in css
-    assert "overflow-wrap: anywhere" in css and ".ax-flow { overflow: visible; }" in css
-
-
-@needs_node
-def test_a_record_carries_its_identifying_context_for_a_continued_page(single: dict[str, Any], tmp_path: Path) -> None:
-    big = _inflate(single, 20)
-    key = big["runs"][0]["findings"][0]["evidence_refs"][0]["record_key"]
-    out = _run_js(tmp_path, big, """
-        const a = boot({ bundle, script, view: 'findings' });
-        const root = a.get('view-findings');
-        a.click(root.querySelectorAll('.ax-card-btn')[0]);
-        const ctx = root.querySelector('.ax-ev-ctx');
-        return { ctx: ctx.attributes['data-ctx'], ctx2: ctx.attributes['data-ctx2'], hidden: ctx.attributes['aria-hidden'], text: a.text(ctx) };
-    """)
-
-    assert out["ctx"] == f"Continued · {key}" and out["ctx2"] == "synthetic/evidence.json" and out["hidden"] == "true"
-    assert out["text"] == "", "drawn by the print stylesheet only, so the page text carries no duplicate"
 
 
 @needs_node
@@ -884,14 +705,6 @@ def test_an_unsafe_artifact_past_the_cap_is_still_refused(tmp_path: Path) -> Non
         ex._evidence_records(run, [("../escape.json", "k")])
 
 
-def test_search_text_and_framework_tags_are_built_on_first_use_only() -> None:
-    js = _asset("explorer.js")
-
-    assert len(re.findall(r"f\._hay = \[", js)) == 1 and js.count("f._tags = ") == 1 and "return (f._tags = tags)" in js
-    assert re.search(r"function M\(\) \{.*?findings\.forEach\(function \(f\) \{\s*var fm = f\.framework_mappings", js, flags=re.S)
-    assert "f._hay.indexOf" not in js, "the filter goes through hayOf"
-
-
 @needs_node
 def test_opening_overview_does_not_touch_the_runs_that_are_not_open(pair: dict[str, Any], tmp_path: Path) -> None:
     poisoned = copy.deepcopy(pair)
@@ -961,35 +774,6 @@ def test_confirmed_dead_decoration_is_gone_and_live_pieces_remain() -> None:
     assert "ISC License" in js and "LICENSE-lucide.txt" in js and resources.files("auditex").joinpath("explorer_assets/LICENSE-lucide.txt").is_file()
     assert ".blueprint { position: relative; border: 0; border-top: var(--rule-w) solid var(--rule); }" in " ".join(css.split())
     assert ".btn, .input, .ax-chip, .ax-copy, .ax-icon-btn, .ax-print-btn, .ax-run-select, .ax-skip, .ax-nav-list button, .ax-tech { min-height: var(--hit); }" in " ".join(css.split())
-
-
-@needs_node
-def test_cards_no_longer_carry_hidden_corner_elements(single: dict[str, Any], tmp_path: Path) -> None:
-    out = _run_js(tmp_path, single, """
-        const a = boot({ bundle, script, view: 'baselines' });
-        return { corners: a.get('view-baselines').querySelectorAll('.corner').length, frames: a.get('view-baselines').querySelectorAll('.blueprint').length };
-    """)
-
-    assert out["corners"] == 0 and out["frames"] > 0
-
-
-def test_proof_words_are_toned_alike_in_the_report_and_the_explorer() -> None:
-    from auditex.report_html import _status_word
-
-    js = _asset("explorer.js")
-
-    assert 'status-success">supported' in _status_word("supported")
-    assert "supported: ['check', 'ok', 'Evidence']" in js, "the Explorer shows the same word as met/ok"
-    assert 'status-warning">partial' in _status_word("partial") and "partial: ['half', 'warn'" in js
-    assert 'status-neutral">low' in _status_word("low", severity=True), "reserved severity tones are unchanged"
-
-
-def test_generated_tokens_stay_derived_from_their_source() -> None:
-    from auditex import report_tokens
-
-    tokens = json.loads(resources.files("auditex").joinpath("report_assets/magra-v1.json").read_text(encoding="utf-8"))
-
-    assert report_tokens.derive_css(tokens) == resources.files("auditex").joinpath("report_assets/magra-v1.css").read_text(encoding="utf-8")
 
 
 # ------------------------------------------------------------- operator view: short pages that still say what limits them

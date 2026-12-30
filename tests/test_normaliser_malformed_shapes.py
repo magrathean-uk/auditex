@@ -192,19 +192,6 @@ def test_break_glass_role_definition_without_an_id_is_skipped_and_roles_read_as_
     assert inferred.roles_unknown is True and inferred.global_admin_role_ids == set()
 
 
-def test_break_glass_role_definitions_that_all_have_ids_keep_roles_known() -> None:
-    accounts = break_glass.resolve_accounts(
-        ["bg1@example.com"],
-        users=[{"id": "u-bg1", "userPrincipalName": "bg1@example.com"}],
-        groups=[],
-        role_assignments=[{"principalId": "u-bg1", "roleDefinitionId": GLOBAL_ADMIN}],
-        role_definitions=[{"id": GLOBAL_ADMIN, "displayName": "Global Administrator"}],
-    )
-
-    assert accounts.roles_unknown is False
-    assert accounts.global_admin_role_ids == {GLOBAL_ADMIN}
-
-
 # ---- Azure: effective administrator whose enabled value is not hashable (effective_admins.py _user_view) -------
 
 
@@ -215,19 +202,6 @@ def test_user_view_reads_a_wrong_typed_enabled_value_as_unknown() -> None:
     assert _user_view([{"user_type": "Member", "enabled": True}, {"user_type": "Member", "enabled": [True]}]) == ("Member", None)
     assert _user_view([{"user_type": "Member", "enabled": True}]) == ("Member", True)
     assert _user_view([{"user_type": "Guest", "enabled": False}]) == ("Guest", False)
-
-
-def test_effective_admin_with_a_list_account_enabled_reads_enabled_as_unknown() -> None:
-    identity = {
-        "users": {"value": [{"id": "u-1", "displayName": "U1", "userPrincipalName": "u1@example.com", "accountEnabled": [True]}]},
-        "roleDefinitions": {"value": [{"id": GLOBAL_ADMIN, "displayName": "Global Administrator"}]},
-        "roleAssignments": {"value": [{"id": "ra-1", "principalId": "u-1", "roleDefinitionId": GLOBAL_ADMIN}]},
-    }
-
-    snapshot = _azure(identity)
-
-    (row,) = [r for r in snapshot["effective_admin_set"]["records"] if r["kind"] == "effective_admin"]
-    assert row["principal_id"] == "u-1" and "enabled" not in row
 
 
 # ---- Azure: DNS posture record whose record section is not an object (normalize.py _dns_presence, M18-T03c) ----

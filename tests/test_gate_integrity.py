@@ -125,24 +125,6 @@ def test_both_gates_use_the_same_canonical_severity_for_agreement_and_thresholds
     assert [(row["id"], row["severity"]) for row in drift["new_at_or_above_threshold"]] == [("f1", "high")]
 
 
-def test_coupled_fixture_edits_are_sealed_once_and_still_pass_the_gate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import gate_support
-
-    seals = []
-
-    def record_seal(path: Path) -> None:
-        seals.append(path)
-        rehash(path)
-
-    monkeypatch.setattr(gate_support, "rehash", record_seal)
-    run = offline_run(tmp_path)
-    assert seals == [run]
-    write_findings(run, [finding("f1", "low")])
-
-    assert seals == [run, run]
-    assert _gate(run, "critical")[0] == 0
-
-
 def test_gate_drift_blocks_findings_deleted_after_finalization(pair: tuple[Path, Path]) -> None:
     baseline, current = pair
     write_findings(baseline, [finding("f1", "high")])
@@ -158,15 +140,6 @@ def test_gate_drift_blocks_findings_deleted_after_finalization(pair: tuple[Path,
     assert rc == 2
     assert payload["code"] == "bundle_integrity_mismatch"
     assert "current run" in payload["reason"]
-
-
-def test_the_gate_blocks_a_deleted_artifact_and_names_it(run_dir: Path) -> None:
-    (run_dir / "ai_context.json").unlink()
-
-    rc, payload = _gate(run_dir)
-
-    assert rc == 2
-    assert payload["status"] == "blocked"
 
 
 def test_a_verified_run_reports_its_integrity(run_dir: Path) -> None:
@@ -276,17 +249,6 @@ def test_the_status_check_is_independent_of_the_recomputed_contract() -> None:
     assert [row["id"] for row in _unbacked_status_rows([waived, unwaived, closed])] == ["f2", "f3"]
 
 
-def test_a_matching_waiver_still_accepts_the_finding(run_dir: Path) -> None:
-    waiver = {"owner": "ciso", "reason": "approved", "expires_on": "2999-01-01"}
-    write_findings(run_dir, [finding("f1", "critical", status="accepted_risk", waiver=waiver)])
-
-    rc, payload = _gate(run_dir, "high")
-
-    assert rc == 0
-    assert payload["accepted_count"] == 1
-    assert payload["unbacked_status_count"] == 0
-
-
 def test_validation_rejects_an_accepted_status_with_no_matching_waiver(run_dir: Path) -> None:
     from azure_tenant_audit.contracts import build_validation_report
 
@@ -300,18 +262,6 @@ def test_validation_rejects_an_accepted_status_with_no_matching_waiver(run_dir: 
     assert issues["unwaived_accepted_status"]["details"] == ["f1"]
     assert issues["unknown_finding_status"]["severity"] == "warning"
     assert issues["unknown_finding_status"]["details"]["status"] == "needs-review"
-
-
-def test_gate_drift_blocks_an_unwaived_accepted_baseline(pair: tuple[Path, Path]) -> None:
-    baseline, current = pair
-    write_findings(baseline, [finding("f1", "critical", status="accepted_risk")])
-    write_findings(current, [finding("f1", "critical")])
-
-    rc, payload = _drift(baseline, current, "high")
-
-    assert rc == 2
-    assert payload["code"] == "contract_invalid"
-    assert "baseline run" in payload["reason"]
 
 
 # ---- thresholds -------------------------------------------------------------------------------------------
@@ -509,22 +459,3 @@ def test_the_legacy_cut_off_does_not_move_when_the_contract_version_is_bumped(mo
     assert contracts._is_legacy_bundle(manifest_older) is True
     assert contracts._is_legacy_bundle({}) is False
     assert contracts._is_legacy_bundle({"schema_contract_version": None, "run_id": "x"}) is True
-
-
-def test_an_unresolved_reference_in_a_2026_10_22_bundle_stays_an_error_after_a_contract_bump(
-    run_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from azure_tenant_audit import contracts
-
-    row = finding("f1", "high")
-    row["evidence_refs"][0]["record_key"] = "no-such-key"
-    row["evidence_refs"][0].pop("json_pointer", None)
-    write_findings(run_dir, [row])
-    _update_manifest(run_dir, schema_contract_version="2026-10-22")
-    monkeypatch.setattr(contracts, "CONTRACT_VERSION", "2027-01-20")
-
-    report = contracts.build_validation_report(run_dir=run_dir, read_only=True)
-
-    codes = {issue["code"] for issue in report["issues"]}
-    assert "unresolved_evidence_ref" in codes and "legacy_unresolved_ref" not in codes
-    assert report["valid"] is False

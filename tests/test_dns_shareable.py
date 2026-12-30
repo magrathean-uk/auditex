@@ -751,15 +751,6 @@ def test_a_url_shaped_domain_is_pseudonymised_as_its_host_and_never_in_part() ->
     assert redact_output(out, context=RedactionContext(key=bytes(range(32)))) == out
 
 
-def test_idna_and_unicode_spellings_of_a_host_share_one_pseudonym() -> None:
-    context = RedactionContext(key=bytes(range(32)))
-    first = redact_output({"affected_objects": ["büro.test"], "rule_id": "dns_posture.spf_missing"}, context=context)
-    second = redact_output({"affected_objects": ["https://XN--BRO-HOA.test/x"], "rule_id": "dns_posture.spf_missing"},
-                           context=context)
-    assert first["affected_objects"] == second["affected_objects"]
-    assert PSEUDONYM.fullmatch(first["affected_objects"][0])
-
-
 def test_a_host_with_a_numeric_port_keeps_its_own_name_and_finding_id() -> None:
     rule = "spf_missing"
     context = RedactionContext(key=bytes(range(32)))

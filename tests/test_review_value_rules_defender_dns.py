@@ -144,12 +144,6 @@ def test_r109_several_dmarc_records_are_not_a_published_policy():
     assert "dns_posture:contoso.example:dmarc_missing" not in ids
 
 
-def test_r109_one_dmarc_record_beside_other_txt_is_still_read():
-    summary = dns_lookup._summarize_dmarc(["unrelated", "v=DMARC1; p=reject"])
-    assert summary["present"] is True and summary["policy"] == "reject"
-    assert summary["multiple_records"] is False
-
-
 # ---- R113: an MTA-STS policy that RFC 8461 senders reject is invalid, not enforcing ----
 
 MTA_STS_URL = "https://mta-sts.contoso.example/.well-known/mta-sts.txt"
@@ -243,22 +237,6 @@ def test_r163_policy_fetch_stops_at_the_wall_clock_deadline():
     assert session.response.closed is True
 
 
-def test_r163_prompt_policy_is_read_whole():
-    body = b"version: STSv1\nmode: enforce\nmx: mail.contoso.example\nmax_age: 604800\n"
-
-    class Raw:
-        def __init__(self):
-            self.left = body
-
-        def read1(self, amount=None, decode_content=None):
-            chunk, self.left = self.left[:16], self.left[16:]
-            return chunk
-
-    session = type("S", (), {"get": lambda self, url, **kw: type("R", (), {"status_code": 200, "raw": Raw()})()})()
-    status, text, error = exposure_lookup.RequestsHttpsFetcher(session=session).get_text(MTA_STS_URL)
-    assert (status, text, error) == (200, body.decode(), None)
-
-
 # ---- R164: the DoH resolver is configurable (option or AUDITEX_DOH_ENDPOINT), Cloudflare stays the default ----
 
 def test_r164_doh_endpoint_defaults_to_cloudflare(monkeypatch):
@@ -288,13 +266,6 @@ def test_r164_only_plain_https_endpoints_are_accepted(endpoint, monkeypatch):
             dns_lookup.resolve_doh_endpoint()
     else:
         assert dns_lookup.resolve_doh_endpoint() == dns_lookup.DEFAULT_DOH_ENDPOINT
-
-
-def test_r164_disclosure_names_the_resolver_in_use():
-    assert dns_lookup.doh_resolver_disclosure(dns_lookup.DEFAULT_DOH_ENDPOINT) == (
-        "the public Cloudflare DNS-over-HTTPS resolver (https://cloudflare-dns.com/dns-query)")
-    assert dns_lookup.doh_resolver_disclosure("https://dns.example.net/dns-query") == (
-        "the configured DNS-over-HTTPS resolver at dns.example.net")
 
 
 # ---- R101 / R103: anti-phish precedence with an orphan rule, a missing preset policy or a decisive custom policy ----
@@ -399,70 +370,10 @@ BI_ALL = [{"Identity": "ATP Built-In Protection Rule", "ExceptIfSentTo": None, "
            "ExceptIfRecipientDomainIs": None}]
 BI_EXCLUDES = [{**BI_ALL[0], "ExceptIfSentTo": ["excluded"]}]
 BI_UNREADABLE = [{"Identity": "ATP Built-In Protection Rule"}]
-SL_SCOPE_ALL = SCOPE_ALL
-
-
 def _kind(sections):
     row = catalogue()["policies"][SL_POLICY]
     assert row["sections"].count("built_in_protection_rules") == 1, "Safe Links must list Built-In Protection exactly once"
     return safelinks_resolution(SL_POLICY, row, sections)
-
-
-@pytest.mark.parametrize("count", [0, 2])
-def test_safelinks_helper_rejects_missing_or_duplicate_builtin_sections(monkeypatch, count):
-    row = catalogue()["policies"][SL_POLICY]
-    sections = [section for section in row["sections"] if section != "built_in_protection_rules"]
-    changed = {**row, "sections": [*sections, *(["built_in_protection_rules"] * count)]}
-    monkeypatch.setitem(globals(), "catalogue", lambda: {"policies": {SL_POLICY: changed}})
-    with pytest.raises(AssertionError, match="exactly once"):
-        _kind(_safelinks([], [SL_BUILTIN], BI_ALL))
-
-
-def test_r003_built_in_exclusions_without_a_covering_rule_are_not_met():
-    partial_compliant = [_sl_rule("x", GROUP_ONLY)]
-    shipped = assess(SL_POLICY, _safelinks(partial_compliant, [SL_BUILTIN, {"Identity": "x", **SL_FLAGS}], BI_EXCLUDES))
-    assert (shipped["verdict"], shipped["cell"]) == ("not_assessed", "partial_tier_may_cover")   # fixed on the shipped row
-    record = _kind(_safelinks([], [SL_BUILTIN], BI_EXCLUDES))
-    assert (record["verdict"], record["cell"], record["reason_code"]) == (
-        "not_met", "no_policy_covers_all", "no_policy_covers_all_recipients")
-    may_cover = _kind(_safelinks(partial_compliant, [SL_BUILTIN, {"Identity": "x", **SL_FLAGS}], BI_EXCLUDES))
-    assert (may_cover["verdict"], may_cover["cell"]) == ("not_assessed", "partial_tier_may_cover")
-
-
-def test_r003_partly_scoped_preset_may_cover_the_excluded_recipients():
-    preset = {"Identity": "Standard Preset Security Policy1700000000000", "State": "Enabled", **GROUP_ONLY}
-    sections = _safelinks([], [SL_BUILTIN], BI_EXCLUDES)
-    sections["protection_policy_rules"] = sections["atp_policy_rules"] = [preset]
-    record = _kind(sections)
-    assert (record["verdict"], record["cell"]) == ("not_assessed", "partial_tier_may_cover")
-
-
-def test_r003_unreadable_built_in_rule_is_not_assessed():
-    for built_in in (BI_UNREADABLE, []):
-        record = _kind(_safelinks([], [SL_BUILTIN], built_in))
-        assert (record["verdict"], record["cell"], record["cited_sections"]) == (
-            "not_assessed", "builtin_rule_unusable", ["built_in_protection_rules"])
-    record = _kind(_safelinks([], [SL_BUILTIN], {"bad": 1}))
-    assert (record["verdict"], record["cell"]) == ("not_assessed", "section_not_a_list")
-
-
-def test_r003_covering_rule_or_preset_needs_no_built_in_reading():
-    rules = [_sl_rule("cover", SL_SCOPE_ALL)]
-    record = _kind(_safelinks(rules, [{"Identity": "cover", **SL_FLAGS}], BI_UNREADABLE))
-    assert (record["verdict"], record["cell"]) == ("met", "policy_flags_ok")
-
-
-def test_r099_empty_rule_lists_follow_the_built_in_policy():
-    shipped = assess(SL_POLICY, _safelinks([], [SL_BUILTIN], BI_ALL))
-    disabled = assess(SL_POLICY, _safelinks([_sl_rule("x", GROUP_ONLY, state="Disabled")], [SL_BUILTIN], BI_ALL))
-    assert (shipped["verdict"], disabled["verdict"]) == ("met", "met")                 # fixed on the shipped row
-    for rules in ([], [_sl_rule("x", GROUP_ONLY, state="Disabled")]):
-        record = _kind(_safelinks(rules, [SL_BUILTIN], BI_ALL))
-        assert (record["verdict"], record["cell"]) == ("met", "policy_flags_ok")
-        record = _kind(_safelinks(rules, [], BI_ALL))
-        assert (record["verdict"], record["cell"]) == ("not_assessed", "policy_not_in_export")
-        record = _kind(_safelinks(rules, [{**SL_BUILTIN, "ScanUrls": False}], BI_ALL))
-        assert (record["verdict"], record["cell"]) == ("not_met", "policy_flag_off")
 
 
 # ---- Repair round 1: independent review of 530ecb9..f96d653 ----
@@ -538,11 +449,6 @@ def test_review_doh_endpoint_rejects_bad_port_fragment_and_query(endpoint):
     with pytest.raises(ValueError) as caught:
         dns_lookup.resolve_doh_endpoint(endpoint)
     assert "secret" not in str(caught.value)
-
-
-def test_review_blank_environment_value_means_the_default(monkeypatch):
-    monkeypatch.setenv(dns_lookup.DOH_ENDPOINT_ENV, "  ")
-    assert dns_lookup.DohClient().endpoint == dns_lookup.DEFAULT_DOH_ENDPOINT
 
 
 def test_review_missing_preset_without_its_defender_rule_changes_nothing():

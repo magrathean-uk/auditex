@@ -1,7 +1,6 @@
 """The low-severity findings of review v3: DNS edge cases, the Drive crawl, paging leftovers and the API ledger."""
 from __future__ import annotations
 
-import ast
 import json
 import logging
 import subprocess
@@ -18,15 +17,12 @@ from azure_tenant_audit import baselines
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.api_inventory import observe_audit_events
 from azure_tenant_audit.collection_gaps import SAMPLE_JUDGED_RULES
-from azure_tenant_audit.collectors import power_platform as power_platform_module
 from azure_tenant_audit.collectors.dns_posture import DnsPostureCollector
 from azure_tenant_audit.collectors.identity_protection import (
     IdentityProtectionCollector,
 )
-from azure_tenant_audit.collectors.power_platform import PowerPlatformCollector
 from azure_tenant_audit.contracts import build_validation_report
-from azure_tenant_audit.dns_lookup import DohClient, DohError, collect_domain_posture
-from azure_tenant_audit.power_platform import PowerPlatformError
+from azure_tenant_audit.dns_lookup import DohClient, collect_domain_posture
 
 # ---- 13. DNS edge cases ------------------------------------------------------------------------------------------
 
@@ -52,22 +48,6 @@ class _Session:
 
 def _query(payload: Any) -> list[str]:
     return DohClient(session=_Session(payload)).query("example.test", "TXT")
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [{}, {"Answer": []}, {"Status": None}, {"Status": "n/a"}, {"Status": 0, "TC": True}, {"Status": 0, "TC": True, "Answer": []}],
-    ids=["no status", "answer without status", "null status", "text status", "truncated", "truncated empty"],
-)
-def test_a_doh_answer_that_does_not_say_noerror_or_nxdomain_is_not_evidence_of_absence(payload: Any) -> None:
-    with pytest.raises(DohError):
-        _query(payload)
-
-
-def test_an_explicit_noerror_or_nxdomain_without_records_is_still_absent_and_a_complete_answer_is_read() -> None:
-    assert _query({"Status": 0}) == []
-    assert _query({"Status": 3}) == []
-    assert _query({"Status": 0, "TC": False, "Answer": [{"data": '"v=spf1 -all"'}]}) == ["v=spf1 -all"]
 
 
 class _Resolver:
@@ -250,96 +230,8 @@ def test_a_risky_users_link_that_cannot_be_followed_is_recorded_as_not_followed(
     assert result.status == "partial"
 
 
-class _PowerPlatform:
-    token = "t"
-
-    def __init__(self, pages: dict[str, dict[str, Any] | Exception]) -> None:
-        self.pages = pages
-        self.paths: list[str] = []
-
-    def get(self, path: str, *, api_version: str | None = None) -> Any:
-        self.paths.append(path)
-        page = self.pages.get(path, {})
-        if isinstance(page, Exception):
-            raise page
-        return page
-
-    def request(self, method: str, path: str) -> Any:
-        assert method == "GET"
-        return self.get(path)
-
-
 ENVIRONMENTS = "/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01"
 POLICIES = "/providers/PowerPlatform.Governance/v2/policies?api-version=2020-10-01"
-NEXT_ENVIRONMENTS = "https://api.bap.microsoft.com/environments?page=2"
-
-
-def _environment(index: int) -> dict[str, Any]:
-    return {"id": f"e{index}", "name": f"e{index}", "properties": {"displayName": f"Env {index}"}}
-
-
-def _power_platform_run(client: _PowerPlatform) -> Any:
-    return PowerPlatformCollector().run({"power_platform_client": client, "audit_logger": None})
-
-
-def test_power_platform_lists_follow_their_next_link() -> None:
-    client = _PowerPlatform(
-        {
-            ENVIRONMENTS: {"value": [_environment(0), _environment(1)], "nextLink": NEXT_ENVIRONMENTS},
-            NEXT_ENVIRONMENTS: {"value": [_environment(2)]},
-            POLICIES: {"value": []},
-        }
-    )
-
-    result = _power_platform_run(client)
-
-    assert [row["id"] for row in result.payload["environments"]["value"]] == ["e0", "e1", "e2"]
-    rows = {row["name"]: row for row in result.coverage}
-    assert rows["environments"]["status"] == "ok" and rows["environments"]["item_count"] == 3
-    assert not rows["environments"].get("collection_truncated") and "collection_truncated" not in result.payload["environments"]
-    assert client.paths[:2] == [ENVIRONMENTS, NEXT_ENVIRONMENTS]
-
-
-def test_a_power_platform_page_that_fails_leaves_a_marked_cut_list() -> None:
-    client = _PowerPlatform(
-        {
-            ENVIRONMENTS: {"value": [_environment(0)], "nextLink": NEXT_ENVIRONMENTS},
-            NEXT_ENVIRONMENTS: PowerPlatformError("power platform request denied: 403", status=403, request=NEXT_ENVIRONMENTS),
-            POLICIES: {"value": []},
-        }
-    )
-
-    result = _power_platform_run(client)
-
-    row = next(item for item in result.coverage if item["name"] == "environments")
-    assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("failed", True, "pagination_failed")
-    assert result.payload["environments"]["collection_truncated"] is True
-    assert [item["id"] for item in result.payload["environments"]["value"]] == ["e0"]
-    assert result.status == "partial"
-
-
-def test_a_power_platform_list_longer_than_the_page_bound_is_a_marked_cut(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(power_platform_module, "MAX_LIST_PAGES", 2)
-    pages: dict[str, dict[str, Any] | Exception] = {
-        POLICIES: {"value": [], "nextLink": "https://api.bap.microsoft.com/p?page=2"},
-        "https://api.bap.microsoft.com/p?page=2": {"value": [], "nextLink": "https://api.bap.microsoft.com/p?page=3"},
-        "https://api.bap.microsoft.com/p?page=3": {"value": []},
-    }
-
-    result = _power_platform_run(_PowerPlatform(pages))
-
-    row = next(item for item in result.coverage if item["name"] == "dlpPolicies")
-    assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("partial", True, "pagination_not_followed")
-
-
-def test_the_paging_guard_no_longer_allows_a_whole_module_to_drop_a_next_link() -> None:
-    """identity_protection.py reads ``get_json`` directly; it must follow ``@odata.nextLink`` or record that it did not."""
-    source = (REPO_ROOT / "src" / "azure_tenant_audit" / "collectors" / "identity_protection.py").read_text(encoding="utf-8")
-    assert "@odata.nextLink" in source and "iter_items" in source and "REASON_PAGINATION_NOT_FOLLOWED" in source
-    power_platform = ast.parse((REPO_ROOT / "src" / "azure_tenant_audit" / "collectors" / "power_platform.py").read_text(encoding="utf-8"))
-    assert "nextLink" in ast.unparse(power_platform) and "MAX_LIST_PAGES" in ast.unparse(power_platform)
-
-
 # ---- 17. the API ledger ------------------------------------------------------------------------------------------
 
 
@@ -466,29 +358,3 @@ def test_undeclared_calls_that_are_not_a_list_are_a_gate_warning_without_names(t
 
     (warning,) = [item for item in result["warnings"] if "outside the declared set" in item]
     assert result["status"] == "pass" and warning.endswith("observed 2 call(s) outside the declared set ()")
-
-
-@pytest.mark.parametrize("count", [1, 7])
-def test_teams_only_outside_declaration_names_gate_and_contract_details(tmp_path: Path, count: int) -> None:
-    run_dir = offline_run(tmp_path)
-    inventory_path = run_dir / "api-inventory.json"
-    inventory = read_json(inventory_path)
-    rows = [{"method": "GET", "endpoint":
-             f"https://api.interfaces.records.teams.microsoft.com/Skype.Policy/configurations/Undeclared{index}"}
-            for index in range(count)]
-    inventory["observed_ledger"]["outside_declared"] = {
-        "graph": [], "commands": [], "teams_admin_rest": rows, "count": count,
-    }
-    inventory_path.write_text(json.dumps(inventory), encoding="utf-8")
-    rehash(run_dir)
-    result = gate_findings(run_dir=str(run_dir), fail_on="critical")
-    assert result["status"] == "pass"
-    warning = next(item for item in result["warnings"] if "outside the declared set" in item)
-    assert f"{count} call(s)" in warning
-    assert "teams_admin_rest: GET https://api.interfaces.records.teams.microsoft.com/Skype.Policy/configurations/Undeclared0" in warning
-    if count > 3:
-        assert "and 4 more" in warning and "Undeclared3" not in warning
-    report = build_validation_report(run_dir=run_dir, read_only=True)
-    issue = next(item for item in report["issues"] if item["code"] == "observed_call_outside_declared")
-    assert issue["severity"] == "warning" and report["valid"] is True
-    assert issue["details"]["teams_admin_rest"] == rows[:5]

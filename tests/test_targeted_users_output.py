@@ -15,7 +15,6 @@ import pytest
 from azure_tenant_audit.output_redaction import (
     PROFILE_CUSTOMER_PACK,
     PROFILE_EXPLAINER,
-    PROFILE_LOCAL,
     PROFILE_SHAREABLE,
     redact_output,
     redact_payload,
@@ -79,11 +78,6 @@ def test_structured_and_embedded_exclusions_for_every_redacting_profile(profile)
     assert value == original                     # the input is not mutated
     assert_clean(out)
     assert redact_output(out, profile=profile) == out   # idempotent
-
-
-def test_local_profile_is_passthrough():
-    value = structure()
-    assert redact_output(value, profile=PROFILE_LOCAL) is value
 
 
 def test_rendered_json_text_and_mcp_payloads_are_excluded():

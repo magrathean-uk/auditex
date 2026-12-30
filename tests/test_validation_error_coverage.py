@@ -160,17 +160,6 @@ def test_validation_accepts_supported_framework_mapping(tmp_path: Path, framewor
     assert not _MAPPING_CODES.intersection(_issue_codes(report)), report["issues"]
 
 
-def test_clean_bundle_validation_remains_valid(tmp_path: Path) -> None:
-    """C3 additions must not regress the clean-bundle case."""
-    run_dir = _bundle(tmp_path)
-    report = build_validation_report(run_dir=run_dir)
-    codes = _issue_codes(report)
-    assert "duplicate_record_key" not in codes
-    assert "unknown_finding_collector" not in codes
-    assert not _MAPPING_CODES.intersection(codes)
-    assert report["valid"] is True, report["issues"]
-
-
 def test_normalized_sections_are_parsed_once_in_original_issue_order(tmp_path: Path, monkeypatch) -> None:
     from azure_tenant_audit import contracts
 

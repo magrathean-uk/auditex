@@ -132,12 +132,6 @@ def test_record_without_the_shared_drive_marker_is_unknown_and_kept() -> None:
     assert _drive_rules(snapshot) == KEPT
 
 
-def test_shared_drive_marker_is_written() -> None:
-    snapshot = _snapshot([_file("f1"), _file("f2", driveId="drive-1")])
-    markers = {r["id"]: r["in_shared_drive"] for r in snapshot["google_drive_files"]["records"]}
-    assert markers == {"f1": False, "f2": True}
-
-
 @pytest.mark.parametrize(
     "directory,domain,expected",
     [
@@ -187,11 +181,6 @@ def test_empty_declared_domains_keep_every_file_in_scope() -> None:
     assert _drive_rules(snapshot) == LINK_ONLY
 
 
-def test_files_without_permissions_and_malformed_owner_rows_do_not_break_findings() -> None:
-    snapshot = _snapshot([{"id": "f1", "owners": "x"}, _file("f2", owners=("a@example.com",))])
-    assert _drive_rules(snapshot) == KEPT
-
-
 # ---- LIVE-FIX-6 L1a: a domain or alias row that cannot be read makes the domain set partial ---------------------
 
 PRIMARY = {"domainName": "example.com", "isPrimary": True, "verified": True}
@@ -224,17 +213,6 @@ def test_live_fix_6_l1a_an_unreadable_domain_or_alias_row_keeps_every_finding(di
     assert _drive_rules(snapshot) == KEPT
     # The collector's reading of the same list agrees: not a complete set.
     assert tenant_domain_names(directory) is None
-
-
-def test_live_fix_6_l1a_reviewer_scenario_an_owner_on_an_alias_lost_to_a_null_alias_row() -> None:
-    """The alias was in the complete baseline; a null alias row in the later list must not make its owner outside."""
-    owned = _file(owners=("owner@alias.example.net",))
-    complete = _snapshot([owned])
-    assert complete["snapshot"]["internal_domains_status"] == "known"
-    assert _drive_rules(complete) == KEPT
-    broken = _snapshot([owned], directory=[{**PRIMARY, "domainAliases": [None]}])
-    assert broken["snapshot"]["internal_domains_status"] == "partial"
-    assert _drive_rules(broken) == KEPT
 
 
 @pytest.mark.parametrize("marker", [

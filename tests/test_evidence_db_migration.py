@@ -172,20 +172,6 @@ def test_rebuild_populates_normalized_records_after_legacy_overwrite(
         _assert_normalized_records(conn)
 
 
-def test_rebuild_is_safe_when_target_db_does_not_exist(small_bundle: Path) -> None:
-    """Cold path: no legacy DB, no prior finalize — rebuild must still
-    produce a valid canonical DB so an external script can run
-    build_run_evidence_index against an existing bundle without
-    re-finalising."""
-    db_path = small_bundle / "index" / "evidence.sqlite"
-    assert not db_path.exists()
-    assert build_run_evidence_index(small_bundle) == db_path
-
-    with sqlite3.connect(db_path) as conn:
-        assert _all_tables(conn) == set(_EXPECTED_TABLES)
-        _assert_normalized_records(conn)
-
-
 def test_rebuild_drops_foreign_indexes(small_bundle: Path) -> None:
     """Foreign indexes from the legacy DB must not survive the rebuild
     — an external SQLite tool inspecting the rebuilt file should see

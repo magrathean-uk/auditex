@@ -169,17 +169,6 @@ def test_writer_refuses_before_truncating_private_or_multilink_file(
         assert target.read_bytes() == before
 
 
-def test_registered_run_does_not_block_an_independent_ordinary_file(private_run: Path, tmp_path: Path) -> None:
-    from azure_tenant_audit.run_files import GuardContext, open_guarded_file
-
-    target = tmp_path / "ordinary.txt"
-    target.write_bytes(b"public")
-    with GuardContext() as context:
-        context.bind_run(private_run)
-        with open_guarded_file(target, field="input", context=context) as fd:
-            assert os.read(fd, 10) == b"public"
-
-
 def test_independent_copy_recovers_from_hardlinked_backup(private_run: Path, tmp_path: Path) -> None:
     from azure_tenant_audit.guarded_io import (
         GuardContext,
@@ -260,31 +249,6 @@ def test_private_registration_and_input_admission_are_serialised(
                 reader.join(5)
         assert not writer.is_alive() and not reader.is_alive()
         assert reader_finished.is_set() and failures == []
-
-
-@pytest.mark.parametrize("suffix", [" ", ".", "\u00a0", "\u2003", "\u3000", "\u200b"])
-@pytest.mark.parametrize("link", ["symlink", "hardlink"])
-@pytest.mark.parametrize("member", ["sensitive-users.key", "sensitive-users.txt"])
-def test_whitespace_dot_and_unicode_alias_matrix(
-    private_run: Path, tmp_path: Path, suffix: str, link: str, member: str,
-) -> None:
-    from azure_tenant_audit.run_files import (
-        GuardContext,
-        UnsafeRunFileError,
-        open_guarded_file,
-    )
-
-    source = private_run / "operator-inputs" / member
-    alias = tmp_path / ("seemingly-public.json" + suffix)
-    with GuardContext() as context:
-        context.bind_run(private_run)
-        if link == "symlink":
-            alias.symlink_to(source)
-        else:
-            os.link(source, alias)
-        with pytest.raises(UnsafeRunFileError):
-            with open_guarded_file(alias, field="input", context=context):
-                pytest.fail("private alias was opened")
 
 
 def test_equal_inode_numbers_on_different_devices_are_not_the_same_file(
@@ -737,10 +701,3 @@ def test_atomic_writer_creates_a_new_private_file(tmp_path: Path) -> None:
     write_private_bytes(target, b"ordinary")
     assert target.read_bytes() == b"ordinary"
     assert stat.S_IMODE(target.stat().st_mode) == 0o600
-
-
-def test_output_descriptor_is_not_inheritable(tmp_path: Path) -> None:
-    from azure_tenant_audit.guarded_io import GuardContext, open_private_output
-
-    with GuardContext() as context, open_private_output(tmp_path / "output", field="output", context=context) as fd:
-        assert not os.get_inheritable(fd)

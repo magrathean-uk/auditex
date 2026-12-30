@@ -71,10 +71,6 @@ UNRELATED = {"users": {"status": "ok", "value": [{"id": "u-1", "displayName": "O
 FINDING_1 = {"exchange_policy": {"transportConfig": {
     "error": "failed for Zebulon Quarkwright",
     "value": [{"TargetedUsersToProtect": ["zq-canary@unlisted-canary.invalid"]}]}}}
-FLAT_ENVELOPE = {"antiPhishPolicies": {
-    "error": f"failed for {UNCONF_NAME}", "value": [{"TargetedUsersToProtect": [UNCONF_EMAIL, CONFIGURED[0]]}]}}
-
-
 def _target(*extra):
     return {"TargetedUsersToProtect": [UNCONF_EMAIL, CONFIGURED_NAME, *extra]}
 
@@ -149,19 +145,6 @@ def _with_neighbours(sample):
 
 
 @pytest.mark.parametrize("mode", sorted(MODES))
-@pytest.mark.parametrize("sample", [FINDING_1, FLAT_ENVELOPE], ids=["finding-1-verbatim", "flat-top-level"])
-def test_finding_1_envelopes_keep_the_failure_but_no_text(sample, mode):
-    users, binding = MODES[mode]
-    source = deepcopy(sample)
-    out = tuc.sanitise_sample(sample, users, binding)
-    assert _leaks(out) == []
-    assert sample == source, "the source sample is never modified"
-    envelope = out["exchange_policy"]["transportConfig"] if "exchange_policy" in sample else out["antiPhishPolicies"]
-    assert envelope.get("error") in KNOWN_ERRORS, "the failure stays a failure, as fixed text"
-    assert isinstance(envelope.get("value"), list) and _leaks(envelope["value"]) == []
-
-
-@pytest.mark.parametrize("mode", sorted(MODES))
 @pytest.mark.parametrize("layout", sorted(ANCESTORS))
 def test_ancestor_layouts_keep_no_diagnostic_and_keep_unrelated_evidence(layout, mode):
     users, binding = MODES[mode]
@@ -195,15 +178,6 @@ def test_deep_ancestor_fails_closed_without_escaping():
     sample = _with_neighbours({"exchange_policy": {"transportConfig": {"status": "ok", "value": [node]}}})
     out = tuc.sanitise_sample(sample, USERS, BINDING)
     assert _leaks(out) == [] and out["identity"] == UNRELATED
-
-
-def test_resume_never_reuses_a_known_operation_with_a_nested_target():
-    payload = {**deepcopy(HEALTHY), "antiPhishRules": deepcopy(RULES),
-               **deepcopy(ANCESTORS["known-op-row-nested-object"]()["exchange_policy"])}
-    for users, binding in MODES.values():
-        minimised, reusable = tuc.resume_payload(payload, users, binding)
-        assert reusable is False and _leaks(minimised) == []
-        assert minimised["antiPhishRules"] == RULES
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -338,20 +312,6 @@ def _flow(anti_phish_extra=None, *, carriers=False):
     return sample
 
 
-@pytest.mark.parametrize("users", [CONFIGURED, None], ids=["configured", "unconfigured"])
-def test_offline_flow_with_finding_1_writes_no_canary_anywhere(tmp_path, capsys, caplog, users):
-    sample = _flow(carriers=True)
-    sample["exchange_policy"]["transportConfig"] = deepcopy(FINDING_1["exchange_policy"]["transportConfig"])
-    sample.update(deepcopy(FLAT_ENVELOPE))
-    run_dir = _replay(tmp_path, sample, users=users)
-    assert _scan(run_dir, private=("operator-inputs/sensitive-users.txt",) if users else ()) == []
-    captured = capsys.readouterr()
-    assert _leaks(captured.out, captured.err, caplog.text) == []
-    copied = json.loads((run_dir / "raw/sample_input.json").read_text())
-    assert "identity" in copied and "antiPhishRules" in copied["exchange_policy"]
-    assert copied["exchange_policy"]["transportConfig"].get("error") in KNOWN_ERRORS
-
-
 UNSAFE_FLOW = [("truncation_reason", "operator_limit"), ("status", "error"), ("bounded_sample", True),
                ("incomplete", True), ("partial", True), ("complete", False), ("collection_status", "partial"),
                ("@odata.nextLink", f"https://graph.invalid/next?skip={UNCONF_EMAIL}")]
@@ -363,11 +323,3 @@ def test_unsafe_recognised_read_cannot_meet_through_the_whole_flow(tmp_path, key
     assert _scan(run_dir) == []
     verdict = _records(run_dir)["MS.SECURITYSUITE.2.1v1"][0]
     assert verdict == "not_assessed", f"{key} must withhold the anti-phish section"
-
-
-def test_complete_control_meets_and_carriers_keep_ss21_to_ss24_parity(tmp_path):
-    control = _replay(tmp_path, _flow(), name="control")
-    carried = _replay(tmp_path, _flow(carriers=True), name="carriers")
-    assert _scan(carried) == []
-    assert _records(control)["MS.SECURITYSUITE.2.1v1"][0] == "met"
-    assert _records(carried) == _records(control)

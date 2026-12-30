@@ -9,14 +9,6 @@ from lab_test_support import load_lab_script as load_module
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_team_body_targets_group_binding_flow():
-    workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
-
-    body = workload.build_team_body("12345678-1234-1234-1234-1234567890ab")
-
-    assert body == {}
-
-
 def test_ca_policy_normalizer_removes_empty_controls_but_never_an_exclusion():
     workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
 

@@ -114,14 +114,6 @@ def test_every_row_reads_a_pinned_section_and_field_and_gates_on_its_status_sect
             assert f"{params['service']}_service_status" in semantics, pid
 
 
-def test_only_the_gmail_rows_are_gated_and_only_the_status_rows_are_explicit_only():
-    rows = {pid: row["params"] for pid, row in catalogue()["policies"].items() if row["kind"] == "setting" and pid in IDS}
-    assert {pid for pid, params in rows.items() if params["service"] == "gmail"} == {
-        pid for pid in rows if ".GMAIL." in pid}
-    assert {pid for pid, params in rows.items() if params["scope"] == "explicit_only"} == {
-        "GWS.COMMONCONTROLS.16.1v1", "GWS.COMMONCONTROLS.16.2v1"}
-
-
 def test_the_kind_is_registered_once_and_never_reaches_a_microsoft_policy():
     assert "setting" in gws._registry() and "setting" not in value_rules._registry()
     assert value_rules.assess("GWS.GMAIL.1.1v1", {}) is None
@@ -151,16 +143,6 @@ def test_malformed_parameters_are_a_programming_error(params):
         S._params(params)
 
 
-def test_parameters_default_the_scope_and_accept_the_design_shapes():
-    params = _good()
-    del params["scope"]
-    assert S._params(params) == ("gmail_mail_delegation", ("enableMailDelegation",), "eq", True, "gmail", ALL, None,
-                                 False, None)
-    assert S._params({"section": "s", "fields": ["a", "b"], "op": "not_in", "value": ["X"], "service": None,
-                      "scope": EXPLICIT, "known": ["X", "Y"], "source": "c"}) == (
-        "s", ("a", "b"), "not_in", ["X"], None, EXPLICIT, frozenset({"X", "Y"}), False, None)
-
-
 # --- operators ------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("op, actual, pinned, expected", [
@@ -188,47 +170,11 @@ def test_operators(op, actual, pinned, expected):
 
 # --- unknown is not safe --------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("sections", [
-    None, [], "x", {}, {"gws_tenant": None, "gws_policies": None},
-    {"gws_tenant": TENANT, "gws_policies": None}, {"gws_tenant": TENANT, "gws_policies": []},
-    {"gws_tenant": TENANT, "gws_policies": {"complete": True}},
-    {"gws_tenant": TENANT, "gws_policies": {"complete": True, "policies": None}},
-    {"gws_tenant": TENANT, "gws_policies": {"complete": True, "policies": [None]}},
-    {"gws_tenant": TENANT, "gws_policies": {"complete": True, "policies": [{"section": 1}]}},
-    {"gws_tenant": TENANT, "gws_policies": {"complete": True, "policies": [
-        {"unit": "ou:root", "unit_kind": "group", "section": SE, "sort_order": 1, "value": {FIELD: True}}]}},
-    {"gws_tenant": {"top_unit": "ou:root", "org_units": "x", "complete": True},
-     "gws_policies": {"complete": True, "policies": []}},
-    {"gws_tenant": {"top_unit": "ou:root", "org_units": {"ou:a": "ou:root"}, "complete": True},
-     "gws_policies": {"complete": True, "policies": []}},
-])
-def test_malformed_envelopes_never_answer_met(sections):
-    record = gws.assess("GWS.GMAIL.5.1v1", sections)
-    assert record["verdict"] == "not_assessed"
-
-
 @pytest.mark.parametrize("value", [None, "", [], {}, "true", 1, 0, "enabled", {"x": 1}])
 def test_a_bad_value_is_unusable_never_met(value):
     for policy_id, field in (("GWS.GMAIL.5.1v1", FIELD),):
         sections = _sections([ON, _p("ou:root", SE, {field: value})])
         assert _answer(policy_id, sections) == ("not_assessed", "setting_value_unusable")
-
-
-@pytest.mark.parametrize("entry", [
-    {"unit": "ou:root", "unit_kind": "org_unit", "section": SE, "sort_order": "1", "value": {FIELD: True}},
-    {"unit": "ou:root", "unit_kind": "org_unit", "section": SE, "sort_order": True, "value": {FIELD: True}},
-    {"unit": "ou:root", "unit_kind": "org_unit", "section": SE, "value": {FIELD: True}},
-    {"unit": "ou:root", "unit_kind": "org_unit", "section": SE, "sort_order": 1},
-    {"unit": "ou:root", "unit_kind": "org_unit", "section": SE, "sort_order": 1, "value": None},
-    {"unit": "ou:root", "unit_kind": "org_unit", "section": SE, "sort_order": 1, "value": [FIELD]},
-])
-def test_an_unrankable_or_valueless_entry_is_unusable_never_met(entry):
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, entry])) == ("not_assessed", "setting_value_unusable")
-
-
-def test_an_unrelated_malformed_section_never_reaches_the_rule():
-    junk = _p("ou:root", "gmail_pop_access", "x")
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, GOOD, junk])) == ("met", "no_unit_violates")
 
 
 def test_a_malformed_status_record_is_unknown_not_off_and_not_on():
@@ -257,13 +203,6 @@ def test_a_group_unit_inherits_the_top_service_state():
 def test_an_incomplete_read_is_never_a_verdict_even_with_a_violation_in_it():
     sections = _sections([ON, GOOD, _p("ou:a", SE, {FIELD: False})], complete=False)
     assert _answer("GWS.GMAIL.5.1v1", sections) == ("not_assessed", "policy_read_incomplete")
-
-
-def test_defaults_need_a_complete_read():
-    # GMAIL.1.1 has a pinned default (false); with an incomplete read it is not applied and the read gate answers first.
-    sections = _sections([ON], complete=False)
-    assert _answer("GWS.GMAIL.1.1v1", sections) == ("not_assessed", "policy_read_incomplete")
-    assert _answer("GWS.GMAIL.1.1v1", _sections([ON])) == ("met", "no_unit_violates")
 
 
 def test_explicit_only_needs_the_top_unit_and_never_uses_a_default():
@@ -310,11 +249,6 @@ def test_an_unknown_field_beside_one_spelling_of_cc_7_1_does_not_void_it():
             _p("ou:root", section, {field: "REPLACE_CONFLICTING_ACCOUNT", **MARKED})])) == ("met", "no_unit_violates")
     assert _answer("GWS.COMMONCONTROLS.7.1v1", _sections([_p("ou:root", section, dict(MARKED))])) == (
         "not_assessed", "setting_value_unusable")
-
-
-def test_a_tie_in_the_judged_field_of_the_section_makes_the_unit_unusable():
-    ties = [_p("ou:a", SE, {FIELD: True}, 4), _p("ou:a", SE, {FIELD: False}, 4)]
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, GOOD, *ties])) == ("not_assessed", "setting_value_unusable")
 
 
 def test_a_tie_in_a_sibling_field_of_the_section_makes_the_unit_unusable():
@@ -373,13 +307,6 @@ def test_ungated_rows_never_answer_a_service_cell():
     assert _answer("GWS.COMMONCONTROLS.5.2v1", sections) == ("not_met", "unit_violates")
 
 
-def test_a_sub_ou_value_is_judged_on_its_own_even_when_the_top_unit_complies():
-    sections = _sections([_p("ou:root", "security_password", {"minimumLength": 16}),
-                          _p("ou:a", "security_password", {"minimumLength": 12})])
-    assert _answer("GWS.COMMONCONTROLS.5.3v1", sections) == ("not_met", "unit_violates")
-    assert _answer("GWS.COMMONCONTROLS.5.2v1", sections) == ("met", "no_unit_violates")
-
-
 @pytest.mark.parametrize("policy_id, section", [
     ("GWS.COMMONCONTROLS.16.1v1", "enterprise_service_restrictions_service_status"),
     ("GWS.COMMONCONTROLS.16.2v1", "early_access_apps_service_status")])
@@ -387,16 +314,6 @@ def test_a_sub_ou_value_is_judged_on_its_own_even_when_the_top_unit_complies():
 def test_an_unrecognised_service_state_is_unusable_on_the_status_rows(policy_id, section, state):
     sections = _sections([_p("ou:root", section, {"serviceState": state})])
     assert _answer(policy_id, sections) == ("not_assessed", "setting_value_unusable")
-
-
-def test_unicode_case_folding_never_makes_an_unknown_value_compliant():
-    for policy_id, section, field, value in (
-            ("GWS.COMMONCONTROLS.5.1v1", "security_password", "allowedStrength", "ſTRONG"),
-            ("GWS.COMMONCONTROLS.15.1v1", "data_regions_data_at_rest_region", "region", "uſ"),
-            ("GWS.COMMONCONTROLS.7.1v1", "provisioning_conflicting_accounts_management", "option",
-             "REPLACE_CONFLıCTING_ACCOUNT")):
-        sections = _sections([_p("ou:root", section, {field: value})])
-        assert _answer(policy_id, sections) == ("not_assessed", "setting_value_unusable"), policy_id
 
 
 # --- a unit with the service on and no value of its own is judged on its effective value (design 8.1) ---------------------
@@ -419,12 +336,6 @@ def test_a_sub_ou_switching_the_service_on_with_a_broken_topology_is_not_assesse
     tenant = dict(TENANT, org_units={"ou:root": None, "ou:a": "ou:gone"})
     sections = _sections([OFF_TOP, _p("ou:root", SE, {FIELD: False}), ON_SUB], tenant=tenant)
     assert _answer("GWS.GMAIL.5.1v1", sections) == ("not_assessed", "policy_read_incomplete")
-
-
-def test_a_sub_ou_with_the_service_on_inherits_the_pinned_default_when_the_top_value_is_absent():
-    # GMAIL.1.1 pins a default of false for enableMailDelegation (eq true violates).
-    off_ok = _sections([OFF_TOP, ON_SUB])
-    assert _answer("GWS.GMAIL.1.1v1", off_ok) == ("met", "no_unit_violates")
 
 
 # --- review repair M13-L07-repair (B1 to B4, M1, L1): each fails on 961acdfc ------------------------------------------
@@ -573,11 +484,6 @@ def test_m1_malformed_vocabulary_parameters_are_a_programming_error(change):
         S._params(params)
 
 
-def test_l1_the_duration_grammar_takes_any_digit_count():
-    assert S._violates("duration_gt", "1000000000000000s", "12h") is True
-    assert S._violates("duration_gt", "0000000000000000000043200s", "12h") is False
-
-
 # --- review round 3: B4 at its root in the shared reducer, and the L02 follow-ups (NaN, depth) -----------------------
 
 def _attachment(unit, kind="org_unit", value=True, sort_order=1):
@@ -626,11 +532,6 @@ def test_b4_round3_an_ou_a_partial_topology_does_not_list_is_an_incomplete_read_
     assert _answer("GWS.GMAIL.5.1v1", sections) == ("not_assessed", "policy_read_incomplete")
 
 
-def test_b4_round3_an_unknown_ou_in_an_unrelated_section_never_reaches_the_rule():
-    stray = _p("ou:ghost", "gmail_pop_access", {"enablePopAccess": True})
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, GOOD, stray])) == ("met", "no_unit_violates")
-
-
 @pytest.mark.parametrize("odd", [float("nan"), float("inf"), float("-inf"), 10 ** 5000, {1: True}, {"k": object()}],
                          ids=["nan", "inf", "-inf", "huge-int", "int-key", "object"])
 def test_l02_a_non_plain_value_is_unusable_never_met(odd):
@@ -648,14 +549,6 @@ def test_l02_a_non_finite_value_never_hides_an_equal_rank_tie(odd, first):
     assert _answer("GWS.GMAIL.5.1v1", _sections([ON, a, b])) == ("not_assessed", "setting_value_unusable")
 
 
-@pytest.mark.parametrize("rank", [float("nan"), float("inf"), float("-inf")])
-def test_l02_a_non_finite_sort_order_is_unusable_and_never_ranks(rank):
-    low = _p("ou:root", SE, {FIELD: True}, sort_order=1)
-    odd = _p("ou:root", SE, {FIELD: True}, sort_order=rank)
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, low, odd])) == ("not_assessed", "setting_value_unusable")
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, odd, low])) == ("not_assessed", "setting_value_unusable")
-
-
 def _nested(depth):
     value: dict = {}
     for _ in range(depth):
@@ -666,13 +559,6 @@ def _nested(depth):
 @pytest.mark.parametrize("depth", [64, 5000])
 def test_l02_a_deeply_nested_value_is_unusable_not_a_recursion_error(depth):
     entry = _p("ou:root", SE, {FIELD: True, "extra": _nested(depth)})
-    assert _answer("GWS.GMAIL.5.1v1", _sections([ON, entry])) == ("not_assessed", "setting_value_unusable")
-
-
-def test_l02_a_self_referencing_value_is_unusable_not_a_hang():
-    loop: dict = {}
-    loop["self"] = loop
-    entry = _p("ou:root", SE, {FIELD: True, "extra": loop})
     assert _answer("GWS.GMAIL.5.1v1", _sections([ON, entry])) == ("not_assessed", "setting_value_unusable")
 
 

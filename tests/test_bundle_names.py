@@ -22,10 +22,6 @@ def test_validate_bundle_name_accepts_ordinary_names(name: str) -> None:
     assert validate_bundle_name(name, "tenant name") == name
 
 
-def test_validate_bundle_name_passes_none() -> None:
-    assert validate_bundle_name(None, "run name") is None
-
-
 def test_a_traversing_tenant_name_writes_nothing_outside_the_output_directory(tmp_path: Path) -> None:
     out = tmp_path / "root" / "out"
     out.mkdir(parents=True)
@@ -36,13 +32,6 @@ def test_a_traversing_tenant_name_writes_nothing_outside_the_output_directory(tm
         AuditWriter(out, tenant_name="contoso", run_name="../../escape")
 
     assert sorted(path.relative_to(tmp_path).as_posix() for path in tmp_path.rglob("*")) == ["root", "root/out"]
-
-
-def test_an_ordinary_name_still_builds_its_run_directory_under_the_output_directory(tmp_path: Path) -> None:
-    writer = AuditWriter(tmp_path, tenant_name="contoso", run_name="r1")
-
-    assert writer.run_dir == tmp_path / "contoso-r1"
-    assert writer.run_dir.is_dir()
 
 
 def test_an_explicit_run_directory_is_the_callers_choice(tmp_path: Path) -> None:

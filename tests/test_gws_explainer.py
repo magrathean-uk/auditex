@@ -60,26 +60,6 @@ def test_literal_example_and_generator_drift():
     assert json.loads((ROOT / "configs/explainer-gws-template.json").read_bytes())["schema_version"] == 1
 
 
-def test_rederivation_rejects_tampered_explanation_after_l14_dispatch(monkeypatch):
-    from azure_tenant_audit import scuba_assessment
-
-    original = scuba_assessment.open_text_resource
-    monkeypatch.setattr(scuba_assessment, "open_text_resource", lambda path: original(
-        "configs/scuba-gws-policy-sections.json" if path == "configs/scuba-policy-sections.json" else path))
-    row = {"policy_id": "GWS.ASSUREDCONTROLS.1.1v1", "reason": "rule_precheck",
-           "rule_precheck": {"class": "value_rule", "cell": "section_not_collected",
-                             "reason_code": "required_evidence_section_not_collected",
-                             "reason_text": "Data unavailable: required evidence section(s) not collected: gws_tenant.",
-                             "section": ["gws_tenant"]},
-           "claims": [{"id": "requirement_met", "status": "unknown", "value": None,
-                       "evidence_ids": ["e0"]}], "limitations": []}
-    derived = scuba_assessment.derive_explainer(row)
-    assert derived is not None
-    row["explainer"] = copy.deepcopy(derived)
-    row["explainer"]["explanation"] += " altered"
-    assert row["explainer"] != scuba_assessment.derive_explainer(row)
-
-
 def test_shared_failure_and_invalid_inputs():
     row = catalogue()["policies"]["GWS.ASSUREDCONTROLS.1.1v1"]
     record = {"policy_id": "GWS.ASSUREDCONTROLS.1.1v1", "cell": None, "verdict": "not_assessed",

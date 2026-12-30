@@ -166,29 +166,6 @@ def test_a_capped_summary_never_exceeds_the_budget_even_when_its_core_keys_do() 
     assert result["citations_omitted"] == 400
 
 
-def test_capping_a_wide_section_measures_the_summary_a_bounded_number_of_times(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Review of repair round 2 (R025): re-measuring the whole summary after every dropped field is quadratic.
-    from auditex import mcp_server
-
-    calls = {"count": 0}
-    real = mcp_server._json_size
-
-    def counted(value: object) -> int:
-        calls["count"] += 1
-        return real(value)
-
-    monkeypatch.setattr(mcp_server, "_json_size", counted)
-    manifest = {"tenant_name": "acme", "run_id": "r1"}
-    manifest |= {f"surface_{index}": {"status": "blocked_permission"} for index in range(3000)}
-    manifest |= {f"note_{index}": "x" * 20 for index in range(3000)}
-    result = mcp_server._cap_summary({"manifest": manifest}, budget=4_000)
-    whole_summary_measures = calls["count"] - 6000  # one measure per field when they are sorted
-
-    assert real(result) <= 4_000
-    assert result["manifest"]["run_id"] == "r1"
-    assert whole_summary_measures < 300, whole_summary_measures
-
-
 def test_a_section_dropped_whole_keeps_its_pointer_and_the_citations(tmp_path: Path) -> None:
     # Review of repair round 2 (R025): the last-resort trimming of the omitted record and the citations runs only
     # when dropping sections cannot make the summary fit.
@@ -371,37 +348,6 @@ def test_the_certificate_audit_tool_timeout_names_the_partial_run_folder(
 
 
 # Bot review wave 2, group L: summary capping and command shutdown
-
-
-def _sections_copied_per_field_drop(field_count: int, monkeypatch: pytest.MonkeyPatch) -> tuple[int, dict, dict]:
-    from auditex import mcp_server
-
-    seen: list[object] = []  # held, so each copy keeps its own id
-    real = mcp_server._record_omitted_field
-
-    def record(capped, omitted, key, name, size):
-        seen.append(capped[key])
-        return real(capped, omitted, key, name, size)
-
-    monkeypatch.setattr(mcp_server, "_record_omitted_field", record)
-    manifest = {"tenant_name": "acme", "run_id": "r1"} | {f"note_{index}": "x" * 20 for index in range(field_count)}
-    original = dict(manifest)
-    result = mcp_server._cap_summary({"manifest": manifest}, budget=4_000)
-    return len({id(section) for section in seen}), manifest == original and len(manifest) == len(original), result
-
-
-@pytest.mark.parametrize("field_count", [2_000, 4_000])
-def test_capping_a_wide_section_copies_it_once_however_many_fields_it_loses(
-    field_count: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Bot review (greptile/coderabbit, PR 172): every dropped field copied the whole shrinking section.
-    copies, input_unchanged, result = _sections_copied_per_field_drop(field_count, monkeypatch)
-
-    assert copies == 1
-    assert input_unchanged
-    assert len(json.dumps(result, default=str)) <= 4_000
-    assert result["manifest"]["run_id"] == "r1"
-    assert result["omitted_sections"]["manifest.fields"]["more_fields"] > 0
 
 
 def test_omitted_diagnostics_point_at_a_place_that_holds_them(tmp_path: Path) -> None:

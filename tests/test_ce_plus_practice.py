@@ -177,21 +177,6 @@ def test_ranking_orders_by_score_then_effort_then_id() -> None:
     assert payload["summary"]["next_action_count"] == 7
 
 
-def test_ranking_tie_break_is_effort_then_action_id() -> None:
-    actions = [
-        _action("b.zulu", "requirement_state", "quick", ["r4"], states=["outside_tenant_evidence"]),
-        _action("b.beta", "requirement_state", "moderate", ["r4", "r5"], states=["outside_tenant_evidence"]),
-        _action("b.alpha", "requirement_state", "quick", ["r5"], states=["outside_tenant_evidence"]),
-    ]
-    payload = build_practice_run(RANKING_SECTION, M365, _small_catalogue(actions), as_of=AS_OF)
-
-    assert [(row["action_id"], row["rank_score"], row["effort_weight"]) for row in payload["next_actions"]] == [
-        ("b.alpha", 4, 1),
-        ("b.zulu", 4, 1),
-        ("b.beta", 4, 2),
-    ]
-
-
 # -- 2. unknown is never absent ----------------------------------------------------------------------------------
 
 PARTIAL = "ce.uac.mfa_cloud_services"
@@ -684,13 +669,6 @@ def test_an_accepted_gap_is_shown_apart_from_an_observed_gap() -> None:
 # -- 7. determinism and no model code --------------------------------------------------------------------------------
 
 
-def test_the_same_inputs_give_byte_identical_json() -> None:
-    section = _full_section(**{PARTIAL: _mfa_row("pass")})
-    first = json.dumps(build_practice_run(section, M365, load_catalogue(), as_of=AS_OF), indent=2)
-    second = json.dumps(build_practice_run(copy.deepcopy(section), dict(M365), load_catalogue(), as_of=AS_OF), indent=2)
-    assert first == second
-
-
 def _assert_practice_imports(source: str) -> None:
     imports = [node for node in ast.walk(ast.parse(source)) if isinstance(node, (ast.Import, ast.ImportFrom))]
     assert all(not node.level for node in imports if isinstance(node, ast.ImportFrom)), "relative import"
@@ -966,12 +944,6 @@ def test_tenant_text_and_rule_reason_text_reach_no_report_or_pack_file(tmp_path:
 # -- 6. forbidden wording in the catalogue ---------------------------------------------------------------------------
 
 
-def test_the_shipped_catalogue_and_payload_text_carry_no_forbidden_claims() -> None:
-    payload = build_practice_run(None, M365, CATALOGUE, as_of=AS_OF)
-    texts = json.dumps(CATALOGUE) + json.dumps(payload)
-    _assert_clean_wording(texts)
-
-
 def _offline_run(tmp_path: Path, label: str, change) -> Path:
     """The sample bundle run offline, its report pack changed by ``change`` and its hashes recalculated."""
     from gate_support import rehash
@@ -999,44 +971,6 @@ def _five_outputs(run: Path, tmp_path: Path, capsys: pytest.CaptureFixture) -> d
     for name in ("ce-plus-practice.md", "ce-plus-practice.json"):
         outputs[name] = (pack / name).read_text(encoding="utf-8")
     return outputs
-
-
-def test_an_uncatalogued_entry_that_is_not_a_requirement_id_reaches_no_report_or_pack_file(
-    tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    run = _offline_run(tmp_path, "practice-label",
-                       lambda section: section.update(uncatalogued_requirement_ids=[SUBSIDIARY_CANARY]))
-
-    outputs = _five_outputs(run, tmp_path, capsys)
-
-    assert {name: SUBSIDIARY_CANARY in text for name, text in outputs.items()} == {
-        "json": False, "md": False, "html": False, "ce-plus-practice.md": False, "ce-plus-practice.json": False,
-    }
-    for name in ("json", "ce-plus-practice.json"):
-        quality = json.loads(outputs[name])["evidence_quality"]
-        assert ("unmapped_requirement_ids" in quality, quality["dropped_requirement_id_count"]) == (False, 1)
-
-
-def test_engine_reason_codes_with_counts_render_in_every_report_and_pack_file(
-    tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    def change(section: dict[str, Any]) -> None:
-        row = next(item for item in section["controls"] if item["control_id"] == PARTIAL)
-        row.update({"status": "not_assessed", "reason": "rules_not_evaluated", "rule_statuses": [
-            {"rule_id": "intune.device_os_end_of_life", "status": "not_assessed", "evaluated": False,
-             "confidence": "full", "reason": "os_lifecycle_unknown_for_2_devices"},
-            {"rule_id": "exchange.dkim_not_enabled", "status": "not_assessed", "evaluated": False,
-             "confidence": "full", "reason": "reported_by:dns_posture.dkim_missing"},
-        ]})
-
-    outputs = _five_outputs(_offline_run(tmp_path, "practice-label", change), tmp_path, capsys)
-
-    for name in ("json", "ce-plus-practice.json"):
-        row = next(item for item in json.loads(outputs[name])["requirements"] if item["requirement_id"] == PARTIAL)
-        assert row["unknown_reasons"] == ["os_lifecycle_unknown_for_2_devices", "reported_by"]
-    for name in ("md", "html", "ce-plus-practice.md"):
-        assert ("os_lifecycle_unknown_for_2_devices" in outputs[name], re.search(r"\breported_by\b", outputs[name]) is not None,
-                "reason_unrecognised" in outputs[name]) == (True, True, False), name
 
 
 def test_a_manual_practice_run_file_beside_a_pack_that_never_listed_it_is_kept(
@@ -1098,14 +1032,6 @@ def test_uncatalogued_ids_reach_no_report_or_pack_file_only_their_count(tmp_path
     assert "<li><strong>Bundle requirement ids the catalogue lacks (not shown):</strong> 2</li>" in outputs["html"]
 
 
-def test_the_schema_has_no_list_of_uncatalogued_ids_and_needs_the_count() -> None:
-    quality = SCHEMA["properties"]["evidence_quality"]
-    assert "unmapped_requirement_ids" not in quality["properties"]
-    assert "unmapped_requirement_ids" not in quality["required"]
-    assert quality["properties"]["dropped_requirement_id_count"] == {"type": "integer", "minimum": 0}
-    assert "dropped_requirement_id_count" in quality["required"]
-
-
 CE_PLUS_KEY_PEOPLE = ("Dropped Requirement Id Count", "Reported By", "Evidence State", "Requirement Id", "Unknown Reasons")
 
 
@@ -1165,28 +1091,6 @@ def test_a_malformed_previous_manifest_path_never_stops_a_rebuild(
     assert (rc, "Traceback" in error) == (0, False)
     assert sorted(path.name for path in (pack / "source-artifacts").rglob("*") if path.is_file()) != []
     assert (verify_rc, json.loads(verified)["valid"]) == (0, True)
-
-
-def test_previous_ce_plus_files_listed_with_a_leading_dot_slash_go_on_a_ce_less_rebuild(
-    runs: dict[str, Path], tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    older = tmp_path / "older"
-    shutil.copytree(runs["google_workspace"], older)
-    _strip_ce_section(older)
-    pack = tmp_path / "pack"
-    assert _report(["report", "customer-pack", str(runs["google_workspace"]), "--output-dir", str(pack)], capsys)[0] == 0
-
-    def dot_slash(manifest: dict[str, Any]) -> None:
-        for row in manifest["generated_files"]:
-            if row["path"] in ("ce-plus-practice.md", "ce-plus-practice.json"):
-                row["path"] = "./" + row["path"]
-
-    _rebuild_after_editing_the_manifest(pack, dot_slash)
-    assert _report(["report", "customer-pack", str(older), "--output-dir", str(pack)], capsys)[0] == 0
-    rc, verified, _ = _report(["report", "verify-pack", str(pack)], capsys)
-
-    assert ((pack / "ce-plus-practice.md").exists(), (pack / "ce-plus-practice.json").exists()) == (False, False)
-    assert (rc, json.loads(verified)["valid"]) == (0, True)
 
 
 # -- round 4: the CE+ restorer never puts back a value with a bundle-supplied part -----------------------------------

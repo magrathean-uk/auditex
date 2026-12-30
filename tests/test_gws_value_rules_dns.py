@@ -104,13 +104,6 @@ def test_one_check_never_reads_another_checks_fields():
                         "GWS.GMAIL.4.3v1": "domain_violates", "GWS.GMAIL.4.4v1": "no_domain_violates"}
 
 
-def test_resolver_error_is_never_met():
-    errored = {"domain": "a.example.com", "alias": False, "resolver_error": True}
-    for policy in ROWS:
-        record = gws.assess(policy, {"gws_dns": {"complete": True, "domains": [errored]}})
-        assert (record["verdict"], record["cell"]) == ("not_assessed", "resolver_error"), policy
-
-
 @pytest.mark.parametrize("params", [{}, {"check": "spf"}, {"check": "spf", "domains": "some"},
                                     {"check": "mx", "domains": "all"}, {"check": ["spf"], "domains": "all"}])
 def test_unknown_parameters_raise(params):

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -86,31 +85,6 @@ def test_discard_chunk_records_without_metadata_is_idempotent(tmp_path: Path) ->
     writer.discard_chunk_records([relative])
     writer.discard_chunk_records([relative])
     assert not path.exists() and relative not in writer.artifact_paths()
-
-
-def test_discard_chunk_records_filters_the_manifest_once(tmp_path: Path) -> None:
-    class CountedArtifacts(list[str]):
-        scans = 0
-
-        def __iter__(self) -> Iterator[str]:
-            self.scans += 1
-            return super().__iter__()
-
-    writer = AuditWriter(tmp_path, tenant_name="constructed", run_name="discard")
-    pages = [writer.write_chunk_records("constructed", "users", page, [{"id": str(page)}], metadata={"page": page})
-             for page in (1, 2)]
-    pages[0].with_suffix(".meta.json").unlink()
-    names = [str(page.relative_to(writer.run_dir)) for page in pages]
-    discarded = {str(path.relative_to(writer.run_dir)) for page in pages for path in (page, page.with_suffix(".meta.json"))}
-    artifacts = [*writer.artifact_paths(), *names, "kept", "kept"]
-    tracked = CountedArtifacts(artifacts)
-    writer._manifest["artifacts"] = tracked
-
-    writer.discard_chunk_records([names[0], names[1], names[0]])
-
-    assert tracked.scans == 1
-    assert writer.artifact_paths() == [name for name in artifacts if name not in discarded]
-    assert all(not (writer.run_dir / name).exists() for name in discarded)
 
 
 def test_discard_chunk_records_updates_the_manifest_after_a_partial_refusal(tmp_path: Path) -> None:

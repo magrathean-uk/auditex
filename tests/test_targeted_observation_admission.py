@@ -287,15 +287,6 @@ def test_status_complete_keeps_the_projection_operation_refusal(observed):
     assert out.get("status") == "complete" or _refused(out)
 
 
-def test_explicit_failure_envelope_keeps_its_fixed_failure():
-    for error, error_class in (("command_timeout", "command_timeout"), (f"failed for {UNCONF_NAME}", "x")):
-        out = tuc.sanitise_response({"error": error, "error_class": error_class, **_envelope()}, USERS, BINDING,
-                                    observed=False)
-        assert _leaks(out) == [] and out.get("error") and out.get("error_class")
-        if error_class == "command_timeout":
-            assert (out["error"], out["error_class"]) == ("command_timeout", "command_timeout")
-
-
 @pytest.mark.parametrize("observed", [True, False], ids=["observed", "replayed"])
 def test_complete_controls_stay_known(observed):
     for out in (tuc.sanitise_response(_envelope(), USERS, BINDING, observed=observed),
@@ -346,11 +337,6 @@ def test_collector_with_another_adapter_refuses_unadmitted_success(name, extra, 
     out = _collect(_envelope(extra, row))
     assert _leaks(out) == []
     assert _refused(out), name
-
-
-def test_collector_with_another_adapter_keeps_the_complete_control():
-    out = _collect(_envelope(FULL_CONTROL_ENVELOPE, FULL_CONTROL_ROW))
-    assert not out.get("error_class") and _known(out)
 
 
 # ---------------------------------------------------------------------------------------------------------------

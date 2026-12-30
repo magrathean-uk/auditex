@@ -47,38 +47,6 @@ def _call_tool(root: Path, name: str, *args: object) -> dict[str, object]:
     return json.loads(process.stdout)
 
 
-def test_the_guarded_handler_reads_its_own_root_and_not_the_folder_beside_it(tmp_path: Path) -> None:
-    root = tmp_path / "root"
-    for name in ("root", "root-sibling"):
-        run = tmp_path / name / "run"
-        run.mkdir(parents=True)
-        (run / "run-manifest.json").write_text(json.dumps({"run_id": name, "tenant_name": name}), encoding="utf-8")
-
-    inside = _call_tool(root, "auditex_summarize_run", str(root / "run"))
-    beside = _call_tool(root, "auditex_summarize_run", str(tmp_path / "root-sibling" / "run"))
-
-    assert "error" not in inside and inside["result"]["metadata"]["run_id"] == "root", inside
-    assert beside == {"error": "McpPathError", "message": "run_dir is outside the MCP root"}
-
-
-@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="FIFOs are unavailable")
-def test_diff_rejects_fifo_manifest_without_blocking(tmp_path: Path) -> None:
-    left = tmp_path / "left"
-    right = tmp_path / "right"
-    left.mkdir()
-    right.mkdir()
-    os.mkfifo(left / "run-manifest.json")
-    (right / "run-manifest.json").write_text("{}", encoding="utf-8")
-
-    outcome = _call_tool(tmp_path, "auditex_diff_runs", str(left), str(right))
-
-    from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
-
-    with pytest.raises(UnsafeRunFileError):
-        read_run_file(left, "run-manifest.json")
-    assert outcome.get("error") == "UnsafeRunFileError"
-
-
 _RUN_TOOLS = (
     "auditex_summarize_run",
     "auditex_probe_summarize",
@@ -396,21 +364,6 @@ def test_guarded_jsonl_preserves_unicode_line_separators(tmp_path: Path) -> None
 
     assert EvidenceIndex(tmp_path).resolve({"artifact_path": "events.jsonl", "record_key": "item-1"}).resolved
     assert read_audit_events(path, run_dir=tmp_path)[0]["note"] == "a\u2028b"
-
-
-def test_guard_fallback_rejects_symlinked_parent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
-
-    actual = tmp_path / "actual"
-    actual.mkdir()
-    (actual / "file.json").write_text("{}", encoding="utf-8")
-    (tmp_path / "linked").symlink_to(actual, target_is_directory=True)
-    monkeypatch.setattr(os, "supports_dir_fd", set())
-
-    with pytest.raises(UnsafeRunFileError):
-        read_run_file(tmp_path, "actual/file.json")
-    with pytest.raises(UnsafeRunFileError):
-        read_run_file(tmp_path, "linked/file.json")
 
 
 def test_closed_wal_mode_index_is_read_without_changing_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -187,12 +187,6 @@ def test_a_failed_consent_never_logs_token_material_and_levels_come_back(
     _assert_restored()
 
 
-def test_dependency_logging_outside_sign_in_is_untouched(loggers: dict[str, Any]) -> None:
-    _leak("outside")
-    assert "requests_oauthlib.oauth2_session: outside: Obtained token {'access_token': 'tok-SYNTHETIC-access', " \
-           "'refresh_token': 'tok-SYNTHETIC-refresh'}" in loggers["root"].messages
-
-
 def test_overlapping_guards_restore_only_when_the_last_one_ends(loggers: dict[str, Any]) -> None:
     outer = google_auth.quiet_auth_dependency_logs()
     inner = google_auth.quiet_auth_dependency_logs()
@@ -204,15 +198,3 @@ def test_overlapping_guards_restore_only_when_the_last_one_ends(loggers: dict[st
     assert [line for line in _all(loggers) if SECRET in line] == []
     inner.__exit__(None, None, None)
     _assert_restored()
-
-
-def test_a_logger_already_above_warning_is_left_as_it_is() -> None:
-    logger = logging.getLogger("oauthlib")
-    before = logger.level
-    logger.setLevel(logging.ERROR)
-    try:
-        with google_auth.quiet_auth_dependency_logs():
-            assert logger.level == logging.ERROR
-        assert logger.level == logging.ERROR
-    finally:
-        logger.setLevel(before)

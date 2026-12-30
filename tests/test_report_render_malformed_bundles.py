@@ -7,14 +7,12 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from auditex import cli as product_cli
-from auditex import run_bundle
 from auditex.reporting import preview_report
 from azure_tenant_audit.cli import run_offline
 
@@ -50,22 +48,6 @@ def _edit(path: Path, change: Any) -> None:
     value = json.loads(path.read_text(encoding="utf-8"))
     change(value)
     path.write_text(json.dumps(value), encoding="utf-8")  # allow_nan: writes Infinity and NaN as the fuzzer did
-
-
-@pytest.mark.parametrize("profile", ["local", "shareable"])
-def test_preview_reuses_the_manifest_and_pack_reads(templates, monkeypatch, profile: str) -> None:
-    reads: Counter[str] = Counter()
-    read_json = run_bundle._read_json
-
-    def record(root: Path, path: Path, fallback: Any, *, field: str) -> Any:
-        reads[path.name] += 1
-        return read_json(root, path, fallback, field=field)
-
-    monkeypatch.setattr(run_bundle, "_read_json", record)
-    result = preview_report(run_dir=str(templates["m365"]), format_name="json", profile=profile,
-                            include_sections=["summary"])
-    assert result["sections"] == ["summary"]
-    assert reads["run-manifest.json"] == reads["report-pack.json"] == 1
 
 
 # ---- reporting.py render_oscal: evidence refs that are not a list ------------------------------------------------

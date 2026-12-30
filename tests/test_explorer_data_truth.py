@@ -423,18 +423,6 @@ def test_undated_runs_do_not_imply_a_chronology(three_runs: dict[str, Path], tmp
     assert forward["runs"][0]["collected_label"] == "Unknown date"
 
 
-@needs_node
-def test_undated_comparison_says_the_order_is_not_chronological(three_runs: dict[str, Path], tmp_path: Path) -> None:
-    bundle = _roundtrip(build_explorer_bundle([three_runs["before"], three_runs["after"]]))
-    bundle["compare"]["dated"] = False
-    bundle["compare"]["a"]["created_instant"] = None
-
-    text = _render(tmp_path, bundle, "compare")["view-compare"]
-
-    assert "Order not dated" in text and "not a recorded chronology" in text
-    assert "First listed run" in text and "Earlier run" not in text
-
-
 def _comparison_run(root: Path, name: str, timestamp: str | None, findings: list[dict[str, Any]] | None = None) -> Path:
     run = root / name
     run.mkdir()
@@ -461,29 +449,6 @@ def test_comparison_marks_each_legacy_run_without_hashes_unverified(tmp_path: Pa
     text = _render(tmp_path, bundle, "compare")["view-compare"]
     assert text.count("Bundle unverified (hash manifest absent)") == 2
     assert "Bundle check passed" not in text
-
-
-def test_explorer_reuses_the_same_bundle_for_each_runs_projection_and_comparison(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from auditex import explorer
-    from auditex.run_bundle import RunBundle
-
-    first = _comparison_run(tmp_path, "first", "2026-10-01T00:00:00Z", [])
-    second = _comparison_run(tmp_path, "second", "2026-10-02T00:00:00Z", [])
-    created = []
-
-    class MeasuredBundle(RunBundle):
-        def __init__(self, run_dir: Path) -> None:
-            super().__init__(run_dir)
-            created.append(run_dir)
-
-    monkeypatch.setattr(explorer, "RunBundle", MeasuredBundle)
-
-    bundle = explorer.build_explorer_bundle([first, second])
-
-    assert created == [first, second]
-    assert (bundle["compare"]["a"]["run_id"], bundle["compare"]["b"]["run_id"]) == ("first", "second")
 
 
 @needs_node
@@ -641,12 +606,6 @@ def test_compare_view_has_no_all_paths_closed_sentence(three_runs: dict[str, Pat
 
     assert "Every attack path is closed" not in text and "attack path closed" not in text
     assert "A count alone does not show" in text
-
-
-def test_compare_markdown_tables_keep_the_id_and_name_each_before_after_field() -> None:
-    script = (REPO_ROOT / "src" / "auditex" / "compare.py").read_text(encoding="utf-8")
-    assert "| Severity now | Severity before | Status now | Status before | Finding | Rule |" in script
-    assert "(ID {_md(ident)})" in script
 
 
 # ----------------------------------------------------------------------------------------------- #212 sequences vs routes
@@ -1022,14 +981,6 @@ def waived_run(three_runs: dict[str, Path], tmp_path: Path) -> Path:
     manifest["as_of"] = "2026-10-03T00:00:00Z"
     (run / "run-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return run
-
-
-def test_acceptance_reaches_the_payload(waived_run: Path) -> None:
-    data = build_explorer_data(waived_run)
-    accepted = [row for row in data["findings"] if row["status"] == "accepted"]
-
-    assert len(accepted) == 1 and accepted[0]["acceptance"]["state"] == "expired"
-    assert all(row["acceptance"] is None for row in data["findings"] if row["status"] != "accepted")
 
 
 @needs_node

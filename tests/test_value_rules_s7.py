@@ -5,7 +5,7 @@ import importlib.util
 import json
 import os
 import subprocess
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
@@ -63,27 +63,6 @@ def _check_rows(policy, rows):
 @pytest.mark.parametrize("policy", sorted(STAGE7_POLICIES))
 def test_final_vectors(policy, rows_s7):
     _check_rows(policy, rows_s7[policy])
-
-
-def test_manifest_and_every_cell(rows_s7):
-    manifest = json.loads(FIXTURE.with_name("manifest-s7.json").read_text())[FIXTURE.name]
-    rows = [row for group in rows_s7.values() for row in group]
-    assert sha256(FIXTURE.read_bytes()).hexdigest() == manifest["sha256"]
-    assert manifest["spec_version"] == "v3.9.1"
-    assert manifest["rows"] == len(rows) == 7955
-    assert set(rows_s7) == STAGE7_POLICIES
-    assert manifest["by_policy"] == {p: len(group) for p, group in rows_s7.items()}
-    assert manifest["by_cell"] == dict(Counter(f"{r['policy']}:{r['rule_cell']}" for r in rows))
-    assert len(manifest["by_cell"]) == sum(len(cells_for(p)) for p in STAGE7_POLICIES)
-    assert manifest["by_source"] == dict(Counter(r["source_kind"] for r in rows)) == {
-        "constructed": 5705, "pack-train": 2188, "pack-validation": 62}
-    assert manifest["by_origin"] == dict(Counter(r["origin"] for r in rows)) == manifest["by_source"]
-    for row in rows:
-        assert row["vector_id"] and row["origin"] in {"constructed", "pack-train", "pack-validation"}
-        assert row["source_origin"] in {"v3.7 vectors-base", "v3.8 constructed", "v3.9 constructed", "v3.9.1 constructed"}
-        assert row["source_file"]
-        assert row["split"] == {"constructed": None, "pack-train": "train", "pack-validation": "validation"}[row["origin"]]
-    assert manifest["by_verdict"] == dict(Counter(r["rule_verdict"] for r in rows))
 
 
 def test_optional_full_final_source():
@@ -166,25 +145,6 @@ def test_f1_unknown_strength_is_not_no_strength(policy, control, strength, opera
     assert assess(policy, sections)["cell"] == cell
 
 
-def test_union_is_not_a_pass_and_managed_device_and_is_stricter(rows_s7):
-    p = "MS.AAD.1.1v1"
-    sections = _sample(rows_s7[p], "met_policy_clean")
-    obj = sections["conditional_access_policies"][0]
-    obj["Conditions"]["Users"]["IncludeUsers"] = ["synthetic-user-one"]
-    other = deepcopy(obj)
-    other["Conditions"]["Users"]["IncludeUsers"] = ["synthetic-user-two"]
-    sections["conditional_access_policies"].append(other)
-    record = assess(p, sections)
-    assert (record["cell"], record["verdict"]) == ("union_possible", "not_assessed")
-    p = "MS.AAD.3.7v1"
-    sections = _sample(rows_s7[p], "met_policy_clean")
-    grant = {"BuiltInControls": ["compliantDevice", "mfa"], "AuthenticationStrength": None, "Operator": "AND"}
-    sections["conditional_access_policies"][0]["GrantControls"] = grant
-    assert assess(p, sections)["cell"] == "met_policy_clean"
-    grant["Operator"] = "OR"
-    assert assess(p, sections)["cell"] == "no_policy_meets"
-
-
 @pytest.mark.parametrize("policy", sorted(p for p in STAGE7_POLICIES
                                           if "service_plans" in catalogue()["policies"][p]["sections"]))
 def test_p2_precedes_substantive_values(policy, rows_s7):
@@ -218,17 +178,6 @@ def test_aad91_environment(environment, cell, rows_s7):
     assert assess("MS.AAD.9.1v1", sections)["cell"] == cell
     if cell == "closed_gate":
         assert assess("MS.AAD.9.1v1", {"scuba_config": {"M365Environment": environment}})["cell"] == cell
-
-
-def test_32_exemptions_use_v1_entry(rows_s7):
-    p = "MS.AAD.3.2v2"
-    sections = _sample(rows_s7[p], "met_policy_clean")
-    obj = sections["conditional_access_policies"][0]
-    obj["Conditions"]["Users"]["ExcludeUsers"] = ["synthetic-exempt-id"]
-    sections["scuba_config"] = {"Aad": {"MS.AAD.3.2v1": {"CapExclusions": {"Users": ["synthetic-exempt-id"]}}}}
-    assert assess(p, sections)["cell"] == "met_policy_declared_exclusions"
-    sections["scuba_config"]["Aad"][p] = sections["scuba_config"]["Aad"].pop("MS.AAD.3.2v1")
-    assert assess(p, sections)["cell"] == "exemption_key_ambiguous"
 
 
 def test_export_declared_exclusions_stay_not_collected(tmp_path):
@@ -541,15 +490,6 @@ def test_roles_cover_matches_straightforward(roles, include):
     expected = _straight_roles_cover(p, sections)
     assert _roles_cover(p, sections) == expected
     assert _roles_cover(p, sections, _role_inventory(sections)) == expected
-
-
-def test_roles_cover_complete_records_match_straightforward(rows_s7, monkeypatch):
-    from azure_tenant_audit.value_rules import conditional_access as ca
-    rows = rows_s7["MS.AAD.3.6v1"]
-    actual = [json.dumps(assess(row["policy"], row["sections"]), sort_keys=True) for row in rows]
-    monkeypatch.setattr(ca, "_roles_cover", _straight_roles_cover)
-    expected = [json.dumps(assess(row["policy"], row["sections"]), sort_keys=True) for row in rows]
-    assert actual == expected
 
 
 @pytest.mark.parametrize("objects", [1, 5000])

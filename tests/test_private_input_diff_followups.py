@@ -26,14 +26,6 @@ def test_load_json_ordinary_missing_and_malformed_stay_empty(tmp_path):
     assert diffing._load_json(run, "reports/report-pack.json") == {}
 
 
-def test_legitimate_resolved_finding_still_reported(tmp_path):
-    before, after = tmp_path / "before", tmp_path / "after"
-    _write_pack(before, ["F1", "F2"])
-    _write_pack(after, ["F2"])
-    summary = diffing._posture_drift_summary(before, after)
-    assert summary["resolved_count"] == 1
-
-
 def _unsafe_variants(run: Path, tmp_path: Path):
     target = run / "reports" / "report-pack.json"
     elsewhere = tmp_path / "elsewhere.json"

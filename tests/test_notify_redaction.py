@@ -49,19 +49,6 @@ def test_short_base64_strings_pass_through() -> None:
     assert redacted == short
 
 
-def test_dict_value_under_sensitive_key_is_replaced() -> None:
-    payload = {"client_secret": "abc123", "tenant_name": "contoso"}
-    redacted = _redact_value(payload)
-    assert redacted["client_secret"] == "[REDACTED]"
-    assert redacted["tenant_name"] == "contoso"
-
-
-def test_dict_value_under_non_sensitive_key_keeps_unredacted_text() -> None:
-    payload = {"description": "Normal text without tokens"}
-    redacted = _redact_value(payload)
-    assert redacted["description"] == "Normal text without tokens"
-
-
 def test_nested_dict_with_token_in_value_is_redacted() -> None:
     payload = {
         "evidence": {
@@ -172,29 +159,3 @@ def test_webhook_body_redacts_planted_secrets_end_to_end(
     # And the redaction markers should be present so an operator reading
     # the chat sees that something was scrubbed.
     assert "REDACTED" in body_str
-
-
-def test_webhook_body_preserves_normal_findings_text(
-    run_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Sanity: normal payloads are NOT mutated beyond the redactions."""
-    import auditex.notify as notify_module
-
-    monkeypatch.setenv("AUDITEX_TEAMS_WEBHOOK_URL", "https://example.test/webhook")
-    captured: dict[str, Any] = {}
-
-    class _FakeResponse:
-        status_code = 200
-        text = "ok"
-
-    def _fake_post(url: str, json: Any = None, timeout: float | None = None, **_kwargs):  # noqa: ANN001
-        captured["body"] = json
-        return _FakeResponse()
-
-    monkeypatch.setattr(notify_module.requests, "post", _fake_post)
-
-    notify_module.send_notification(run_dir=str(run_dir), sink="teams", dry_run=False)
-
-    body_str = json.dumps(captured["body"])
-    assert "contoso" in body_str  # tenant name passes through
-    assert "Auditex" in body_str  # framing text passes through

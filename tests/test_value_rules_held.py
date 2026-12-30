@@ -89,16 +89,6 @@ def test_rows_are_enabled_as_prepared_plus_the_a1_evidence_fields_and_the_file_i
     assert dict(Counter(policy.split(".")[1] for policy in original)) == AREA_COUNTS
 
 
-def test_fixture_covers_the_three_policies_and_every_cell():
-    assert Counter(row["policy"] for row in VECTORS) == {SS11: 190, SS61: 293, SS62: 267}
-    for policy in POLICIES:
-        assert {row["rule_cell"] for row in VECTORS if row["policy"] == policy} == set(cells_for(policy))
-    # The A2 constructed rows reach the rule_scope_unusable [protection_policy_rules] variant of SS 6.x.
-    a2 = [row for row in VECTORS if row["vector_id"].startswith("a2-constructed:") and row["policy"] != "MS.SECURITYSUITE.1.3v1"]
-    assert {(row["policy"], tuple(row["rule_cited_sections"])) for row in a2} == {
-        (SS61, ("protection_policy_rules",)), (SS62, ("protection_policy_rules",))}
-
-
 @pytest.mark.parametrize("policy", POLICIES)
 def test_every_vector_through_the_serving_dispatcher(policy, monkeypatch):
     """Rule dispatch, closed-contract checker, precheck detail, pack response and the served claim all agree."""

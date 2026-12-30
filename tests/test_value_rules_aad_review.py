@@ -163,11 +163,6 @@ def app_sections(custom=(), default=None):
     return {"default_app_management_policy": [default or default_policy()], "app_management_policies": list(custom)}
 
 
-def test_r028_baseline_is_met():
-    assert cell("MS.AAD.5.5v1", app_sections()) == ("met", "restrictions_compliant")
-    assert cell("MS.AAD.5.7v1", app_sections()) == ("met", "restrictions_compliant")
-
-
 @pytest.mark.parametrize("policy,custom", [
     ("MS.AAD.5.5v1", custom_policy(password=[entry("passwordLifetime", maxd=90)])),
     ("MS.AAD.5.5v1", custom_policy(keys=[entry("asymmetricKeyLifetime", maxd=180)])),

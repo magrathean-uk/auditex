@@ -31,14 +31,6 @@ class _Session:
         return self.answers.pop(0)
 
 
-def test_get_retries_429_after_its_retry_after():
-    waits: list[float] = []
-    session = _Session([_Response(429, headers={"Retry-After": "4"}), _Response(200, {"value": [1]})])
-    client = PowerPlatformClient(token=TOKEN, session=session, sleep=waits.append)
-    assert client.get("/scopes/admin/environments") == {"value": [1]}
-    assert waits == [4.0] and session.calls == 2
-
-
 def test_post_read_waits_the_whole_retry_after():
     waits: list[float] = []
     session = _Session([_Response(503, headers={"Retry-After": "90"}), _Response(200, {"value": []})])

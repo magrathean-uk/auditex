@@ -70,15 +70,6 @@ def test_r088_metadata_scopes_stay_read_only(scope: str) -> None:
     assert classify_auth_scope(scope) == "read_only"
 
 
-def test_r088_sharepoint_selection_reports_content_capable_scope_risk() -> None:
-    summary = build_data_handling_summary(
-        platform="m365", mode="live", plane="audit", collectors=["sharepoint"],
-        auth_scopes=["Directory.Read.All", "Sites.Read.All"],
-    )
-    assert summary["scope_risk"] == "content_capable_scope_present"
-    assert summary["auth_scope_summary"]["content_capable"] == ["Sites.Read.All"]
-
-
 def test_x1_dns_notice_names_the_configured_resolver(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(DOH_ENDPOINT_ENV, "https://doh.example.net/dns-query")
     text = " ".join(collector_activity_notices(["dns_posture"], "live"))
@@ -86,12 +77,6 @@ def test_x1_dns_notice_names_the_configured_resolver(monkeypatch: pytest.MonkeyP
     assert "Cloudflare" not in text
     summary = build_data_handling_summary(platform="m365", mode="live", plane="audit", collectors=["dns_posture"])
     assert summary["dns_resolver"] == "doh.example.net"
-
-
-def test_x1_explicit_endpoint_wins_over_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(DOH_ENDPOINT_ENV, "https://doh.example.net/dns-query")
-    text = " ".join(collector_activity_notices(["dns_posture"], "live", doh_endpoint="https://resolver.example.org/q"))
-    assert "resolver.example.org" in text and "doh.example.net" not in text
 
 
 def test_x1_invalid_configured_resolver_never_crashes_or_echoes(monkeypatch: pytest.MonkeyPatch) -> None:

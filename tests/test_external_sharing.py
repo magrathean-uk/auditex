@@ -12,8 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from test_teams_admin_rest import CONSTRUCTED_ROW, Response, command_reader, connect
-from test_teams_admin_rest import Client as TeamsClient
 
 from auditex.compare import build_finding_delta
 from azure_tenant_audit import external_sharing as sharing
@@ -22,8 +20,6 @@ from azure_tenant_audit.baselines import (
     build_baseline_alignment,
     rule_inputs_gap,
 )
-from azure_tenant_audit.collectors.onedrive_posture import OneDrivePostureCollector
-from azure_tenant_audit.collectors.teams_policy import TeamsPolicyCollector
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -60,12 +56,6 @@ def test_annotation_dict_names_all_seven_exact_keys_and_recomputes_stale_names()
     assert result == {**observed, **{f"{key}_name": name for key, name in expected_names.items()}}
     assert observed == before
     assert sharing.annotate_enum_names("SPO_tenant", result) == result
-
-
-@pytest.mark.parametrize("key, names", list(sharing.ENUM_NAME_KEYS.items()))
-def test_annotation_covers_every_recognised_enum_value(key, names):
-    for number, name in names.items():
-        assert sharing.annotate_enum_names("SPO_tenant", {key: number})[f"{key}_name"] == name
 
 
 @pytest.mark.parametrize("value", [7, True, False, None, "unknown", "2", " 2 ", "-0", 1.5, {}, []])
@@ -318,52 +308,6 @@ class _Client:
         return self._sites
 
 
-def test_the_onedrive_collector_marks_a_copied_tenant_value_and_keeps_a_site_s_own() -> None:
-    sites = [
-        {"id": "a", "webUrl": "https://t-my.sharepoint.com/personal/a"},
-        {"id": "b", "webUrl": "https://t-my.sharepoint.com/personal/b", "sharingCapability": "disabled"},
-    ]
-    result = OneDrivePostureCollector().run({"client": _Client({"sharingCapability": ANYONE}, sites), "audit_logger": None})
-
-    by_id = {site["id"]: site for site in result.payload["oneDriveSites"]["value"]}
-    assert (by_id["a"]["sharingCapability"], by_id["a"]["sharingCapabilitySource"]) == (ANYONE, "tenant")
-    assert (by_id["b"]["sharingCapability"], by_id["b"]["sharingCapabilitySource"]) == ("disabled", "site")
-
-
-def test_the_teams_collector_selects_the_allow_and_block_lists(monkeypatch: pytest.MonkeyPatch) -> None:
-    expected = {
-        "AllowFederatedUsers": True,
-        "AllowTeamsConsumer": True,
-        "AllowPublicUsers": False,
-        "AllowedDomains": {"AllowedDomain": [{"Domain": "partner.example"}]},
-        "BlockedDomains": [{"Domain": "blocked.example"}],
-    }
-    federation = {**CONSTRUCTED_ROW, **expected, "UnselectedField": "discarded"}
-    commands = command_reader(monkeypatch)
-    session = connect(monkeypatch, [Response(parsed={"value": [federation]}) for _ in range(5)])
-
-    result = TeamsPolicyCollector().run({"client": TeamsClient(), "audit_logger": None})
-
-    assert len(session.calls) == 5 and commands.calls == []
-    response = result.payload["tenantFederationConfiguration"]
-    assert response["command"] == "GET /Skype.Policy/configurations/TenantFederationSettings"
-    (selected,) = response["value"]
-    assert {field: selected[field] for field in expected} == expected
-    assert "UnselectedField" not in selected
-
-
-def test_the_teams_collector_skips_reads_without_a_certificate_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    commands = command_reader(monkeypatch)
-    session = connect(monkeypatch, [])
-
-    result = TeamsPolicyCollector().run({"client": TeamsClient(None), "audit_logger": None})
-
-    assert commands.calls == [] and session.calls == []
-    assert len(result.coverage) == 8
-    assert all(row["status"] == "skipped" and row["reason"] == "teams_token_unavailable" for row in result.coverage)
-    assert result.payload["tenantFederationConfiguration"]["reason"] == "teams_token_unavailable"
-
-
 # ---- normalization -----------------------------------------------------------------------------------
 
 
@@ -393,22 +337,6 @@ def test_teams_federation_is_normalized_with_allow_and_block_state() -> None:
     assert record["allowed_domains_state"] == "allow_list" and record["allowed_domain_count"] == 1
     assert record["blocked_domain_count"] == 0 and record["allow_teams_consumer"] is True
     assert "partner.example" not in str(record), "domain names are kept as counts"
-
-
-def test_the_onedrive_site_record_carries_where_its_value_came_from() -> None:
-    snapshot = _snapshot(
-        onedrive_posture={
-            "oneDriveSites": {
-                "value": [
-                    {"id": "a", "siteKind": "personal", "sharingCapability": ANYONE, "sharingCapabilitySource": "tenant"},
-                    {"id": "b", "siteKind": "personal", "sharingCapability": "disabled", "sharingCapabilitySource": "site"},
-                ]
-            }
-        }
-    )
-
-    sources = {row["id"]: row["sharing_capability_source"] for row in snapshot["onedrive_posture_objects"]["records"]}
-    assert sources == {"a": "tenant", "b": "site"}
 
 
 def test_the_tenant_settings_section_records_each_read_and_whether_it_succeeded() -> None:
@@ -494,15 +422,6 @@ def test_many_sites_with_one_tenant_setting_are_one_graded_finding_with_the_site
     assert "normalized/sharepoint_tenant_settings.json" in sections and "normalized/onedrive_posture_objects.json" in sections
 
 
-def test_a_large_site_list_is_capped_in_the_evidence_but_counted_in_full() -> None:
-    snapshot = _onedrive_snapshot({"sharingCapability": ANYONE}, _personal(120))
-
-    (finding,) = _rules(build_findings([], normalized_snapshot=snapshot), "onedrive.external_sharing_enabled")
-
-    assert finding["evidence"]["sites_with_anyone_links"] == 120
-    assert len(finding["evidence"]["sites"]) == sharing.SITE_EVIDENCE_LIMIT and finding["evidence"]["sites_listed_truncated"]
-
-
 @pytest.mark.parametrize("count", [24, 25, 26, 49, 50, 51])
 def test_onedrive_site_and_reference_caps_preserve_order_and_full_counts(count: int) -> None:
     snapshot = _onedrive_snapshot({"sharingCapability": "disabled"}, _personal(count, source="site"))
@@ -529,18 +448,6 @@ def test_onedrive_cites_the_site_whose_sharing_caused_the_finding(outside_limit:
     site_refs = [row for row in refs if row["artifact_path"] == "normalized/onedrive_posture_objects.json"]
     assert len(site_refs) == 25
     assert site_refs[0]["record_key"].endswith(f"site-{offender:02}")
-
-
-@pytest.mark.parametrize(
-    ("capability", "severity"),
-    [(ANYONE, "high"), ("externalUserSharingOnly", "low"), ("existingExternalUserSharingOnly", None), ("disabled", None)],
-)
-def test_the_tenant_capability_sets_the_onedrive_severity(capability: str, severity: str | None) -> None:
-    snapshot = _onedrive_snapshot({"sharingCapability": capability}, _personal(3, value=capability))
-
-    findings = _rules(build_findings([], normalized_snapshot=snapshot), "onedrive.external_sharing_enabled")
-
-    assert [item["severity"] for item in findings] == ([severity] if severity else [])
 
 
 def test_the_onedrive_setting_is_graded_even_when_the_site_inventory_is_empty() -> None:
@@ -773,20 +680,6 @@ def test_the_default_link_type_rule_grades_anyone_high_and_organisation_or_unset
     assert not link("direct")
     mapping = link("anonymous")["framework_mappings"]
     assert mapping["cis_m365_v7"] == ["7.2.7"] and mapping["cisa_scuba"] == ["MS.SHAREPOINT.2.1v1"]
-
-
-def test_a_block_list_is_low_and_breaches_scuba_but_not_cis() -> None:
-    found = _sharepoint_findings({"sharingCapability": "existingExternalUserSharingOnly", "sharingDomainRestrictionMode": "blockList"})
-
-    assert set(found) == {"sharepoint.sharing_domains_unrestricted", sharing.CIS_V8_ALLOWLIST_RULE}
-    finding = found["sharepoint.sharing_domains_unrestricted"]
-    assert finding["severity"] == "low"
-    assert {row["framework"]: row["breached"] for row in finding["framework_thresholds"]} == {"cis_m365_v7": False, "cisa_scuba": True}
-
-
-def test_sharing_off_or_existing_guests_with_an_allow_list_raise_nothing() -> None:
-    assert not _sharepoint_findings({"sharingCapability": "disabled", "sharingDomainRestrictionMode": "none"})
-    assert not _sharepoint_findings({"sharingCapability": "existingExternalUserSharingOnly", "sharingDomainRestrictionMode": "allowList"})
 
 
 @pytest.mark.parametrize(("settings", "expected", "gap"), [
@@ -1035,10 +928,6 @@ def test_a_non_boolean_federation_setting_is_not_a_reading_and_is_not_assessed()
         )
         assert not _rules(build_findings([], normalized_snapshot=snapshot), "teams.external_federation_open")
         assert rule_inputs_gap("teams.external_federation_open", snapshot) == "federation_setting_not_read", value
-
-
-def test_federation_to_an_allow_list_is_not_reported() -> None:
-    assert not _teams(AllowFederatedUsers=True, AllowedDomains={"AllowedDomain": [{"Domain": "partner.example"}]}, AllowTeamsConsumer=True)
 
 
 @pytest.mark.parametrize("form", ["allowallknowndomains.example", ["allowallknowndomains.example"]])

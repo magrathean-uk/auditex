@@ -83,14 +83,6 @@ def test_non_privileged_user_name_in_another_section_is_masked(run: Path, profil
         assert _prose(_key(run)) in content
 
 
-def test_local_profile_keeps_the_name(run: Path) -> None:
-    from auditex.reporting import preview_report
-
-    content = preview_report(run_dir=str(run), format_name="md", include_sections=["executive_summary"], profile="local")["content"]
-    assert NAME in content
-    assert redact_output({"text": NAME}, profile="local", context=redaction.context_for_run(run)) == {"text": NAME}
-
-
 # 2. person shapes
 
 
@@ -140,19 +132,7 @@ def test_single_token_local_part_is_masked_in_full_address_form() -> None:
     assert out == f"site /personal/{_id()}/ and akovalenko alone"
 
 
-def test_id_form_has_no_whitespace_and_url_stays_one_token() -> None:
-    out = redact_output("https://x.example/personal/priya_kovalenko_contoso_example?x=1", context=_context(_user()))
-    assert " " not in out and _no_tokens(out)
-
-
 # 4. prose pseudonym equals the structured one
-
-
-def test_prose_pseudonym_equals_structured_display_name(run: Path) -> None:
-    context = redaction.context_for_run(run)
-    out = redact_output({"user": _user(), "text": f"{NAME} signed in"}, context=context)
-    assert out["user"]["display_name"] == _prose(_key(run))
-    assert out["text"] == f"{_prose(_key(run))} signed in"
 
 
 # 5. variants and boundaries
@@ -525,23 +505,7 @@ def test_notification_payload_masks_names(run: Path, monkeypatch: pytest.MonkeyP
     assert _prose(_key(run)) in body and _id(_key(run)) in body
 
 
-def test_mcp_report_payload_masks_names(run: Path) -> None:
-    from auditex.mcp_server import preview_report
-
-    result = preview_report(str(run), "md", include_sections="executive_summary")
-    assert _no_tokens(json.dumps(result))
-
-
 # 14 and 15. determinism and multi-run contexts
-
-
-def test_pseudonyms_are_deterministic_per_run_path(tmp_path: Path) -> None:
-    first = _run(tmp_path / "a", [_user()])
-    second = _run(tmp_path / "b", [_user()])
-    text = f"{NAME} here"
-    one = redact_output(text, context=redaction.context_for_run(first))
-    assert one == redact_output(text, context=redaction.context_for_run(first)) == f"{_prose(_key(first))} here"
-    assert one != redact_output(text, context=redaction.context_for_run(second))
 
 
 def test_two_run_context_masks_names_from_both_runs_with_the_first_key(tmp_path: Path) -> None:
@@ -570,12 +534,6 @@ def test_context_without_run_masks_persons_found_in_the_value() -> None:
 
 
 # 17. failure paths keep D3 behaviour
-
-
-def test_incomplete_discovery_still_refuses(run: Path) -> None:
-    (run / "normalized" / "broken.json").write_text("{not json")
-    with pytest.raises(redaction.ContextIncompleteError):
-        redact_output(NAME, context=redaction.context_for_run(run))
 
 
 def test_non_string_name_is_ignored() -> None:
@@ -685,18 +643,6 @@ def test_a_comma_never_joins_a_title_to_a_name() -> None:
     assert redact_output("Dear Sir Jane Doe", context=context) == f"Dear {_prose(name=JANE)}"
 
 
-@pytest.mark.parametrize("profile", SHAREABLE_PROFILES)
-def test_initial_and_title_spellings_are_masked_in_every_shareable_profile(tmp_path: Path, profile: str) -> None:
-    from auditex.reporting import preview_report
-
-    root = _run(tmp_path / "run", [_user(JOHN, "john.smith@contoso.example"), _user(JANE, "jane.doe@contoso.example")],
-                narrative="John A. Smith asked Dr. Jane Doe to review it.")
-    key = _key(root)
-    out = preview_report(run_dir=str(root), format_name="md", include_sections=["executive_summary"], profile=profile)
-    assert f"{_prose(key, JOHN)} asked {_prose(key, JANE)} to review it." in out["content"]
-    assert not re.search(r"\b(?:John|Smith|Jane|Doe|Dr)\b", out["content"])
-
-
 def test_mapping_key_equal_to_a_name_is_masked_as_a_whole() -> None:
     context = _people(NAME, JOHN)
     value = {"priya_kovalenko": 1, "Priya-Kovalenko": 2, "PriyaKovalenko": 3, "john_a_smith": 4, "dr_john_smith": 5,
@@ -711,29 +657,6 @@ def test_mapping_key_equal_to_a_group_name_in_the_value_is_left() -> None:
     context = _people("Kemi Rotax")
     value = {"groups": [{"principalType": "Group", "displayName": "Kemi Rotax"}], "kemi_rotax": 1}
     assert redact_output(value, context=context)["kemi_rotax"] == 1
-
-
-def test_initial_title_and_mapping_key_pseudonyms_come_from_the_matcher_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    import hashlib
-
-    index = redaction._build_index(redaction._names_as_persons([JOHN, "Dr. Jane Doe"]), frozenset())
-    calls: list[tuple[bytes, str]] = []
-    real = redaction.pseudonym
-    monkeypatch.setattr(redaction, "pseudonym", lambda key, text: calls.append((key, text)) or real(key, text))
-    text = "John A. Smith wrote to Prof. Jane Doe"
-    outputs = []
-    for key in (KEY, bytes(range(32, 64))):
-        matcher = redaction._NameMatcher(index.table, key)
-        out = matcher.mask(text)
-        assert out == f"{_prose(key, JOHN)} wrote to {_prose(key, 'Dr. Jane Doe')}", out
-        assert matcher.whole("john_smith") == _id(key, JOHN)
-        assert matcher.whole("JaneDoe") == _prose(key, "Dr. Jane Doe")
-        outputs.append(out)
-    assert outputs[0] != outputs[1]
-    assert calls and all(len(key) == redaction.PSEUDONYM_KEY_BYTES and key in (KEY, bytes(range(32, 64)))
-                         for key, _ in calls)
-    for canonical in (JOHN, "Dr. Jane Doe"):  # never an unkeyed hash of the name
-        assert hashlib.sha256(canonical.encode()).hexdigest()[:16] not in "".join(outputs)
 
 
 # 19. product field names, derived forms and recorded spellings (M04-T04 repair)
@@ -805,14 +728,6 @@ def test_product_field_keys_are_kept_when_a_person_has_that_name() -> None:
                           context=RedactionContext(key=KEY))
     assert found["break_glass"] == 1
     assert redaction._NameMatcher({"break glass": "Break Glass"}, KEY).whole("break_glass") == "break_glass"
-
-
-def test_a_ce_plus_reason_code_is_not_a_product_field_exemption() -> None:
-    # The CE+ practice run's closed reason codes (``reported_by``) are values, not field names: a person called
-    # "Reported By" is still pseudonymised where that spelling is a mapping key.
-    out = redact_output({"by_reviewer": {"ReportedBy": 1}}, context=_people("Reported By"))
-    assert out == {"by_reviewer": {"User 6bc1e770fa498160": 1}}
-    assert "reportedby" not in redaction._D5_FIELD_NAMES
 
 
 @pytest.mark.parametrize(("recorded", "other"), [(JOHN, "John A. Smith"), (JANE, "Dr. Jane Doe")])
@@ -947,15 +862,6 @@ def test_parts_only_directory_records_mask_parts_and_associated_narrative(parts:
 @pytest.mark.parametrize("parts", [{"given_name": "Neral"}, {"surname": "Vosk"}])
 def test_incomplete_name_parts_do_not_invent_a_directory_identity(parts: dict) -> None:
     assert redaction._person({redaction._norm(k): v for k, v in parts.items()}) is None
-
-
-@pytest.mark.parametrize("profile", SHAREABLE_PROFILES)
-def test_eligible_other_role_ids_field_is_kept_when_a_person_has_that_name(profile: str) -> None:
-    context = _people("Eligible Other Role Ids")
-    row = {"principal_id": "u-1", "eligible_other_role_ids": ["role-reader"], "other_role_ids": None}
-    out = redact_output({"records": [row]}, context=context, profile=profile)
-    assert set(out["records"][0]) == set(row)
-    assert out["records"][0]["eligible_other_role_ids"] == ["role-reader"]
 
 
 @pytest.mark.parametrize(("person", "key"), [

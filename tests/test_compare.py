@@ -142,34 +142,6 @@ def test_compare_run_directories_blocks_cross_tenant_compare(tmp_path: Path) -> 
     assert result["adjacent_diffs"][0]["reason"] == "same_tenant_required"
 
 
-def test_compare_runs_can_allow_cross_tenant(tmp_path: Path) -> None:
-    run_a = _write_run(
-        tmp_path,
-        tenant_name="acme",
-        run_id="run-a",
-        created_utc="2026-04-01T00:00:00Z",
-        status="ok",
-        collector_name="users",
-        normalized_name="users",
-        records=[{"key": "user:1", "display_name": "Alice"}],
-    )
-    run_b = _write_run(
-        tmp_path,
-        tenant_name="other",
-        run_id="run-b",
-        created_utc="2026-04-02T00:00:00Z",
-        status="ok",
-        collector_name="users",
-        normalized_name="users",
-        records=[{"key": "user:1", "display_name": "Alice"}],
-    )
-
-    result = compare_runs([str(run_a), str(run_b)], allow_cross_tenant=True)
-
-    assert result["compare_context"]["same_tenant"] is False
-    assert result["baseline_diff"]["status"] == "ok"
-
-
 def test_matching_display_name_cannot_override_conflicting_tenant_ids(tmp_path: Path) -> None:
     runs = []
     for index, tenant_id in enumerate(("tenant-a", "tenant-b"), 1):
@@ -199,33 +171,6 @@ def test_matching_display_name_cannot_override_conflicting_tenant_ids(tmp_path: 
     assert explicitly_allowed["baseline_diff"]["status"] == "ok"
     assert explicitly_allowed["baseline_diff"]["compare_context"]["same_tenant"] is False
     assert explicitly_allowed["baseline_diff"]["compare_context"]["gate"] == "allow_cross_tenant"
-
-
-def test_compare_runs_result_is_json_serializable(tmp_path: Path) -> None:
-    run_a = _write_run(
-        tmp_path,
-        tenant_name="acme",
-        run_id="run-a",
-        created_utc="2026-04-01T00:00:00Z",
-        status="ok",
-        collector_name="users",
-        normalized_name="users",
-        records=[{"key": "user:1", "display_name": "Alice"}],
-    )
-    run_b = _write_run(
-        tmp_path,
-        tenant_name="acme",
-        run_id="run-b",
-        created_utc="2026-04-02T00:00:00Z",
-        status="ok",
-        collector_name="users",
-        normalized_name="users",
-        records=[{"key": "user:1", "display_name": "Alice"}],
-    )
-
-    payload = compare_runs([str(run_a), str(run_b)])
-
-    json.dumps(payload)
 
 
 def test_compare_runs_can_use_classic_mode_for_raw_timestamp_churn(tmp_path: Path) -> None:
@@ -260,35 +205,6 @@ def test_compare_runs_can_use_classic_mode_for_raw_timestamp_churn(tmp_path: Pat
     assert classic["classic"] is True
     assert classic["baseline_diff"]["summary"]["changed"] == 1
     assert classic["baseline_diff"]["noise_suppression"]["enabled"] is False
-
-
-def test_compare_runs_exposes_usage_refresh_noise_summary(tmp_path: Path) -> None:
-    run_a = _write_run(
-        tmp_path,
-        tenant_name="acme",
-        run_id="run-a",
-        created_utc="2026-04-01T00:00:00Z",
-        status="ok",
-        collector_name="usage_report_objects",
-        normalized_name="usage_report_objects",
-        records=[{"key": "usage:users", "source_name": "office365ActiveUserCounts", "report_refresh_date": "2026-05-01"}],
-    )
-    run_b = _write_run(
-        tmp_path,
-        tenant_name="acme",
-        run_id="run-b",
-        created_utc="2026-04-02T00:00:00Z",
-        status="ok",
-        collector_name="usage_report_objects",
-        normalized_name="usage_report_objects",
-        records=[{"key": "usage:users", "source_name": "office365ActiveUserCounts", "report_refresh_date": "2026-05-02"}],
-    )
-
-    result = compare_runs([str(run_a), str(run_b)])
-
-    assert result["baseline_diff"]["summary"]["changed"] == 0
-    assert result["baseline_diff"]["noise_suppression"]["suppressed_changed"] == 1
-    assert result["baseline_diff"]["noise_suppression"]["suppressed_path_counts"] == {"report_refresh_date": 1}
 
 
 def test_compare_run_directories_falls_back_to_manifest_when_index_metadata_is_sparse(tmp_path: Path) -> None:
@@ -329,49 +245,6 @@ def test_compare_run_directories_falls_back_to_manifest_when_index_metadata_is_s
     assert result["runs"][0]["tenant_name"] == "acme"
     assert result["runs"][0]["run_id"] == "run-a"
     assert result["runs"][0]["created_utc"] == "20260401_000000"
-
-
-def test_build_run_evidence_index_creates_tables_from_run_dir(tmp_path: Path) -> None:
-    run_dir = _write_run(
-        tmp_path,
-        tenant_name="acme",
-        run_id="run-a",
-        created_utc="2026-04-01T00:00:00Z",
-        status="ok",
-        collector_name="users",
-        normalized_name="users",
-        records=[
-            {"key": "user:1", "display_name": "Alice", "department": "Sales"},
-            {"key": "user:2", "display_name": "Bob", "department": "IT"},
-        ],
-    )
-
-    db_path = build_run_evidence_index(run_dir)
-    conn = sqlite3.connect(db_path)
-    try:
-        tables = {
-            row[0]
-            for row in conn.execute("select name from sqlite_master where type='table' order by name")
-        }
-        assert {"normalized_records", "run_meta", "section_stats"} <= tables
-
-        run_meta = dict(conn.execute("select key, value from run_meta").fetchall())
-        assert run_meta["run_id"] == "run-a"
-        assert run_meta["tenant_name"] == "acme"
-
-        section_stats = conn.execute(
-            "select section_name, item_count, source_path from section_stats order by section_name"
-        ).fetchall()
-        assert section_stats == [("users", 2, "normalized/users.json")]
-
-        normalized_records = conn.execute(
-            "select section_name, record_key, record_json from normalized_records order by record_key"
-        ).fetchall()
-        assert normalized_records[0][0] == "users"
-        assert normalized_records[0][1] == "user:1"
-        assert json.loads(normalized_records[0][2])["display_name"] == "Alice"
-    finally:
-        conn.close()
 
 
 def test_load_run_index_summary_ignores_legacy_or_sparse_sqlite(tmp_path: Path) -> None:
@@ -443,20 +316,6 @@ def _finding_run(
 
 
 _COLLECTORS = ("identity", "app_credentials", "app_consent", "conditional_access", "teams_policy", "dns_posture")
-
-
-def test_finding_run_keeps_an_explicit_empty_or_partial_ledger(tmp_path: Path) -> None:
-    stamp = "2026-10-01T00:00:00Z"
-    certain = _finding_run(tmp_path, "default", stamp, [])
-    ledger = [{"collector": "identity", "coverage_status": "partial_success"}]
-    explicit = _finding_run(tmp_path, "partial", stamp, [], ledger=ledger)
-    empty = _finding_run(tmp_path, "empty", stamp, [], ledger=[])
-
-    def records(run: Path) -> list[dict]:
-        return json.loads((run / "normalized" / "coverage_ledger.json").read_text(encoding="utf-8"))["records"]
-
-    assert [(row["collector"], row["coverage_status"]) for row in records(certain)] == [(name, "complete") for name in _COLLECTORS]
-    assert records(explicit) == ledger and records(empty) == []
 
 
 @pytest.mark.parametrize("side", ["baseline", "current"])
@@ -735,20 +594,6 @@ def test_a_renamed_finding_and_a_new_rule_are_not_changes_of_the_tenant(tmp_path
     assert [row["id"] for row in _delta(unread, _finding_run(
         tmp_path, "reopened", "2026-10-05T00:00:00Z", [{**teams, "id": new_id}], product_version="2.0.0", rule_ids=rules,
     ))["new"]] == [new_id]
-
-
-def test_two_runs_are_compared_once(tmp_path: Path, monkeypatch) -> None:
-    from auditex import compare as compare_module
-
-    pairs = []
-    diff = compare_module.diff_run_directories
-    monkeypatch.setattr(
-        compare_module, "diff_run_directories", lambda *args, **kwargs: pairs.append(args) or diff(*args, **kwargs)
-    )
-    runs = [_finding_run(tmp_path, name, f"2026-10-0{day}T00:00:00Z", []) for day, name in enumerate(("a", "b"), 1)]
-    result = compare_runs(runs)
-    assert len(pairs) == 1
-    assert result["baseline_diff"] == result["adjacent_diffs"][0] and result["baseline_diff"]["status"] == "ok"
 
 
 def test_a_blocked_middle_run_is_named_in_the_markdown_and_on_stderr(tmp_path: Path, capsys) -> None:

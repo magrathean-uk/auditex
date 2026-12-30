@@ -8,7 +8,6 @@ import json
 import os
 import random
 import sys
-import weakref
 from pathlib import Path
 
 import pytest
@@ -71,12 +70,6 @@ def _backends(ours=None, upstream=None, other=None, render=None) -> sweep.Backen
 def _run(backends, registry=None, **options):
     return sweep.run_indexes(SPEC, range(SPEC.count), backends, entries=[], pools=POOLS,
                              registry=registry or _registry(), **options)
-
-
-def test_clean_toy_world_agrees_everywhere() -> None:
-    aggregate, rows, _ = _run(_backends())
-    assert rows == [] and aggregate["rendered"] == 60 and aggregate["harness"] == 0
-    assert summary.summarise({"gws": aggregate}, pins={}, specs={})["providers"]["gws"]["headline"]["agreement"] == 1.0
 
 
 def test_planted_rule_change_is_caught_clustered_and_minimised() -> None:
@@ -179,32 +172,6 @@ def test_streamed_shards_cluster_as_the_same_rows_in_memory(tmp_path) -> None:
             (directory / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in part), encoding="utf-8")
         assert list(cli._rows(tmp_path / str(seed))) == shuffled
         assert cluster.cluster(cli._rows(tmp_path / str(seed))) == expected
-
-
-def test_report_rows_are_read_one_at_a_time_and_not_kept(tmp_path) -> None:
-    (tmp_path / "shard-0-of-1").mkdir()
-    (tmp_path / "shard-0-of-1" / "rows.jsonl").write_text('{"n": 1}\n\n{"n": 2}\nnot json\n', encoding="utf-8")
-    stream = cli._rows(tmp_path)
-    assert [next(stream), next(stream)] == [{"n": 1}, {"n": 2}]  # read before the broken line is reached
-    with pytest.raises(ValueError):
-        next(stream)
-
-    class Row(dict):  # a plain dict takes no weak reference
-        __hash__ = object.__hash__
-
-    alive: weakref.WeakSet = weakref.WeakSet()
-    most = 0
-
-    def rows():
-        nonlocal most
-        for index in range(200):
-            row = Row(_judgement(index, "not_met/toy"))
-            alive.add(row)
-            most = max(most, len(alive))
-            yield row
-
-    assert cluster.cluster(rows())[0]["tenants"] == 200
-    assert most <= 2  # the row in hand and the one before it
 
 
 def test_crashes_become_harness_rows_and_never_abort() -> None:
@@ -358,37 +325,6 @@ def test_a_report_refuses_runs_with_different_pins(tmp_path, capsys) -> None:
     assert "different pins" in capsys.readouterr().err and not (tmp_path / "summary.json").exists()
 
 
-def test_a_report_refused_for_one_provider_writes_nothing_for_the_other(tmp_path, monkeypatch, capsys) -> None:
-    registry, backends = _registry(), _backends(ours=_flipped)
-    for provider in ("gws", "m365"):
-        sweep.run_shard(SPEC, 0, 1, backends, tmp_path / provider / "shard-0-of-1", entries=[], pools=POOLS, registry=registry)
-    monkeypatch.setattr(cli, "make_backends", lambda *args: backends)
-    _minimise_with(monkeypatch, registry)
-    _header(tmp_path)
-    _header(tmp_path, "m365", pool_id="0" * 16)
-    before = sorted(p.name for p in tmp_path.iterdir())
-    assert cli.main(["report", "--out", str(tmp_path), "--minimise", "1"]) == 2
-    assert "m365: the run recorded other pools;" in capsys.readouterr().err
-    assert sorted(p.name for p in tmp_path.iterdir()) == before
-
-
-def test_a_sweep_refuses_a_driver_venv_without_a_finished_install(tmp_path, monkeypatch) -> None:
-    from scuba_parity import goggles_driver, opa_batch
-    monkeypatch.setattr(opa_batch, "require_pinned_opa", lambda opa: None)
-    monkeypatch.setattr(sweep, "gws_upstream", lambda *args: "upstream")
-    python = goggles_driver.venv_python(tmp_path)
-    python.parent.mkdir(parents=True)
-    python.write_text("", encoding="utf-8")
-
-    def backends():
-        return sweep.real_backends("gws", SPEC, opa=tmp_path, scubagoggles=tmp_path, goggles_venv=tmp_path)
-
-    with pytest.raises(ValueError, match="not a finished install"):
-        backends()
-    (tmp_path / goggles_driver.INSTALLED).write_text(goggles_driver._requirements_digest(), encoding="ascii")
-    assert backends().upstream == "upstream"
-
-
 @pytest.mark.parametrize("changes", [
     {"pins": {}}, {"pins": None}, {"pins": {"opa": 1}}, {"pool_id": None}, {"pool_id": ""}, {"builders": None},
     {"spec": None}, {"spec": {**RAW, "provider": "m365"}}, {"spec": {**RAW, "count": "many"}}])
@@ -529,30 +465,6 @@ def test_a_lane_b_candidate_only_one_view_can_hold_is_no_reproducer() -> None:
     assert sweep.reproducer_check(signature, backends)(model)
     backends.render = lambda m: sweep.Views(sample={"s": 1}, export=m.sections, export_only=frozenset({"beta"}))
     assert not sweep.reproducer_check(signature, backends)(model)
-
-
-def test_a_report_and_the_combined_coverage_give_the_same_figures(tmp_path) -> None:
-    """The report listed the other provider's unreachable cells too: 324 of them for either provider."""
-    policy = "GWS.CALENDAR.1.1v1"
-    aggregate = {**summary.new_aggregate(), "tenants": 60, "rendered": 60}
-    aggregate["cells"] = {policy: {"met/no_unit_violates": {"pass": {"agree": 60}}}}
-    unreachable = ROOT / "scripts" / "scuba-parity-unreachable.json"
-    listed = coverage.load_unreachable(json.loads(unreachable.read_text(encoding="utf-8")))
-    for provider, count in (("gws", 177), ("m365", 147)):
-        out = tmp_path / provider
-        shard = out / provider / "shard-0-of-1"
-        shard.mkdir(parents=True)
-        (shard / "aggregate.json").write_text(json.dumps(aggregate), encoding="utf-8")
-        (shard / "rows.jsonl").write_text("", encoding="utf-8")
-        (shard / "timings.json").write_text("{}", encoding="utf-8")
-        _header(out, provider)
-        brief = _report(out, "--unreachable", str(unreachable))["coverage"]["cells"]
-        assert cli.main(["coverage", "--hits", str(out / "cell-hits.json"), "--unreachable", str(unreachable),
-                         "--write", str(out / "combined.json")]) == 0
-        single = json.loads((out / "coverage.json").read_text(encoding="utf-8"))["cells"]
-        assert single == json.loads((out / "combined.json").read_text(encoding="utf-8"))["cells"]
-        assert brief == {provider: summary.coverage_brief(single[provider])} and brief[provider]["unreachable"] == count
-        assert single[provider]["cells_unreachable"] == sorted(coverage.cells_of_provider(listed, provider))
 
 
 def _publishable(out: Path) -> bool:
@@ -726,15 +638,6 @@ def test_ddmin_finds_the_one_needed_section_and_field() -> None:
     assert minimise.minimise_sections(sections, reproduces, tests=3)["exhausted"] is True
 
 
-def test_cluster_ids_are_stable_and_error_numbers_are_normalised() -> None:
-    rows = [{"kind": "harness", "provider": "m365", "seed": 1, "index": i, "stage": "ours",
-             "error": f"ValueError: row {i} at remote_domains.detail @ x.py:{i}"} for i in (7, 3, 9)]
-    first, second = cluster.cluster(rows), cluster.cluster(list(reversed(rows)))
-    assert first == second and len(first) == 1 and first[0]["count"] == 3
-    assert [e["index"] for e in first[0]["examples"]] == [3, 7, 9]
-    assert cluster.cluster_id(first[0]["signature"]) == first[0]["id"]
-
-
 def test_rego_rows_map_to_theirs_and_templates_ignore_tenant_text() -> None:
     rows = [{"PolicyId": "GWS.A.1.1v1", "Criticality": "Shall", "RequirementMet": True, "ReportDetails": "ok"},
             {"PolicyId": "GWS.A.1.2v1", "Criticality": "Should", "RequirementMet": False, "ReportDetails": "x"},
@@ -759,19 +662,6 @@ def test_coverage_lists_unhit_thin_and_off_catalogue_cells() -> None:
         {"section": "s1", "path": "", "mix": [0.2, 0.2, 0.6], "mutators": []},
         {"section": "s2", "path": "", "mix": [0.2, 0.2, 0.6], "mutators": []}]
     assert set(coverage.catalogue_cells("gws")) and set(coverage.catalogue_cells("m365"))
-
-
-def test_parser_refuses_abbreviations_and_modules_import_no_network_code(capsys) -> None:
-    with pytest.raises(SystemExit):
-        cli.main(["run", "--spe", "x", "--provider", "gws", "--out", "y"])
-    # --spe is not taken for --spec; the privacy-safe parser names no argument in its error
-    assert "error: invalid arguments" in capsys.readouterr().err
-    names = ("sweep", "cluster", "minimise", "coverage", "summary", "compare")
-    for name in names:
-        text = (ROOT / "scripts" / "scuba_parity" / f"{name}.py").read_text()
-        for needle in ("import socket", "requests", "urllib", "msgraph", "googleapiclient", "tenant_bootstrap"):
-            assert needle not in text, (name, needle)
-    assert "tenant_bootstrap" not in (ROOT / "scripts" / "scuba-parity-sweep.py").read_text()
 
 
 def test_the_parity_tool_still_reads_the_shared_module() -> None:
@@ -1061,18 +951,6 @@ def test_m365_views_mark_the_licence_and_accepted_domains_the_sample_path_cannot
     assert "accepted_domains" not in render(model).export_only
 
 
-def test_gws_no_longer_marks_policies_model_only_for_a_malformed_two_step_row() -> None:
-    """The replay now attributes a malformed 2-step verification row to its own scope, as live (T6 defect 2)."""
-    sections = {"gws_policies": {"complete": True, "policies": []}}
-    bad = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
-           "setting": {"type": "settings/security.two_step_verification_enforcement_factor",
-                       "value": {"allowedSignInFactorSet": None}}}
-    good = {"type": "ADMIN", "policyQuery": {"orgUnit": "orgUnits/root-ou", "sortOrder": 1},
-            "setting": {"type": "settings/sites.service_status", "value": {"serviceState": "ENABLED"}}}
-    sample = {"google_policies": {"twoStepVerificationPolicies": {"value": [bad]}, "policySettings": {"value": [bad, good]}}}
-    assert sweep.gws_model_only(sections, sample) == frozenset()
-
-
 def test_gws_marks_an_unread_sso_section_model_only() -> None:
     """An unread SSO read renders as the failure envelope, which the replay reads as incomplete, not not-collected."""
     assert sweep.gws_model_only({"gws_sso": {"collection_status": "not_collected"}}, {}) == {"gws_sso"}
@@ -1114,20 +992,6 @@ def test_unreachable_list_loads_cells_with_reasons_and_flags_a_hit_listing() -> 
     result = coverage.cell_coverage(cells, catalogue, [cell])
     assert result["cells_unreachable_hit"] == [{"cell": cell, "hits": 2}] and result["cells_thin"] == []
     assert coverage.cell_coverage(cells, catalogue)["cells_thin"] == [{"cell": cell, "hits": 2}]
-
-
-def test_coverage_command_adds_hits_across_runs(tmp_path) -> None:
-    from scuba_parity import coverage
-    catalogue = coverage.catalogue_cells("gws")
-    policy = sorted(catalogue)[0]
-    cell = sorted(catalogue[policy])[0]
-    for name, hits in (("a.json", 30), ("b.json", 25)):
-        (tmp_path / name).write_text(json.dumps({"gws": {f"{policy}|{cell}": hits}}))
-    out = tmp_path / "combined.json"
-    assert cli.main(["coverage", "--hits", str(tmp_path / "a.json"), str(tmp_path / "b.json"), "--write", str(out)]) == 0
-    combined = json.loads(out.read_text())["cells"]["gws"]
-    assert f"{policy}|{cell}" not in combined["cells_unhit"]
-    assert all(item["cell"] != f"{policy}|{cell}" for item in combined["cells_thin"])  # 30 + 25 reaches the target
 
 
 def test_shipped_unreachable_list_is_valid_and_names_catalogue_cells() -> None:

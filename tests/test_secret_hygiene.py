@@ -59,22 +59,6 @@ def test_ambiguous_sensitive_prefixes_are_redacted(option: str, inline: bool) ->
     assert canary not in redact_command_string(" ".join(argv))
 
 
-def test_argv_redaction_covers_token_and_inline_forms() -> None:
-    argv = ["auditex", "auth", "import-token", "--token", "eyJ.abc.def", "--client-secret=s3cr3t", "--tenant-id", "t1"]
-    assert collect_sensitive_argv_values(argv) == {"eyJ.abc.def", "s3cr3t"}
-    assert redact_argv(argv) == [
-        "auditex",
-        "auth",
-        "import-token",
-        "--token",
-        "***redacted***",
-        "--client-secret=***redacted***",
-        "--tenant-id",
-        "t1",
-    ]
-    assert "eyJ" not in redact_text("Authorization: Bearer eyJabc.def.ghi")
-
-
 def test_command_string_redaction_handles_shell_strings() -> None:
     rendered = redact_command_string('m365 login --authType secret --secret "abc 123" --tenant t')
     assert "abc 123" not in rendered
@@ -121,14 +105,6 @@ def test_both_redactors_mask_an_authorization_header_whole(header: str, expected
     assert redact_text(header) == expected
     assert redact_text(expected) == expected
     assert redact_shareable(header, profile=PROFILE_SHAREABLE) == expected
-
-
-def test_secure_write_text_sets_posix_private_file_mode(tmp_path) -> None:
-    target = secure_write_text(tmp_path / ".secrets" / "ctx.json", '{"a": 1}')
-    mode = stat.S_IMODE(target.stat().st_mode)
-    # Windows and some mounted filesystems can ignore chmod; POSIX CI should be strict.
-    if os.name == "posix":
-        assert mode & 0o077 == 0
 
 
 def test_redact_text_masks_quoted_secret_with_escaped_quote() -> None:

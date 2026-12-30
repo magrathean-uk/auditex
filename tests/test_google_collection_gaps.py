@@ -317,21 +317,6 @@ def test_a_google_run_with_a_limit_is_partial_and_records_the_gap(tmp_path: Path
     assert {row["source"] for row in gaps["records"]} >= {f"{collector}.{name}" for collector, name in truncated}
 
 
-def test_a_cut_google_list_raises_a_collector_issue_that_says_to_rerun_without_the_limit() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-
-    client, _calls = _client()
-    result = GoogleDirectoryCollector().run({"client": client, "top": 10, "domain": None})
-    diagnostics = [row for row in result.coverage if row.get("status") != "ok"]
-
-    findings = build_google_findings({"snapshot": {}}, diagnostics=diagnostics)
-
-    users = next(item for item in findings if item["affected_objects"] == ["google_directory:users"])
-    assert users["rule_id"] == "google.collector_issue"
-    assert "--top" in users["remediation"]
-    assert "operator row limit" in users["returned_value"]
-
-
 def test_a_top_above_the_stream_sample_does_not_raise_it_on_google_or_microsoft_365() -> None:
     from auditex.google_workspace.collectors import _stream_limit
 

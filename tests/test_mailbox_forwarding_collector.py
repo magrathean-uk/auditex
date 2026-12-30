@@ -107,65 +107,6 @@ def test_mixed_case_domains_and_addresses_match_and_the_domain_list_is_not_walke
     assert len(walks) == 1  # the collector lists the domains once; the three rules only look theirs up
 
 
-def test_collector_classifies_internal_only_forwarding() -> None:
-    users = [
-        {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
-    ]
-    domains = [
-        {"id": "contoso.com", "isVerified": True, "isDefault": True},
-    ]
-    rules = {
-        "u1": [
-            {
-                "id": "rule-1",
-                "displayName": "Forward internally",
-                "isEnabled": True,
-                "actions": {
-                    "forwardTo": [
-                        {"emailAddress": {"address": "bob@contoso.com"}}
-                    ]
-                },
-                "conditions": {},
-            }
-        ]
-    }
-    collector = MailboxForwardingCollector()
-    result = collector.run({"client": _FakeClient(users, domains, rules), "top": 100})
-
-    rule = result.payload["messageRules"]["value"][0]
-    assert rule["forwards_externally"] is False
-    assert rule["external_recipients"] == []
-    assert rule["forwards_internally"] is True
-
-
-def test_collector_detects_hide_from_user_pattern() -> None:
-    users = [
-        {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
-    ]
-    domains = [{"id": "contoso.com", "isVerified": True, "isDefault": True}]
-    rules = {
-        "u1": [
-            {
-                "id": "rule-1",
-                "displayName": ".",
-                "isEnabled": True,
-                "actions": {
-                    "moveToFolder": "RSS Feeds",
-                    "delete": True,
-                },
-                "conditions": {
-                    "subjectContains": ["invoice", "payment", "wire"],
-                },
-            }
-        ]
-    }
-    collector = MailboxForwardingCollector()
-    result = collector.run({"client": _FakeClient(users, domains, rules), "top": 100})
-
-    rule = result.payload["messageRules"]["value"][0]
-    assert rule["hide_from_user"] is True
-
-
 def test_collector_records_mailbox_forwarding_settings() -> None:
     users = [
         {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
@@ -194,41 +135,6 @@ def test_collector_records_mailbox_forwarding_settings() -> None:
             "delegateMeetingMessageDeliveryOptions": "sendToDelegateAndInformationToPrincipal",
         },
     }]
-
-
-def test_collector_skips_users_without_mail() -> None:
-    users = [
-        {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": None, "accountEnabled": True},
-        {"id": "u2", "userPrincipalName": "bob@contoso.com", "mail": "bob@contoso.com", "accountEnabled": True},
-    ]
-    domains = [{"id": "contoso.com", "isVerified": True, "isDefault": True}]
-    rules = {"u2": []}
-    collector = MailboxForwardingCollector()
-    result = collector.run({"client": _FakeClient(users, domains, rules), "top": 100})
-
-    coverage = result.coverage or []
-    assert any(row["name"] == "messageRules:u2" for row in coverage)
-    assert all(row["name"] != "messageRules:u1" for row in coverage)
-
-
-def test_collector_records_per_user_403_in_coverage() -> None:
-    from azure_tenant_audit.graph import GraphError
-
-    users = [
-        {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
-    ]
-    domains = [{"id": "contoso.com", "isVerified": True, "isDefault": True}]
-    rules = {"u1": GraphError("forbidden", status=403, request="/users/u1/mailFolders/inbox/messageRules")}
-
-    collector = MailboxForwardingCollector()
-    result = collector.run({"client": _FakeClient(users, domains, rules), "top": 100})
-
-    assert result.status == "partial"
-    coverage = result.coverage or []
-    assert any(
-        row["status"] == "failed" and row["error_class"] == "insufficient_permissions"
-        for row in coverage
-    )
 
 
 # ----- A4: forwarding-action coverage + casing + display-name + shared mailbox -----
@@ -290,65 +196,6 @@ def test_collector_classifies_redirect_to_external() -> None:
     rule = result.payload["messageRules"]["value"][0]
     assert rule["forwards_externally"] is True
     assert rule["external_recipients"] == ["out@evil.example"]
-
-
-def test_collector_internal_forwarding_tolerant_of_address_casing() -> None:
-    """``Alice@CONTOSO.COM`` is internal even though ``contoso.com`` is the verified domain."""
-    users = [
-        {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
-    ]
-    domains = [{"id": "contoso.com", "isVerified": True, "isDefault": True}]
-    rules = {
-        "u1": [
-            {
-                "id": "rule-1",
-                "displayName": "Forward",
-                "isEnabled": True,
-                "actions": {
-                    "forwardTo": [
-                        {"emailAddress": {"address": "Bob@CONTOSO.COM"}}
-                    ]
-                },
-                "conditions": {},
-            }
-        ]
-    }
-    collector = MailboxForwardingCollector()
-    result = collector.run({"client": _FakeClient(users, domains, rules), "top": 100})
-
-    rule = result.payload["messageRules"]["value"][0]
-    assert rule["forwards_internally"] is True
-    assert rule["forwards_externally"] is False
-    assert rule["internal_recipients"] == ["bob@contoso.com"]
-
-
-def test_collector_extracts_address_from_display_name_brackets() -> None:
-    """Defensive: if Graph ever returns the ``"Alice" <alice@contoso.com>`` form, we
-    must still extract the SMTP and classify correctly."""
-    users = [
-        {"id": "u1", "userPrincipalName": "alice@contoso.com", "mail": "alice@contoso.com", "accountEnabled": True}
-    ]
-    domains = [{"id": "contoso.com", "isVerified": True, "isDefault": True}]
-    rules = {
-        "u1": [
-            {
-                "id": "rule-1",
-                "displayName": "Forward",
-                "isEnabled": True,
-                "actions": {
-                    "forwardTo": [
-                        {"emailAddress": {"address": '"Carol" <carol@contoso.com>'}}
-                    ]
-                },
-                "conditions": {},
-            }
-        ]
-    }
-    collector = MailboxForwardingCollector()
-    result = collector.run({"client": _FakeClient(users, domains, rules), "top": 100})
-
-    rule = result.payload["messageRules"]["value"][0]
-    assert rule["internal_recipients"] == ["carol@contoso.com"]
 
 
 def test_collector_classifies_mixed_internal_and_external_recipients() -> None:

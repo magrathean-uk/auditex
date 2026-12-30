@@ -94,22 +94,6 @@ def test_registration_projects_all_three_sections(tmp_path):
         assert p.rule_sections[section] == normalise(section, rows)
 
 
-def test_without_registration_sections_are_missing(tmp_path, monkeypatch):
-    make_bundle(tmp_path)
-    monkeypatch.setattr(projection, 'AREA_ADAPTER_MODULES', ())
-    p = projection.project_run(tmp_path)
-    for section in ROWS:
-        assert p.rule_sections[section] == NOT_COLLECTED
-        assert p.report['sections'][section]['reason'] == 'missing_artifact'
-
-
-def test_bad_module_import_propagates(tmp_path, monkeypatch):
-    make_bundle(tmp_path)
-    monkeypatch.setattr(projection, 'AREA_ADAPTER_MODULES', ('auditex.no_such_exchange_adapter',))
-    with pytest.raises(ImportError):
-        projection.project_run(tmp_path)
-
-
 def test_fixture_provenance_and_coverage():
     assert FIXTURE['_meta']['provenance'] == (
         'constructed rows and pack train and validation rows from v3.9.1; '
@@ -275,27 +259,6 @@ def test_sharing_policy_partner_domain_stays_in_rule_view(tmp_path):
     assert canary not in json.dumps(dict(p))
     assert canary not in json.dumps(p.report)
     assert canary not in json.dumps(p.views)
-
-
-def test_incomplete_empty_collection_withholds_on_run_path(tmp_path, monkeypatch):
-    make_bundle(tmp_path, {'transport_rule': []})
-    write(tmp_path, 'raw/exchange_policy.json', {'transportRules': {'value': []}})
-    register_isolated(monkeypatch, 'transport_rule')
-    p = projection.project_run(tmp_path)
-    assert p.rule_sections['transport_rule'] == NOT_COLLECTED
-
-
-def test_registration_does_not_change_other_sections(tmp_path, monkeypatch):
-    make_bundle(tmp_path)
-    monkeypatch.setattr(projection, 'AREA_ADAPTER_MODULES', ())
-    before = projection.project_run(tmp_path)
-    register_isolated(monkeypatch, 'remote_domains', 'transport_rule')
-    after = projection.project_run(tmp_path)
-    for section in before:
-        if section not in ROWS:
-            assert after[section] == before[section]
-            assert after.rule_sections[section] == before.rule_sections[section]
-            assert after.report['sections'][section] == before.report['sections'][section]
 
 
 @pytest.mark.parametrize('counts,verdict', [

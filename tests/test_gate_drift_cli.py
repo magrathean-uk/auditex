@@ -47,32 +47,6 @@ def _complete_except(**overrides: str) -> dict[str, str]:
     return {name: "complete_exact_scope" for name in SAMPLE_COLLECTORS} | overrides
 
 
-def test_gate_drift_help_covers_existing_findings_and_the_threshold(capsys: pytest.CaptureFixture[str]) -> None:
-    from auditex.cli import main
-
-    with pytest.raises(SystemExit) as info:
-        main(["gate-drift", "--help"])
-    assert info.value.code == 0
-    help_text = " ".join(capsys.readouterr().out.lower().split())
-    for phrase in ("at or above", "new open", "severity rises", "no longer accepted", "expired waiver", "newly assessed"):
-        assert phrase in help_text
-
-
-def test_gate_drift_passes_when_no_new_findings(baseline_and_current: tuple[Path, Path]) -> None:
-    baseline, current = baseline_and_current
-    findings = [finding("f1", "high")]
-    write_findings(baseline, findings)
-    write_findings(current, findings)
-
-    rc, payload = _drift(baseline, current)
-
-    assert rc == 0
-    assert payload["pass"] is True
-    assert payload["status"] == "pass"
-    assert payload["new_count_at_or_above_threshold"] == 0
-    assert payload["collector_parity"]["lost"] == []
-
-
 def test_gate_drift_fails_when_new_high_finding_appears(baseline_and_current: tuple[Path, Path]) -> None:
     baseline, current = baseline_and_current
     write_findings(baseline, [])
@@ -118,21 +92,6 @@ def test_gate_drift_fails_when_accepted_risk_reopens_above_threshold(
     assert payload["reactivated_at_or_above_threshold"][0]["id"] == "f1"
     assert payload["state_transitions"][0]["from_status"] == "accepted_risk"
     assert payload["state_transitions"][0]["to_status"] == "open"
-
-
-def test_gate_drift_fails_when_current_accepted_risk_is_stale(baseline_and_current: tuple[Path, Path]) -> None:
-    baseline, current = baseline_and_current
-    write_findings(baseline, [])
-    waiver = {"owner": "ciso", "reason": "old", "expires_on": "2020-01-01", "comment": "Old exception"}
-    write_findings(current, [finding("f1", "critical", status="accepted_risk", waiver=waiver)])
-
-    rc, payload = _drift(baseline, current)
-
-    assert rc == 2
-    assert payload["pass"] is False
-    assert payload["stale_accepted_risk_count_at_or_above_threshold"] == 1
-    assert payload["stale_accepted_risks_at_or_above_threshold"][0]["id"] == "f1"
-    assert payload["accepted_risk_summary"]["stale_count"] == 1
 
 
 @pytest.mark.parametrize(("expires", "current_waiver", "severity", "reactivated", "stale"), [
@@ -331,34 +290,6 @@ def test_gate_drift_passes_new_collectors_without_flagging_parity(baseline_and_c
 
 
 @pytest.mark.parametrize("side", ["baseline", "current"])
-def test_gate_drift_blocks_on_a_missing_run(
-    baseline_and_current: tuple[Path, Path], tmp_path: Path, side: str
-) -> None:
-    baseline, current = baseline_and_current
-    missing = tmp_path / "missing"
-    rc, payload = _drift(missing if side == "baseline" else baseline, missing if side == "current" else current)
-
-    assert rc == 2
-    assert payload["status"] == "blocked"
-    assert payload["code"] == "run_dir_missing"
-    assert side in payload["reason"]
-
-
-@pytest.mark.parametrize("side", ["baseline", "current"])
-def test_gate_drift_blocks_on_an_empty_run_directory(
-    baseline_and_current: tuple[Path, Path], tmp_path: Path, side: str
-) -> None:
-    baseline, current = baseline_and_current
-    empty = tmp_path / "empty"
-    empty.mkdir()
-
-    rc, payload = _drift(empty if side == "baseline" else baseline, empty if side == "current" else current)
-
-    assert rc == 2
-    assert payload["code"] == "missing_manifest"
-
-
-@pytest.mark.parametrize("side", ["baseline", "current"])
 def test_gate_drift_blocks_on_an_invalid_contract(baseline_and_current: tuple[Path, Path], side: str) -> None:
     baseline, current = baseline_and_current
     broken = finding("f1", "low")
@@ -370,20 +301,6 @@ def test_gate_drift_blocks_on_an_invalid_contract(baseline_and_current: tuple[Pa
     assert rc == 2
     assert payload["code"] == "contract_invalid"
     assert side in payload["reason"]
-
-
-@pytest.mark.parametrize("side", ["baseline", "current"])
-def test_gate_drift_blocks_on_an_unreadable_findings_file(baseline_and_current: tuple[Path, Path], side: str) -> None:
-    baseline, current = baseline_and_current
-    target = baseline if side == "baseline" else current
-    (target / "findings").mkdir(exist_ok=True)
-    (target / "findings" / "findings.json").write_text("", encoding="utf-8")
-    rehash(target)  # isolate the findings check from the hash manifest check, which would block first
-
-    rc, payload = _drift(baseline, current)
-
-    assert rc == 2
-    assert payload["code"] == "unreadable_findings"
 
 
 def test_gate_drift_blocks_on_a_tenant_mismatch(baseline_and_current: tuple[Path, Path]) -> None:

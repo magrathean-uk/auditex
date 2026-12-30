@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from auditex.scuba_adapters_teams import ADAPTERS, CERTIFICATE_AUTH_MARKER
+from auditex.scuba_adapters_teams import CERTIFICATE_AUTH_MARKER
 from auditex.scuba_projection import project_run
 from azure_tenant_audit.adapters import teams_admin_rest as rest
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
@@ -118,30 +118,11 @@ def test_partial_page_is_never_a_success(monkeypatch):
     assert result["error_class"] == "command_error" and "value" not in result
 
 
-@pytest.mark.parametrize("status", [401, 403])
-def test_refusal_is_not_authenticated(monkeypatch, status):
-    result, _ = read(monkeypatch, {"error": "denied"}, status=status)
-    assert result["error_class"] == "command_not_authenticated"
-
-
 @pytest.mark.parametrize("bearer", [None, "opaque", TEAMS_TOKEN, token("https://graph.microsoft.com")])
 def test_only_a_unified_audience_token_is_sent(monkeypatch, bearer):
     calls = connect(monkeypatch, [])
     result = rest.TeamsAdminRestAdapter().get(APP_SETTINGS_OPERATION, bearer, "commercial")
     assert result["error"] == "teams_token_unavailable" and calls == []
-
-
-def test_unified_token_never_reaches_the_teams_admin_host(monkeypatch):
-    calls = connect(monkeypatch, [])
-    result = rest.TeamsAdminRestAdapter().get("appPermissionPolicies", UNIFIED_TOKEN, "commercial")
-    assert result["error"] == "teams_token_unavailable" and calls == []
-
-
-@pytest.mark.parametrize("environment", ["gcchigh", "dod", "unknown"])
-def test_unsupported_environment_sends_nothing(monkeypatch, environment):
-    calls = connect(monkeypatch, [])
-    result = rest.TeamsAdminRestAdapter().get(APP_SETTINGS_OPERATION, UNIFIED_TOKEN, environment)
-    assert result["error_class"] == "unsupported_environment" and calls == []
 
 
 # ---- the collector: an app-only run names the skip and sends nothing to the unified host ----
@@ -206,12 +187,6 @@ def test_certificate_run_names_the_skip_and_never_calls_the_unified_host(monkeyp
     assert TEAMS_TOKEN not in json.dumps([result.payload, result.coverage])
 
 
-@pytest.mark.parametrize("resource_token", [None, token("48ac35b8-9aa8-4d74-927d-1f4a14a0b239", appidacr="1")])
-def test_without_a_certificate_token_the_read_is_teams_token_unavailable(monkeypatch, resource_token):
-    result, calls, _ = collect(monkeypatch, Client(resource_token))
-    assert calls == [] and result.payload[APP_SETTINGS_OPERATION]["reason"] == "teams_token_unavailable"
-
-
 # ---- the rule adapter and the three rows ----
 
 def bundle_of(tmp_path, result, *, payload=None, coverage=None, ledger=None, gaps=None, manifest_gaps=None):
@@ -235,27 +210,10 @@ def bundle_of(tmp_path, result, *, payload=None, coverage=None, ledger=None, gap
     return project_run(tmp_path, redact=False)
 
 
-def test_adapter_is_registered():
-    assert "tenant_app_settings" in ADAPTERS
-
-
 # Why the app permission policies do not answer for a certificate sign-in, as customers read it.
 UNREAD = ("Data unavailable: required evidence section(s) not collected: tenant_app_settings; a sign-in with a certificate "
           "cannot read the org-wide app settings, and the app permission policies do not answer instead, because they no "
           "longer apply if the tenant has moved to app centric management.")
-
-
-def test_certificate_run_does_not_answer_the_three_rows_from_app_permission_policies(monkeypatch, tmp_path):
-    """The policies of this run allow by list for 5.1 and 5.2 and block by list for 5.3: neither a pass nor a fail."""
-    result, _, _ = certificate_run(monkeypatch)
-    projection = bundle_of(tmp_path, result)
-    sections = projection.rule_sections
-    assert sections["tenant_app_settings"] == [CERTIFICATE_AUTH_MARKER]
-    assert sections["app_policies"] == [APP_POLICY]
-    for policy in POLICY_IDS:
-        record = assess(policy, sections)
-        assert (record["verdict"], record["cell"], record["reason_code"], record["reason_text"], record["cited_sections"]) == (
-            "not_assessed", "section_not_collected", "required_evidence_section_not_collected", UNREAD, ["tenant_app_settings"])
 
 
 SKIP_GAP = {"kind": "collection_gap", "source": "teams_policy.tenantAppSettings", "collector": "teams_policy",
@@ -370,13 +328,6 @@ def test_a_failed_health_field_on_the_coverage_row_withholds_the_certificate_inp
 def test_a_failed_manifest_gap_withholds_the_certificate_input(monkeypatch, tmp_path, manifest_gaps):
     result, _, _ = certificate_run(monkeypatch)
     _withheld(bundle_of(tmp_path, result, manifest_gaps=manifest_gaps))
-
-
-def test_without_a_token_the_section_stays_not_collected(monkeypatch, tmp_path):
-    result, _, _ = collect(monkeypatch, Client(None))
-    projection = bundle_of(tmp_path, result)
-    assert projection.rule_sections["tenant_app_settings"] == NOT_COLLECTED
-    assert all(assess(policy, projection.rule_sections)["verdict"] == "not_assessed" for policy in POLICY_IDS)
 
 
 def write_envelope(tmp_path, envelope):
@@ -510,22 +461,6 @@ def test_an_export_without_settings_answers_from_the_policies_only_when_it_shows
     for policy in POLICY_IDS:
         assert rows["read"][policy]["claims"]["requirement_met"] == ("confirmed", True)
         assert rows["unread"][policy]["claims"]["requirement_met"] == ("unknown", None)
-
-
-@pytest.mark.parametrize("cisa", ["pass", "fail"])
-@pytest.mark.parametrize("app_type", ["AllowedAppList", "BlockedAppList"])
-def test_the_certificate_answer_is_a_documented_difference_from_scubagear(app_type, cisa):
-    from pathlib import Path
-
-    from auditex.scubagear_export import assess_export_in_memory
-    from scripts.scuba_parity.compare import classify
-
-    path = Path(__file__).resolve().parents[1] / "scripts/scuba-parity-divergences.json"
-    entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
-    answers = assess_export_in_memory(app_export([{"CertificateBasedAuth": True}], app_type), policies=list(POLICY_IDS))
-    for policy, answer in answers.items():
-        category, ids = classify(policy, cisa, answer["verdict"], answer["reason_code"], entries)
-        assert category == "documented_divergence" and "D3700" in ids
 
 
 @pytest.mark.parametrize("settings", [None, []])

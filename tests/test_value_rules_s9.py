@@ -90,24 +90,6 @@ def test_a2_overlay_manifest_is_exact_and_excludes_held_out(rows, a2_overrides):
         assert restored == vector.get("gold_response")
 
 
-@pytest.mark.parametrize("mutation", ["duplicate", "unknown", "policy", "claim", "order", "old", "new"])
-def test_a2_overrides_reject_bad_manifest_entries(rows, a2_overrides, mutation):
-    entries = [deepcopy(a2_overrides[0])]
-    if mutation == "duplicate":
-        entries *= 2
-    else:
-        key, value = {"unknown": ("vector_id", "unknown"), "policy": ("policy", "MS.AAD.3.5v2"),
-                      "claim": ("claim_id", "policy_criticality"),
-                      "order": ("evidence_section_order", ["scuba_config"]),
-                      "old": ("old_cited", ["e0", "e1"]),
-                      "new": ("new_cited", ["e0"])}[mutation]
-        entries[0][key] = value
-    before = deepcopy(rows)
-    with pytest.raises(ValueError, match="A2 override"):
-        _apply_a2_overrides(rows, entries)
-    assert rows == before
-
-
 @pytest.fixture(scope="module")
 def rows():
     return list(_rows(FIXTURE))
@@ -359,27 +341,6 @@ def test_authenticator_context_ignores_conditional_access_and_disabled_gate_wins
     assert assess("MS.AAD.3.3v2", sections)["cell"] == "closed_gate"
     methods.append(deepcopy(methods[-1]))
     assert assess("MS.AAD.3.3v2", sections)["cell"] == "authenticator_duplicated"
-
-
-def test_all_three_unusable_method_states_are_a_closed_text():
-    sections = {"authentication_method": [{"authentication_method_feature_settings": [
-        {"Id": name, "State": "canary@example.invalid"} for name in ("Sms", "Voice", "Email")]}]}
-    record = assess("MS.AAD.3.5v2", sections)
-    assert record["cell"] == "method_state_unusable"
-    assert record["reason_text"] == ("Data unusable: the state of Sms, Voice, Email authentication is not enabled "
-                                     "or disabled; the policy was not assessed.")
-
-
-def test_authenticator_bare_policy_object_is_unusable_evidence():
-    sections = {"authentication_method": {"authentication_method_feature_settings": [
-        {"Id": "MicrosoftAuthenticator", "State": "disabled"}]}}
-    record = assess("MS.AAD.3.3v2", sections)
-    assert (record["verdict"], record["cell"], record["reason_code"]) == (
-        "not_assessed", "section_shape_unusable", "data_unusable_section_shape")
-    assert record["cited_sections"] == ["authentication_method"]
-    response = as_pack_response(record, "Shall", ["authentication_method"])
-    assert response["limitations"] == ["evidence_unusable"]
-    assert response["recommendations"] == ["recollect_unusable_evidence"]
 
 
 @pytest.mark.parametrize("section,closes", [

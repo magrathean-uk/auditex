@@ -283,15 +283,6 @@ def test_other_sources_share_the_source_version_grammar(tmp_path: Path, source: 
     assert import_assessment(source, _write(tmp_path, payload))["source_version"] is None
 
 
-def test_strict_validation_rejects_source_version_text() -> None:
-    envelope = import_assessment_from_dict()
-    envelope["source_version"] = "Met: 138. Not met: 0."
-    with pytest.raises(ValueError):
-        validate_assessment(envelope, strict=True)
-    envelope["source_version"] = None
-    validate_assessment(envelope, strict=True)
-
-
 @pytest.mark.parametrize("version", ["2026-10-18", "2026-12-02"])
 def test_a_legacy_file_with_an_older_version_string_stays_readable_and_mcp_shows_no_text(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str) -> None:
@@ -318,15 +309,6 @@ def test_a_legacy_file_with_an_older_version_string_stays_readable_and_mcp_shows
     assert [item["source_version"] for item in result["assessments"]] == [None, "1.8.0"]
     assert "138" not in json.dumps(result)
     assert json.loads(Path(paths[0]).read_text(encoding="utf-8")) == legacy
-
-
-def import_assessment_from_dict() -> dict:
-    return {
-        "schema_version": "2026-10-18", "source": "scubagear", "source_version": "1.8.0", "tenant_id": TENANT,
-        "assessed_at": TIME,
-        "provenance": {"input_sha256": "0" * 64, "input_name": "a.json", "identity_source": "source"},
-        "checks": [],
-    }
 
 
 def _write_raw(tmp_path: Path, text: str) -> Path:

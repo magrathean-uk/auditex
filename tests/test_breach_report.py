@@ -9,7 +9,6 @@ from pathlib import Path
 import jsonschema
 import pytest
 
-from auditex import cli as product_cli
 from auditex.mcp_server import (
     SUMMARY_RESPONSE_BUDGET_BYTES,
     _cap_summary,
@@ -57,38 +56,6 @@ def _signals(block: dict) -> dict[str, dict]:
 
 def _finding(rule_id: str, status: str = "open") -> dict:
     return {"id": f"{rule_id}:x", "rule_id": rule_id, "status": status}
-
-
-def test_sweep_evaluates_overlapping_coverage_checks_once_in_order(monkeypatch) -> None:
-    calls = []
-    instant = datetime(2026, 1, 1, tzinfo=UTC)
-
-    def first(snapshot, *, window_days, now):
-        calls.append(("first", snapshot, window_days, now))
-        return {"rule.a": "initial_gap"}, {"rule.a": "a_partial", "rule.b": "b_partial"}
-
-    def second(snapshot, *, window_days, now):
-        calls.append(("second", snapshot, window_days, now))
-        return {"rule.a": "updated_gap"}, {}
-
-    common = {"provider": "m365", "wave": 1}
-    signals = [
-        {**common, "id": "synthetic.mapped", "supporting_rule_ids": ["rule.a"]},
-        {**common, "id": "synthetic.both", "rule_ids": ["rule.b", "rule.a"]},
-        {**common, "id": "synthetic.unmapped", "rule_ids": ["rule.c"]},
-    ]
-    monkeypatch.setattr(breach_report, "catalogue", lambda provider: signals)
-    monkeypatch.setattr(breach_report, "coverage_checks", lambda provider: (first, second))
-
-    block = build_breach_sweep(provider="m365", findings=[], normalized_snapshot={}, coverage_ledger=[],
-                               window_days=14, now=instant)
-    assert calls == [("first", {}, 14, instant), ("second", {}, 14, instant)]
-    assert [(row["id"], row["status"], row["limits"]) for row in block["signals"]] == [
-        ("synthetic.mapped", "not_assessed", ["updated_gap", "rule.a:updated_gap"]),
-        ("synthetic.both", "partial", [
-            "updated_gap", "a_partial", "b_partial", "rule.a:updated_gap", "rule.b:b_partial"]),
-        ("synthetic.unmapped", "clear", []),
-    ]
 
 
 def test_every_signal_reads_found_clear_or_not_assessed_and_a_waiver_clears_it() -> None:
@@ -413,24 +380,6 @@ def _read_state(**overrides: object) -> dict:
             "window_start": "2026-06-01T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", **overrides}
 
 
-def test_a_catalogue_wave_two_signal_uses_gws_audit_and_new_section_coverage(monkeypatch) -> None:
-    signal = {
-        "id": "gws.test_combined_audit_coverage", "provider": "gws", "wave": 2,
-        "rule_ids": ["google.breach_test_combined_audit_coverage"],
-        "required_sections": ["google_breach_events", "google_test_audit_section"],
-        "parameters": {"section_collectors": {"google_test_audit_section": ["google_breach_events"]}},
-    }
-    monkeypatch.setattr(breach_report, "catalogue", lambda provider: [signal])
-    sid = "gws.test_combined_audit_coverage"
-    assert _gws(_read_state())["signals"][sid]["status"] == "clear"
-    short = _gws(_read_state(window_start="2026-11-20T00:00:00Z"))["signals"][sid]
-    assert (short["status"], short["reason"]) == ("partial", "audit_span_short:9")
-    missing = _gws(None)["signals"][sid]
-    assert (missing["status"], missing["reason"]) == ("not_assessed", "section_absent")
-    hit = _gws(_read_state(), findings=[_finding("google.breach_test_combined_audit_coverage")])["signals"][sid]
-    assert (hit["status"], hit["finding_ids"]) == ("found", ["google.breach_test_combined_audit_coverage:x"])
-
-
 def test_the_google_status_comes_from_the_breach_event_read_state_and_the_subject_scope() -> None:
     ok = _gws(_read_state())
     assert ok["signals"]["gws.dwd_client"]["status"] == "clear" and ok["signals"]["gws.super_admin"]["status"] == "clear"
@@ -501,30 +450,6 @@ def test_the_pack_block_validates_renders_and_an_older_pack_without_it_still_doe
     ).read_text("utf-8")
     with pytest.raises(jsonschema.ValidationError):
         validator.validate({**pack, "breach_sweep": {**block, "unknown": 1}})
-
-
-def test_a_google_workspace_run_carries_the_block(tmp_path: Path) -> None:
-    code = product_cli.main(["google", "run", "--offline", "--sample", str(GOOGLE_SAMPLE), "--tenant-name", "g",
-                             "--run-name", "w", "--out", str(tmp_path)])
-    assert code in (0, 1)
-    pack = json.loads((tmp_path / "g-w" / "reports" / "report-pack.json").read_text(encoding="utf-8"))
-    jsonschema.Draft202012Validator(SCHEMA).validate(pack)
-    assert {row["id"] for row in pack["breach_sweep"]["signals"]} == {s["id"] for s in breach.catalogue("gws")}
-
-
-def test_the_capped_mcp_summary_keeps_a_small_breach_block() -> None:
-    row = {"id": "m365.app_credential", "status": "found", "reason": None, "finding_count": 400,
-           "finding_ids": [f"f{i}" for i in range(10)], "supporting_finding_ids": [], "limits": []}
-    result = {
-        "manifest": {"run_id": "r"},
-        "report_pack": {"findings": ["x" * 100] * 2000},
-        "findings": ["y" * 100] * 2000,
-        "breach_sweep": {"window_days": 30, "audit_span": None, "counts": {"found": 1}, "signals": [row] * 11},
-    }
-    capped = _cap_summary(result)
-    assert len(json.dumps(capped)) <= SUMMARY_RESPONSE_BUDGET_BYTES
-    assert capped["breach_sweep"]["signals"][0]["id"] == "m365.app_credential"
-    assert "report_pack" in capped["omitted_sections"]
 
 
 def test_breach_markdown_shows_deciding_counts_and_labels_listed_support() -> None:

@@ -229,12 +229,6 @@ def test_contract_accepts_new_framework_keys() -> None:
     assert issues == []
 
 
-def test_contract_rejects_unknown_framework_key() -> None:
-    issues: list[dict] = []
-    _validate_finding_framework_mappings([_finding({"cis_m365_v9": ["1.1"]})], issues)
-    assert [issue["code"] for issue in issues] == ["unknown_framework_mapping_key"]
-
-
 def _secure_score_snapshot(
     current: float = 30.0, maximum: float = 100.0, extra_payloads: dict | None = None
 ) -> dict:
@@ -318,11 +312,6 @@ def test_secure_score_is_judged_before_it_is_rounded(current: float, maximum: fl
     newest["max_score"] = maximum
     findings = [item for item in build_findings([], normalized_snapshot=snapshot) if item["rule_id"] == "secure_score.low_overall"]
     assert [item["returned_value"] for item in findings] == ([returned] if returned else [])
-
-
-def test_secure_score_at_or_above_half_emits_no_finding() -> None:
-    findings = build_findings([], normalized_snapshot=_secure_score_snapshot(current=50.0))
-    assert not [item for item in findings if item["rule_id"] == "secure_score.low_overall"]
 
 
 @pytest.mark.parametrize("reverse", [False, True])

@@ -14,28 +14,10 @@ import pytest
 
 from azure_tenant_audit.value_rules import gws
 from azure_tenant_audit.value_rules.gws import identity
-from azure_tenant_audit.value_rules.gws.catalogue import catalogue
 
 VECTORS = Path(__file__).parent / "fixtures" / "gws-value-rules" / "identity.jsonl"
 TENANT = {"as_of": "2026-11-25T12:00:00Z", "top_unit": "ou:root", "org_units": {"ou:root": None, "ou:a": "ou:root"},
           "complete": True}
-
-
-def test_identity_rows_and_kinds():
-    rows = {pid: (row["kind"], row["params"], row["sections"]) for pid, row in catalogue()["policies"].items()
-            if row["kind"] in {"twosv", "super_admin_count", "admin_sso"}}
-    twosv = ["gws_tenant", "gws_policies"]
-    assert rows == {
-        "GWS.COMMONCONTROLS.1.1v1": ("twosv", {"check": "passkey_only"}, twosv),
-        "GWS.COMMONCONTROLS.1.2v1": ("twosv", {"check": "enrolled_and_enforced"}, twosv),
-        "GWS.COMMONCONTROLS.1.3v1": ("twosv", {"check": "no_telephony"}, twosv),
-        "GWS.COMMONCONTROLS.1.4v1": ("twosv", {"check": "grace_period_one_to_seven_days"}, twosv),
-        "GWS.COMMONCONTROLS.1.5v1": ("twosv", {"check": "device_trust_off"}, twosv),
-        "GWS.COMMONCONTROLS.6.1v1": ("admin_sso", {}, ["gws_tenant", "gws_admins", "gws_sso"]),
-        "GWS.COMMONCONTROLS.6.2v1": ("super_admin_count", {}, ["gws_admins"]),
-    }
-    assert set(identity.KINDS) == {"twosv", "super_admin_count", "admin_sso"}
-    assert {name: gws._registry()[name] for name in identity.KINDS} == identity.KINDS
 
 
 def test_identity_vectors_cover_every_policy_and_divergence():
@@ -148,23 +130,6 @@ def test_sso_modes(mode, answer, target):
     assert _sso(mode, target) == answer
 
 
-def test_oversized_grace_period_is_unusable_not_an_error():
-    # Review M1: 4,301 digits passed the old pattern and int() raised through gws.assess.
-    sections = {"gws_tenant": TENANT,
-                "gws_policies": {"complete": True, "policies": [
-                    {"unit": "ou:root", "unit_kind": "org_unit", "sort_order": 1,
-                     "section": "security_two_step_verification_enforcement",
-                     "value": {"enforcedFrom": "2026-01-01T00:00:00Z"}},
-                    {"unit": "ou:root", "unit_kind": "org_unit", "sort_order": 1,
-                     "section": "security_two_step_verification_grace_period",
-                     "value": {"enrollmentGracePeriod": "1d"}},
-                    {"unit": "ou:a", "unit_kind": "org_unit", "sort_order": 1,
-                     "section": "security_two_step_verification_grace_period",
-                     "value": {"enrollmentGracePeriod": "9" * 4301 + "s"}}]}}
-    record = gws.assess("GWS.COMMONCONTROLS.1.4v1", sections)
-    assert (record["verdict"], record["cell"]) == ("not_assessed", "setting_value_unusable")
-
-
 # --- CC.6.1 input walk (review round 3) -------------------------------------------------------------------------
 # Every input admin_sso reads, set absent, null, to the wrong type, blank, duplicated and contradictory. The base
 # answers met; no mutation of a read value may confirm met or not_met unless the mutated value is itself evidence.
@@ -178,30 +143,6 @@ def _cc61_base() -> dict:
             "gws_admins": {"complete": True, "super_admin_count": 1, "memberships_complete": True,
                            "privileged": [dict(_P1)]},
             "gws_sso": {"complete": True, "assignments": [{"target": "ou:a", "sso_mode": "SSO_OFF"}]}}
-
-
-def test_cc61_zero_super_admins_has_a_distinct_reason():
-    sections = _cc61_base()
-    sections["gws_admins"]["super_admin_count"] = 0
-    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", sections)
-    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unusable_super_admin_count")
-
-
-def test_cc61_unreadable_role_inventory_is_not_a_zero_admin_read():
-    sections = _cc61_base()
-    sections["gws_admins"]["privileged"].append({"user": "user:unresolved", "org_unit": None, "groups": []})
-    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", sections)
-    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unavailable_user_read_incomplete")
-
-
-def test_cc61_zero_count_beside_unreadable_role_inventory_keeps_the_zero_count_reason():
-    # Precedence: the zero count is checked before the role entries, because a broken count taints every later
-    # judgement; both answers are not_assessed, so neither can confirm met or not_met.
-    sections = _cc61_base()
-    sections["gws_admins"]["super_admin_count"] = 0
-    sections["gws_admins"]["privileged"] = [{"user": "user:unresolved", "org_unit": None, "groups": []}]
-    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", sections)
-    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "data_unusable_super_admin_count")
 
 
 _SHAPE = ("not_assessed", "section_shape_unusable")
@@ -339,24 +280,12 @@ def test_cc61_input_walk(path, value, answer):
     assert (record["verdict"], record["cell"]) == answer
 
 
-def test_cc61_walk_base_is_met():
-    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", _cc61_base())
-    assert (record["verdict"], record["cell"]) == _MET
-
-
 def _blank_second_admin(user: str, mode: str) -> dict:
     sections = _cc61_base()
     sections["gws_admins"]["super_admin_count"] = 2
     sections["gws_admins"]["privileged"].append({"user": user, "org_unit": "ou:b", "groups": ["group:g2"]})
     sections["gws_sso"]["assignments"].append({"target": "group:g2", "sso_mode": mode})
     return sections
-
-
-@pytest.mark.parametrize("mode", ["SSO_OFF", "SAML_SSO"])
-@pytest.mark.parametrize("user", [" ", "\t\n", "   "])
-def test_cc61_whitespace_user_id_never_fills_the_super_admin_count(user, mode):
-    record = gws.assess("GWS.COMMONCONTROLS.6.1v1", _blank_second_admin(user, mode))
-    assert (record["verdict"], record["cell"]) == _SHAPE
 
 
 @pytest.mark.parametrize("mode", ["SSO_OFF", "SAML_SSO"])

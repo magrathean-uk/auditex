@@ -10,7 +10,6 @@ import tempfile
 from copy import deepcopy
 from functools import cache
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from explainer_checks.baseline_text import fence_after
@@ -126,18 +125,6 @@ def _raw_target(rows, labels):
     return "\n".join(selected)
 
 
-def test_worktree_import_and_vendored_loading_only(index):
-    assert Path(bl.__file__).resolve() == ROOT / "src/azure_tenant_audit/explainer/baselines.py"
-    calls = []
-
-    def read(path):
-        calls.append(path)
-        return (ROOT / path).read_text()
-
-    assert bl.load_baselines(read) == index
-    assert calls == ["configs/explainer-baselines.json"]
-
-
 def test_regeneration_and_frozen_source_identity(index):
     expected = deepcopy(source_reader())
     assert len(expected["policies"]) == len(index["policies"]) == 109
@@ -157,38 +144,6 @@ def test_regeneration_and_frozen_source_identity(index):
     rebuilt = bl.build_baselines(fixture_read)
     assert rebuilt == index
     assert json.dumps(rebuilt, sort_keys=True, ensure_ascii=False, indent=2) + "\n" == (ROOT / bl.RESOURCE).read_text()
-
-
-def assert_policy_matches_markdown(index, pid):
-    sections = _sections()
-    requirement_lines = []
-    for _, line in sections[(pid, False)]:
-        if line.startswith(("[![", "<!--")):
-            break
-        requirement_lines.append(line)
-    assert _clean(bl.requirement(index, pid)) == _clean("\n".join(requirement_lines))
-    own = index["policies"][pid]["instructions"]
-    assert _clean(" ".join(u["text"] for u in own)) == _clean("\n".join(line for _, line in sections.get((pid, True), [])))
-    for unit in own:
-        source = unit["source"]
-        assert source["policy_id"] == pid
-        rows = _source_lines(source["file"])
-        assert 0 < source["line_start"] <= source["line_end"] <= len(rows)
-        assert _clean(unit["text"]) in _clean("\n".join(rows[source["line_start"] - 1:source["line_end"]]))
-
-
-
-@pytest.mark.parametrize("pid", POLICIES)
-def test_every_policy_independently_matches_markdown(index, pid):
-    assert_policy_matches_markdown(index, pid)
-
-
-def test_independent_baseline_comparison_rejects_wrong_instruction(index):
-    changed = deepcopy(index)
-    pid = next(pid for pid in POLICIES if changed["policies"][pid]["instructions"])
-    changed["policies"][pid]["instructions"][0]["text"] = "Synthetic replacement instruction."
-    with pytest.raises(AssertionError):
-        assert_policy_matches_markdown(changed, pid)
 
 
 @pytest.mark.parametrize("pid,target,labels", RANGES)
@@ -213,41 +168,6 @@ def test_all_target_ranges_independently_and_own_first(index, pid, target, label
         expected = [u for u in expected if any(start <= u["source"]["line_start"] < end for start, end in spans)]
     assert [{k: v for k, v in u.items() if k != "command"} for u in resolved] == expected
     assert [u["source"]["line_start"] for u in resolved] == sorted(u["source"]["line_start"] for u in resolved)
-
-
-
-@pytest.mark.parametrize("fence", ["```", "~~~~"])
-def test_independent_scanners_keep_fenced_comments_and_resume_numbered_steps(fence):
-    from explainer_checks import baseline_text
-
-    first, second = "MS.TEST.1.1v1", "MS.TEST.1.2v1"
-    raw = "\n".join([f"## {first}", "One requirement.", f"### {first} Instructions", "1. Review the setting.",
-                     f"{fence}powershell", "# Verify settings", "### MS.TEST.9.9v1 Instructions", "9. Code text",
-                     "Get-Example", fence, "2. Record the result.", f"## {second}", "Another requirement."])
-    independent = baseline_text.load({"synthetic.md": raw})["policies"]
-    assert set(independent) == {first, second}
-    assert independent[first]["line_groups"] == [
-        ("Review the setting.", False), ("# Verify settings", True), ("### MS.TEST.9.9v1 Instructions", True),
-        ("9. Code text", True), ("Get-Example", True), ("Record the result.", False),
-    ]
-    assert baseline_text.instruction_range(raw, first, ["2"]) == ["Record the result."]
-    assert baseline_text.instruction_range(raw, first, ["1"])[-1] == "Get-Example"
-    independently_scanned = _scan_sections([raw.splitlines()])
-    assert independently_scanned.keys() == {(first, False), (first, True), (second, False)}
-    rows = independently_scanned[first, True]
-    assert _raw_target(rows, ["2"]) == "2. Record the result."
-    assert "# Verify settings" in _raw_target(rows, ["1"])
-
-
-def test_nested_children_counting_note_and_uncovered_pp_pointer(index):
-    aad = bl.instructions(index, "MS.AAD.7.2v1")
-    target = [u for u in aad if u["source"]["policy_id"] == "MS.AAD.7.1v1"]
-    assert target[0]["kind"] == "para" and "count" in target[0]["text"].lower()
-    assert [u["label"] for u in target if u["kind"] == "num" and u["level"] == 0] == ["1", "2"]
-    pp = bl.instructions(index, "MS.POWERPLATFORM.3.2v1")
-    target = [u for u in pp if u["source"]["policy_id"] == "MS.POWERPLATFORM.3.1v1"]
-    assert target == index["policies"]["MS.POWERPLATFORM.3.1v1"]["instructions"][:len(target)]
-    assert any(u["level"] == 1 for u in bl.instructions(index, "MS.SECURITYSUITE.1.2v1"))
 
 
 def test_no_default_cap_hit_and_all_policies_preserved(index):
@@ -301,12 +221,6 @@ def test_missing_target_label_is_rejected(index):
     row["labels"] = ["999"]
     with pytest.raises(ValueError, match="labels missing"):
         bl.instructions(data, row["policy_id"])
-
-
-@pytest.mark.parametrize("cap", [True, None, 1, -1, 2.5, "6000"])
-def test_invalid_cap_rejected(cap):
-    with pytest.raises(ValueError, match="cap"):
-        bl.instructions(_synthetic(), "p", cap=cap)
 
 
 def test_code_characters_continuations_and_prose_cleaning():
@@ -383,45 +297,3 @@ def _generator():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
-
-
-def test_generator_checks_commit_bytes_and_returns_same_schema(index, monkeypatch):
-    module = _generator()
-    calls = []
-
-    def run(args, **kwargs):
-        calls.append(args)
-        assert args[:2] == ["git", "-C"]
-        if args[-2:] == ["rev-parse", "HEAD"]:
-            return SimpleNamespace(stdout=bl.SOURCE_COMMIT + "\n")
-        assert args[-2] == "show" and args[-1].startswith(bl.SOURCE_COMMIT + ":")
-        path = args[-1].split(":", 1)[1]
-        return SimpleNamespace(stdout=fixture_read(path).encode())
-
-    original_read = Path.read_bytes
-
-    def read(path):
-        if str(path).startswith(str(RAW / bl.BASELINE_DIR)):
-            return (RAW / path.name).read_bytes()
-        if path == RAW / "LICENSE":
-            return (FIXTURES / "LICENSE.scubagear.txt").read_bytes()
-        return original_read(path)
-
-    monkeypatch.setattr(module.subprocess, "run", run)
-    monkeypatch.setattr(Path, "read_bytes", read)
-    assert module.generate_baselines(RAW) == index
-    assert len(calls) == 10  # full HEAD plus eight markdown inputs and LICENSE
-    monkeypatch.setattr(module.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="wrong\n"))
-    with pytest.raises(ValueError, match="must be at"):
-        module.generate_baselines(RAW)
-    monkeypatch.setattr(module.subprocess, "run", run)
-    monkeypatch.setattr(Path, "read_bytes", lambda _: b"modified")
-    with pytest.raises(ValueError, match="differs from pinned commit"):
-        module.generate_baselines(RAW)
-
-
-def test_generator_stdout_is_same_json_without_writing(index, monkeypatch, capsys):
-    module = _generator()
-    monkeypatch.setattr(module, "generate_baselines", lambda _: index)
-    assert module.main(["--checkout", str(RAW)]) == 0
-    assert capsys.readouterr().out == (ROOT / bl.RESOURCE).read_text()

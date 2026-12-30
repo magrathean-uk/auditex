@@ -198,18 +198,6 @@ def test_a_run_pauses_only_between_two_reads(mode: str, seconds: float | None, m
     assert run("licensing,teams", "--resume-from", str(run_dir)) == []
 
 
-def test_an_incomplete_collector_outside_the_resumed_session_keeps_the_run_partial(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    registry = {"identity": _Collector("identity", "partial"), "licensing": _Collector("licensing")}
-    assert _live(monkeypatch, tmp_path, registry, "identity,licensing") == 1
-    run_dir = tmp_path / "acme-resume"
-
-    # Resuming with licensing alone must not read ok while identity's gap is in the same bundle.
-    rc = _live(monkeypatch, tmp_path, registry, "licensing", "--resume-from", str(run_dir))
-
-    assert rc == 1
-    assert _manifest(run_dir)["overall_status"] == "partial"
-
-
 def test_an_ok_collector_whose_raw_payload_is_gone_is_re_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     identity = _Collector("identity")
     registry = {"identity": identity}

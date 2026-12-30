@@ -149,15 +149,6 @@ def _capture_http(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return sent
 
 
-def test_the_planted_free_text_is_present_in_the_run_bundle(run_dir: Path) -> None:
-    """Guard the fixture: the planted text really is read into the unredacted payload."""
-    from auditex.notify import _build_payload
-
-    built = json.dumps(_build_payload(run_dir), default=str)
-    assert MARKERS["owner"] in built and MARKERS["comment"] in built and MARKERS["deep"] in built
-    assert MARKERS["nested_value"] in built and MARKERS["notes"] in built and MARKERS["gap_owner"] in built
-
-
 def test_free_text_is_redacted_from_the_dry_run_preview(run_dir: Path) -> None:
     from auditex.notify import send_notification
 

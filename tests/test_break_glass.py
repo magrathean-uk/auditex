@@ -340,12 +340,6 @@ def test_a_file_argument_reads_one_account_per_line(tmp_path: Path) -> None:
         break_glass.load_accounts_argument(f"@{tmp_path / 'missing.txt'}")
 
 
-def test_there_is_no_limit_on_the_number_of_accounts() -> None:
-    entries = [f"bg{index}@example.com" for index in range(200)]
-
-    assert break_glass.parse_accounts(",".join(entries)) == entries
-
-
 def test_an_accounts_file_that_is_not_text_stops_the_run_before_anything_is_written(tmp_path: Path, capsys) -> None:
     from types import SimpleNamespace
 

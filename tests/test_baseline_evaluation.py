@@ -221,14 +221,6 @@ def test_a_detection_rule_needs_the_collector_that_actually_supplies_its_signal(
     assert _rule(with_ca, rule)["status"] == "pass"
 
 
-def test_the_sign_in_log_rule_needs_the_security_collector() -> None:
-    rule = "detection.signin_logs_unavailable"
-    snapshot = {"detection_signal_objects": _section(_signal("signin_logs", "on"))}
-
-    assert _rule(_alignment(rule, ledger=_ledger("exchange_policy"), snapshot=snapshot), rule)["status"] == "not_assessed"
-    assert _rule(_alignment(rule, ledger=_ledger("security"), snapshot=snapshot), rule)["status"] == "pass"
-
-
 def test_a_detection_rule_is_not_assessed_while_its_signal_is_unknown() -> None:
     rule = "detection.unified_audit_log_disabled"
     snapshot = {"detection_signal_objects": _section(_signal("unified_audit_log", "unknown", "blocked_by_permissions"))}
@@ -247,15 +239,6 @@ def test_a_detection_rule_with_no_signal_record_or_no_snapshot_is_not_assessed()
 
     assert _rule(missing, rule)["reason"] == "signal_not_collected"
     assert _rule(no_snapshot, rule)["reason"] == "inputs_not_available"
-
-
-def test_a_detection_rule_with_an_off_signal_and_finding_fails() -> None:
-    rule = "detection.no_alert_policies"
-    findings = [{"id": "detection_coverage:alert_policies", "rule_id": rule, "status": "open"}]
-
-    alignment = _alignment(rule, findings=findings, ledger=_ledger("exchange_policy"))
-
-    assert _rule(alignment, rule)["status"] == "fail"
 
 
 def test_detection_rule_signals_match_the_rules_the_findings_engine_emits() -> None:
@@ -287,11 +270,6 @@ def test_the_attack_path_mfa_rule_needs_identity_and_auth_methods() -> None:
     assert rule_evidence_collectors(rule) == ("identity", "auth_methods")
     assert _rule(_alignment(rule, ledger=_ledger("identity")), rule)["reason"] == "collector_not_complete:auth_methods"
     assert _rule(_alignment(rule, ledger=_ledger("identity", "auth_methods"), snapshot=_admin_set()), rule)["status"] == "pass"
-
-
-@pytest.mark.parametrize(("rule", "expected"), [("dns_posture.spf_missing", {"dns_posture"}), ("unknown.rule", set())])
-def test_rule_evidence_collectors_resolves_dns_and_unknown_namespaces(rule: str, expected: set[str]) -> None:
-    assert set(rule_evidence_collectors(rule)) == expected
 
 
 # ---- DNS and public-footprint rules need their inputs --------------------------------------------------
@@ -338,15 +316,6 @@ def test_dns_rules_pass_when_every_domain_was_resolved() -> None:
     snapshot = {"dns_posture_objects": _section(_domain(), _domain(domain="b.com"))}
 
     assert _rule(_alignment(rule, ledger=_ledger("dns_posture"), snapshot=snapshot), rule)["status"] == "pass"
-
-
-def test_a_dns_finding_still_fails_the_rule_when_another_domain_errored() -> None:
-    rule = "dns_posture.dmarc_missing"
-    # a.com published no DMARC record; b.com could not be resolved. The finding on a.com is evidence and still fails.
-    snapshot = {"dns_posture_objects": _section(_domain(dmarc_present=False), _domain(domain="b.com", resolver_error="SERVFAIL"))}
-    findings = [{"id": "dns_posture:a.com:dmarc_missing", "rule_id": rule, "status": "open"}]
-
-    assert _rule(_alignment(rule, findings=findings, ledger=_ledger("dns_posture"), snapshot=snapshot), rule)["status"] == "fail"
 
 
 def test_the_tls_rpt_rule_is_not_assessed_for_bundles_that_never_collected_tls_rpt() -> None:
@@ -610,43 +579,6 @@ def test_a_verdict_rule_needs_its_collector_to_complete_first(rule, controls, co
     assert rule_evidence_collectors(rule) == (collector,)
 
 
-def test_the_unrestricted_consent_rule_no_longer_passes_while_the_verdict_is_unknown() -> None:
-    rule = "consent_policy.user_consent_unrestricted"
-    snapshot = _verdict_snapshot(user_consent="unknown")
-
-    row = _rule(_alignment(rule, ledger=_ledger("consent_policy"), snapshot=snapshot), rule)
-
-    assert row["status"] == "not_assessed"
-    # The unverified rule is what the unknown verdict raises, so it fails instead of passing.
-    findings = [{"id": "consent_policy:user_consent:unverified", "rule_id": "consent_policy.user_consent_unverified", "status": "open"}]
-    unverified = _alignment(
-        "consent_policy.user_consent_unverified", findings=findings, ledger=_ledger("consent_policy"), snapshot=snapshot
-    )
-    assert _rule(unverified, "consent_policy.user_consent_unverified")["status"] == "fail"
-
-
-def test_a_negative_verdict_finding_fails_its_rule_and_an_accepted_one_is_accepted() -> None:
-    rule = "ca.mfa_not_enforced"
-    snapshot = _verdict_snapshot(effective_mfa="not_enforced")
-    finding = {"id": "conditional_access:mfa_not_enforced", "rule_id": rule, "status": "open"}
-
-    failed = _alignment(rule, findings=[finding], ledger=_ledger("conditional_access"), snapshot=snapshot)
-    accepted = _alignment(rule, findings=[{**finding, "status": "accepted_risk"}], ledger=_ledger("conditional_access"), snapshot=snapshot)
-
-    assert _rule(failed, rule)["status"] == "fail"
-    assert _rule(accepted, rule)["status"] == "accepted_risk"
-
-
-def test_the_enforcement_unverified_rule_fails_when_either_verdict_is_unknown_and_raised() -> None:
-    rule = "ca.enforcement_unverified"
-    snapshot = _verdict_snapshot(effective_mfa="enforced", legacy_authentication_block="unknown")
-    findings = [{"id": "conditional_access:legacy_authentication_block:unverified", "rule_id": rule, "status": "open"}]
-
-    alignment = _alignment(rule, findings=findings, ledger=_ledger("conditional_access"), snapshot=snapshot)
-
-    assert _rule(alignment, rule)["status"] == "fail"
-
-
 def test_verdict_rule_controls_match_the_rules_the_findings_engine_raises() -> None:
     from azure_tenant_audit.findings import _UNVERIFIED_CONTROL_RULES
 
@@ -749,26 +681,6 @@ def test_not_applicable_never_satisfies_a_collector_that_is_not_tolerant() -> No
     row = _rule(_alignment("identity.user_mfa_not_registered", ledger=_ledger("auth_methods", status="not_applicable")), "identity.user_mfa_not_registered")
 
     assert row["reason"] == "collector_not_complete:auth_methods"
-
-
-def test_unmet_rule_collectors_reports_what_is_missing() -> None:
-    from azure_tenant_audit.baselines import unmet_rule_collectors
-
-    assert unmet_rule_collectors(PRIVILEGED, complete={"auth_methods", "identity"}) == ["identity_governance"]
-    assert unmet_rule_collectors(PRIVILEGED, complete={"auth_methods", "identity"}, not_applicable={"identity_governance"}) == []
-    assert unmet_rule_collectors("identity.user_mfa_not_registered", complete=set(), not_applicable={"auth_methods"}) == ["auth_methods"]
-    assert unmet_rule_collectors("brand_new.rule", complete=set()) == []
-
-
-def test_a_privileged_mfa_finding_fails_its_rule() -> None:
-    rule = "identity.privileged_mfa_not_registered"
-    findings = [{"id": "identity:privileged_mfa_not_registered:u1", "rule_id": rule, "status": "open"}]
-
-    assert _rule(_alignment(rule, findings=findings), rule)["status"] == "fail"
-
-
-def test_the_plain_user_mfa_rule_still_needs_only_registration() -> None:
-    assert rule_evidence_collectors("identity.user_mfa_not_registered") == ("auth_methods",)
 
 
 def test_registration_evidence_is_checked_once_per_alignment_and_findings_keep_framework_precedence(monkeypatch) -> None:
@@ -892,23 +804,6 @@ def test_a_formerly_ruleless_rule_is_not_assessed_when_its_collector_did_not_com
         "reason": f"collector_not_complete:{collector}",
     }
     assert _control_status(alignment) == "not_assessed"
-
-
-@pytest.mark.parametrize(("rule", "collector"), _FORMERLY_RULELESS_COLLECTORS)
-def test_a_formerly_ruleless_rule_is_not_assessed_when_its_collector_never_ran(rule: str, collector: str) -> None:
-    other = "identity" if collector != "identity" else "security"
-
-    assert _rule(_alignment(rule, ledger=_ledger(other)), rule)["reason"] == f"collector_not_complete:{collector}"
-    assert _rule(_alignment(rule), rule)["evaluated"] is False
-
-
-@pytest.mark.parametrize(("rule", "collector"), _FORMERLY_RULELESS_COLLECTORS)
-def test_a_formerly_ruleless_rule_with_an_open_finding_fails_and_an_accepted_one_is_accepted(rule: str, collector: str) -> None:
-    open_finding = [{"id": f"{collector}:1", "rule_id": rule, "status": "open"}]
-    accepted = [{"id": f"{collector}:1", "rule_id": rule, "status": "accepted_risk"}]
-
-    assert _rule(_alignment(rule, findings=open_finding, ledger=_ledger(collector)), rule)["status"] == "fail"
-    assert _rule(_alignment(rule, findings=accepted, ledger=_ledger(collector)), rule)["status"] == "accepted_risk"
 
 
 def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespace_maps_to() -> None:

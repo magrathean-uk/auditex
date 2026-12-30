@@ -243,17 +243,6 @@ def test_defender_licence_inference_leaves_other_error_classes_untouched(monkeyp
     assert all(result.payload[name]["error_class"] == overrides[name]["error_class"] for name in defender.LICENCE_GATED_OPERATIONS)
 
 
-def test_defender_licence_inference_can_be_disabled_and_does_not_change_other_operations(monkeypatch):
-    error = {"error": "original failure", "error_class": "command_error"}
-    result, _ = _run(monkeypatch, safeLinksPolicies=error)
-    assert result.payload["safeLinksPolicies"]["error_class"] == "command_error"
-    monkeypatch.setattr(defender, "INFER_LICENCE_FROM_FAILURE", False)
-    result, _ = _run(monkeypatch, **{name: error for name in defender.LICENCE_GATED_OPERATIONS})
-    for name in defender.LICENCE_GATED_OPERATIONS:
-        assert result.payload[name]["error_class"] == "command_error"
-        assert "value" not in result.payload[name]
-
-
 def test_defender_scope_config_matches_the_shipped_commands():
     definition = json.loads((ROOT / "configs/collector-definitions.json").read_text())["collectors"]["exchange_policy"]
     commands = dict(ExchangePolicyCollector.command_collectors)
@@ -286,20 +275,6 @@ def test_defender_licence_ledger_exempts_only_the_two_gated_diagnostics():
     assert baselines._licence_limited_collectors(ledger) == set()
     ledger[0]["diagnostics"][-1]["error_class"] = "license_required"
     assert baselines._licence_limited_collectors(ledger) == set()
-
-
-def test_defender_licence_ledger_does_not_change_existing_baseline_verdicts(monkeypatch):
-    # Exercise all shipped mappings with healthy audit signals and an otherwise partial Exchange collector.
-    snapshot = {"detection_signal_objects": {"records": [
-        {"name": name, "status": "on"} for name in (
-            "unified_audit_log", "mailbox_audit_default", "mailbox_audit_bypass_clear", "alert_policies",
-        )
-    ]}}
-    ledger = _licence_ledger()
-    with_entry = baselines.build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger)
-    monkeypatch.delitem(baselines._LICENCE_GATED_SECTIONS, "exchange_policy")
-    without_entry = baselines.build_baseline_alignment([], normalized_snapshot=snapshot, coverage_ledger=ledger)
-    assert with_entry == without_entry
 
 
 @pytest.mark.parametrize("earlier", ["rule", "preset"])

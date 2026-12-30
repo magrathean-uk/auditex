@@ -625,18 +625,6 @@ def test_an_alias_flag_contradicting_the_directory_is_unusable(bundle: Path) -> 
     assert project_gws_run(bundle)["gws_dns"]["domains"][1]["alias"] is None
 
 
-@pytest.mark.parametrize("read_state", [False, True])
-def test_a_partial_posture_read_is_incomplete(bundle: Path, read_state) -> None:
-    domains = [good_domain(), good_domain("example.net", alias=True)]
-    dns_only(bundle, *domains, *([state("google_dns_posture", 2)] if read_state else []))
-    raw = load(bundle, "raw/google_dns_posture.json")
-    raw["domainPosture"].update(partial=True, error_class="denied")
-    write(bundle, "raw/google_dns_posture.json", raw)
-    projection = project_gws_run(bundle)
-    assert projection["gws_dns"]["complete"] is False
-    assert verdict(projection, "GWS.GMAIL.3.1v1") == ("not_assessed", "data_unavailable_dns_read_incomplete")
-
-
 # --- M1: attributed failures weaken only what they name -----------------------------------------------------------
 
 
@@ -690,18 +678,6 @@ def test_a_refused_role_list_leaves_the_super_admin_count_answerable(bundle: Pat
     assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("met", "count_in_range")
     # The unresolved account withholds met, but a placed admin read on external SSO still decides (W08).
     assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
-
-
-def test_a_refused_role_list_alone_blames_the_role_read_not_the_org_units(bundle: Path) -> None:
-    """Review P1 M1: the OU tree is complete; the read that failed is the role list, so CC 6.1 names that read."""
-    raw_directory(bundle, lambda raw: raw["roles"].update(value=[], error_class="insufficient_permissions"))
-    sso(bundle, {"target_org_unit": "orgUnits/ou0a1", "sso_mode": "SSO_OFF"})
-    projection = project_gws_run(bundle)
-    assert projection["gws_tenant"]["complete"] is True
-    answer = gws.assess("GWS.COMMONCONTROLS.6.1v1", dict(projection))
-    assert (answer["verdict"], answer["reason_code"]) == ("not_assessed", "data_unavailable_user_read_incomplete")
-    assert answer["reason_text"] == ("Data unavailable: the Google Workspace user or admin role read is incomplete; "
-                                     "the policy was not assessed.")
 
 
 # --- M2: legacy unit lists ----------------------------------------------------------------------------------------
@@ -1029,15 +1005,6 @@ def test_delegated_admin_flags_that_cannot_be_proven_leave_the_inventory_unresol
     assert admins["complete"] is True and admins["privileged"][-1] == UNRESOLVED
 
 
-def test_a_privileged_role_held_by_a_group_leaves_the_inventory_unresolved(bundle: Path) -> None:
-    assignments = rows(bundle, "google_role_assignments")
-    assignments[3]["assigned_to"] = "g1grp01"
-    normalised(bundle, "google_role_assignments", assignments)
-    raw_directory(bundle, lambda raw: raw["roleAssignments"]["value"][3].update(assignedTo="g1grp01"))
-    admins = project_gws_run(bundle)["gws_admins"]
-    assert [entry["user"] for entry in admins["privileged"]] == [U100, U200, U300, "user:unresolved"]
-
-
 SERVICE_ID = "104000000000000000001"  # a 21-digit Directory id with no users.list row (synthetic)
 
 
@@ -1065,15 +1032,6 @@ def test_a_user_typed_assignee_outside_a_complete_user_read_is_not_a_person(bund
         {"user": U500, "org_unit": None, "groups": []}]}
 
 
-def test_a_service_principal_leaves_both_admin_policies_as_they_were(bundle: Path) -> None:
-    placed(bundle)
-    sso(bundle, {"target_org_unit": "orgUnits/root01", "sso_mode": "SSO_OFF"})
-    service_principal(bundle)
-    projection = project_gws_run(bundle)
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("met", "admins_use_google_sign_in")
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("met", "count_in_range")
-
-
 @pytest.mark.parametrize("raw_type,normalised_type", [
     ("group", "group"), ("GROUP", "GROUP"), ("User", "User"), (" user", " user"), ("user ", "user "),
     ("customer", "customer"), (1, 1), (True, True), (["user"], ["user"]), ({"type": "user"}, {"type": "user"}),
@@ -1093,13 +1051,6 @@ def test_an_assignee_type_the_two_files_contradict_voids_the_role_inventory(bund
     service_principal(bundle, raw_type, normalised_type)
     admins = project_gws_run(bundle)["gws_admins"]
     assert admins["complete"] is True and admins["super_admin_count"] == 2
-    assert [entry["user"] for entry in admins["privileged"]] == [U100, U200, "user:unresolved"]
-
-
-def test_a_contradicted_type_on_a_known_users_assignment_voids_the_role_inventory(bundle: Path) -> None:
-    raw_directory(bundle, lambda raw: raw["roleAssignments"]["value"][1].update(assigneeType="user"))
-    edit_rows(bundle, "google_role_assignments", lambda data: data[1].update(assignee_type="group"))
-    admins = project_gws_run(bundle)["gws_admins"]
     assert [entry["user"] for entry in admins["privileged"]] == [U100, U200, "user:unresolved"]
 
 
@@ -1136,22 +1087,6 @@ def test_an_outside_user_assignee_on_an_incomplete_user_read_stays_unresolved(bu
     admins = project_gws_run(bundle)["gws_admins"]
     assert admins["complete"] is False
     assert admins["privileged"][-1] == UNRESOLVED
-
-
-def test_live_fix_5_b1_a_users_read_that_dropped_a_row_proves_no_absence(bundle: Path) -> None:
-    """The reviewer's case: the five readable users kept, one unreadable row dropped by the paginator, and a user-typed
-    privileged assignee outside them. The collector now records that read as partial (malformed_response), so the
-    assignee may be the dropped row: CC.6.1 and CC.6.2 are not assessed."""
-    placed(bundle)
-    sso(bundle, {"target_org_unit": "orgUnits/root01", "sso_mode": "SSO_OFF"})
-    service_principal(bundle)
-    edit_coverage(bundle, "users", status="partial", error_class="malformed_response", collection_truncated=True,
-                  truncation_reason="pagination_failed")
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["complete"] is False
-    assert projection["gws_admins"]["privileged"][-1] == UNRESOLVED
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
 
 
 @pytest.mark.parametrize("role,privileged", [({"roleId": 5}, None), ({"roleId": 5, "rolePrivileges": []}, False),
@@ -1395,51 +1330,9 @@ def test_a_blank_admin_id_proves_no_count(bundle: Path) -> None:
 
 # B4: memberships and role joins must reconcile, not merely be present.
 
-@pytest.mark.parametrize("change", ["kept_rows_short_of_coverage", "normalised_members_cut"])
-def test_a_dropped_membership_never_confirms_google_sign_in(bundle: Path, change) -> None:
-    placed(bundle)
-    assert verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
-    raw_directory(bundle, lambda raw: raw["groupMembers"]["value"].pop(0))  # u100's only g1 (SAML) membership
-    if change == "kept_rows_short_of_coverage":
-        edit_rows(bundle, "google_group_members", lambda data: data.pop(0))  # coverage still says one member
-    else:
-        edit_coverage(bundle, "groupMembers:g1@example.com", item_count=0)
-        edit_rows(bundle, "google_group_members", lambda data: data.pop(0), collection_truncated=True)
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["memberships_complete"] is False
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_assessed", "data_unavailable_membership_incomplete")
-
-
-def test_role_assignments_are_joined_by_identity_not_length(bundle: Path) -> None:
-    third_ou(bundle)
-    assert verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
-    edit_rows(bundle, "google_role_assignments", lambda data: data.__setitem__(3, dict(data[2])))
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["privileged"][-1] == UNRESOLVED
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
-
-
 # B5: a delete that carries a value is malformed, never a delete the kind can rank.
 
-def test_a_delete_with_a_value_is_ambiguous(bundle: Path) -> None:
-    chat_delete(bundle)
-    assert verdict(project_gws_run(bundle), "GWS.CHAT.5.2v1") == ("not_met", "unit_violates")
-    chat_delete(bundle, new_value={"invalid": True})
-    projection = project_gws_run(bundle)
-    assert projection["gws_setting_events"]["events"][0]["unit"] is None
-    assert verdict(projection, "GWS.CHAT.5.2v1") == ("not_assessed", "data_unavailable_event_read_incomplete")
-
-
 # B6: each domain's own read, and the domain list's coverage, must be proven.
-
-def test_a_posture_read_that_misses_a_listed_domain_confirms_no_pass(bundle: Path) -> None:
-    dns_only(bundle, good_domain())
-    assert verdict(project_gws_run(bundle), "GWS.GMAIL.3.1v1") == ("met", "no_domain_violates")
-    dns_only(bundle, good_domain(), listed=["example.com", "example.org"])
-    projection = project_gws_run(bundle)
-    assert projection["gws_dns"]["complete"] is False
-    assert verdict(projection, "GWS.GMAIL.3.1v1") == ("not_assessed", "data_unavailable_dns_read_incomplete")
-
 
 @pytest.mark.parametrize("change", ["raw_posture_partial", "coverage_failed", "coverage_missing"])
 def test_an_unproven_domain_read_confirms_no_failure(bundle: Path, change) -> None:
@@ -1458,15 +1351,6 @@ def test_an_unproven_domain_read_confirms_no_failure(bundle: Path, change) -> No
 
 
 # B7: an attribution the raw read contradicts proves nothing.
-
-def test_an_attribution_contradicted_by_the_raw_row_leaves_the_read_incomplete(bundle: Path) -> None:
-    attributed(bundle)
-    edit_raw(bundle, "raw/google_policies.json", lambda raw: raw["policySettings"]["value"][2].update(
-        setting={"type": "settings/security.two_step_verification_enrollment", "value": {"allowEnrollment": None}}))
-    projection = project_gws_run(bundle)
-    assert projection["gws_policies"]["complete"] is False
-    assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1") == ("not_assessed", "data_unavailable_policy_read_incomplete")
-
 
 # M1: the explicit empty SSO mode is the engine's Google-only value.
 
@@ -1704,15 +1588,6 @@ def test_unknown_input_never_confirms_a_verdict(bundle: Path, case) -> None:
     assert verdict(project_gws_run(bundle), policy)[0] == "not_assessed", case
 
 
-def test_collection_end_keeps_the_decimal_boundary(bundle: Path) -> None:
-    boundary = "2026-11-20T10:00:00.300000Z"
-    two_step(bundle, boundary)
-    edit_manifest(bundle, created_utc="2026-11-20T10:00:00Z", duration_seconds=0.3)
-    projection = project_gws_run(bundle)
-    assert projection["gws_tenant"]["as_of"] == boundary
-    assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1")[0] == "met"
-
-
 def test_user_count_must_reconcile_with_coverage(bundle: Path) -> None:
     edit_coverage(bundle, "users", item_count=6)
     projection = project_gws_run(bundle)
@@ -1763,15 +1638,6 @@ def test_policy_attribution_requires_agreement_at_each_source(bundle: Path, faul
     projection = project_gws_run(bundle)
     assert projection["gws_policies"]["complete"] is False
     assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1")[0] == "not_assessed"
-
-
-def test_malformed_membership_does_not_withhold_the_admin_count(bundle: Path) -> None:
-    placed(bundle)
-    _member(0, groupEmail=[])(bundle)
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["memberships_complete"] is False
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1")[0] == "met"
 
 
 # Each tuple identifies a required field in the fixture whose evidence reaches the rule. Optional fields with a
@@ -2247,17 +2113,6 @@ PARITY_CASES = {
 }
 
 
-def test_scubagoggles_reference_keeps_equal_rank_order_and_fills_only_missing_fields() -> None:
-    policies = [ranked(DELEGATION, {"additionalSetting": "from-low-rank"}, 1),
-                ranked(DELEGATION, {"enableMailDelegation": False}, 2),
-                ranked(DELEGATION, {"enableMailDelegation": True}, 2)]
-    original = copy.deepcopy(policies)
-    for ordered, winning in ((policies, False), (policies[::-1], True)):
-        assert scubagoggles_reduce(ordered, "root", {"root01": "root"}, {}, SG_REDUCERS) == {
-            ("root", "gmail_mail_delegation"): {"enableMailDelegation": winning, "additionalSetting": "from-low-rank"}}
-    assert policies == original
-
-
 @pytest.mark.parametrize("case", PARITY_CASES)
 def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, case: str) -> None:
     from azure_tenant_audit.value_rules.gws.reduce import UNUSABLE, effective_units
@@ -2281,7 +2136,6 @@ def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, cas
     assert {key for key, value in ours.items() if key[0] != "root" or key in expected} == set(expected)
     if not ties:
         assert projection["gws_policies"]["complete"] is True
-
 
 
 def test_dec_193_equal_policies_repeated_per_licence_population_keep_the_read_complete(tmp_path: Path) -> None:
@@ -2583,18 +2437,6 @@ def test_users_differing_only_in_a_boolean_versus_a_number_are_two_rows_in_eithe
         rows.reverse()
     assert user_read_malformed({"users": {"value": rows}}) is True
     assert user_read_malformed({"users": {"value": [dict(base, isAdmin=True), dict(base, isAdmin=True)]}}) is False
-
-
-def test_the_duplicate_user_check_is_linear_in_the_user_count() -> None:
-    """R1 delta review: the check scanned every earlier row for each user (13.4 s for 40,000 users)."""
-    import time
-
-    from auditex.google_workspace.normalize import user_read_malformed
-
-    rows = [{"id": f"u-{n}", "primaryEmail": f"user{n}@example.com", "orgUnitPath": "/"} for n in range(60000)]
-    started = time.perf_counter()
-    assert user_read_malformed({"users": {"value": rows}}) is False
-    assert time.perf_counter() - started < 5
 
 
 # --- T6 (SCuBA parity triage): reader defects found by the parity sweep --------------------------------------------

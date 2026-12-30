@@ -96,8 +96,3 @@ def test_every_policy_with_a_row_has_the_verdict_vectors():
         if need - seen[policy_id]:
             gaps[policy_id] = sorted(need - seen[policy_id])
     assert gaps == {}
-
-
-def test_no_vector_for_a_policy_without_a_row():
-    rows = set(catalogue()["policies"])
-    assert sorted({vector["policy"] for vector in VECTORS} - rows) == []

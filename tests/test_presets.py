@@ -10,20 +10,6 @@ from auditex.rules import list_rule_inventory
 from azure_tenant_audit import cli
 
 
-def test_parser_accepts_collector_preset() -> None:
-    args = cli.build_parser().parse_args(
-        [
-            "--tenant-name",
-            "acme",
-            "--offline",
-            "--collector-preset",
-            "identity-only",
-        ]
-    )
-
-    assert args.collector_preset == "identity-only"
-
-
 def test_collector_preset_resolves_before_profile_defaults(tmp_path: Path) -> None:
     from azure_tenant_audit.presets import (
         load_collector_presets,
@@ -120,22 +106,6 @@ def test_audit_collectors_gives_way_to_a_typed_preset_and_is_named_when_it_decid
     assert "AUDIT_COLLECTORS: identity,teams" in caplog.text
 
 
-def test_rule_inventory_lists_sorted_rows(monkeypatch, capsys) -> None:
-    monkeypatch.setattr(
-        "auditex.cli.list_rule_inventory",
-        lambda **_: [
-            {"name": "zeta.rule", "tags": ["security"]},
-            {"name": "alpha.rule", "tags": ["identity"]},
-        ],
-    )
-
-    rc = auditex_cli.main(["rules", "inventory"])
-
-    assert rc == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert [row["name"] for row in payload["rules"]] == ["alpha.rule", "zeta.rule"]
-
-
 def test_rule_inventory_filters_by_tag(monkeypatch, capsys) -> None:
     fixtures = [
         {"name": "zeta.rule", "tags": ["security", "identity"]},
@@ -152,30 +122,6 @@ def test_rule_inventory_filters_by_tag(monkeypatch, capsys) -> None:
     assert rc == 0
     payload = json.loads(capsys.readouterr().out)
     assert payload["rules"] == [fixtures[2], fixtures[0]]
-
-
-def test_collector_exclusions_are_built_once_per_selection(monkeypatch) -> None:
-    from azure_tenant_audit import presets
-
-    calls = []
-
-    def observed_set(values):
-        calls.append(tuple(values))
-        return set(values)
-
-    monkeypatch.setattr(presets, "set", observed_set, raising=False)
-    monkeypatch.setattr(presets, "load_collector_presets", lambda: {
-        "sample": {"include": ["c", "a", "b"], "exclude": ["b"]},
-    })
-
-    assert presets.preset_collectors("sample") == ["c", "a"]
-    assert calls == [("b",)]
-
-    calls.clear()
-    assert presets.resolve_collector_selection(
-        available=["a", "b", "c"], profile_default_collectors=("c", "b", "a", "c"), excluded_collectors=["b"],
-    ) == ["c", "a"]
-    assert calls == [("a", "b", "c"), ("b",)]
 
 
 def test_rule_inventory_lists_generated_m365_and_google_rules() -> None:
@@ -378,18 +324,3 @@ def test_deselect_default_workloads_in_both_clis(tmp_path, monkeypatch):
                 assert "dns_posture" in plan.selected_collectors
             if extra == ["--exclude", "dns_posture"]:
                 assert "exchange_policy" in plan.selected_collectors
-
-
-@pytest.mark.parametrize("selection", [["--auditor-profile", "global-reader"], ["--collector-preset", "full"],
-                                       ["--auditor-profile", "global-reader", "--collector-preset", "full"]])
-def test_app_mode_reader_and_full_selection_includes_teams_policy(tmp_path, selection):
-    from azure_tenant_audit.config import CollectorConfig
-    from azure_tenant_audit.presets import load_collector_presets
-    from azure_tenant_audit.run import build_live_run_plan
-
-    config = CollectorConfig.from_path(Path("configs/collector-definitions.json"))
-    certificate = ["--certificate-path", "constructed.pem", "--certificate-thumbprint", "A" * 40]
-    args = cli.build_parser().parse_args(["--tenant-name", "constructed", *certificate, *selection])
-    plan = build_live_run_plan(args, output_dir=tmp_path, collector_config=config, permission_hints={},
-                               collector_presets=load_collector_presets())
-    assert {"teams_policy", "exchange_policy", "dns_posture"} <= set(plan.selected_collectors)

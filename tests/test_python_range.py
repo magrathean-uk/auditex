@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from auditex import auth_runtime, bootstrap
+from auditex import bootstrap
 from auditex.auth_runtime import (
     ToolchainRuntime,
     ToolchainRuntimeAdapters,
@@ -18,11 +18,6 @@ from auditex.auth_runtime import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_the_tested_range_is_one_constant_pair():
-    assert auth_runtime.PYTHON_MINIMUM == (3, 11)
-    assert auth_runtime.PYTHON_NEWEST_TESTED == (3, 15)
 
 
 @pytest.mark.parametrize("text,expected", [

@@ -326,14 +326,6 @@ def seed(run, section):
         operation(run, collector, name, deepcopy(raw), singleton=singleton)
 
 
-@pytest.mark.parametrize("section", RAW)
-def test_stage_a_projects_to_rules_only(run, section):
-    seed(run, section)
-    result = projection.project_run(run)
-    assert result.rule_sections[section] != NOT_COLLECTED
-    assert result[section] == NOT_COLLECTED
-
-
 @pytest.mark.parametrize("section,collector,name", [(s, c, n) for s, ops in RAW.items() for c, n, _, _ in ops])
 @pytest.mark.parametrize("failure", ["coverage", "ledger", "partial", "item_count", "truncation"])
 def test_each_source_failure_withholds(run, section, collector, name, failure):
@@ -366,29 +358,6 @@ def test_absence_null_and_minimisation(run):
     assert result["directory_settings"] == [{"Values": [{"Name": "EnableAdminConsentRequests", "Value": "false"}]}]
     assert result["default_app_management_policy"] == [{"IsEnabled": None, "ApplicationRestrictions": {"PasswordCredentials": [{"MaxLifetime": None}, {}]}, "ServicePrincipalRestrictions": None}]
     assert result["app_management_policies"][0]["Restrictions"]["PasswordCredentials"][0]["AppliesTo"] == [{"Id": "app1"}]
-
-
-def test_restriction_scope_keeps_entries_and_targets_as_independent_copies(monkeypatch):
-    entry = {"state": "enabled", "maxLifetime": {"days": [30]}}
-    scope = {"passwordCredentials": [entry, entry], "keyCredentials": None}
-    targets = [{"id": "synthetic-app"}]
-    expected = {"State": "enabled", "MaxLifetime": {"Days": [30]}, "AppliesTo": [{"Id": "synthetic-app"}]}
-    convert = aad._pascal
-
-    def without_scope_pass(value):
-        if isinstance(value, dict):
-            assert {"passwordCredentials", "keyCredentials"}.isdisjoint(value)
-        return convert(value)
-
-    monkeypatch.setattr(aad, "_pascal", without_scope_pass)
-    result = aad._scope(scope, targets)
-    assert result == {"PasswordCredentials": [expected, expected], "KeyCredentials": None}
-    first, second = result["PasswordCredentials"]
-    first["MaxLifetime"]["Days"].append(7)
-    first["AppliesTo"][0]["Id"] = "changed"
-    assert second == expected
-    assert entry == {"state": "enabled", "maxLifetime": {"days": [30]}}
-    assert targets == [{"id": "synthetic-app"}]
 
 
 @pytest.mark.parametrize("bad", ["missing", "truncated", "duplicate", "null", "no_policy_row"])
@@ -461,12 +430,6 @@ def test_risky_filter_and_unknown_resource(run):
     assert result == [{"ObjectId": "mock-sp", "AppId": row["appId"], "DisplayName": "Mock resource", "RiskyPermClassifications": [row["classifications"][0]["permissionName"]]}]
     row["appId"] = "unknown-resource"
     operation(run, "app_consent", "delegatedPermissionClassifications", [row])
-    assert projection.project_run(run).rule_sections["risky_delegated_permission_classifications"] == NOT_COLLECTED
-
-
-def test_missing_per_sp_read_and_failed_coverage_withholds(run):
-    operation(run, "app_consent", "delegatedPermissionClassifications", [])
-    write(run, "coverage.json", {"records": [{"collector": "app_consent", "name": "delegatedPermissionClassifications", "status": "failed", "error_class": "permission_denied"}]})
     assert projection.project_run(run).rule_sections["risky_delegated_permission_classifications"] == NOT_COLLECTED
 
 

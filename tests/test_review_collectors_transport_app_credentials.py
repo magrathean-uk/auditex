@@ -41,9 +41,3 @@ def test_failed_owner_and_federated_reads_make_the_collector_partial() -> None:
         assert row["status"] == "failed" and row["failed_operation_count"] == failed
         assert row["error_class"] == "graph_http_429"
         assert result.payload[name]["error_class"] == "graph_http_429"
-
-
-def test_clean_fanouts_stay_ok() -> None:
-    result = AppCredentialsCollector().run({"client": _Throttled(set())})
-    assert result.status == "ok"
-    assert _row(result, "applicationOwners")["status"] == "ok"

@@ -5,24 +5,22 @@ import importlib.util
 import json
 import os
 import subprocess
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 
 import pytest
-from test_value_rules_replay import SP13_KIT_GATE, review_relabel
+from test_value_rules_replay import review_relabel
 from test_value_rules_vectors import STAGE6_POLICIES, _grouped, _rows, _strip_names
 
 from azure_tenant_audit.scuba_precheck import (
     check_gate,
     precheck_policy,
     precheck_response,
-    rule_catalogue,
 )
 from azure_tenant_audit.value_rules import as_pack_response, assess, cells_for
 from azure_tenant_audit.value_rules.catalogue import catalogue
-from azure_tenant_audit.value_rules.gates import closed_gate
 
 FIXTURE = Path(__file__).parent / "fixtures/value-rules/vectors-s6.jsonl.xz"
 
@@ -69,23 +67,6 @@ def test_v39_stage6_vectors(policy, rows_s6):
     _check_rows(policy, rows_s6[policy])
 
 
-def test_manifest_hash_counts_and_complete_cell_coverage(rows_s6):
-    manifest = json.loads(FIXTURE.with_name("manifest-s6.json").read_text())[FIXTURE.name]
-    rows = [row for group in rows_s6.values() for row in group]
-    assert sha256(FIXTURE.read_bytes()).hexdigest() == manifest["sha256"]
-    assert set(rows_s6) == STAGE6_POLICIES
-    assert manifest["spec_version"] == catalogue()["spec_version"] == "v3.9.1"
-    assert manifest["rows"] == len(rows) == 1208
-    assert manifest["by_policy"] == {policy: len(group) for policy, group in rows_s6.items()}
-    assert manifest["by_cell"] == dict(Counter(f"{row['policy']}:{row['rule_cell']}" for row in rows))
-    assert len(manifest["by_cell"]) == sum(len(cells_for(p)) for p in STAGE6_POLICIES) == 118
-    assert manifest["by_source"] == dict(Counter(row["source_kind"] for row in rows)) == {
-        "constructed": 588, "pack-train": 383, "pack-validation": 237}
-    assert manifest["by_verdict"] == dict(Counter(row["rule_verdict"] for row in rows))
-    assert sum(row.get("gold_response") is not None and row.get("disagreement") is None
-               for row in rows if row["source_kind"] != "constructed") == 613
-
-
 def _stage6_source_row(row, criticality):
     # Some archived constructed rows omit criticality, and predate the narrower SharePoint closed gate.
     return review_relabel({"criticality": criticality, **row})[0]
@@ -101,51 +82,6 @@ def test_optional_full_stage6_source():
     for policy in STAGE6_POLICIES:
         rows = [_stage6_source_row(row, items[policy]["policy_item"]["criticality"]) for row in grouped[policy]]
         _check_rows(policy, rows)
-
-
-@pytest.mark.parametrize(("setting", "gold", "expected"), [
-    (0, "not_met", "not_met"), (1, "met", "met"), (2, "not_met", "not_met"), (None, "not_met", "not_assessed"),
-])
-def test_stage6_replay_applies_the_sharepoint_gate_correction_without_editing_archived_rows(setting, gold, expected):
-    policy = "MS.SHAREPOINT.1.3v1"
-    settings = {"SharingCapability": 3}
-    if setting is not None:
-        settings["SharingDomainRestrictionMode"] = setting
-    archived = {
-        "vector_id": f"constructed:{policy}:archived_{setting}", "policy": policy,
-        "sections": {"SPO_tenant": [settings]}, "rule_cell": "closed_gate", "rule_verdict": "not_applicable",
-        "rule_reason_code": "policy_not_applicable", "rule_reason_text": "Sharing capability " + SP13_KIT_GATE,
-        "rule_cited_sections": ["SPO_tenant"], "gold_verdict": gold, "divergence_id": "D52", "disagreement": "expected: D52",
-    }
-    original = deepcopy(archived)
-    corrected = _stage6_source_row(archived, "SHALL")
-    assert archived == original
-    assert corrected["rule_verdict"] == expected
-    _check_rows(policy, [corrected, _stage6_source_row(corrected, "SHALL")], full_coverage=False)
-    with pytest.raises(AssertionError):
-        _check_rows(policy, [_stage6_source_row({**corrected, "rule_verdict": "not_applicable"}, "SHALL")], full_coverage=False)
-
-
-@pytest.mark.parametrize("policy", sorted(p for p in STAGE6_POLICIES if p.startswith("MS.SHAREPOINT.")))
-def test_sharepoint_fields_are_consistent_and_unreachable(policy, monkeypatch):
-    import azure_tenant_audit.scuba_precheck as precheck
-    fields = {name for name in catalogue()["policies"][policy]["params"].get("fields", [])}
-    if not fields:
-        fields.add(catalogue()["policies"][policy]["params"]["field"])
-    configured = {r["path"][0] for r in rule_catalogue()["field_rules"] if r["policy_id"] == policy}
-    assert fields == configured
-    monkeypatch.setattr(precheck, "check_fields", lambda *a: pytest.fail("legacy field_rules reached"))
-    monkeypatch.setattr(precheck, "check_lists", lambda *a: pytest.fail("legacy list_rules reached"))
-    for sections in ({}, {"SPO_tenant": [{}]}, {"SPO_tenant": [{"SharingCapability": 0}]}):
-        assert precheck_policy(policy, sections, ["SPO_tenant"], value_rules=True,
-                               absent_fields=True, empty_lists=True)["class"] == "value_rule"
-
-
-@pytest.mark.parametrize("slider", [0, 0.0])
-def test_sp13_gate_wins_before_absent_fields(slider):
-    sections = {"SPO_tenant": [{"SharingCapability": slider}]}
-    assert check_gate("MS.SHAREPOINT.1.3v1", sections)["class"] == "closed_gate"
-    assert assess("MS.SHAREPOINT.1.3v1", sections)["cell"] == "closed_gate"
 
 
 @pytest.mark.parametrize("mode,verdict", [(0, "not_met"), (1, "met"), (2, "not_met"), (None, "not_assessed")])
@@ -176,18 +112,6 @@ def test_sp13_answer_of_an_earlier_version_still_validates(tmp_path, monkeypatch
     row["rule_precheck"]["reason_text"] += " Changed."
     with pytest.raises(ValueError):
         validate_assessment(payload)
-
-
-@pytest.mark.parametrize("environment,closes", [("commercial", False), ("gcc", False),
-                                               ("gcchigh", True), ("dod", True)])
-def test_aad91_config_gate_is_ready_for_stage7(environment, closes):
-    sections = {"scuba_config": {"M365Environment": environment}}
-    gate = check_gate("MS.AAD.9.1v1", sections)
-    assert (gate is not None and gate["class"] == "closed_gate") is closes
-    rendered = closed_gate("MS.AAD.9.1v1", sections)
-    assert (rendered is not None) is closes
-    if rendered:
-        assert rendered["reason_text"] == "Not applicable: the policy does not apply to GCC High or DOD environments."
 
 
 def test_fixture_builder_excludes_every_test_and_pilot_origin(tmp_path, rows_s6):

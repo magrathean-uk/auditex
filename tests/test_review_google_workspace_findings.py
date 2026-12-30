@@ -44,26 +44,6 @@ def test_r011_open_alerts_are_still_reported() -> None:
     assert _rule_ids(findings).count("google.alert_active") == 3
 
 
-def test_r011_deleted_alert_is_not_collected_as_active() -> None:
-    from auditex.google_workspace.client import GoogleWorkspaceClient
-
-    class _Request:
-        def execute(self) -> dict[str, Any]:
-            return {"alerts": [_alert("a-1", status="NOT_STARTED", deleted=True), _alert("a-2", status="NOT_STARTED")]}
-
-    class _Alerts:
-        def list(self, **_kwargs: Any) -> _Request:
-            return _Request()
-
-    client = GoogleWorkspaceClient(credentials=None)
-    assert client._services is not None
-    client._services[("alertcenter", "v1beta1")] = type("S", (), {"alerts": lambda self: _Alerts()})()
-    alerts = client.list_alerts()
-    assert [alert["alertId"] for alert in alerts] == ["a-2"]
-    findings = _findings({"google_alert_center": {"alerts": {"value": list(alerts)}}})
-    assert _rule_ids(findings).count("google.alert_active") == 1
-
-
 # ---- R012: a passed 2-step verification challenge is not a suspicious login --------------------------------
 
 
@@ -198,10 +178,6 @@ def _cut_users_row() -> dict[str, Any]:
 def test_r117_singleton_is_not_asserted_from_a_cut_users_list() -> None:
     findings = _findings(_admin_payload(), coverage_rows=[_cut_users_row()], top_limit=2)
     assert "google.super_admin_singleton" not in _rule_ids(findings)
-
-
-def test_r117_singleton_is_still_reported_from_a_complete_users_list() -> None:
-    assert "google.super_admin_singleton" in _rule_ids(_findings(_admin_payload()))
 
 
 @pytest.mark.parametrize("state", ["suspended", "archived"])

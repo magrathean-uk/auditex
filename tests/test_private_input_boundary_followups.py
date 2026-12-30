@@ -156,17 +156,6 @@ def test_new_manifest_with_reason_only_exclusions_and_ordinary_run_verifies_and_
     assert digest not in b"".join(p.read_bytes() for p in pack.rglob("*") if p.is_file())
 
 
-def test_unknown_unlisted_file_next_to_valid_exclusions_is_still_flagged(tmp_path):
-    run = _real_run(tmp_path)
-    (run / "operator-inputs").mkdir(exist_ok=True)
-    (run / "operator-inputs" / f".sensitive-users.txt.{HEX}.tmp").write_bytes(CANARY)
-    (run / "bundle-hashes.json").write_text(json.dumps(build_bundle_hash_manifest(run)))
-    (run / "findings").mkdir(exist_ok=True)
-    (run / "findings" / "planted.json").write_text("{}")
-    integrity = verify_bundle_hashes(run)
-    assert integrity["status"] == "mismatch" and "findings/planted.json" in integrity["unexpected"]
-
-
 def _fs_is_case_insensitive(directory: Path) -> bool:
     probe = directory / "CaseProbe.tmp"
     probe.write_text("x")

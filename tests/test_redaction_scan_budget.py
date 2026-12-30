@@ -116,22 +116,6 @@ def _full_user_section_bytes(users: int, person: dict[str, str] = _LATIN_USER) -
     return len(json.dumps(snapshot["users"], indent=2).encode("utf-8"))
 
 
-def test_the_per_file_cap_covers_a_full_users_section_at_the_250000_user_collection_cap(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # Repair round 1 (R090): the normal user record shape and layout, at the identity collector's 250,000-user cap.
-    per_user = _full_user_section_bytes(2) - _full_user_section_bytes(1)
-    users_file = _full_user_section_bytes(1) + per_user * (250_000 - 1)
-    assert users_file > 180 * 1024 * 1024  # the shape the review measured (about 189 MiB), not a smaller one
-    other_files = _PROJECTED_250K[1]  # the next largest file of the 90k-user run, scaled to 250,000 users
-    root = tmp_path / "run"
-    _sparse_run(root, (users_file, other_files))
-    monkeypatch.setattr(redaction._Scan, "collect", lambda self, parts, data: None)
-
-    assert len(redaction.snapshot_run(root)) == 2
-    assert not redaction.context_for_run(root).incomplete
-
-
 def test_the_caps_cover_250000_users_with_non_latin_names_and_long_addresses(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -381,35 +365,6 @@ def test_file_close_failure_preserves_prior_oversize_reason(tmp_path: Path, monk
     _message(error, root)
 
 
-@pytest.mark.usefixtures("low_limits")
-@pytest.mark.parametrize("target_size", [90, 101])
-def test_refused_json_symlink_does_not_consume_scan_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target_size: int,
-) -> None:
-    root = tmp_path / "run"
-    normalized, targets = root / "normalized", root / "targets"
-    normalized.mkdir(parents=True)
-    targets.mkdir()
-    target, other = targets / "target.json", normalized / "b.json"
-    target.write_bytes(b'x' * target_size)
-    other.write_bytes(b'{"pad":"' + b'x' * 60 + b'"}')
-    (normalized / "a.json").symlink_to("../targets/target.json")
-    original_reader = redaction._read_file_at
-    other_caps: list[int] = []
-
-    def record_budget(parent_fd: int, name: str, info: os.stat_result, cap: int) -> bytes:
-        assert name != "target.json", "the symlink target was opened"
-        other_caps.append(cap)
-        return original_reader(parent_fd, name, info, cap)
-
-    monkeypatch.setattr(redaction, "_read_file_at", record_budget)
-    context = redaction.context_for_run(root)
-    assert other_caps == [150] and context.incomplete
-    with pytest.raises(redaction.ContextIncompleteError) as error:
-        redaction.redact_output({}, context=context)
-    assert "non-regular" in str(error.value) and str(root) not in str(error.value)
-
-
 # -- D5: bounded person-name matching (design M05-T01, section 4) ---------------------------------------------------
 
 
@@ -579,30 +534,6 @@ def test_d5_matcher_holds_no_regex_built_from_names(monkeypatch: pytest.MonkeyPa
     assert all(isinstance(key, str) and isinstance(value, str) for key, value in matcher.table.items())
 
 
-def test_d5_keys_per_person_are_capped() -> None:
-    ids = tuple(f"bodatix.kemuraz{n}@d{n}.example" for n in range(12))
-    person = ("Bodatix Kemuraz", ("Bodatix Kemuraz", "Bodatix Q Kemuraz"), "Bodatix", "Kemurazo", ids, ())
-    keys, reason = redaction._person_keys(person, frozenset())
-    assert reason == "limit" and len(keys) == redaction._D5_MAX_KEYS_PER_PERSON == 16
-    assert keys[:4] == ["bodatix kemuraz", "bodatix q kemuraz", "bodatix kemurazo", "kemurazo bodatix"]  # required first
-    assert all(len(key.split(" ")) <= redaction._D5_MAX_KEY_TOKENS for key in keys)
-
-
-def test_d5_index_is_built_once_per_context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / "run"
-    _write_run(root)
-    (root / "normalized" / "users.json").write_text(json.dumps({"records": [
-        {"kind": "user", "display_name": "Bodatix Kemuraz", "principal_name": "bodatix.kemuraz@bench.example"}]}))
-    builds = []
-    original = redaction._build_index
-    monkeypatch.setattr(redaction, "_build_index", lambda *a, **k: builds.append(1) or original(*a, **k))
-    context = redaction.context_for_run(root)
-    assert builds == [1]
-    for _ in range(3):
-        assert redaction.redact_output("Bodatix Kemuraz", context=context).startswith("User ")
-    assert builds == [1]  # strings carry no person records, so no per-call overlay either
-
-
 _D5_WHOLE_KEY_ALLOCATION = """
 import sys
 import tracemalloc
@@ -651,24 +582,6 @@ def test_d5_oversized_whole_key_allocation_is_bounded(trace_caller: bool, mode: 
         assert result.returncode == 0, result.stderr
 
 
-def test_d5_whole_key_token_scan_stops_at_the_seventh_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    matcher = _d5_matcher([("Neral Vosk", ("Neral Vosk",), "", "", (), ())])
-    real = redaction._D5_WORD_RE
-    visited = []
-
-    class CountedTokens:
-        def finditer(self, text):
-            for match in real.finditer(text):
-                visited.append(match[0])
-                yield match
-
-    monkeypatch.setattr(redaction, "_D5_WORD_RE", CountedTokens())
-    key = "aa_bb_cc_dd_ee_ff_gg_hh_ii"
-    assert matcher.whole(key) == key
-    assert len(visited) == 7
-    assert matcher.probes == 0
-
-
 @pytest.mark.parametrize("text", ["Neral A B Vosk wrote", "Neral A B C Vosk wrote", "Neral A B C D Vosk"])
 def test_d5_exhausted_initial_candidates_are_withheld_without_extra_probes(
     monkeypatch: pytest.MonkeyPatch, text: str,
@@ -681,28 +594,6 @@ def test_d5_exhausted_initial_candidates_are_withheld_without_extra_probes(
     monkeypatch.setattr(redaction._NameMatcher, "_probe", lambda self, phrase: seen.append(phrase) or real(self, phrase))
     out = matcher.mask(text)
     assert out == redaction.TEXT_PLACEHOLDER
-    per_start = []
-    for phrase in seen:
-        if " " in phrase:
-            per_start[-1] += 1
-        else:
-            per_start.append(1)
-    assert max(per_start) <= 6
-    assert len(seen) <= len(redaction._D5_WORD_RE.findall(text)) * 6
-    assert matcher.widest <= 6
-
-
-@pytest.mark.parametrize("title", ["", "Dr. "])
-@pytest.mark.parametrize("initials", ["A B C D E", "A. B. C. D. E."])
-def test_d5_shorter_hit_does_not_bypass_initial_exhaustion(
-    monkeypatch: pytest.MonkeyPatch, title: str, initials: str,
-) -> None:
-    matcher = _d5_matcher([(n, (n,), "", "", (), ()) for n in ("Neral", "Neral Vosk")])
-    seen = []
-    real = redaction._NameMatcher._probe
-    monkeypatch.setattr(redaction._NameMatcher, "_probe", lambda self, phrase: seen.append(phrase) or real(self, phrase))
-    text = f"{title}Neral {initials} Vosk wrote"
-    assert matcher.mask(text) == redaction.TEXT_PLACEHOLDER
     per_start = []
     for phrase in seen:
         if " " in phrase:

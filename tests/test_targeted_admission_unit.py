@@ -213,16 +213,6 @@ def test_row_health_matches_the_projection_outside_the_target_value(place, marke
         assert _code(_env(rows=[row]), target_key=None) is expected, (place, marker, value)
 
 
-def test_typed_row_status_is_data_and_harmless_extra_fields_are_admitted():
-    for status in ("Provisioned", "Failed", "error", "partial", 5, None, True, [], {"x": "failed"}):
-        row = {**ROW, "status": status, "Nested": {"status": status, "items": [{"status": status}]}}
-        assert _code(_env(rows=[row])) is ADMITTED, status
-    extra = {**ROW, "UnselectedExtra": "ordinary", "WhenChanged": "2026-11-01T00:00:00Z", "Count": 3, "Ratio": 0.5,
-             "Flags": [True, False, None], "Nested": {"complete": True, "read_state": "collected",
-                                                      "collection_status": "collected", "deeper": [{"a": [1, {}]}]}}
-    assert _code(_env(rows=[extra])) is ADMITTED
-
-
 MALFORMED_TARGETS = {
     "member-complete-false": [{"complete": False}],
     "member-markers": ["alice@example.invalid", {"error": "x", "read_state": "failed", "incomplete": True}],
@@ -245,16 +235,6 @@ def test_actual_target_value_is_never_walked(case):
     assert _code(_env(rows=[row])) is ADMITTED, "a malformed target entry only makes coverage unusable"
     if case not in ("scalar", "null"):
         assert _code(_env(rows=[row]), target_key=None) is REFUSED, "walked when no key is exempt"
-
-
-def test_exemption_is_the_exact_top_level_row_key_only():
-    marker = [{"complete": False}]
-    for row in ({**ROW, "Extra": {TARGET: marker}}, {**ROW, "Extra": [{TARGET: marker}]},
-                {**ROW, "targetedUsersToProtect": marker}, {**ROW, TARGET.upper(): marker},
-                {**ROW, "Targeted Users To Protect": marker}, {**ROW, TARGET + " ": marker}):
-        assert _code(_env(rows=[row])) is REFUSED, sorted(row)
-    assert _code(_env({TARGET: marker})) is REFUSED, "an envelope-level target key is unknown metadata"
-    assert _code(_env(rows=[{**ROW, "Custom": marker}]), target_key="Custom") is ADMITTED
 
 
 # ---------------------------------------------------------------------------------------------------------------

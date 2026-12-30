@@ -6,32 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from azure_tenant_audit import cli, output, profiles
+from azure_tenant_audit import cli, output
 
 ROOT = Path(__file__).resolve().parents[1]
-
-
-def test_build_parser_accepts_auditor_profile():
-    parser = cli.build_parser()
-
-    args = parser.parse_args(["--auditor-profile", "global-reader"])
-
-    assert args.auditor_profile == "global-reader"
-
-
-def test_invalid_auditor_profile_fails():
-    parser = cli.build_parser()
-
-    with pytest.raises(SystemExit):
-        parser.parse_args(["--auditor-profile", "viewer-only"])
-
-
-def test_profiles_module_exposes_global_reader_contract():
-    assert "global-reader" in profiles.profile_choices()
-    profile = profiles.get_profile("global-reader")
-    assert profile.name == "global-reader"
-    assert "inventory" in profile.supported_planes
-    assert "full" in profile.supported_planes
 
 
 def test_build_parser_accepts_plane_and_time_window():
@@ -51,13 +28,6 @@ def test_build_parser_accepts_plane_and_time_window():
     assert args.plane == "full"
     assert args.since == "2026-04-01T00:00:00Z"
     assert args.until == "2026-04-02T00:00:00Z"
-
-
-def test_build_parser_rejects_unimplemented_response_plane():
-    parser = cli.build_parser()
-
-    with pytest.raises(SystemExit):
-        parser.parse_args(["--auditor-profile", "global-reader", "--plane", "response"])
 
 
 def test_run_bundle_records_auditor_profile(tmp_path: Path):

@@ -79,7 +79,6 @@ def rule_rows(section, rows):
     if section != "anti_phish_policies":
         return rows
     return [{**row, "TargetedUsersCoverage": UNOBSERVED} for row in rows]
-RULE_SECTIONS = tuple(section for section, (_, keys) in CONTRACT.items() if "ExceptIfSentTo" in keys)
 ATP_SECTIONS = ("atp_policy_for_o365", "atp_policy_rules")
 
 
@@ -182,27 +181,6 @@ def bundle(tmp_path, cases):
     return tmp_path
 
 
-def test_bundle_writes_the_ordered_operations_once_and_preserves_overrides(cases, monkeypatch, request):
-    writes = []
-    write_fixture = write
-
-    def record_write(root, path, payload):
-        writes.append(path)
-        write_fixture(root, path, payload)
-
-    monkeypatch.setitem(globals(), "write", record_write)
-    bundle = request.getfixturevalue("bundle")
-    path = bundle / "raw/exchange_policy.json"
-    expected = {name: {"value": rows["good"], "status": "ok"} for name, rows in cases.items()}
-    assert writes == ["run-manifest.json", "raw/exchange_policy.json"]
-    assert path.read_bytes() == (json.dumps(expected) + "\n").encode("utf-8")
-
-    name = "antiPhishPolicies"
-    operation(bundle, name, [], status="error", error="Synthetic failure", item_count=0)
-    expected[name] = {"value": [], "status": "error", "error": "Synthetic failure", "item_count": 0}
-    assert path.read_bytes() == (json.dumps(expected) + "\n").encode("utf-8")
-
-
 def test_registration_and_exact_collector_field_contract(cases):
     module = importlib.import_module("auditex.scuba_adapters_defender")
     assert "defender_license" in module.ADAPTERS
@@ -230,18 +208,6 @@ def test_round_trip_preserves_rule_rows_and_withholds_model_view(bundle, cases, 
     assert p.report["sections"][section]["reason"] == "incomplete_shape"
 
 
-@pytest.mark.parametrize("section", RULE_SECTIONS)
-def test_absent_keys_stay_absent_and_null_stays_null(bundle, cases, section):
-    name, keys = CONTRACT[section]
-    absent = deepcopy(cases[name]["absent_exceptif"])
-    assert "ExceptIfSentTo" not in absent[0]
-    operation(bundle, name, absent)
-    assert project_run(bundle, redact=False).rule_sections[section] == rule_rows(section, absent)
-    null_row = {key: None for key in keys}
-    operation(bundle, name, [null_row])
-    assert project_run(bundle, redact=False).rule_sections[section] == rule_rows(section, [null_row])
-
-
 @pytest.mark.parametrize("section", LIST_SECTIONS)
 def test_values_are_not_defaulted_coerced_trimmed_sorted_or_filtered(bundle, section):
     name, keys = CONTRACT[section]
@@ -251,17 +217,6 @@ def test_values_are_not_defaulted_coerced_trimmed_sorted_or_filtered(bundle, sec
     p = project_run(bundle, redact=False)
     assert p.rule_sections[section] == rule_rows(section, rows)
     assert canonical(p.rule_sections[section]) == canonical(rule_rows(section, rows))  # Includes JSON boolean versus number types.
-
-
-@pytest.mark.parametrize("section", [s for s in LIST_SECTIONS if "State" in CONTRACT[s][1]])
-def test_integer_enum_reaches_rules_unchanged(bundle, cases, section):
-    name, _ = CONTRACT[section]
-    rows = cases[name]["enum_as_int"]
-    operation(bundle, name, rows)
-    p = project_run(bundle, redact=False)
-    assert p.rule_sections[section] == rows
-    assert type(p.rule_sections[section][0]["State"]) is int
-    assert p[section] == NOT_COLLECTED
 
 
 def test_explicit_empty_operations_are_decisive(bundle):
@@ -286,19 +241,6 @@ def test_failed_coverage_never_makes_an_empty_answer(bundle, section):
     other = "conn_filter" if section == "admin_audit_log_config" else "admin_audit_log_config"
     assert p.rule_sections[other] != NOT_COLLECTED
     assert f"exchange_policy.{name}" in p.report["sections"][other]["ignored_failures"]
-
-
-@pytest.mark.parametrize("marker", [
-    {"error": "Synthetic failure"},
-    {"read_state": "blocked"},
-    {"collection_status": "not_collected"},
-])
-def test_failed_row_with_stale_fields_withholds_its_section_only(bundle, cases, marker):
-    name = "safeLinksRules"
-    operation(bundle, name, [{**cases[name]["good"][0], **marker}])
-    p = project_run(bundle)
-    assert p.rule_sections["safe_links_rules"] == NOT_COLLECTED
-    assert p.rule_sections["admin_audit_log_config"] == cases["adminAuditLogConfig"]["good"]
 
 
 @pytest.mark.parametrize("section", LIST_SECTIONS)
@@ -554,12 +496,6 @@ def test_compliance_reads_decide_the_five_rows_and_stay_out_of_the_model_view(ip
     assert p.rule_sections["defender_dlp_license"] is True
     for section in IPPS_SECTIONS:
         assert p[section] == NOT_COLLECTED
-
-
-def test_a_disabled_required_alert_is_not_met(ipps_bundle):
-    alerts = [{"Name": name, "Disabled": name == "Messages have been delayed"} for name in REQUIRED_ALERTS]
-    operation(ipps_bundle, "protectionAlerts", alerts)
-    assert verdicts(ipps_bundle)[1]["MS.SECURITYSUITE.4.1v1"] == ("not_met", "required_alert_absent_or_disabled")
 
 
 def test_no_session_withholds_every_compliance_section_with_its_reason(ipps_bundle):

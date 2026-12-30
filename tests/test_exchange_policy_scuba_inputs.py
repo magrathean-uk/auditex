@@ -8,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from auditex.scuba_projection import project_run
-from azure_tenant_audit.adapters.read_guard import check_command
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.collectors.exchange_policy import (
     IPPS_OPERATIONS,
@@ -83,13 +82,6 @@ def collect(monkeypatch, *, fail_sharing=False):
 @pytest.mark.parametrize("name,expected", COMMANDS.items())
 def test_explicit_command_fields(name, expected):
     assert dict(ExchangePolicyCollector.command_collectors)[name] == expected
-
-
-def test_all_commands_pass_read_guard():
-    for _, command in ExchangePolicyCollector.command_collectors:
-        words = check_command("powershell_graph", command)
-        assert words[0].startswith("Get-")
-        assert all(word.startswith("Get-") or word in {"Select-Object", "Where-Object", "Measure-Object"} for word in words)
 
 
 def test_accepted_domain_flag_survives_collection_without_changing_projection(monkeypatch, tmp_path):

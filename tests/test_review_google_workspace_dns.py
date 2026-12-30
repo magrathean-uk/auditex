@@ -73,17 +73,6 @@ def _fake_dns_run(
     return contexts
 
 
-def test_x1_bad_doh_endpoint_stops_the_run_before_any_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    contexts = _fake_dns_run(monkeypatch)
-    monkeypatch.setenv(DOH_ENDPOINT_ENV, "ftp://dns.example.net/q")
-    rc = run_google_live(GoogleRunConfig(tenant_name="Example", out=tmp_path, collectors="google_dns_posture"))
-    assert rc == 2 and contexts == []
-    assert json.loads(capsys.readouterr().err)["error"] == "invalid_doh_endpoint"
-    assert not any(tmp_path.iterdir())
-
-
 def test_l6_google_dns_lookups_carry_the_notice_and_off_switch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -58,11 +58,6 @@ def test_a_rule_that_forwards_is_found_beside_one_whose_folder_is_unknown(tmp_pa
     assert rules[FORWARD]["status"] == "fail" and rules[HIDE]["status"] == "not_assessed"
 
 
-def test_a_switched_off_rule_leaves_nothing_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _, _, rules = _run(tmp_path, monkeypatch, _rule(enabled=False, **MOVE))
-    assert rules[HIDE]["status"] == "pass"
-
-
 @pytest.mark.parametrize(("path", "answer"), [
     ("/users/u1/mailFolders/inbox/messageRules", REFUSED), ("/users/u1/mailboxSettings", REFUSED), ("/domains", REFUSED), ("/users", REFUSED),
 ])

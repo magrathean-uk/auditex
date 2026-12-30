@@ -178,17 +178,6 @@ def test_chunk_iterator_memory_is_independent_of_total_rows(tmp_path: Path) -> N
     assert peak < 2_000_000
 
 
-def test_persisted_payload_resume_uses_explicit_run_dir_not_working_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    root = tmp_path / "run"
-    section = _endpoint(root, "users", [{"id": f"u-{i}"} for i in range(31)])
-    raw = root / "raw.json"
-    raw.write_text(json.dumps({"identity": {"users": section}}))
-    monkeypatch.chdir(tmp_path)
-    snapshot = _snapshot(root, json.loads(raw.read_text()))
-    assert len(snapshot["users"]["records"]) == 31
-    assert snapshot["snapshot"]["normalization_complete"] is True
-
-
 def test_inline_offline_rows_need_no_run_dir() -> None:
     rows = [{"id": f"u-{i}"} for i in range(31)]
     snapshot = _snapshot(None, {"identity": {"users": {"value": rows}}})

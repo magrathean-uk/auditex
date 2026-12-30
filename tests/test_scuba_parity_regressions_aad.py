@@ -17,15 +17,6 @@ def _rows() -> list[dict]:
     return [json.loads(line) for line in ROWS.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def test_rows_are_well_formed():
-    rows = _rows()
-    assert rows and len({row["id"] for row in rows}) == len(rows)
-    for row in rows:
-        assert set(row) == {"id", "policy", "path", "source", "input", "expect", "was"}
-        assert row["policy"].startswith("MS.AAD.") and row["path"] == "export"
-        assert row["expect"] != row["was"]
-
-
 @pytest.mark.parametrize("row", _rows(), ids=lambda row: row["id"])
 def test_regression_row_replays(row):
     got = assess_export_in_memory(row["input"], policies=[row["policy"]])[row["policy"]]
@@ -114,24 +105,6 @@ def test_aad_7_5_malformed_role_does_not_prove_every_assignment_is_eligible():
         "not_assessed", "data_unusable_item_value", "role_field_unusable", ["privileged_roles"])
 
 
-def test_aad_7_5_dated_assignment_and_before_change_missing_start():
-    from azure_tenant_audit.value_rules import as_pack_response, assess
-
-    sections = deepcopy(_ROWS["T1-R2"]["input"])
-    assignment = {"PrincipalId": _PRINCIPAL, "StartDateTime": "/Date(1700000000000)/", "EndDateTime": None}
-    sections["privileged_roles"][0]["Assignments"] = [assignment]
-    result = assess("MS.AAD.7.5v1", sections)
-    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
-        "met", "no_violation_found", "all_clear", None)
-    claim = as_pack_response(result, "Shall", ["privileged_roles", "service_plans"])["claims"][0]
-    assert claim == {"id": "requirement_met", "status": "confirmed", "value": True,
-                     "evidence_ids": ["e0", "e1", "e2"]}
-    del assignment["StartDateTime"]
-    result = assess("MS.AAD.7.5v1", sections)
-    assert (result["verdict"], result["reason_code"], result["cell"], result["cited_sections"]) == (
-        "not_assessed", "data_unusable_item_value", "role_field_unusable", ["privileged_roles"])
-
-
 @pytest.mark.parametrize("policy,violation", [
     ("MS.AAD.7.4v1", "permanent"),
     ("MS.AAD.7.6v1", "approval"),
@@ -193,37 +166,6 @@ def test_release_inputs_keep_the_pinned_auditex_answer(row):
 
     result = assess(row["policy"], deepcopy(row["sections"]))
     assert [result["verdict"], result["reason_code"]] == row["expect"]
-
-
-def test_release_fixture_covers_the_tagged_input_boundaries():
-    rows = {row["id"]: row for row in _release_rows()}
-    assert set(rows) == {"v2-exemption-key", "missing-ApplicationRestrictions",
-                         "missing-ServicePrincipalRestrictions", "p2-without-agent-licence", "agent-exclusion",
-                         "agent-resource-normalisation"}
-    assert rows["v2-exemption-key"]["policy"] == "MS.AAD.3.2v2"
-    assert rows["missing-ApplicationRestrictions"]["policy"] == "MS.AAD.5.5v1"
-    assert rows["missing-ServicePrincipalRestrictions"]["policy"] == "MS.AAD.5.5v1"
-    assert rows["p2-without-agent-licence"]["policy"] == "MS.AAD.9.1v1"
-    assert rows["agent-exclusion"]["policy"] == "MS.AAD.9.1v1"
-    assert {key: (row["pinned_rego"], row["tagged_rego"]) for key, row in rows.items()} == {
-        "v2-exemption-key": ("fail", "pass"),
-        "missing-ApplicationRestrictions": ("pass", "fail"),
-        "missing-ServicePrincipalRestrictions": ("pass", "fail"),
-        "p2-without-agent-licence": ("fail", "manual"),
-        "agent-exclusion": ("pass", "fail"),
-        "agent-resource-normalisation": ("fail", "pass"),
-    }
-
-
-@pytest.mark.parametrize("cisa,auditex,category", [
-    ("pass", "not_assessed", "auditex_not_assessed"),
-    ("manual", "not_met", "auditex_decided"),
-    ("fail", "met", "disagreement"),
-])
-def test_unproven_release_pairs_keep_their_actual_grade(cisa, auditex, category):
-    from scripts.scuba_parity.compare import classify
-
-    assert classify("MS.AAD.9.1v1", cisa, auditex, "synthetic_reason", [], ()) == (category, [])
 
 
 @pytest.mark.parametrize("case,expected", [

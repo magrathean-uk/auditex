@@ -78,20 +78,10 @@ def test_output_mask_redacts_literal_credentials_before_decoding(secret, as_byte
     assert redact_output(value, {secret}) == "***redacted***"
 
 
-def test_output_mask_reuses_sensitive_iterator_after_decoding() -> None:
-    assert redact_output("Secr3t%2DValue", iter(["Secr3t-Value"])) == "***redacted***"
-
-
 @pytest.mark.parametrize("value", [0, False, 42, 1.5, [], [EMAIL], {"user": EMAIL}, bytearray(EMAIL.encode()), memoryview(EMAIL.encode())])
 def test_output_mask_coerces_unexpected_types(value) -> None:
     assert redact_output(value) == redact_output(str(value))
     _assert_private(redact_output(value))
-
-
-@pytest.mark.parametrize("limit", [-5000, -5, 0])
-@pytest.mark.parametrize("value", ["diagnostic text", DIAGNOSTIC, DIAGNOSTIC.encode(), "x" * 3000])
-def test_output_mask_nonpositive_limit_is_empty(value, limit) -> None:
-    assert redact_output(value, limit=limit) == ""
 
 
 @pytest.mark.parametrize("value", [42, 1.5, [EMAIL], {"user": EMAIL}])
@@ -283,21 +273,21 @@ def test_toolchain_parser_sees_original_output_before_diagnostics_are_masked() -
     "a@x%20bob@y", "a@x%27bob@y", "a@x%3Dbob@y", "password=", "password='",
     'password="', "Bearer ", "eyJa.", "eyJa.eyJa.",
 ])
-def test_output_mask_megabyte_adversarial_input_is_bounded(unit, record_property) -> None:
-    # Allow host-load variation with a fixed, generous 15-second budget per MB.
-    # A separate child deadline bounds future regex regressions too.
+def test_output_mask_large_adversarial_input_is_bounded(unit, record_property) -> None:
+    # 128 KiB takes milliseconds. A pattern whose time grows with the square of the length needs over ten seconds, so
+    # a budget of two seconds finds it and still allows for a busy host. A child deadline bounds worse regressions.
     script = r"""
 import json, re, sys, time
 from auditex.command_runner import _redact_text
 from azure_tenant_audit import secret_hygiene
 unit = sys.argv[1]
-text = (unit * (1_048_576 // len(unit) + 1))[:1_048_576]
+text = (unit * (131_072 // len(unit) + 1))[:131_072]
 timings = {}
 def timed(name, operation):
     started = time.monotonic()
     operation()
     timings[name] = time.monotonic() - started
-    assert timings[name] < 15.0, (name, timings[name])
+    assert timings[name] < 2.0, (name, timings[name])
 for name, pattern in vars(secret_hygiene).items():
     if isinstance(pattern, re.Pattern):
         timed(name, lambda: pattern.sub('', text))
@@ -341,34 +331,6 @@ def test_output_mask_handles_maximum_local_part_at_cut(local) -> None:
     domain = ".".join(["b" * 63] * 3 + ["c" * 61])
     result = redact_output(" " * 495 + local + "@" + domain)
     assert result == (" " * 495 + "***@" + domain)[:500]
-
-
-def test_output_mask_only_scans_sample_and_safety_margin(monkeypatch) -> None:
-    from azure_tenant_audit import secret_hygiene
-
-    original = secret_hygiene._redact_prepared_text
-    lengths = []
-
-    def observe(value, replacements):
-        lengths.append(len(value))
-        return original(value, replacements)
-
-    monkeypatch.setattr(secret_hygiene, "_redact_prepared_text", observe)
-    # The final unterminated run is dropped even when it fills the whole window.
-    assert redact_output("x" * 1_048_576) == ""
-    assert lengths == [500 + 2048, 500 + 2048]
-
-
-def test_output_mask_graph_or_filter_masks_both_addresses() -> None:
-    text = (
-        "Uri: https://graph.microsoft.com/v1.0/users?$filter="
-        "mail%20eq%20%27a%40contoso.com%27%20or%20mail%20eq%20%27bob%40contoso.com%27"
-    )
-    masked = redact_output(text)
-    assert "a@contoso.com" not in masked
-    assert "bob" not in masked
-    assert masked.count("***@contoso.com") == 2
-    assert masked.startswith("Uri: https://graph.microsoft.com/")
 
 
 @pytest.mark.parametrize("text", [

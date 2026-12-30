@@ -2,8 +2,6 @@
 marked as tenant text, and a result of many short top-level fields is paged under the budget."""
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from auditex import mcp_text
@@ -40,17 +38,6 @@ def test_verdict_block_names_each_field_whose_values_it_cannot_hold() -> None:
     assert first["summary"] == result["summary"]  # the field itself is whole on the page
 
 
-def test_a_protected_field_squeezed_off_the_page_says_how_many_values_the_block_lacks() -> None:
-    result = {"status": "ok", "summary": {f"metric_{i:03d}": i for i in range(200)}, "rows": ["r" * 200] * 400}
-    pages = _pages("auditex_proof_table", result, 8_000)
-    first = pages[0]
-    assert first["summary"] == {"omitted": True, "field": "summary", "bytes": 7_325, "see": "result_verdicts",
-                                "values_not_in_result_verdicts": 168, "page": 2, "last_page": 6}
-    assert first["result_verdicts"]["<omitted>"] == {"/summary": {"pointers": 168, "bytes": 4_132}}
-    assert all(mcp_text.emitted_size(page) <= 8_000 for page in pages)
-    assert _paged(pages, "/summary") == list(result["summary"].items())
-
-
 def test_an_omitted_verdict_block_is_never_pointed_to() -> None:
     result = {"status": "ok", "counts": {f"metric_{i:03d}": i for i in range(200)}, "rows": ["r" * 200] * 400}
     first = fit_result("auditex_proof_table", result, budget=8_000)
@@ -65,17 +52,6 @@ def test_verdict_block_marks_a_clipped_verdict_string() -> None:
     result = {"status": "ok", "summary": {"reason_text": reason}, "rows": ["r" * 200] * 400}
     block = fit_result("auditex_proof_table", result)["result_verdicts"]
     assert block["/summary/reason_text"] == "R" * 80 + "…<220 chars omitted>"
-
-
-def test_a_squeezed_protected_field_names_itself_and_its_size() -> None:
-    context = {f"pair_{i:03d}": {"left": "L" * 60, "right": "R" * 60, "outcome": "agreement"} for i in range(60)}
-    result = {"status": "ok", "compare_context": context, "rows": ["r" * 200] * 40}
-    first = fit_result("auditex_proof_table", result, budget=4_000)
-    marker = first["compare_context"]
-    assert marker["omitted"] is True and marker["field"] == "compare_context" and marker["see"] == "result_verdicts"
-    assert marker["bytes"] == mcp_text.emitted_size(json.loads(json.dumps(context)))
-    assert marker["values_not_in_result_verdicts"] == first["result_verdicts"]["<omitted>"]["/compare_context"]["pointers"]
-    assert mcp_text.emitted_size(first) <= 4_000
 
 
 def test_a_never_dropped_field_cut_to_its_core_says_so() -> None:

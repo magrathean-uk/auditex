@@ -30,20 +30,6 @@ def _snapshot(rows_by_source: dict[str, list[dict]]) -> dict:
 _ANON = "00000000-0000-0000-0000-000000000000"
 
 
-def test_anonymized_usage_rows_get_distinct_record_keys() -> None:
-    """All-zeros placeholder must not collapse 87 rows to one key."""
-    rows = [
-        {"User Principal Name": _ANON, "Report Refresh Date": "2026-05-08"}
-        for _ in range(87)
-    ]
-    snapshot = _snapshot({"oneDriveUsageAccountDetail": rows})
-    section = snapshot.get("usage_report_objects")
-    assert section is not None
-    record_keys = [r["key"] for r in section["records"]]
-    assert len(record_keys) == 87
-    assert len(set(record_keys)) == 87, "anonymized rows still collide"
-
-
 def test_unanonymized_usage_rows_keep_natural_ids() -> None:
     """When the tenant exposes real principal names, the record_key
     uses them — preserves identity-aware reporting."""

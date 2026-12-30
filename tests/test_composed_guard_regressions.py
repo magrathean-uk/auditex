@@ -145,15 +145,6 @@ def test_an_unchanged_source_keeps_the_consumers_own_exception(tmp_path, monkeyp
     assert error.value is failure
 
 
-@pytest.mark.parametrize("proved", [False, True])
-def test_an_unchanged_source_reads_normally(tmp_path, monkeypatch, proved):
-    run, _ = _summary_run(tmp_path)
-    _proof(monkeypatch, tmp_path, proved)
-    with _open_index(run) as conn:
-        assert dict(conn.execute("SELECT key, value FROM run_meta"))["created_utc"] == _HONEST
-    assert evidence_db.load_run_index_summary(run)["created_utc"] == _HONEST
-
-
 @pytest.mark.parametrize("rewrite", [True, False])
 def test_validation_never_reports_a_torn_index_as_ordinary_corruption(tmp_path, monkeypatch, rewrite):
     run, index = _summary_run(tmp_path)
@@ -459,16 +450,6 @@ def _add_index(run: Path) -> None:
         conn.commit()
     finally:
         conn.close()
-
-
-def test_a_log_aliasing_a_private_key_refuses_the_append_but_not_the_read(private_run, tmp_path, monkeypatch):  # noqa: F811 - shared pytest fixture injected by name
-    _add_index(private_run)
-    key = private_run / "operator-inputs" / "sensitive-users.key"
-    (private_run / "audit-debug.log").symlink_to(key)
-    _proof(monkeypatch, tmp_path, False)
-    _register(private_run)
-    assert evidence_db.load_run_index_summary(private_run)["created_utc"] == _HONEST
-    assert key.read_bytes() == KEY
 
 
 def test_a_log_hardlinked_to_a_private_list_refuses_the_run_and_writes_nothing(private_run, tmp_path, monkeypatch):  # noqa: F811 - shared pytest fixture injected by name

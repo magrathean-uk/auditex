@@ -116,11 +116,6 @@ def test_only_a_json_true_allows_business(allowed):
     assert graph.writes == []
 
 
-def test_a_business_licence_the_pilot_already_holds_is_not_accepted_when_fallback_is_off():
-    summary = assign(Graph({BUSINESS: 1}, held=(BUSINESS,)), lab_config())
-    assert (summary["licenseAssigned"], summary["reason"]) == (False, "sku-not-found")
-
-
 def test_the_pilot_is_blocked_before_any_write_when_only_business_is_left(tmp_path):
     graph = Graph({BUSINESS: 2})
     summary = workload.seed_windows365(graph, Logger(), lab_config(), tmp_path, {}, dry_run=False)

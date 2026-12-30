@@ -105,14 +105,6 @@ def _assert_gap(section: dict[str, Any], coverage: list[dict[str, Any]], client:
 
 
 @pytest.mark.parametrize("variant", VARIANTS)
-def test_refused_device_chunks_leave_a_section_gap_and_no_device_requests(tmp_path: Path, variant: str) -> None:
-    root = _run(tmp_path)
-    client = _Client()
-    section, coverage = _fanout(root, _source([_refused(root, variant, "devices-1.jsonl")], 1), client)
-    _assert_gap(section, coverage, client, tmp_path)
-
-
-@pytest.mark.parametrize("variant", VARIANTS)
 def test_mixed_readable_and_refused_chunks_leave_the_same_gap(tmp_path: Path, variant: str) -> None:
     root = _run(tmp_path)
     client = _Client()

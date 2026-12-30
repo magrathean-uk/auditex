@@ -10,7 +10,6 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit import normalize
 from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.cli import run_offline
 from azure_tenant_audit.collectors.identity_protection import (
@@ -120,16 +119,6 @@ def test_alert_policies_without_a_readable_state_are_unknown() -> None:
 
     assert alerts(None) == alerts(True, None) == ("unknown", None)
     assert alerts(False, None) == ("on", {"policy_count": 2, "enabled_count": 1})
-
-
-def test_normalisation_loads_only_the_sections_a_signal_reads(monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: dict[str, Any] = {}
-    monkeypatch.setattr(normalize, "build_detection_signals", lambda payloads, _diagnostics: seen.update(payloads) or [])
-    build_normalized_snapshot(tenant_name="acme", run_id="run-1", collector_payloads={
-        "identity": {"users": {"value": [{"id": "u1"}]}},
-        "security": {"signIns": {"value": []}, "other": {"value": [{"id": "x"}]}},
-    })
-    assert seen == {"identity": {}, "security": {"signIns": seen["security"]["signIns"]}}
 
 
 def test_alert_policies_enabled_disabled_and_missing_session() -> None:

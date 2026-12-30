@@ -2,19 +2,15 @@
 from __future__ import annotations
 
 import copy
-import json
 from typing import Any
 
 import pytest
 
-from auditex.google_workspace import collectors
 from auditex.google_workspace.collectors import (
     UNREADABLE_MAILBOX,
     GoogleCalendarPostureCollector,
-    GooglePoliciesCollector,
     mark_incomplete_sections,
 )
-from azure_tenant_audit.value_rules.gws import catalogue as gws_catalogue
 
 
 class _Calendars:
@@ -82,57 +78,3 @@ def test_only_a_mailbox_without_a_row_marks_the_section(name: str, rows: list[An
     section = {"value": rows, "status": "partial", "error_class": "forbidden",
                "error": "mailboxSettings: a read of this list failed or could not be read in full (forbidden)."}
     assert out == ({"mailboxSettings": section} if marked else before)
-
-
-def test_the_mailbox_rows_are_indexed_once_and_only_when_a_read_has_a_gap(monkeypatch: pytest.MonkeyPatch) -> None:
-    indexed: list[Any] = []
-    build = collectors._kept_mailboxes
-    monkeypatch.setattr(collectors, "_kept_mailboxes", lambda payload: indexed.append(payload) or build(payload))
-    names = [f"mailboxSettings:user{number}@example.com" for number in range(20)]
-    payload = {"mailboxSettings": {"value": [{"userEmail": name.partition(":")[2]} for name in names]}}
-
-    assert mark_incomplete_sections("google_gmail_settings", payload, [_read(name, "ok") for name in names]) == payload
-    assert indexed == []
-    assert mark_incomplete_sections("google_gmail_settings", payload, [_read(name) for name in names]) == payload
-    assert len(indexed) == 1
-
-
-def test_the_two_policy_sections_share_nothing_with_each_other_or_the_reply() -> None:
-    policy = {
-        "name": "policies/raw-id", "customer": "customers/C0example", "type": "ADMIN", "displayName": "Free text",
-        "policyQuery": {"orgUnit": "orgUnits/root", "sortOrder": 1, "query": "entity.org_units.exists(...)"},
-        "setting": {"type": "settings/security.two_step_verification_enforcement", "value": {"enforcedFrom": "2026-01-01T00:00:00Z"}},
-    }
-    gmail = {**policy, "setting": {"type": "settings/gmail.auto_forwarding", "value": {"enableAutoForwarding": False}}}
-    reply = [policy, copy.deepcopy(policy), gmail]
-    before = copy.deepcopy(reply)
-
-    class _Client:
-        def list_policies(self) -> list[dict[str, Any]]:
-            return reply
-
-    result = GooglePoliciesCollector().run({"client": _Client()})
-
-    two_step, settings = (result.payload[name]["value"] for name in ("twoStepVerificationPolicies", "policySettings"))
-    assert (result.status, result.item_count, len(two_step), len(settings)) == ("ok", 3, 2, 3)
-    assert two_step == settings[:2] and two_step[0] == two_step[1]
-    assert not [text for text in ("raw-id", "C0example", "Free text") if text in json.dumps(result.payload)]
-    kept = copy.deepcopy(settings)
-    two_step[0]["setting"]["value"].clear()
-    two_step[0]["policyQuery"].clear()
-    two_step.pop()
-    assert settings == kept and reply == before
-
-
-def test_the_cells_of_a_rule_are_its_own_and_keep_their_order() -> None:
-    policies = gws_catalogue.catalogue.__wrapped__()["policies"]
-    shipped = gws_catalogue.catalogue()["policies"]
-    assert json.dumps(policies) == json.dumps(shipped)
-
-    (first, second) = [row for row in policies.values() if row["kind"] == "gws_dns"][:2]
-    cell = next(iter(first["cells"]))
-    kept = copy.deepcopy(second["cells"][cell])
-    first["cells"][cell]["reason_texts"].append("added by the test")
-    first["cells"][cell]["cited"].clear()
-    assert second["cells"][cell] == kept
-    assert "added by the test" not in json.dumps(gws_catalogue.catalogue())

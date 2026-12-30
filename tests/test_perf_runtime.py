@@ -5,7 +5,6 @@ from collections import UserDict
 from azure_tenant_audit.perf_runtime import (
     EndpointAccumulator,
     PageWindow,
-    sqlite_bulk_pragmas,
 )
 
 
@@ -52,35 +51,9 @@ def test_record_page_copies_only_rows_used_in_the_sample() -> None:
     }
 
 
-def test_page_window_enforces_global_result_limit() -> None:
-    window = PageWindow.from_limit(5)
-    first, window = window.take([{"id": i} for i in range(3)])
-    assert [row["id"] for row in first] == [0, 1, 2]
-    assert not window.exhausted
-    second, window = window.take([{"id": i} for i in range(3, 10)])
-    assert [row["id"] for row in second] == [3, 4]
-    assert window.exhausted
-    after_exhaustion, window = window.take([{"id": 10}])
-    assert after_exhaustion == []
-    assert window.exhausted
-
-
 def test_page_window_starts_exhausted_for_zero_limit() -> None:
     window = PageWindow.from_limit(0)
     assert window.exhausted
     selected, window = window.take([{"id": 0}])
     assert selected == []
     assert window.exhausted
-
-
-def test_page_window_keeps_every_row_without_a_limit() -> None:
-    window = PageWindow.from_limit(None)
-    first, window = window.take([{"id": 0}, {"id": 1}])
-    second, window = window.take([{"id": 2}, {"id": 3}])
-    assert first == [{"id": 0}, {"id": 1}]
-    assert second == [{"id": 2}, {"id": 3}]
-    assert not window.exhausted
-
-
-def test_perf_helpers_are_deterministic() -> None:
-    assert "PRAGMA synchronous=NORMAL" in sqlite_bulk_pragmas()

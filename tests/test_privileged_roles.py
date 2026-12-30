@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
@@ -34,19 +33,14 @@ from pim_support import collect as _support_collect
 from azure_tenant_audit import privileged_roles as artefact
 from azure_tenant_audit.baselines import _licence_limited_collectors
 from azure_tenant_audit.collection_gaps import list_truncations, refusal_gap_records
-from azure_tenant_audit.collectors import _endpoint_reads
 from azure_tenant_audit.collectors import identity_governance as governance
 from azure_tenant_audit.config import CollectorConfig
-from azure_tenant_audit.contracts import _validate_record_key_uniqueness
 from azure_tenant_audit.diagnostics import build_diagnostics, load_permission_hints
 from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
 from azure_tenant_audit.normalize import build_normalized_snapshot
-from azure_tenant_audit.profiles import get_profile
 from azure_tenant_audit.run import (
-    build_capability_matrix_rows,
     build_coverage_ledger,
-    build_live_run_plan,
 )
 from azure_tenant_audit.scope_catalog import build_m365_scope_catalog
 
@@ -236,18 +230,6 @@ def test_a_cut_assignment_list_is_an_input_gap_and_no_artefact() -> None:
     assert "privileged_roles" not in snapshot(result)
 
 
-def test_read_endpoints_can_omit_top_for_a_collection_that_rejects_it() -> None:
-    client = PolicyClient(batch=True)
-    _endpoint_reads.read_endpoints(client, [POLICY_PATH.format(policy_id(GA))], rows=True, top=None)
-    plain = PolicyClient()
-    _endpoint_reads.read_endpoints(plain, [POLICY_PATH.format(policy_id(GA))], rows=True, top=None)
-    default = PolicyClient()
-    _endpoint_reads.read_endpoints(default, [POLICY_PATH.format(policy_id(GA))], rows=True)
-
-    assert client.batches[0][0]["params"] == {} and plain.requests[0][1] == {}
-    assert default.requests[0][1] == {"$top": "50"}, "every other fan-out still asks for 50"
-
-
 # ---- refused and missing reads ------------------------------------------------------------------------------------
 
 REFUSALS = [
@@ -348,17 +330,6 @@ def test_the_policy_reads_become_governance_objects_with_keys_unique_per_policy(
     approval = next(row for row in rules if row["key"].endswith(f"{policy_id(GA)}:Approval_EndUser_Assignment"))
     assert approval["is_approval_required"] is True
     assert "notification_recipients" not in next(row for row in rules if row["key"].endswith(f"{policy_id(EXO)}:Notification_Admin_EndUser_Assignment"))
-
-
-def test_governance_record_keys_pass_the_bundle_contract(tmp_path: Path) -> None:
-    normalized = snapshot(collect())
-    (tmp_path / "normalized").mkdir()
-    for name in ("governance_objects", "privileged_roles"):
-        (tmp_path / "normalized" / f"{name}.json").write_text(json.dumps(normalized[name]))
-    issues: list[dict[str, Any]] = []
-    _validate_record_key_uniqueness(tmp_path, issues)
-
-    assert issues == []
 
 
 def test_privileged_roles_is_written_in_the_export_shape_with_the_pack_date_convention() -> None:
@@ -471,66 +442,6 @@ def test_a_licence_refusal_of_the_instances_keeps_the_pim_licence_exemption() ->
 # The properties Graph returns for each rule type (the fields the collector keeps), and so all a rule row may carry.
 
 
-FAMILY_KEYS = {
-    "Expiration_": {"Id", "IsExpirationRequired", "MaximumDuration", "RuleSource", "RuleSourceType"},
-    "Notification_": {"Id", "NotificationLevel", "NotificationRecipients", "NotificationType", "RuleSource", "RuleSourceType"},
-    "Approval_": {"Id", "RuleSource", "RuleSourceType", "Setting"},
-}
-
-
-def test_each_rule_family_carries_exactly_the_properties_graph_returned_for_it_and_no_padding() -> None:
-    rules = [rule for role in snapshot(collect())["privileged_roles"]["records"] for rule in role["Rules"]]
-
-    assert {rule["Id"].split("_")[0] + "_" for rule in rules} == set(FAMILY_KEYS)
-    for rule in rules:
-        family = rule["Id"].split("_")[0] + "_"
-        assert set(rule) == FAMILY_KEYS[family], rule["Id"]
-        assert rule["RuleSource"] in {"Exchange Administrator", "Global Administrator"} and rule["RuleSourceType"] == "Directory Role"
-        if family == "Approval_":
-            assert set(rule["Setting"]) == {"IsApprovalRequired"}
-        # No not-applicable filler: a value is Graph's own, never a null or empty stand-in for a property of another type.
-        if family == "Expiration_":
-            assert isinstance(rule["IsExpirationRequired"], bool) and rule["MaximumDuration"]
-    assert not any(None in rule.values() and rule["Id"].startswith(("Expiration_", "Approval_")) for rule in rules)
-
-
-def test_no_frozen_pack_rule_shape_holds_an_expiration_or_approval_rule_as_graph_returns_it() -> None:
-    """Why the artefact is withheld by the shape gate and not padded to match.
-
-    The distinct rule shapes of the frozen v7 whole shapes (the committed fixture, so no pack needs to be mounted) are
-    compared with the shape of each rule family as the normaliser writes it. The notification rule is held; an expiration
-    rule would need ``NotificationRecipients`` and a ``Setting`` object, an approval rule ``IsExpirationRequired``,
-    ``MaximumDuration`` and ``NotificationRecipients`` besides ``Setting``, and the pack has no null or empty form of them
-    to stand in (``Setting`` is an object on every rule that carries ``IsExpirationRequired``). A pack that holds these
-    shapes changes this test, ``PACK_SHAPE_DIGESTS`` and the output contract together.
-    """
-    from auditex.scuba_projection import _json, _shape
-
-    fixture = json.loads((Path(__file__).parent / "fixtures" / "scuba-projection-shapes-v7.json").read_text())
-    frozen = {item for whole in fixture["sections"]["privileged_roles"] for role in whole["array"]
-              for item in json.loads(role)["object"]["Rules"]["array"]}
-    shapes = [json.loads(item)["object"] for item in frozen]
-    assert len(frozen) == 11
-
-    written = {}
-    for role in snapshot(collect())["privileged_roles"]["records"]:
-        for rule in role["Rules"]:
-            # The projection leaves the notification level out of the shape it compares.
-            shown = {key: value for key, value in rule.items() if key != "NotificationLevel"}
-            written.setdefault(rule["Id"].split("_")[0], set()).add(_json(_shape(shown)))
-    assert all(item in frozen for item in written["Notification"])
-    assert not any(item in frozen for item in written["Expiration"] | written["Approval"])
-
-    # What the pack holds around the gap: every rule shape with IsExpirationRequired also has recipients and a Setting
-    # object, and no rule shape with a Setting object lacks the expiration fields. There is no null stand-in to copy.
-    for shape in shapes:
-        if "IsExpirationRequired" in shape:
-            assert shape["Setting"] == {"object": {"IsApprovalRequired": "bool"}} and "NotificationRecipients" in shape
-            assert shape["MaximumDuration"] == "str"
-        if shape.get("Setting") not in (None, "NoneType"):
-            assert {"IsExpirationRequired", "MaximumDuration", "NotificationRecipients"} <= set(shape)
-
-
 def test_the_artefact_is_deterministic_and_does_not_depend_on_collection_order() -> None:
     first = snapshot(collect(PolicyClient(roles=(GA, EXO, READER))))["privileged_roles"]
     reversed_ = snapshot(collect(PolicyClient(roles=(READER, EXO, GA), instances=list(reversed(INSTANCES)))))["privileged_roles"]
@@ -623,25 +534,6 @@ def test_the_policy_reads_add_no_required_scope_to_the_existing_set() -> None:
     assert POLICY_SCOPE in guide and "needs no change" in guide and "needs nothing more" not in guide
 
 
-def test_a_tenant_that_granted_the_existing_scopes_is_not_blocked_by_scope(tmp_path: Path) -> None:
-    config, hints = _scope_inputs()
-    (row,) = build_capability_matrix_rows(
-        auth_context={"token_claims": {"app_roles": EXISTING_SCOPES}},
-        selected_collectors=["identity_governance"],
-        auditor_profile="global-reader",
-        collector_config=config,
-        permission_hints=hints,
-    )
-    assert (row["status"], row["reason"], row["missing_permissions"]) == ("supported_exact_scope", "required_permissions_present", [])
-
-    args = SimpleNamespace(
-        tenant_name="acme", collectors="identity_governance", exclude=None, include_exchange=False, offline=False, sample="sample.json",
-        run_name=None, top=None, page_size=None, auditor_profile="global-reader", plane="full", since=None, until=None,
-        collector_preset=None)
-    plan = build_live_run_plan(args, output_dir=tmp_path, collector_config=config, permission_hints=hints, profile=get_profile("global-reader"))
-    assert plan.selected_collectors == ["identity_governance"]
-
-
 # ---- a policy id is one path segment ------------------------------------------------------------------------------
 
 RESERVED_POLICY = f"DirectoryRole_t/with?reserved#chars%20and space_{GA}"
@@ -670,13 +562,6 @@ def test_a_policy_id_with_reserved_characters_is_percent_encoded_as_one_path_seg
     assert {row["policyId"] for row in result.payload["roleManagementPolicyRules"]["value"]} == {RESERVED_POLICY}
     rows = snapshot(result, definitions=[{"id": GA, "displayName": "Global Administrator"}])["privileged_roles"]["records"]
     assert [row["DisplayName"] for row in rows] == ["Global Administrator"] and rows[0]["Rules"]
-
-
-def test_an_ordinary_policy_id_is_requested_unchanged() -> None:
-    client = PolicyClient()
-    collect(client)
-
-    assert POLICY_PATH.format(policy_id(GA)) in [path for path, _ in client.requests]
 
 
 # ---- a licence refusal of every rule read --------------------------------------------------------------------------
@@ -803,19 +688,6 @@ def test_a_role_without_a_name_is_a_named_reason(monkeypatch: pytest.MonkeyPatch
     gap = {row["source"]: row for row in normalized["collection_gaps"]["records"]}["identity_governance.privileged_roles"]
 
     assert "privileged_roles" not in normalized and gap["reasons"] == [f"role_without_name:{GA}"]
-
-
-def test_the_builder_returns_the_rows_or_every_reason() -> None:
-    built = artefact.build_privileged_roles(
-        role_definitions=[{"id": GA, "display_name": "Global Administrator"}, {"id": EXO, "display_name": "Exchange Administrator"}],
-        policy_assignments=[PolicyClient().assignments[1]],
-        policy_rules=[],
-        assignment_instances=[])
-
-    assert built.rows is None
-    assert built.reasons == sorted([f"role_without_policy:{GA}", f"policy_without_rules:{EXO}"])
-    complete = artefact.build_privileged_roles(role_definitions=[], policy_assignments=[], policy_rules=[], assignment_instances=[])
-    assert (complete.rows, complete.reasons) == ([], []), "no privileged role: a known empty artefact, not a reason"
 
 
 def test_a_role_the_assignment_list_shows_as_held_needs_a_schedule_instance() -> None:

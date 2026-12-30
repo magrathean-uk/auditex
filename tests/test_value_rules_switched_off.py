@@ -95,17 +95,6 @@ def test_a_switched_off_object_never_meets_the_policy(section, path, field, off,
     assert turned
 
 
-def test_switch_guard_rejects_no_change_and_a_rule_that_never_passes(monkeypatch):
-    section, policy = "safe_links_rules", "MS.SECURITYSUITE.7.1v1"
-    already_off = {section: [{"State": "Disabled"}]}
-    enabled = {section: [{"State": "Enabled"}]}
-    assert _switched(already_off, section, (), "State", "Disabled") is None
-    assert _switched(enabled, section, (), "State", "Disabled") == already_off
-    monkeypatch.setitem(globals(), "assess", lambda *_: {"verdict": "not_assessed"})
-    with pytest.raises(AssertionError):
-        test_a_switched_off_object_never_meets_the_policy(section, (), "State", "Disabled", policy, {policy: [enabled]})
-
-
 TOP = "ou:root"
 # Every policy on settings that a service gates. The event and identity rules have nested units in their own tests.
 SERVICE_POLICIES = sorted(

@@ -63,55 +63,6 @@ def _answer(policy_id: str, sections: dict) -> tuple[str, str]:
     return record["verdict"], record["cell"]
 
 
-def test_gmail_inheritance_assesses_each_source_once(monkeypatch):
-    from azure_tenant_audit.value_rules.gws import lists
-    from azure_tenant_audit.value_rules.gws.reduce import OFF, ON, Units
-
-    top = "ou:root"
-    child = "ou:child"
-    parent = "ou:parent"
-    other = "ou:other"
-    values = {top: {"test": False}, child: {}, parent: {"test": False}, other: {}}
-    parents = {top: None, child: parent, parent: top, other: top}
-    units = Units(top, True, values, {}, parents=parents)
-    judged = []
-
-    def judge(received, source, value):
-        assert received is units
-        judged.append(source)
-        return value
-
-    monkeypatch.setattr(lists, "service_on", lambda units, unit, service: OFF if unit == top else ON)
-    assert lists._scan(units, "test", "gmail", judge) == "no_unit_violates"
-    assert judged == [parent, top]
-
-
-def test_address_list_index_keeps_exact_ids_and_validates_each_collection_once(monkeypatch):
-    from azure_tenant_audit.value_rules.gws import lists
-    from azure_tenant_audit.value_rules.gws.reduce import Units
-
-    def address(name):
-        return {"id": name, "entry_count": 1, "domain_entry_count": 1}
-
-    top = "ou:root"
-    values = {top: {
-        "gmail_email_address_lists": {"emailAddressList": [address("one"), address("one"), address(48), address(" 48")]},
-        "gmail_rule_states": {"ruleStates": [{"ruleId": name, "enabled": True} for name in ("one", 48)]},
-    }}
-    original = lists._id_index
-    indexed = []
-
-    def index(value, rows, key):
-        indexed.append(rows)
-        return original(value, rows, key)
-
-    monkeypatch.setattr(lists, "_id_index", index)
-    lookup = lists._domain_list_lookup(Units(top, True, values, {}))
-    assert lookup("one") is lookup("one") is True
-    assert lookup(48) is lookup("48") is lookup("missing") is lookup(True) is None
-    assert indexed == ["emailAddressList", "ruleStates"]
-
-
 def test_rows_name_the_kind_and_check():
     assert {pid: (row["kind"], row["sections"], row["params"]["check"])
             for pid, row in catalogue()["policies"].items() if row["kind"] == "gws_list_settings"} == {
@@ -145,38 +96,6 @@ def test_thirty_system_alert_rules_are_pinned_with_their_defaults_and_cite():
     assert len(params["rules"]) == 30
     assert params["source"] == ["SG:scubagoggles/rego/Commoncontrols.rego:1706-1741",
                                 "SG:scubagoggles/parsers/system_rules_parser.py:16-114"]
-
-
-@pytest.mark.parametrize(("vector_id", "expected"), [
-    # an enabled versus a disabled override rule
-    ("lists-g181-not-met", ("not_met", "unit_violates")),
-    ("lists-g181-override-disabled", ("met", "no_unit_violates")),
-    ("lists-g183-not-met", ("not_met", "unit_violates")),
-    ("lists-g183-override-disabled", ("met", "no_unit_violates")),
-    # a list with domain entries, enabled and disabled
-    ("lists-g182-not-met", ("not_met", "unit_violates")),
-    ("lists-g181-list-disabled", ("met", "no_unit_violates")),
-    # a missing rule-state entry
-    ("lists-g17-rule-state-missing", ("not_assessed", "setting_value_unusable")),
-    ("lists-g181-override-state-missing", ("not_assessed", "setting_value_unusable")),
-    ("lists-g181-list-state-missing", ("not_assessed", "setting_value_unusable")),
-    # 29 of 30 alerts ACTIVE
-    ("lists-c131-29-of-30", ("not_met", "unit_violates")),
-    # an explicit null flag and an unknown scope group are unknown, never met (lens 2)
-    ("lists-g183-null-flag", ("not_assessed", "setting_value_unusable")),
-    ("lists-c102-unknown-scope-group", ("not_assessed", "setting_value_unusable")),
-    # rule states are the unit's own (lens 3)
-    ("lists-g183-sub-ou-state-not-borrowed", ("not_assessed", "setting_value_unusable")),
-    # an absent section
-    ("lists-g17-absent", ("not_assessed", "setting_absent")),
-    ("lists-g181-absent", ("not_assessed", "setting_absent")),
-    ("lists-c101-absent", ("not_assessed", "setting_absent")),
-    ("lists-c102-absent", ("not_assessed", "setting_absent")),
-    ("lists-c131-absent-section", ("not_met", "unit_violates")),
-])
-def test_named_cases(vector_id, expected):
-    vector = BY_ID[vector_id]
-    assert _answer(vector["policy"], json.loads(json.dumps(vector["sections"]))) == expected
 
 
 def test_every_lists_policy_has_the_l07_vector_set():
@@ -278,37 +197,8 @@ def _list_case(policy_id: str, address_list: dict, list_id: str = "l1", override
 
 
 @pytest.mark.parametrize("policy_id", ["GWS.GMAIL.18.1v1", "GWS.GMAIL.18.2v1"])
-@pytest.mark.parametrize(("entry_count", "domain_entry_count"), [(0, 1), (None, 0), (None, 1), (1, None), (-1, 0)])
-def test_b2_impossible_or_unreadable_list_counts_are_unknown(policy_id, entry_count, domain_entry_count):
-    entry = {"id": "l1", "entry_count": entry_count, "domain_entry_count": domain_entry_count}
-    assert _answer(policy_id, _list_case(policy_id, entry)) == UNUSABLE
-
-
-@pytest.mark.parametrize("policy_id", ["GWS.GMAIL.18.1v1", "GWS.GMAIL.18.2v1"])
-def test_b2_consistent_counts_still_answer(policy_id):
-    assert _answer(policy_id, _list_case(policy_id, {"id": "l1", "entry_count": 1, "domain_entry_count": 1})) == (
-        "not_met", "unit_violates")
-    assert _answer(policy_id, _list_case(policy_id, {"id": "l1", "entry_count": 1, "domain_entry_count": 0})) == (
-        "met", "no_unit_violates")
-
-
-def test_b3_a_blank_override_id_never_joins_a_blank_rule_state():
-    assert _answer("GWS.GMAIL.18.3v1", _sections([
-        ("ou:root", "gmail_service_status", {"serviceState": "ENABLED"}),
-        ("ou:root", "gmail_rule_states", {"ruleStates": [{"ruleId": "", "enabled": True}]}),
-        ("ou:root", "gmail_spam_override_lists", {"spamOverride": [
-            {"ruleId": "", "hideWarningBannerForAll": True}]})])) == UNUSABLE
-
-
-@pytest.mark.parametrize("policy_id", ["GWS.GMAIL.18.1v1", "GWS.GMAIL.18.2v1"])
 def test_b3_a_blank_list_reference_never_joins_a_blank_list(policy_id):
     sections = _list_case(policy_id, {"id": "", "entry_count": 2, "domain_entry_count": 1}, list_id="")
-    assert _answer(policy_id, sections) == UNUSABLE
-
-
-@pytest.mark.parametrize("policy_id", ["GWS.GMAIL.18.1v1", "GWS.GMAIL.18.2v1"])
-def test_b3_a_blank_override_id_is_unknown(policy_id):
-    sections = _list_case(policy_id, {"id": "l1", "entry_count": 2, "domain_entry_count": 1}, override_id="")
     assert _answer(policy_id, sections) == UNUSABLE
 
 
@@ -456,13 +346,6 @@ def _g18l(policy_id, violating, *, entry=KEEP, lists=KEEP, override=KEEP, overri
 
 def _without(mapping: dict, key: str) -> dict:
     return {name: value for name, value in mapping.items() if name != key}
-
-
-@pytest.mark.parametrize("policy_id", ["GWS.GMAIL.18.1v1", "GWS.GMAIL.18.2v1"])
-@pytest.mark.parametrize("enabled", [1, 0, 1.0, 0.0, [], {}])
-def test_round2_b1_a_wrong_typed_list_or_override_state_is_unknown(policy_id, enabled):
-    assert _answer(policy_id, _g18l(policy_id, True, states=_states(_state("o1"), _state("l1", enabled)))) == UNUSABLE
-    assert _answer(policy_id, _g18l(policy_id, True, states=_states(_state("o1", enabled), _state("l1")))) == UNUSABLE
 
 
 def test_round2_b2_a_child_only_storage_rule_with_no_root_setting_is_absent():

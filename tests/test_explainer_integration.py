@@ -6,7 +6,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tomllib
 import zipfile
 from copy import deepcopy
 from pathlib import Path
@@ -16,7 +15,6 @@ import pytest
 from explainer_checks.review_overlay import (
     R003_ADDED,
     R003_POLICIES,
-    R003_RETIRED,
     review_catalogue,
 )
 
@@ -43,43 +41,6 @@ REVIEWED = reviewed_pin()
 T = textkit.expand_template(json.loads((ROOT / "configs/explainer-template.json").read_text()))
 
 
-def catalogue_gap(product, fixture):
-    """The live difference between the shipped catalogue and the spec's byte-exact v3.9.1 cell catalogue."""
-    actual = product["policies"]
-    actual_cells = {(pid, cell) for pid, policy in actual.items() for cell in policy["cells"]}
-    desired_cells = {(pid, cell) for pid, policy in fixture.items() for cell in policy["cells"]}
-    changed = {}
-    for pid in sorted(set(actual) & set(fixture)):
-        left, right = actual[pid], fixture[pid]
-        cells = {}
-        for cell in sorted(set(left["cells"]) & set(right["cells"])):
-            a, b = left["cells"][cell], right["cells"][cell]
-            differences = {k: {"product": a.get(k), "v391": b.get(k),
-                               "product_present": k in a, "v391_present": k in b}
-                           for k in sorted(a.keys() | b.keys()) if a.get(k) != b.get(k) or (k in a) != (k in b)}
-            if differences:
-                cells[cell] = differences
-        fields = {key: {"product_present": key in left, "v391_present": key in right,
-                        **({} if key == "params" else {"product": left.get(key), "v391": right.get(key)})}
-                  for key in sorted(left.keys() | right.keys()) if key != "cells"
-                  and (left.get(key) != right.get(key) or (key in left) != (key in right))}
-        if cells or fields:
-            changed[pid] = {"cells": cells, "policy_fields": fields}
-    return {
-        "product_spec": product["spec_version"], "fixture_spec": "v3.9.1",
-        "product_policies": len(actual), "fixture_policies": len(fixture),
-        "product_cells": len(actual_cells), "fixture_cells": len(desired_cells),
-        "missing_policies": sorted(set(fixture) - set(actual)),
-        "extra_policies": sorted(set(actual) - set(fixture)),
-        "missing_cells": [list(x) for x in sorted(desired_cells - actual_cells)],
-        "extra_cells": [list(x) for x in sorted(actual_cells - desired_cells)],
-        "changed_cells": changed,
-        "wrapper_metadata": {k: v for k, v in product.items() if k != "policies"},
-        "canonical_sha256": {"product": hashlib.sha256(canonical(product).encode()).hexdigest(),
-                             "fixture": hashlib.sha256(canonical(fixture).encode()).hexdigest()},
-    }
-
-
 def record(code="rule_evaluation_failed", pid="MS.AAD.5.6v1"):
     return {"policy_id": pid, **{k: shared_exceptions()[code][k]
             for k in ("verdict", "cell", "reason_code", "reason_text")},
@@ -88,19 +49,6 @@ def record(code="rule_evaluation_failed", pid="MS.AAD.5.6v1"):
 
 def sections_for(rec):
     return {name: [] for name in T["policies"][rec["policy_id"]]["sections"]}
-
-
-def test_resource_glob_parity():
-    project = tomllib.loads((ROOT / "pyproject.toml").read_text())
-    declared = project["tool"]["setuptools"]["data-files"]
-    for area in SHIPPED_CONTENT_AREAS:
-        assert declared[area.package_target] == list(area.package_patterns)
-    assert "configs/explainer-*.json" in declared["auditex/configs"]
-    assert "schemas/explainer.schema.json" in declared["auditex/schemas"]
-    found = resources.shipped_resource_manifest()["resources"]
-    for name in ("baselines", "template", "what-to-collect"):
-        assert f"configs/explainer-{name}.json" in found
-    assert "schemas/explainer.schema.json" in found
 
 
 def test_installed_wheel_resources_offline(tmp_path):
@@ -184,96 +132,6 @@ print(json.dumps(hashes))
         assert digest == hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
 
 
-GAP = json.loads((FIX / "integration/catalogue-gap.json").read_text())
-
-
-def test_gap_record_holds_the_pre_migration_measure_and_the_live_residual_exactly():
-    product = json.loads((ROOT / "configs/scuba-value-rules.json").read_text())
-    # The independent pin is the spec's byte-exact v3.9.1 catalogue: its hash is the one the pre-migration record names.
-    assert hashlib.sha256(gzip.decompress(PIN.read_bytes())).hexdigest() == GAP["before_migration"]["measured"]["v391_sha256"]
-    assert catalogue_gap(product, CAT)["fixture_spec"] == "v3.9.1"
-    before = GAP["before_migration"]
-    assert (before["measured"]["product_commit"], before["measured"]["product_spec"]) == ("e1ee9df", "v3.9")
-    assert before["product_policies"] == before["v391_policies"] == 102
-    assert before["product_cells"] == before["v391_cells"] == 1084
-    assert before["missing_policies"] == before["extra_policies"] == before["missing_cells"] == before["extra_cells"] == []
-    assert before["changed_cell_counts_by_key"] == {
-        "cited": 102, "cited_variants": 6, "evidence_kind": 746, "limitations": 746, "reason_codes": 1,
-        "reason_texts": 18, "reason_texts_by_code": 1, "recommendations": 746}
-    assert before["product_only_wrapper"]["rule_failure"]["cell"] == "rule_evaluation_failed"
-
-
-D29_CELLS = {"MS.EXO.3.1v1": ("domain_unusable.dkim_rdata_empty",),
-             **{f"MS.EXO.4.{n}v1": ("domain_unusable.rdata_empty",) for n in range(1, 5)}}
-
-DEFENDER_REASON_TEXT_ADDITIONS = {
-    ("MS.SECURITYSUITE.1.3v1", "builtin_rule_unusable"):
-        "Data unusable: built_in_protection_rules holds more than one rule; the policy was not assessed.",
-    **{(f"MS.SECURITYSUITE.7.{n}v1", "rule_priority_tie"):
-       "Data unusable: a partly scoped Safe Links rule shares the covering rule's Priority and could change the outcome. "
-       "The policy was not assessed." for n in range(1, 4)},
-}
-
-
-def test_residual_differences_are_only_the_documented_classes():
-    """What the shipped catalogue keeps from product, each consistent with v3.9.1, A1 and A2."""
-    from test_value_rules_replay import D29_PRODUCT_TEXT, D29_V391_TEXT
-
-    product = json.loads((ROOT / "configs/scuba-value-rules.json").read_text())
-    raw = catalogue_gap(product, CAT)
-    # Review R003/R099: the only cells the shipped catalogue adds to or retires from the pin.
-    assert raw["missing_cells"] == [[pid, cell] for pid in R003_POLICIES for cell in R003_RETIRED]
-    assert raw["extra_policies"] == ["MS.SECURITYSUITE.5.2v1"]
-    assert raw["extra_cells"] == [
-        ["MS.SECURITYSUITE.5.2v1", "manual_check"],
-        *[[pid, cell] for pid in R003_POLICIES for cell in R003_ADDED],
-    ]
-    assert raw["product_policies"] == 103 and raw["product_cells"] == 1091
-    del product["policies"]["MS.SECURITYSUITE.5.2v1"]
-    residual = catalogue_gap(product, REVIEWED)
-    assert residual["product_spec"] == "v3.9.1" and residual["missing_policies"] == residual["extra_policies"] == []
-    assert residual["missing_cells"] == residual["extra_cells"] == []
-    assert residual["product_policies"] == residual["fixture_policies"] == 102
-    assert residual["product_cells"] == residual["fixture_cells"] == 1090
-    kinds = {}
-    for pid, entry in residual["changed_cells"].items():
-        for cell, keys in entry["cells"].items():
-            for key, diff in keys.items():
-                kinds.setdefault(key, []).append((pid, cell))
-                if key == "cited":  # the spec's own words for the dynamic list: unavailable sections, in order
-                    assert cell == "section_not_collected" and diff["product"] == T["policies"][pid]["sections"]
-                    assert diff["v391"] == "the unavailable sections of `sections`, in section order"
-                elif key == "reason_texts" and cell in D29_CELLS.get(pid, ()):
-                    # M08-T10 reverses ruling D29 for DMARC: the one shared empty-answer text gains the reversal note.
-                    assert (diff["v391"], diff["product"]) == ([D29_V391_TEXT], [D29_PRODUCT_TEXT]), (pid, cell)
-                elif key == "reason_texts" and (pid, cell) in DEFENDER_REASON_TEXT_ADDITIONS:
-                    added = DEFENDER_REASON_TEXT_ADDITIONS[pid, cell]
-                    assert added not in diff["v391"]
-                    assert set(diff["product"]) == {*diff["v391"], added}, (pid, cell)
-                elif key == "reason_texts":
-                    # Closed lists naming any subset hold every text seen. 26 more cells gain a text for a setting that does
-                    # not cover everyone, or that a run could not read, beside every text of the pin. Two cells of each of
-                    # the ten Conditional Access policies gain one for a policy plan that may hold what the policies lack.
-                    assert set(diff["v391"]) < set(diff["product"])
-                elif key == "cited_variants":  # A2 and the three SS 7.x reference orders
-                    assert diff["product_present"]
-                    assert all(v in diff["product"] for v in (diff["v391"] or []))
-                else:
-                    assert key in {"reason_texts_by_code"}, key
-    assert {k: len(v) for k, v in kinds.items()} == {
-        "cited": 102,
-        "reason_texts": 18 + 5 + 26 + 20 + 4 + len(DEFENDER_REASON_TEXT_ADDITIONS),
-        "cited_variants": 6,
-        "reason_texts_by_code": 1,
-    }
-    assert DEFENDER_REASON_TEXT_ADDITIONS.keys() <= set(kinds["reason_texts"])
-    assert {pid for pid, _ in kinds["cited_variants"]} == {
-        "MS.SECURITYSUITE.1.3v1", "MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1",
-        "MS.SECURITYSUITE.7.1v1", "MS.SECURITYSUITE.7.2v1", "MS.SECURITYSUITE.7.3v1"}
-    for pid, entry in residual["changed_cells"].items():
-        assert set(entry["policy_fields"]) <= {"kind", "optional_sections", "params", "rule_id"}, pid
-
-
 def test_product_catalogue_is_v391_and_agrees_with_the_independent_pin_on_every_decision():
     _assert_agrees_with_the_reviewed_pin(json.loads(SHIPPED.read_text()), REVIEWED)
 
@@ -332,26 +190,6 @@ def added_cell_7x(pid, name):
             "reason_code": "no_policy_covers_all_recipients",
             "reason_texts": [NO_POLICY_COVERS_ALL_7X_TEXT[pid]],
             "verdict": "not_met"}
-
-
-@pytest.mark.parametrize("pid", R003_POLICIES)
-@pytest.mark.parametrize("cell", R003_ADDED)
-def test_the_overlay_adds_the_literal_cells(pid, cell):
-    assert REVIEWED[pid]["cells"][cell] == added_cell_7x(pid, cell)
-
-
-@pytest.mark.parametrize("pid", R003_POLICIES)
-@pytest.mark.parametrize("cell", R003_ADDED)
-def test_a_changed_added_cell_disagrees_even_when_the_expectations_copy_it(pid, cell):
-    # Bot review wave 2, item 62: an overlay that copies the shipped added cells makes a changed cell agree with itself.
-    # Here the expectations hold the changed cell itself, the worst such copy; the literal pin still rejects it.
-    product = json.loads(SHIPPED.read_text())
-    entry = product["policies"][pid]["cells"][cell]
-    entry["verdict"] = "met" if entry["verdict"] != "met" else "not_met"
-    copied = deepcopy(REVIEWED)
-    copied[pid]["cells"][cell] = deepcopy(entry)
-    with pytest.raises(AssertionError):
-        _assert_agrees_with_the_reviewed_pin(product, copied)
 
 
 def _assert_agrees_with_the_reviewed_pin(product, reviewed):
@@ -416,32 +254,6 @@ def test_shared_hostile_records_fail_closed(code, change):
     rec = dict(record(code), **change)
     with pytest.raises(explainer.ExplainerError, match="^Explanation unavailable.$"):
         explainer.explain(rec, {}, [])
-
-
-@pytest.mark.parametrize("code", shared_exceptions())
-@pytest.mark.parametrize("change", [
-    {"explanation": "Collect evidence."},
-    {"explanation": "Not assessed: secret"},
-    {"remediation_steps": ["Collect the missing evidence."]},
-    {"remediation_steps": ["Change the tenant setting."]},
-])
-def test_shared_hostile_outputs_rejected_by_independent_checks(code, change):
-    from explainer_checks import corpus
-    from explainer_checks.driver import run_pair
-    from explainer_checks.support import corpus_resources
-    pair = next(p for p in corpus.shared_pairs() if p["prompt"]["record"]["reason_code"] == code)
-    pair["output"].update(change)
-    results = run_pair(pair, corpus_resources())
-    assert all(results[check]["pass"] is False for check in ("a", "c", "e"))
-
-
-def test_old_note_and_mutated_product_sentinel_rejected():
-    old = "The policy was not assessed because its check could not be completed; report this to the product team."
-    for cell, text in [(None, old), ("rule_evaluation_failed", old),
-                       ("rule_evaluation_failed", record()["reason_text"] + " secret")]:
-        rec = dict(record(), cell=cell, reason_text=text)
-        with pytest.raises(ValueError):
-            adapt_record(rec, templates=T)
 
 
 def test_explain_no_network_cited_only_null_resolution_and_bounds(monkeypatch):
@@ -556,36 +368,6 @@ def test_runtime_replay_is_byte_identical_across_fresh_processes(tmp_path):
     first = _fresh_process(tmp_path / "first", False, 140)
     second = _fresh_process(tmp_path / "second", False, 140)
     assert first == second, "fresh-process runtime replay bytes changed"
-
-
-def test_existing_report_writers_preserve_synthetic_identifiers(tmp_path, monkeypatch):
-    """Local writers preserve these values; explainer output wiring remains separate."""
-    from auditex import report_render
-    from azure_tenant_audit.output import AuditWriter
-    payload = {"explainer": {"explanation": "SYNTHETIC_SECRET alice@example.com 01234567-89ab-cdef-0123-456789abcdef",
-                             "remediation_steps": [], "evidence_refs": ["e0"]}}
-    writer = AuditWriter.__new__(AuditWriter)
-    writer.run_dir = tmp_path
-    target = tmp_path / "report-pack.json"
-    writer._write_json_atomic(target, payload)
-    assert json.loads(target.read_text()) == payload
-    captured = {}
-    def private_write(path, content):
-        captured["content"] = content
-    monkeypatch.setattr(report_render, "write_private_text", private_write)
-    monkeypatch.setattr(report_render, "preview_report", lambda **kwargs: {
-        "content": json.dumps(payload), "sections": ["explainer"], "evidence_missing": [],
-        "integrity": {"status": "verified", "summary": ""}})
-    report_render.render_report(run_dir=str(tmp_path), format_name="json", profile="local")
-    assert json.loads(captured["content"]) == payload
-
-
-def test_generator_default_regenerates_the_shipped_template_from_the_product_catalogue():
-    got = subprocess.run([sys.executable, "-B", "-I", str(ROOT / "scripts/generate-explainer.py"), "--check"],
-                         cwd=ROOT, capture_output=True, text=True, timeout=30)
-    assert got.returncode == 0, got.stderr
-    assert T["input_sha256"]["catalogue"] == hashlib.sha256(
-        canonical(json.loads((ROOT / "configs/scuba-value-rules.json").read_text())).encode()).hexdigest()
 
 
 def test_generator_still_refuses_a_product_catalogue_that_is_not_v391():

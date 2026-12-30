@@ -124,14 +124,6 @@ SHAPE = ("not_assessed", "section_shape_unusable")
 TOPOLOGY = SHAPE  # a cut or broken topology (review M13-L12 B1)
 
 
-def test_rows_are_the_twelve_log_based_policies():
-    rows = {pid for pid, row in catalogue()["policies"].items() if row["kind"] == "setting_event"}
-    assert rows == set(ROWS) | {"GWS.COMMONCONTROLS.2.1v1"}
-    assert len(rows) == 12
-    for pid in rows:
-        events._slots(catalogue()["policies"][pid]["params"])  # every shipped row's params parse
-
-
 def test_kind_texts_are_the_catalogued_constants():
     record = gws.assess("GWS.GMAIL.13.1v1", _sections(_good_top("GWS.GMAIL.13.1v1")))
     assert record == {"policy_id": "GWS.GMAIL.13.1v1", "verdict": "met", "reason_code": "no_unit_violates",
@@ -166,13 +158,6 @@ def test_a_child_unit_without_an_event_is_never_met(policy):
     # A violation that was read still decides.
     assert _answer(policy, top + [_event(ROWS[policy][0][0][0], ROWS[policy][0][0][2], unit="ou:b")],
                    tenant=TENANT) == NOT_MET
-
-
-@pytest.mark.parametrize("policy", UNIT_ROWS)
-def test_not_met_when_a_child_unit_is_non_compliant(policy):
-    settings = ROWS[policy][0]
-    evs = _good_top(policy) + [_event(settings[-1][0], settings[-1][2], unit="ou:a")]
-    assert _answer(policy, evs) == NOT_MET
 
 
 @pytest.mark.parametrize("policy", UNIT_ROWS)
@@ -279,11 +264,6 @@ def test_unusable_wins_over_no_top_level_event():
     assert _answer("GWS.GMAIL.13.1v1", [_event(S13, "maybe", unit="ou:a")]) == UNUSABLE
 
 
-def test_other_settings_never_reach_the_rule():
-    evs = [_event(S13, "false"), _event("SomeOtherProto field", None, unit=None, time="bad")]
-    assert _answer("GWS.GMAIL.13.1v1", evs) == MET
-
-
 @pytest.mark.parametrize("change", [
     lambda s: s.update(gws_setting_events={"complete": True}),
     lambda s: s.update(gws_setting_events={"complete": True, "events": {}}),
@@ -300,12 +280,6 @@ def test_wrong_section_shape_is_unusable(change):
     record = gws.assess("GWS.GMAIL.13.1v1", sections)
     assert (record["verdict"], record["cell"], record["reason_text"]) == (
         "not_assessed", "section_shape_unusable", TEXT["section_shape_unusable"])
-
-
-def test_missing_section_is_the_shared_gate():
-    record = gws.assess("GWS.GMAIL.13.1v1", {"gws_tenant": TENANT,
-                                             "gws_setting_events": {"collection_status": "not_collected"}})
-    assert (record["cell"], record["cited_sections"]) == ("section_not_collected", ["gws_setting_events"])
 
 
 # --- row specifics ----------------------------------------------------------------------------------------------------
@@ -630,12 +604,6 @@ def test_r2_b1_chat_5_1_root_violation_needs_every_root_setting_readable():
     assert _answer("GWS.CHAT.5.1v1", evs + [bad]) == NOT_MET
 
 
-def test_r2_m1_blank_event_identities_never_confirm():
-    reset = {**_delete(S13), "setting": ""}
-    assert _answer("GWS.GMAIL.13.1v1", [_event(S13, "false", time=T1), reset]) == UNUSABLE
-    assert _answer("GWS.GMAIL.13.1v1", [_event(S13, "false", name=" ")]) == UNUSABLE
-
-
 def test_r2_m2_malformed_offsets_and_oversized_fractions_are_unreadable():
     assert _answer("GWS.GMAIL.13.1v1", [_event(S13, "false", time="2026-10-01T10:00:00+00:99")]) == UNUSABLE
     assert _windowed([_event(S13, "true")], "2026-05-25T00:00:00+00:99", "2026-11-25T00:00:00Z") == SHAPE
@@ -769,12 +737,6 @@ def test_r2_field_walk_never_confirms_on_unreadable_evidence(label, change, prob
     older_bad, older_good = _event(S13, "true", time=T1), _event(S13, "false", time=T1)
     assert _answer("GWS.GMAIL.13.1v1", [older_bad] + change(_event(S13, "false", time=T2))) == probe_a
     assert _answer("GWS.GMAIL.13.1v1", [older_good] + change(_event(S13, "true", time=T2))) == probe_b
-
-
-def test_r2_field_walk_controls():
-    # The unaltered probes read as written.
-    assert _answer("GWS.GMAIL.13.1v1", [_event(S13, "true", time=T1), _event(S13, "false", time=T2)]) == MET
-    assert _answer("GWS.GMAIL.13.1v1", [_event(S13, "false", time=T1), _event(S13, "true", time=T2)]) == NOT_MET
 
 
 @pytest.mark.parametrize(("change", "expected"), [

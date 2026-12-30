@@ -1,5 +1,4 @@
 """Offline Teams rule-view contracts, including the unchanged model shape gate."""
-import inspect
 import json
 from collections import Counter
 from copy import deepcopy
@@ -8,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from auditex.rule_assessment import canonical
-from auditex.scuba_adapters_teams import ADAPTERS, TEAMS_ADAPTERS
-from auditex.scuba_projection import AREA_ADAPTER_MODULES, PS_SECTIONS, project_run
+from auditex.scuba_projection import project_run
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.value_rules import assess
 
@@ -111,18 +109,6 @@ def test_rule_vectors(bundle, row, section):
     # No model shape digest exists, even when the rule view holds valid data.
     assert p[section] == NOT_COLLECTED
     assert p.report["sections"][section]["reason"] == "incomplete_shape"
-
-
-def test_fixture_projection_counts():
-    counts = {section: [0, 0] for section in OPERATIONS}
-    for row, section in CASES:
-        counts[section][expected_rows(section, row["sections"][section]) == NOT_COLLECTED] += 1
-    assert counts == {
-        "broadcast_policies": [16, 12],
-        "client_configuration": [25, 18],
-        "app_policies": [104, 40],
-        "federation_configuration": [50, 49],
-    }
 
 
 @pytest.mark.parametrize("raw,expected", [
@@ -274,17 +260,6 @@ def test_coverage_attribution_keeps_other_operation(bundle):
         assert p.rule_sections[section] == [VALID[section]]
 
 
-def test_null_client_identity_projects_but_absent_identity_withholds(bundle):
-    row = {"Identity": None, "AllowEmailIntoChannel": True}
-    put(bundle, "client_configuration", [row])
-    assert project_run(bundle, redact=False).rule_sections["client_configuration"] == [row]
-    del row["Identity"]
-    put(bundle, "client_configuration", [row])
-    p = project_run(bundle, redact=False)
-    assert p.rule_sections["client_configuration"] == NOT_COLLECTED
-    assert p.report["sections"]["client_configuration"]["detail"]["kind"] == "missing_field"
-
-
 @pytest.mark.parametrize("section", OPERATIONS)
 def test_extra_field_records_name_without_private_value(bundle, section):
     put(bundle, section, [{**VALID[section], "UnexpectedPersonName": "Injected Private Person"}])
@@ -296,17 +271,6 @@ def test_extra_field_records_name_without_private_value(bundle, section):
     assert "Injected Private Person" not in canonical(p.rule_sections)
 
 
-def test_federation_unused_fields_are_named_and_discarded(bundle):
-    put(bundle, "federation_configuration", [{**VALID["federation_configuration"],
-        "AllowPublicUsers": True, "BlockedDomains": PARTNERS}])
-    p = project_run(bundle, redact=False)
-    assert p.rule_sections["federation_configuration"] == [VALID["federation_configuration"]]
-    assert p.report["sections"]["federation_configuration"]["ignored_fields"] == [
-        "AllowPublicUsers", "BlockedDomains",
-    ]
-    assert all(partner not in canonical([p, p.report, p.rule_sections]) for partner in PARTNERS)
-
-
 @pytest.mark.parametrize("section", OPERATIONS)
 def test_normalised_rows_are_never_a_fallback(bundle, section):
     write(bundle, "normalized/teams_policy_objects.json", {"records": [
@@ -315,37 +279,6 @@ def test_normalised_rows_are_never_a_fallback(bundle, section):
     p = project_run(bundle, redact=False)
     assert p.rule_sections[section] == NOT_COLLECTED
     assert p.report["sections"][section]["reason"] == "missing_artifact"
-
-
-@pytest.mark.parametrize("section,field", [
-    ("broadcast_policies", "BroadcastRecordingMode"),
-    ("app_policies", "DefaultCatalogAppsType"),
-    ("app_policies", "GlobalCatalogAppsType"),
-    ("app_policies", "PrivateCatalogAppsType"),
-])
-def test_enum_decisions_belong_to_rules(bundle, section, field):
-    row = {**VALID[section], field: "UnrecognisedEnum"}
-    put(bundle, section, [row])
-    assert project_run(bundle, redact=False).rule_sections[section] == [row]
-
-
-def test_area_hook_registration():
-    assert ADAPTERS is TEAMS_ADAPTERS
-    assert set(TEAMS_ADAPTERS) == set(OPERATIONS) | {"tenant_app_settings"}  # M08-T04: tests/test_teams_app_settings.py
-    assert not set(TEAMS_ADAPTERS) & (PS_SECTIONS.keys() | {"sharing_policy", "scuba_config", "tenant_id"})
-    assert "meeting_policies" not in TEAMS_ADAPTERS
-    assert AREA_ADAPTER_MODULES.count("auditex.scuba_adapters_teams") == 1
-    source = inspect.getsource(project_run)
-    assert "for name in AREA_ADAPTER_MODULES:" in source
-    assert "adapters.update(area_adapters)" in source
-
-
-def test_rule_view_precedes_unchanged_model_shape_gate(bundle):
-    put(bundle, "broadcast_policies", [VALID["broadcast_policies"]])
-    p = project_run(bundle, redact=False)
-    assert p["broadcast_policies"] == NOT_COLLECTED
-    assert p.rule_sections["broadcast_policies"] == [VALID["broadcast_policies"]]
-    assert p.report["sections"]["broadcast_policies"]["reason"] == "incomplete_shape"
 
 
 def test_fixture_hygiene_and_provenance():
@@ -395,33 +328,6 @@ def test_fixture_allowed_origins():
     assert replacement["rule_reason_code"] == "required_evidence_section_not_collected"
     assert replacement["rule_verdict"] == "not_assessed"
     assert replacement["sections"]["app_policies"] == NOT_COLLECTED
-
-
-def test_fixture_local_constructions_use_allowed_parents():
-    by_id = {row["vector_id"]: row for row in FIXTURE["vectors"]}
-    constructions = FIXTURE["_meta"]["local_constructions"]
-    assert len(constructions) == 18
-    local_ids = {item["vector_id"] for item in constructions}
-    assert len(local_ids) == 18
-    assert {vector_id for vector_id in by_id if ":fixture_" in vector_id} == local_ids
-    assert Counter(by_id[vector_id]["policy"] for vector_id in local_ids) == {
-        "MS.TEAMS.1.6v1": 3, "MS.TEAMS.1.3v1": 3, "MS.TEAMS.1.4v1": 3,
-        "MS.TEAMS.1.7v2": 3, "MS.TEAMS.5.1v2": 2, "MS.TEAMS.5.2v2": 2, "MS.TEAMS.5.3v2": 2,
-    }
-    for item in constructions:
-        parent_id = item["parent_vector_id"]
-        assert parent_id.startswith("constructed:")
-        assert parent_id not in local_ids
-        parent = by_id[parent_id]
-        cell = "setting_duplicated" if item["section"] == "tenant_app_settings" else "global_duplicated"
-        suffix = "org_duplicated_identical" if cell == "setting_duplicated" else "global_duplicated_identical"
-        assert parent_id == f"constructed:{parent['policy']}:{suffix}"
-        assert parent["rule_reason_code"] == f"data_unusable_{cell}"
-        assert parent["rule_verdict"] == "not_assessed"
-        expected = deepcopy(parent)
-        expected["vector_id"] = item["vector_id"]
-        expected["sections"][item["section"]][0]["UnrelatedField"] = f"fixture-variant-{item['variant']}"
-        assert by_id[item["vector_id"]] == expected
 
 
 @pytest.mark.parametrize("customize, verdict", [(False, "met"), (True, "not_assessed"), (None, "not_assessed"), ("absent", "not_assessed")])

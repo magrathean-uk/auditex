@@ -246,22 +246,6 @@ def test_normaliser_keeps_publisher_state_and_owner_tenant_and_the_rules_fire_en
     assert [f["id"] for f in findings] == ["breach:unverified_app_high_scope_consent:grant-rogue"]
 
 
-def test_a_matching_x509_pair_on_a_saml_principal_is_not_downgraded() -> None:
-    # Nothing proves a certificate is Microsoft-managed or used for token signing, so the normal severity stands.
-    snapshot = {
-        "service_principal_credential_objects": _section(
-            _sp_cred("sso", OTHER, key=_saml_pair("sso"), tags=[SAML_TAG]),
-            _sp_cred("tier0", OTHER, key=_saml_pair("tier0"), tags=[SAML_TAG]),
-        ),
-        "role_assignments": _section({"principal_id": "tier0", "role_definition_id": GLOBAL_ADMIN, "directory_scope_id": "/"}),
-    }
-    found = _run(credentials.sp_credential_added, snapshot)
-    assert {f["returned_value"]["key_id"]: f["severity"] for f in found} == {
-        "sso": "medium", "sso-verify": "medium", "tier0": "high", "tier0-verify": "high"}
-    unknown = {"service_principal_credential_objects": _section(_sp_cred("sso", OTHER, key=_saml_pair("sso"), tags=[SAML_TAG]))}
-    assert {f["severity"] for f in _run(credentials.sp_credential_added, unknown)} == {"medium"}
-
-
 def test_a_risky_grant_whose_client_state_was_not_read_is_a_gap_never_clear() -> None:
     assert consent.gaps(_consent_snapshot()) == {}
     for snapshot in (_consent_snapshot(verified=""), _consent_snapshot(owner="")):

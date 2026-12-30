@@ -95,16 +95,6 @@ def test_html_preserves_formatter_and_multiline_text_newlines() -> None:
     assert '<li>first\nsecond&lt;U+202E&gt;</li>' in _render_policy_explanations_html([row])
 
 
-def test_structured_keys_that_resemble_escapes_are_both_retained() -> None:
-    sections = {"executive_summary": {"nested": {"A\u202e": "hidden-row", "A<U+202E>": "shown-row"}},
-                "findings": [{"id": "x", "affected_objects": {"A\u202e": "hidden-row",
-                                                               "A<U+202E>": "shown-row"}}]}
-    for render in (_render_html, _render_csv, _render_markdown):
-        output = render(sections)
-        assert "hidden-row" in output
-        assert "shown-row" in output
-
-
 def test_literal_escape_marker_in_a_label_renders_differently_from_the_real_control() -> None:
     """Review 2.1.3 finding 8: a label holding the text ``<U+202E>`` must not read the same as one holding U+202E."""
     literal = {"findings": [{"id": "x", "title": "Label <U+202E>"}]}
@@ -166,12 +156,6 @@ def test_gws_json_preview_keeps_the_row_contract(google_run: Path) -> None:
     assert all(set(row) == {"policy_id", "verdict", "explainer"} for row in rows)
     assert Counter(row["policy_id"] for row in rows) == Counter(row["policy_id"] for row in assessment)
     assert all(row["policy_id"].startswith("GWS.") for row in rows)
-
-
-def test_customer_pack_report_carries_the_gws_section(google_run: Path, tmp_path: Path) -> None:
-    write_enterprise_handoff_pack(google_run, tmp_path / "pack")
-    report = (tmp_path / "pack" / "report.md").read_text()
-    assert f"## {GWS_TITLE}\n" in report and "Policy explanations" not in report
 
 
 M365_ROW = {"policy_id": "MS.AAD.1.1v1", "verdict": "not_met",

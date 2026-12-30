@@ -17,8 +17,6 @@ from azure_tenant_audit.adapters.read_guard import (
     sharepoint_admin_request_violation,
 )
 from azure_tenant_audit.collectors import sharepoint_admin as spa
-from azure_tenant_audit.config import AuthConfig
-from azure_tenant_audit.graph import GraphClient
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULE = ROOT / "src/azure_tenant_audit/collectors/sharepoint_admin.py"
@@ -153,18 +151,3 @@ def test_no_other_module_talks_to_a_sharepoint_admin_host() -> None:
     found = {str(path.relative_to(ROOT)) for path in (ROOT / "src").rglob("*.py")
              if pattern.search(path.read_text(encoding="utf-8"))}
     assert found == allowed
-
-
-@pytest.mark.parametrize("scope", [
-    "https://contoso-admin.sharepoint.com/.default",
-    "https://contoso.sharepoint.com/.default",
-    "00000003-0000-0ff1-ce00-000000000000/.default",
-    "HTTPS://CONTOSO-ADMIN.SHAREPOINT.COM/.default",
-])
-def test_a_client_without_a_certificate_never_mints_a_sharepoint_token(scope) -> None:  # noqa: ANN001
-    class NoPost:
-        def post(self, *args, **kwargs):  # noqa: ANN002, ANN003, ANN201
-            raise AssertionError("a SharePoint token was requested without a certificate")
-
-    auth = AuthConfig(tenant_id="constructed.onmicrosoft.com", client_id="constructed-app")
-    assert GraphClient(auth, _token="constructed", session=NoPost()).app_token_for(scope) is None

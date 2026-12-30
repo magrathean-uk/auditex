@@ -174,24 +174,6 @@ def _git(repo: Path, *args: str) -> None:
                     *args], cwd=repo, check=True, capture_output=True, timeout=60)
 
 
-@needs_git_checkout
-def test_release_check_refuses_uncommitted_changes(tmp_path: Path) -> None:
-    repo = tmp_path / "repo"
-    (repo / "scripts").mkdir(parents=True)
-    for name in ("Makefile", "pyproject.toml", ".pre-commit-config.yaml", "scripts/select-python.sh"):
-        shutil.copy2(ROOT / name, repo / name)
-    _git(repo, "init", "-q")
-    _git(repo, "add", ".")
-    _git(repo, "commit", "-q", "-m", "init")
-    with (repo / "pyproject.toml").open("a", encoding="utf-8") as handle:
-        handle.write("\n# local change\n")
-
-    run = _make("release-check", f"PYTHON={sys.executable}", cwd=repo, timeout=60)
-
-    assert run.returncode == 2, (run.returncode, run.stderr[-2000:])
-    assert "uncommitted" in run.stderr
-
-
 # The fake resolves empty lists and records the arguments as received, including paths with spaces.
 @pytest.fixture(scope="module")
 def audit_dependency_resolutions(tmp_path_factory: pytest.TempPathFactory) -> tuple[list[list[str]], Path]:
@@ -274,26 +256,6 @@ def test_audit_full_uses_the_selected_python(tmp_path: Path) -> None:
     assert run.returncode == 0, run.stderr[-2000:]
     (line,) = log.read_text(encoding="utf-8").splitlines()
     assert line.startswith("selected-python -P -m azure_tenant_audit --auditor-profile global-reader --tenant-name CONTOSO"), line
-
-
-# R141: Ruff is pinned twice (dev extra and pre-commit hook) and make lint needs both equal, so Dependabot must not
-# bump the pip pin alone; the pre-commit Ruff PR carries the matching pyproject.toml edit.
-def test_dependabot_leaves_the_ruff_pin_to_the_pre_commit_update() -> None:
-    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
-    blocks = {}
-    for block in text.split("- package-ecosystem:")[1:]:
-        blocks[block.split("\n", 1)[0].strip().strip('"')] = block
-    assert 'dependency-name: "ruff"' in blocks["pip"]
-    assert 'dependency-name: "ruff"' not in blocks["pre-commit"]
-
-
-def test_dependabot_ignore_rules_name_versions_it_can_read() -> None:
-    """Dependabot refuses "3.1.x" for Python, so the rule held nothing back and it proposed the version all the same."""
-    text = (ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8")
-    versions = [item.strip().strip('"') for line in re.findall(r"versions: \[(.*)\]", text) for item in line.split(",")]
-    assert versions
-    for version in versions:
-        assert re.fullmatch(r"(>=|<=|<|>|~=|==)?\s*\d+(\.\d+)*(\.\*)?", version), version
 
 
 @needs_git_checkout

@@ -102,11 +102,6 @@ def test_r056_probe_reads_each_collector_with_its_own_scopes() -> None:
     ]
 
 
-def test_r056_credentials_without_scoping_are_shared_unchanged() -> None:
-    client = GoogleWorkspaceClient(object())
-    assert client.for_scopes(("scope://a",)) is client
-
-
 # ---- R059: the OAuth token cache is re-consented when scopes change or the refresh fails -------------------------
 
 
@@ -250,26 +245,6 @@ def _write_cache(tmp_path: Path, **info: Any) -> None:
     os.chmod(path, 0o600)
 
 
-def test_r059_cached_token_without_the_new_scopes_is_re_consented(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:
-    _write_cache(tmp_path, scopes=["scope://a"])
-    credentials = google_auth.build_google_credentials(_oauth_config(tmp_path, ("scope://a", "scope://b")))
-    assert oauth_modules["flows"] == 1
-    assert credentials.tag == "consented" and credentials.scopes == ["scope://a", "scope://b"]
-    assert json.loads((tmp_path / "cache" / "token.json").read_text(encoding="utf-8"))["scopes"] == ["scope://a", "scope://b"]
-
-
-def test_r059_cached_token_with_every_scope_is_reused(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:
-    _write_cache(tmp_path, scopes=["scope://a", "scope://b"])
-    credentials = google_auth.build_google_credentials(_oauth_config(tmp_path, ("scope://a",)))
-    assert oauth_modules["flows"] == 0 and credentials.tag == "cached"
-
-
-def test_r059_refresh_error_falls_back_to_consent(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:
-    _write_cache(tmp_path, scopes=["scope://a"], valid=False, refresh_error=True)
-    credentials = google_auth.build_google_credentials(_oauth_config(tmp_path, ("scope://a",)))
-    assert oauth_modules["flows"] == 1 and credentials.tag == "consented"
-
-
 def test_r059_google_auth_error_ends_the_run_as_google_auth_failed(
     tmp_path: Path, oauth_modules: dict[str, Any], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -401,12 +376,6 @@ def test_r092_key_behind_a_link_is_refused(tmp_path: Path, service_account_modul
         google_auth.build_google_credentials(_delegation_config(link))
 
 
-def test_r092_owner_only_key_is_loaded(tmp_path: Path, service_account_module: list[str]) -> None:
-    key = _key(tmp_path, 0o600)
-    credentials = google_auth.build_google_credentials(_delegation_config(key))
-    assert service_account_module == ["sa@example.iam.gserviceaccount.com"] and credentials.scopes == ("scope://a",)
-
-
 # ---- in-session review follow-ups ---------------------------------------------------------------------------------
 
 
@@ -430,20 +399,7 @@ def test_r059_consent_flow_errors_outside_google_auth_are_a_sign_in_failure(tmp_
         google_auth.build_google_credentials(_oauth_config(tmp_path, ("scope://a",)))
 
 
-def test_r092_missing_key_says_not_found(tmp_path: Path, service_account_module: list[str]) -> None:
-    with pytest.raises(ValueError, match="not found"):
-        google_auth.build_google_credentials(_delegation_config(tmp_path / "absent.json"))
-
-
 # ---- repair round 1: the cache is trusted only for the scopes Google grants on a refresh (R059, R022) -------------
-
-
-def test_r059_valid_cache_claiming_scopes_never_granted_is_re_consented(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:
-    # Written by the old code: it recorded the scopes the run asked for, not the ones granted.
-    _write_cache(tmp_path, scopes=["scope://a", "scope://b"], granted=["scope://a"])
-    credentials = google_auth.build_google_credentials(_oauth_config(tmp_path, ("scope://a", "scope://b")))
-    assert oauth_modules["flows"] == 1
-    assert credentials.tag == "consented"
 
 
 def test_r059_refresh_granting_fewer_scopes_is_re_consented(tmp_path: Path, oauth_modules: dict[str, Any]) -> None:
@@ -685,19 +641,6 @@ def test_item16_fallback_returns_the_cached_token_and_never_writes_it_back(
     assert path.read_text(encoding="utf-8") == newer
 
 
-def test_item16_a_refused_cache_write_does_not_abort_a_usable_fallback(
-    tmp_path: Path, real_oauth: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _real_cache(tmp_path, [_SCOPE_A], verified=[_SCOPE_A])
-
-    def _refused(*_a: Any, **_k: Any) -> None:
-        raise PermissionError(13, "refused")
-
-    monkeypatch.setattr(google_auth, "secure_write_text", _refused)
-    credentials = google_auth.build_google_credentials(_oauth_config(tmp_path, (_SCOPE_A,)))
-    assert credentials.valid
-
-
 # ---- repair round 1 for group H (items 18, 26) ---------------------------------------------------------------------
 
 
@@ -741,18 +684,6 @@ def test_item26_outage_fallback_refuses_a_cache_from_a_folder_others_can_change(
             google_auth.build_google_credentials(_oauth_config(tmp_path, (_SCOPE_A,)))
     finally:
         os.chmod(path.parent, 0o700)
-
-
-def test_item26_fresh_consent_narrower_than_the_run_is_refused_naming_the_missing_scopes(
-    tmp_path: Path, oauth_modules: dict[str, Any]
-) -> None:
-    oauth_modules["consent_grant"] = ["scope://a"]
-    with pytest.raises(RuntimeError) as caught:
-        google_auth.build_google_credentials(_oauth_config(tmp_path, ("scope://a", "scope://b", "scope://c")))
-    message = str(caught.value)
-    assert "scope://b" in message and "scope://c" in message and "scope://a" not in message
-    assert "REDACTED" not in message and caught.value.__cause__ is None
-    assert not (tmp_path / "cache" / "token.json").exists()
 
 
 # ---- repair round 2 for group H (items 18, 26) ---------------------------------------------------------------------

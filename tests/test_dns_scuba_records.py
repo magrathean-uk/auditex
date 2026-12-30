@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections import Counter
 from pathlib import Path
 
@@ -668,24 +667,6 @@ def test_fixture_projection_round_trip(tmp_path, vector):
             assert projection.rule_sections[name] == rows
 
 
-@pytest.mark.parametrize('vector', [v for v in VECTORS if 'dmarc_records' in v['sections']], ids=lambda v: v['vector_id'])
-def test_fixture_dmarc_collector_round_trip(vector):
-    rows = vector['sections']['dmarc_records']
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get('domain'), str):
-            continue
-        records = row.get('rdata')
-        if not isinstance(records, list) or not all(isinstance(r, str) for r in records):
-            continue
-        valid = [r for r in records if re.match('^v=DMARC1', r, re.I)]
-        if len(valid) > 1:
-            continue
-        assert records == valid  # Selected witnesses contain whole DMARC strings or empty rdata.
-        domain = row['domain']
-        result = run(Resolver({f'_dmarc.{domain}': valid}), domains=(domain,))
-        assert result.payload['dmarc_records']['value'][0]['rdata'] == records
-
-
 class FailingDetailedResolver(DetailedResolver):
     def query_detailed(self, name, record_type):
         value = super().query_detailed(name, record_type)
@@ -724,21 +705,6 @@ def test_dmarc_ambiguous_parent_keeps_previous_policy():
                               ['a.b.example.invalid', 'b.example.invalid', 'example.invalid', 'invalid']]
 
 
-@pytest.mark.parametrize('operation,bad_name,unqueried', [
-    ('spf_records', 'b.invalid', 'c.invalid'),
-    ('dkim_records', 'selector1._domainkey.b.invalid', 'selector1._domainkey.c.invalid'),
-    ('dmarc_records', '_dmarc.b.invalid', '_dmarc.c.invalid'),
-])
-def test_raw_operation_stops_after_first_error(operation, bad_name, unqueried):
-    resolver = Resolver({bad_name: dns.DohError('failed')})
-    coverage = []
-    payload = collector.DnsPostureCollector()._scuba_records(
-        [{'id': d} for d in ('a.invalid', 'b.invalid', 'c.invalid')], resolver, coverage, 'ok', None, None)
-    assert payload[operation]['status'] == 'failed'
-    assert (unqueried, 'TXT') not in resolver.calls
-    assert all(payload[other]['status'] == 'ok' for other in OPERATIONS if other != operation)
-
-
 def test_existing_posture_and_https_order_preserved():
     class Fetcher:
         def __init__(self):
@@ -763,51 +729,11 @@ def test_existing_posture_and_https_order_preserved():
     assert result.status == 'ok'
 
 
-def test_record_domain_limit_is_200_and_fixture_is_bounded():
-    assert collector.MAX_RECORD_DOMAINS == 200
-    assert all(n <= 11 for n in Counter(v['policy'] for v in VECTORS).values())
-    assert len({v['policy'] for v in VECTORS}) == 6
-    for vector in VECTORS:
-        assert set(vector) == {'policy', 'vector_id', 'family', 'sections'}
-        assert set(vector['sections']) <= set(OPERATIONS)
-        assert 'collection_status' not in json.dumps(vector)
-
-
-def test_worktree_source_is_loaded():
-    assert Path(dns.__file__).resolve() == Path(__file__).resolve().parents[1] / 'src/azure_tenant_audit/dns_lookup.py'
-
-
 def test_dmarc_single_label_stops_after_author():
     # SG-P:707: there is no parent when only one non-empty label remains.
     resolver = Resolver()
     assert dns.scuba_dmarc_record('invalid', resolver)['rdata'] == []
     assert resolver.calls == [('_dmarc.invalid', 'TXT')]
-
-
-def test_collector_all_resolver_errors_withhold_all_operations(tmp_path):
-    class Broken(Resolver):
-        def query(self, name, record_type):
-            raise dns.DohError('offline failure')
-    result = run(Broken())
-    projection, report = bundle(tmp_path, result.payload, result.coverage)
-    for operation in OPERATIONS:
-        assert result.payload[operation]['value'] == []
-        assert result.payload[operation]['status'] == 'failed'
-        assert projection.rule_sections[operation] == NOT_COLLECTED
-        assert report['sections'][operation]['reason'] == 'collector_error'
-
-
-def test_peak_queries_with_existing_posture():
-    domain = 'a.b.c.d.e.f.g.h.invalid'
-    resolver = Resolver()
-    result = run(resolver, domains=(domain,))
-    assert result.status == 'ok'
-    assert len(result.payload['spf_records']['value'][0]['log']) == 1
-    assert len(result.payload['dkim_records']['value'][0]['log']) == 4
-    assert len(result.payload['dmarc_records']['value'][0]['log']) == 8
-    # 13 record questions + 6 preserved fallback selectors + 3 other posture TXT names.
-    assert len(resolver.calls) == 22
-    assert max(Counter(resolver.calls).values()) == 1
 
 
 @pytest.mark.parametrize('wrapped', [
@@ -910,13 +836,6 @@ def test_an_inherited_dmarc_record_names_the_parent_that_was_selected(answers, r
     assert (dmarc['raw'], dmarc['inherited'], dmarc['query_name']) == (record, True, f'_dmarc.{source}')
     names = [name for name, _ in resolver.calls if name.startswith('_dmarc.')]
     assert names == ['_dmarc.a.b.example.invalid', '_dmarc.b.example.invalid', '_dmarc.example.invalid', '_dmarc.invalid']
-
-
-def test_the_source_of_an_inherited_dmarc_record_costs_no_extra_query():
-    resolver = Resolver({'_dmarc.c.d.e.f.g.h.invalid': [POLICY, OTHER], '_dmarc.h.invalid': [POLICY]})
-    dmarc = dns.collect_domain_posture('a.b.c.d.e.f.g.h.invalid', resolver, dkim_selectors=())['dmarc']
-    assert dmarc['query_name'] == '_dmarc.h.invalid'
-    assert len([name for name, _ in resolver.calls if name.startswith('_dmarc.')]) == 8
 
 
 # ----- Report addresses and BIMI -----

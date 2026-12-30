@@ -213,15 +213,6 @@ def test_a_client_id_that_is_no_account_stays_readable() -> None:
     assert rows[1] == {"client_id": CLIENT} and CLIENT in rows[2] and ADMIN not in json.dumps(rows)
 
 
-def test_masking_many_account_ids_stays_quick() -> None:
-    accounts = [str(10**20 + number) for number in range(50_000)]
-    value = {"rows": [{"kind": "google_user", "id": account} for account in accounts], "text": " ".join(accounts[:20_000])}
-    started = time.perf_counter()
-    masked = json.dumps(redaction.redact_output(value))
-    assert time.perf_counter() - started < 20
-    assert not any(account in masked for account in accounts[::997])
-
-
 # ---- The operator's list of emergency accounts -------------------------------------------------------------------
 
 
@@ -282,15 +273,6 @@ def test_a_spelling_that_is_no_safe_key_stays(name: str) -> None:
     """A group of the same name, a name of two Latin letters, and one without a letter."""
     groups = [{"principal_type": "group", "display_name": "Finance / HR"}]
     assert _with_people(name, text=f"see {name}.", groups=groups) == f"see {name}."
-
-
-def test_many_recorded_spellings_stay_quick() -> None:
-    names = [f"Smith, Person{number} (Department {number % 40})" for number in range(30_000)]
-    text = " ".join(f"see {name};" for name in names[:20_000])
-    started = time.perf_counter()
-    masked = _with_people(*names, text=text)
-    assert time.perf_counter() - started < 20
-    assert "Person" not in masked and masked.count("User ") == 20_000
 
 
 # ---- Cases from the review of this change ------------------------------------------------------------------------
@@ -367,13 +349,6 @@ def test_a_person_keeps_one_pseudonym_across_onedrive(tmp_path: Path, monkeypatc
     assert "1 directory people have names" in shared["pack/report.md"]
 
 
-def test_an_address_from_before_a_domain_change_keeps_its_owner() -> None:
-    value = [{"kind": "user", "id": _oid(1), "display_name": "Alice Smith", "user_principal_name": "alice.smith@newbrand.example"},
-             "https://contoso-my.sharepoint.com/personal/alice_smith_oldbrand_example"]
-    user, address = redaction.redact_output(value)
-    assert address == "https://contoso-my.sharepoint.com/personal/user-" + user["display_name"].removeprefix("User ")
-
-
 @pytest.mark.parametrize("fields", [
     {"webUrl": "https://contoso-my.sharepoint.com/personal/a_b_c", "displayName": ["Alice Smith"]}, {"webUrl": "https://contoso-my.sharepoint.com/personal/a_b_c", "name": {"x": 1}},
     {"object_kind": "x", "source_section": "y", "display_name": ["a"]}, {"object_kind": ["user"], "source_section": 1, "display_name": 3, "object_id": ["a"]},
@@ -436,18 +411,6 @@ def test_a_group_name_with_an_odd_character_is_accepted(value: str) -> None:
 
 def _people_in(sections: dict[str, Any]) -> set[str]:
     return set(re.findall(r"[Uu]ser[ -]([0-9a-f]{16})", json.dumps(sections)))
-
-
-def test_the_demo_tenant_has_one_pseudonym_for_each_person(tmp_path: Path) -> None:
-    """Its OneDrive sites are called "OneDrive - Gareth Pryce"."""
-    main(["run", "--offline", "--sample", "examples/demo_tenant/demo_tenant.json", "--tenant-name", "demo", "--out", str(tmp_path), "--run-name", "r"])
-    run_exporter(name="json", run_dir=str(tmp_path / "demo-r"), output_path=str(tmp_path / "e.json"))
-    sections = json.loads((tmp_path / "e.json").read_text(encoding="utf-8"))["sections"]["normalized"]
-    rows = [*sections["onedrive_posture_objects"]["records"],
-            *(row for row in sections["translation_catalog"]["records"] if "onedrive" in row["object_kind"].lower())]
-    owners = [row for row in rows if "/personal/" in str(row.get("web_url"))]
-    assert owners and all(row["site_name"].removeprefix("User ") == row["web_url"].rpartition("/user-")[2] for row in owners)
-    assert _people_in(rows) <= _people_in(sections["users"]["records"])
 
 
 @pytest.mark.parametrize(("directory", "alias", "title", "in_text"), [

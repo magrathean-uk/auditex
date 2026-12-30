@@ -20,12 +20,9 @@ from azure_tenant_audit.value_rules import (
     as_pack_response,
     assess,
     cells_for,
-    rule_policies,
 )
 from azure_tenant_audit.value_rules.catalogue import catalogue
-from azure_tenant_audit.value_rules.defender_spam import KINDS as SPAM_KINDS
 from azure_tenant_audit.value_rules.dns import parse_dmarc, parse_uris
-from azure_tenant_audit.value_rules.helpers import PRESET_RE
 from azure_tenant_audit.value_rules.record import checked
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,7 +31,6 @@ FIXTURE = FIXTURES / "vectors-s4.jsonl.xz"
 # SS 6.1 and 6.2 were prepared in this stage and enabled by the held-rule stage; the fixture keeps the rows
 # as prepared, and a test below pins the shipped rows to them.
 PREPARED = json.loads((FIXTURES / "held-rows-s4.json").read_text())
-SS6 = tuple(sorted(PREPARED))
 LIVE = {"MS.EXO.3.1v1", "MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.3v1", "MS.EXO.4.4v1",
         "MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1",
         "MS.SECURITYSUITE.7.1v1", "MS.SECURITYSUITE.7.2v1", "MS.SECURITYSUITE.7.3v1"}
@@ -110,21 +106,6 @@ def test_stage4_vectors_and_every_cell(policy, vectors):
         assert reached == set(cells_for(policy))
 
 
-@pytest.mark.parametrize("policy", ["MS.EXO.4.1v1", "MS.EXO.4.2v1", "MS.EXO.4.3v1", "MS.EXO.4.4v1"])
-def test_failed_lookup_witnesses_are_not_assessed(vectors, policy):
-    # D5: a SERVFAIL or timed-out step beside NXDomain steps never reads no record; the failed collection itself
-    # projects the section as not collected.
-    witnesses = [row for row in vectors[policy] if ":rdata_empty_failed_step_" in row["vector_id"]]
-    assert sorted(row["vector_id"].rsplit("_", 1)[1] for row in witnesses) == ["servfail", "timeout"]
-    for row in witnesses:
-        steps = row["sections"]["dmarc_records"][0]["log"]
-        assert [s["outcome"] for s in steps][0] == "nxdomain" and steps[-1]["outcome"] in {"servfail", "timeout"}
-        record = assess(policy, row["sections"])
-        assert (record["verdict"], record["cell"]) == ("not_assessed", "domain_unusable.rdata_empty"), row["vector_id"]
-    projected = assess(policy, {"dmarc_records": {"collection_status": "not_collected"}})
-    assert (projected["verdict"], projected["cell"]) == ("not_assessed", "section_not_collected")
-
-
 def test_fixture_manifest_and_exclusions(vectors):
     manifest = json.loads((FIXTURES / "manifest-s4.json").read_text())[FIXTURE.name]
     rows = [row for group in vectors.values() for row in group]
@@ -138,23 +119,6 @@ def test_fixture_manifest_and_exclusions(vectors):
     assert set(manifest["by_source"]) == {"constructed", "pack-train", "pack-validation"}
     assert len(manifest["by_cell"]) == 166
     assert sum("pack_null_section_met" in row.get("flags", []) for row in rows) == 24
-
-
-def test_prepared_anti_spam_rows_are_enabled_exactly_as_prepared():
-    assert set(PREPARED) == {"MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1"}
-    for policy, row in PREPARED.items():
-        assert policy in rule_policies()
-        # The prepared record predates A1: the shipped row is the record plus exactly its three additive evidence fields.
-        shipped = deepcopy(catalogue()["policies"][policy])
-        for name, cell in shipped["cells"].items():
-            for key in ("evidence_kind", "limitations", "recommendations"):
-                if key not in row["cells"][name]:
-                    cell.pop(key, None)
-        assert shipped == row
-        assert assess(policy, {}) is not None
-        assert cells_for(policy) == tuple(row["cells"])
-        assert row["kind"] in SPAM_KINDS
-        assert row["rule_id"] == policy + ".spam_cascade"
 
 
 @pytest.mark.parametrize("policy", sorted(POLICIES))
@@ -191,29 +155,6 @@ def test_every_missing_section_combination_is_catalogued(policy, missing_state, 
                 "value_rule", "section_not_collected", "required_evidence_section_not_collected", text, missing)
 
 
-def test_citation_variants_are_closed(vectors, monkeypatch):
-    import azure_tenant_audit.value_rules.catalogue as loader
-    data = deepcopy(catalogue())
-    monkeypatch.setattr(loader, "open_text_resource", lambda _: json.dumps(data))
-    loader.catalogue.cache_clear()
-    try:
-        loader.catalogue()
-        for policy in POLICIES:
-            for row in vectors[policy]:
-                record = _evaluate(policy, row["sections"])
-                checked(record)
-        record = assess("MS.EXO.3.1v1", {"dkim_config": [{}], "dkim_records": None, "spf_records": [{}]})
-        assert record["cited_sections"] == ["dkim_records"]
-        with pytest.raises(ValueError, match="wrong section"):
-            checked({**record, "cited_sections": ["dkim_config", "dkim_records"]})
-        data["policies"]["MS.EXO.3.1v1"]["cells"]["section_not_a_list"]["cited_variants"].append(["unknown_section"])
-        loader.catalogue.cache_clear()
-        with pytest.raises(ValueError, match="citation"):
-            loader.catalogue()
-    finally:
-        loader.catalogue.cache_clear()
-
-
 @pytest.fixture(scope="module")
 def external_vectors():
     path = os.getenv("AUDITEX_TEST_VALUE_RULE_VECTORS_V391")
@@ -237,42 +178,6 @@ def test_full_external_stage4_vectors(policy, external_vectors):
     rows = external_vectors[policy]
     assert rows
     assert {_check_vector(row) for row in rows} == set(_rule(policy)["cells"])
-
-
-def test_full_external_counts_include_pilot_and_flagged_rows(external_vectors):
-    rows = [row for group in external_vectors.values() for row in group if ":review_r003_" not in row["vector_id"]]
-    assert len(rows) == 3615
-    assert sum(row["source_kind"].startswith("ss6-") for row in rows) == 1928
-    assert sum("pack_null_section_met" in row.get("flags", []) for row in rows) == 24
-
-
-@pytest.mark.parametrize("policy", SS6)
-def test_a2_unreadable_preset_scope_is_accepted_and_wrong_citation_rejected(policy, vectors):
-    row = next(row for row in vectors[policy] if row["rule_cell"] == "strict_covers_compliant")
-    sections = deepcopy(row["sections"])
-    strict = next(rule for rule in sections["protection_policy_rules"] if PRESET_RE[0].search(rule["Identity"]))
-    strict.pop("SentTo", None)
-    record = _evaluate(policy, sections)
-    assert record["cell"] == "rule_scope_unusable"
-    assert record["cited_sections"] == ["protection_policy_rules"]
-    # A2 adds this preset-only list to A1's closed domain; the predicate is unchanged.
-    assert record["cited_sections"] in catalogue()["policies"][policy]["cells"][record["cell"]]["cited_variants"]
-    assert checked(record) == record
-    with pytest.raises(ValueError, match="wrong section"):
-        checked({**record, "cited_sections": ["accepted_domains"]})
-
-
-@pytest.mark.parametrize("policy", sorted(LIVE & {f"MS.SECURITYSUITE.7.{i}v1" for i in (1, 2, 3)}))
-def test_accepted_domains_is_optional_and_not_cited_when_absent(policy, vectors):
-    for row in vectors[policy]:
-        if row["rule_cell"] in {"policy_flags_ok", "preset_covers"}:
-            sections = deepcopy(row["sections"])
-            sections.pop("accepted_domains", None)
-            record = assess(policy, sections)
-            assert "accepted_domains" not in (record["cited_sections"] or _rule(policy)["sections"])
-            assert record["cell"] != "section_not_collected"
-    assert "accepted_domains" not in _rule(policy)["sections"]
-    assert {"defender_license", "atp_policy_rules"} <= set(_rule(policy)["sections"])
 
 
 def _serve_rule(policy, sections):

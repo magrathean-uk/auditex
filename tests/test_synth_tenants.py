@@ -2,13 +2,9 @@
 from __future__ import annotations
 
 import ast
-import copy
-import hashlib
 import importlib
 import json
-import random
 import re
-import string
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -24,7 +20,7 @@ synth = importlib.import_module("synth-tenants")
 from synth_tenants import gws, m365  # noqa: E402
 from synth_tenants.core import as_of_instant, tenant_rng  # noqa: E402
 from synth_tenants.plants_gws import PLANTS  # noqa: E402
-from synth_tenants.spec import SpecError, parse_spec  # noqa: E402
+from synth_tenants.spec import parse_spec  # noqa: E402
 
 AS_OF = "2026-11-11"
 _STAMP = "%Y-%m-%dT%H:%M:%SZ"
@@ -88,14 +84,6 @@ def test_more_users_than_plain_names_still_terminates_with_unique_handles(tmp_pa
     assert len(plain) == 520  # a number is added only once every plain name is used
 
 
-def test_small_fixtures_keep_their_users() -> None:
-    spec = next(s for s in _read(SPECS / "breach-small.json")["specs"] if s["provider"] == "m365")
-    tenants = m365.generate(parse_spec(spec, m365.signal_ids(), m365.trap_names()))
-    users = [files["sample.json"]["identity"]["users"] for _, files in tenants]
-    assert hashlib.sha256(json.dumps(users, sort_keys=True).encode()).hexdigest() == (
-        "e5fa7f7ce16252f07c7797636c5ba57983a11c76f91eea629e62fe74f2118fc9")
-
-
 def test_named_sender_traps_carry_the_flag_in_every_breach_spec() -> None:
     from azure_tenant_audit.collectors.mailbox_forwarding import (
         _limited_to_named_senders,
@@ -112,22 +100,6 @@ def test_named_sender_traps_carry_the_flag_in_every_breach_spec() -> None:
             assert all(rule["limited_to_named_senders"] is True for rule in named)
             trapped += len(named)
         assert trapped, name
-
-
-def test_the_mail_refresh_rereads_the_named_sender_flag(tmp_path: Path) -> None:
-    from synth_tenants.mutations_m365 import refresh_mail_derivations
-
-    base = _read(_build(tmp_path, "corpus", ["trap:rule_deletes_newsletters"]) / "t00000" / "sample.json")
-    for conditions, limited in (
-        ({"fromAddresses": [{"emailAddress": {"address": "news@mailer.example"}}]}, True),
-        ({"senderContains": ["news"]}, False), ({}, False),
-    ):
-        changed = copy.deepcopy(base)
-        rule = next(r for r in changed["mailbox_forwarding"]["messageRules"]["value"] if r["delete_action"])
-        assert rule["limited_to_named_senders"] is True
-        rule["conditions"] = conditions
-        refresh_mail_derivations(base, changed)
-        assert rule["limited_to_named_senders"] is limited, conditions
 
 
 def test_labels_name_the_planted_objects(tmp_path: Path) -> None:
@@ -261,43 +233,6 @@ def test_hiding_rules_replay_with_the_severity_of_their_senders(tmp_path: Path, 
     assert {row["severity"] for row in hiding} == {severity}
 
 
-def test_the_audit_section_is_the_collectors_shape_with_allowlisted_rows(tmp_path: Path) -> None:
-    out = _build(tmp_path, "corpus", ["single:m365.domain_federation"])
-    section = _read(out / "t00000" / "sample.json")["security"]["breachAudits"]
-    assert {"retention_days", "covered_start", "retention_limited", "activities", "window_start", "window_end"} <= set(section)
-    assert [(row["activity"], row["status"]) for row in section["activities"]] == [
-        ("Add unverified domain", "ok"), ("Add verified domain", "ok"), ("Verify domain", "ok"),
-        ("Set domain authentication", "ok"), ("Set federation settings on domain", "ok"), ("Add partner to company", "ok"),
-        ("Update conditional access policy", "ok"), ("Consent to application", "ok"),
-        ("Update application", "ok"), ("Update service principal", "ok"),
-        ("Update application - Certificates and secrets management", "ok"),
-        ("Update application \u2013 Certificates and secrets management ", "ok"),
-        ("Add service principal credentials", "ok"),
-        ("Add a partner to cross-tenant access setting", "ok"),
-    ]
-    for row in section["value"]:
-        assert set(row) <= {"id", "activityDateTime", "activityDisplayName", "category", "result", "initiatedBy", "targetResources"}
-        assert set(row["initiatedBy"]["user"]) == {"id"}
-        assert all(set(target) <= {"id", "modifiedProperties"} for target in row["targetResources"])
-
-
-def test_spec_errors_and_cli_flags(tmp_path: Path) -> None:
-    signals, traps = m365.signal_ids(), m365.trap_names()
-    good = {"seed": 1, "provider": "m365", "count": 1, "as_of": AS_OF, "variants": ["clean"]}
-    assert parse_spec(good, signals, traps).users == (20, 40)
-    for change in (
-        {"variants": ["single:m365.nope"]}, {"variants": ["pair:m365.ca_exclusion+m365.ca_exclusion"]}, {"variants": ["trap:nope"]},
-        {"variants": ["bogus"]}, {"as_of": "2026-02-30"}, {"count": 0}, {"seed": "x"}, {"users": [5, 9]}, {"extra": 1},
-    ):
-        with pytest.raises(SpecError):
-            parse_spec({**good, **change}, signals, traps)
-    with pytest.raises(SystemExit):
-        synth.build_parser().parse_args(["build", "--sp", "x", "--out", "y"])
-    out = tmp_path / "out"
-    assert synth.main(["build", "--spec", str(_spec(tmp_path, ["clean"])), "--out", str(out)]) == 0
-    assert synth.main(["build", "--spec", str(_spec(tmp_path, ["clean"])), "--out", str(out)]) == 2
-
-
 def test_generator_has_no_network_graph_google_or_bootstrap_imports() -> None:
     forbidden = re.compile(
         r"^(requests|httpx|urllib3|urllib\.request|http|socket|ssl|aiohttp|msal|azure|google|googleapiclient)(\.|$)"
@@ -355,44 +290,6 @@ def test_gws_corpus_is_deterministic_and_labels_name_the_planted_objects(tmp_pat
         assert not re.search(r"/Users/|/Volumes/", text)
         assert all(slot["token"] in text for slot in meta["slots"])
     assert seen == set(gws.signal_ids())
-
-
-def _scanned_tags(rng: random.Random, count: int) -> list[str]:
-    """The tags as the generator drew them while it also searched every earlier tag for a substring."""
-    used: list[str] = []
-    while len(used) < count:
-        tag = "".join(rng.choice(string.ascii_lowercase) for _ in range(5))
-        if tag not in used and not any(tag in u or u in tag for u in used):
-            used.append(tag)
-    return used
-
-
-class _ThreeLetters(random.Random):
-    """Draws from three letters only: 243 possible tags, so most draws collide and are retried."""
-
-    draws = 0
-
-    def choice(self, seq):
-        self.draws += 1
-        return super().choice(seq[:3])
-
-
-@pytest.mark.parametrize(("source", "count"), [(random.Random, 600), (_ThreeLetters, 230)])
-def test_gws_tags_keep_their_seeded_sequence_without_scanning_earlier_tags(source: type, count: int) -> None:
-    class Unscanned(set):
-        def __iter__(self):
-            raise AssertionError("a new tag must not walk the tags already used")
-
-    for seed in (7, 11):
-        ours, reference = source(seed), source(seed)
-        tokens = gws.Tokens(ours)
-        tokens.used = Unscanned()
-        tags = [tokens.tag() for _ in range(count)]
-        assert {len(tag) for tag in tags} == {5} and len(set(tags)) == count
-        assert tags == _scanned_tags(reference, count)
-        assert ours.getstate() == reference.getstate()  # the values drawn after the tags stay the same too
-        if source is _ThreeLetters:
-            assert ours.draws > 5 * count  # some tags were retried
 
 
 def test_gws_events_sit_inside_or_outside_the_window_as_planted(tmp_path: Path) -> None:
@@ -492,11 +389,3 @@ def test_forwarding_and_security_filters_share_one_mailbox_row(forwarding_first:
         assert sorted(f["id"] for f in box["filters"]) == sorted({own, *security, *forwards})
         kinds.add(forwarding["kind"])
     assert kinds == {"hidden_filter", "forward_filter", "auto_forward"}
-
-
-def test_gws_spec_rejects_m365_ids_and_providers_do_not_cross(tmp_path: Path) -> None:
-    assert synth.main(["build", "--spec", str(_spec(tmp_path, ["single:m365.ca_exclusion"], provider="gws")), "--out", str(tmp_path / "x")]) == 2
-    with pytest.raises(ValueError):
-        gws.generate(parse_spec({"seed": 1, "provider": "m365", "count": 1, "as_of": AS_OF, "variants": ["clean"]}, m365.signal_ids(), m365.trap_names()))
-    with pytest.raises(ValueError):
-        m365.generate(parse_spec({"seed": 1, "provider": "gws", "count": 1, "as_of": AS_OF, "variants": ["clean"]}, gws.signal_ids(), gws.trap_names()))

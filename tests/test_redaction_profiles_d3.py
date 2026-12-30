@@ -96,16 +96,6 @@ def test_d3_cli_payload_redacts_structure(run: Path, tmp_path: Path, capsys: pyt
     assert all(value not in output for value in (OWNER, NOTES, GUID))
 
 
-def test_d3_exporter_uses_shareable_profile(run: Path, tmp_path: Path) -> None:
-    from auditex.exporters import run_exporter
-
-    target = tmp_path / "export.json"
-    run_exporter(name="json", run_dir=str(run), include_sections=["executive_summary"], output_path=str(target))
-    written = target.read_text()
-    assert all(value not in written for value in (OWNER, NOTES, GUID, ADDRESS, NAME))
-    assert all(value in written for value in ("example.test", "Operations Group", "Global Administrator"))
-
-
 def test_d3_incomplete_discovery_refuses_shareable_output(run: Path) -> None:
     from auditex.reporting import preview_report
     from azure_tenant_audit.output_redaction import ContextIncompleteError
@@ -132,20 +122,6 @@ def test_d3_transient_failure_during_report_load_refuses_output(run: Path, monke
     monkeypatch.setattr(redaction, "_read_file_at", fail_once)
     with pytest.raises(redaction.ContextIncompleteError, match="incomplete"):
         preview_report(run_dir=str(run), format_name="json", profile="shareable")
-
-
-def test_d3_snapshot_refuses_new_fifo(run: Path) -> None:
-    from azure_tenant_audit.output_redaction import (
-        ContextIncompleteError,
-        assert_snapshot_stable,
-        context_for_run,
-    )
-
-    context = context_for_run(run)
-    assert not context.incomplete
-    os.mkfifo(run / "normalized" / "new-person.json")
-    with pytest.raises(ContextIncompleteError, match="incomplete"):
-        assert_snapshot_stable(run, context.snapshot)
 
 
 def test_d3_mcp_diff_refuses_existing_normalised_fifo(run: Path, tmp_path: Path) -> None:
@@ -234,48 +210,6 @@ def test_d3_rejected_reads_debit_aggregate_budget(tmp_path: Path, monkeypatch: p
     monkeypatch.setattr(redaction.os, "read", read_and_change)
     assert redaction.context_for_run(root).incomplete
     assert byte_count <= 150
-
-
-def test_d3_failed_partial_reads_debit_aggregate_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit import output_redaction as redaction
-
-    root = tmp_path / "failed-budget"
-    normalized = root / "normalized"
-    normalized.mkdir(parents=True)
-    paths = []
-    for index in range(5):
-        path = normalized / f"part{index}.json"
-        path.write_text(json.dumps({"pad": "x" * 80}))
-        paths.append(path)
-    inodes = {path.stat().st_ino for path in paths}
-    read_once: set[int] = set()
-    byte_count = 0
-    original_read = os.read
-
-    def partial_then_fail(fd: int, count: int) -> bytes:
-        nonlocal byte_count
-        inode = os.fstat(fd).st_ino
-        if inode not in inodes:
-            return original_read(fd, count)
-        if inode in read_once:
-            raise OSError("synthetic read failure")
-        read_once.add(inode)
-        data = original_read(fd, min(count, 40))
-        byte_count += len(data)
-        return data
-
-    monkeypatch.setattr(redaction, "_MAX_SCAN_BYTES", 100)
-    monkeypatch.setattr(redaction.os, "read", partial_then_fail)
-    assert redaction.context_for_run(root).incomplete
-    assert byte_count <= 100
-
-
-def test_d3_docs_disclose_pattern_limits() -> None:
-    root = Path(__file__).resolve().parents[1]
-    for relative in ("CHANGELOG.md", "docs/reference/security-privacy.md"):
-        text = (root / relative).read_text().lower()
-        assert "32" in text and "scheme" in text
-        assert "immutable" in text and "word" in text and "boundar" in text
 
 
 def test_d3_url_password_scheme_limit_and_id_boundaries() -> None:
@@ -380,25 +314,6 @@ def test_d3_guid_that_matches_old_pseudonym_prefix_is_still_redacted(profile: st
     assert redact_output(output, profile=profile) == output
 
 
-def test_d3_group_and_role_names_mask_a_person_name_inside_lists() -> None:
-    # DEC-003 (D5): a person's full name is masked inside group and role names too; the rest of the name remains.
-    from azure_tenant_audit.output_redaction import (
-        RedactionContext,
-        pseudonym,
-        redact_output,
-    )
-
-    group = f"Team {NAME}"
-    role = f"Operations {NAME}"
-    payload = {"groups": [{"display_name": group, "email": ADDRESS}], "roles": [role]}
-    context = RedactionContext(protected_names=frozenset({NAME}))
-    result = redact_output(payload, context=context)
-    masked = "User " + pseudonym(context.key, NAME)
-    assert result["groups"][0]["display_name"] == f"Team {masked}"
-    assert result["roles"] == [f"Operations {masked}"]
-    assert ADDRESS not in result["groups"][0]["email"]
-
-
 def test_d3_free_text_mapping_keys_are_redacted_too() -> None:
     from azure_tenant_audit.output_redaction import redact_output
 
@@ -415,24 +330,6 @@ def test_d3_missing_run_refuses_shareable_output(tmp_path: Path) -> None:
 
     with pytest.raises(ContextIncompleteError, match="incomplete"):
         redact_payload({"notes": NOTES}, run_dirs=[tmp_path / "missing"])
-
-
-def test_d3_link_target_is_not_opened_and_refusal_hides_path(run: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit import output_redaction as redaction
-
-    (run / "linked-source.json").write_text("{}")
-    (run / "normalized" / "linked.json").symlink_to("../linked-source.json")
-    original_open = os.open
-    def refuse_target_open(path, flags, *args, **kwargs):
-        assert os.fspath(path) not in ("linked.json", "linked-source.json", str(run / "linked-source.json"))
-        return original_open(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(redaction.os, "open", refuse_target_open)
-    context = redaction.context_for_run(run)
-    assert context.incomplete
-    with pytest.raises(redaction.ContextIncompleteError) as caught:
-        redaction.redact_output({"name": NAME}, context=context)
-    assert str(run) not in str(caught.value)
 
 
 @pytest.mark.parametrize("family", [

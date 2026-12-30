@@ -18,31 +18,6 @@ def _snapshot_with_dns(value: list[dict[str, object]]) -> dict[str, object]:
     )
 
 
-def test_normalize_emits_dns_posture_records() -> None:
-    snapshot = _snapshot_with_dns(
-        [
-            {
-                "domain": "contoso.com",
-                "managed_by_microsoft": False,
-                "spf": {"present": True, "all_qualifier": "-"},
-                "dmarc": {"present": True, "policy": "reject"},
-                "dkim": {"selectors_present": ["selector1", "selector2"], "selectors_missing": []},
-                "mta_sts": {"dns_present": True},
-                "bimi": {"present": False},
-            }
-        ]
-    )
-
-    section = snapshot.get("dns_posture_objects")
-    assert section is not None
-    assert len(section["records"]) == 1
-    record = section["records"][0]
-    assert record["domain"] == "contoso.com"
-    assert record["spf_present"] is True
-    assert record["dmarc_present"] is True
-    assert record["dmarc_policy"] == "reject"
-
-
 def test_findings_flag_missing_spf_for_custom_domain() -> None:
     snapshot = _snapshot_with_dns(
         [

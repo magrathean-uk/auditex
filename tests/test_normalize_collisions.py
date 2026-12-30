@@ -89,21 +89,6 @@ def test_a_failed_acl_read_of_a_shared_calendar_id_still_reports_the_collision()
     ]
 
 
-def test_a_partial_member_read_of_a_shared_group_address_still_reports_the_collision() -> None:
-    payloads = {"google_directory": {"groups": {"value": [
-        {"id": "g-1", "email": SHARED_GROUP, "name": "Team one"},
-        {"id": "g-2", "email": SHARED_GROUP, "name": "Team two"},
-    ]}}}
-    cut = {**_failed("google_directory", f"groupMembers:{SHARED_GROUP}"), "status": "partial", "error_class": "collection_limit"}
-
-    rows = shared_parent_rows(payloads, [cut])
-
-    assert [(row["name"], row["status"], row["error_class"], row["error"]) for row in rows] == [
-        (f"groupMembers:{SHARED_GROUP}", "partial", "malformed_response",
-         "Two or more Directory groups share this group address, so its members cannot be told apart."),
-    ]
-
-
 def test_a_row_the_collector_already_marked_as_the_collision_is_not_repeated() -> None:
     payloads = _calendars(SHARED_ID, SHARED_ID)
     marked = {

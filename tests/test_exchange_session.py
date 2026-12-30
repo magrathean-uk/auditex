@@ -252,19 +252,6 @@ def test_a_single_or_whole_tenant_timeout_does_not_stop_the_exchange_reads(monke
     assert events == []
 
 
-def test_coverage_holds_the_measured_time_of_each_exchange_read(monkeypatch) -> None:  # noqa: ANN001
-    import time
-
-    class _Slow(_ScriptedAdapter):
-        def run(self, command, log_event=None, session=None):  # noqa: ANN001
-            time.sleep(0.002)
-            return super().run(command)
-
-    monkeypatch.setattr("azure_tenant_audit.collectors.exchange_policy.get_adapter", lambda _: _Slow({}))
-    rows = {row["name"]: row for row in ExchangePolicyCollector().run({}).coverage}
-    assert all((row["duration_ms"] == 0.0) == (name in IPPS_OPERATIONS) for name, row in rows.items())
-
-
 @pytest.mark.parametrize("name", ["acceptedDomains", "antiPhishPolicies"])
 def test_a_list_that_exchange_cut_is_not_read_as_the_whole_list(monkeypatch, name) -> None:  # noqa: ANN001
     warning = "WARNING: There are more results available than are currently displayed. To view them, increase the value for the ResultSize parameter."

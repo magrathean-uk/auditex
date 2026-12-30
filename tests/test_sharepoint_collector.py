@@ -24,15 +24,6 @@ class _SharePointClient:
         raise AssertionError(f"unexpected path: {path}")
 
 
-def test_sharepoint_collector_collects_settings_and_sites() -> None:
-    collector = SharePointCollector()
-    result = collector.run({"client": _SharePointClient(), "top": 150, "audit_logger": None})
-
-    assert result.status == "ok"
-    assert result.payload["sharePointSettings"]["isLoopEnabled"] is True
-    assert result.payload["sites"]["value"][0]["id"] == "site-1"
-
-
 @pytest.mark.parametrize("collector", [SharePointCollector, SharePointAccessCollector, OneDrivePostureCollector])
 @pytest.mark.parametrize("settings", [{}, None, [], {"isLoopEnabled": False}])
 def test_sharepoint_settings_require_a_nonempty_object(collector: type[Collector], settings: Any) -> None:

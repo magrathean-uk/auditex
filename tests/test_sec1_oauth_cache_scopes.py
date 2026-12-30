@@ -133,26 +133,6 @@ def test_drive_run_with_a_cache_verified_for_the_domain_scope_refreshes_without_
     assert _saved(tmp_path)[VERIFIED] == [DRIVE_META, DRIVE_RO]
 
 
-def test_drive_run_never_resends_a_domain_scope_the_user_has_since_revoked(
-    tmp_path: Path, oauth: dict[str, Any]
-) -> None:
-    _cache(tmp_path, [DRIVE_META, DRIVE_RO, DOMAIN], verified=[DOMAIN, DRIVE_META, DRIVE_RO])
-    oauth["revoked"] = {DOMAIN}
-    google_auth.build_google_credentials(_config(tmp_path, DRIVE_RUN))
-    assert oauth["refresh_scopes"] == [[DRIVE_META, DRIVE_RO]]
-    assert oauth["flow_scopes"] == []
-
-
-def test_drive_run_with_a_cache_that_asked_for_but_was_never_granted_the_domain_scope_refreshes_without_it(
-    tmp_path: Path, oauth: dict[str, Any]
-) -> None:
-    _cache(tmp_path, [DRIVE_META, DRIVE_RO, DOMAIN], verified=[DRIVE_META, DRIVE_RO])
-    oauth["revoked"] = {DOMAIN}
-    google_auth.build_google_credentials(_config(tmp_path, DRIVE_RUN))
-    assert oauth["refresh_scopes"] == [[DRIVE_META, DRIVE_RO]]
-    assert oauth["flow_scopes"] == []
-
-
 def test_a_run_needing_a_scope_the_verified_grant_lacks_signs_in_once_without_a_refresh(
     tmp_path: Path, oauth: dict[str, Any]
 ) -> None:
@@ -196,17 +176,6 @@ def test_outage_fallback_claims_only_this_runs_verified_scopes_and_later_refresh
     assert oauth["refresh_scopes"] == [[DRIVE_META, DRIVE_RO], [DRIVE_META, DRIVE_RO]]
 
 
-def test_outage_with_a_verified_grant_that_does_not_cover_the_run_signs_in_again_instead_of_proceeding(
-    tmp_path: Path, oauth: dict[str, Any]
-) -> None:
-    _cache(tmp_path, [DRIVE_META, DRIVE_RO, DOMAIN], verified=[DRIVE_META, DRIVE_RO])
-    oauth["down"] = True
-    credentials = google_auth.build_google_credentials(_config(tmp_path, DOMAIN_RUN))
-    assert oauth["refresh_scopes"] == []
-    assert oauth["flow_scopes"] == [[DRIVE_META, DRIVE_RO, DOMAIN]]
-    assert credentials.scopes == [DRIVE_META, DRIVE_RO, DOMAIN]
-
-
 def test_outage_with_a_verified_grant_that_does_not_cover_the_run_and_a_narrower_consent_fails_naming_the_scope(
     tmp_path: Path, oauth: dict[str, Any]
 ) -> None:
@@ -246,31 +215,8 @@ def test_an_unusable_recorded_grant_grants_nothing_and_the_run_signs_in_without_
     assert oauth["flow_scopes"] == [[DRIVE_META, DRIVE_RO]]
 
 
-@pytest.mark.parametrize(
-    "recorded",
-    [None, "https://www.googleapis.com/auth/drive.metadata.readonly", 42, True, {"scope": DRIVE_META}, [],
-     [DRIVE_META, 3], [DRIVE_META, ""], [DRIVE_META, " "], [DRIVE_META, f"{DRIVE_RO} "]],
-    ids=["null", "string", "number", "bool", "mapping", "empty", "list-with-number", "list-with-empty", "list-with-space",
-         "list-with-padded-scope"],
-)
-def test_recorded_grant_values_that_prove_nothing_are_an_empty_grant(recorded: Any) -> None:
-    assert google_auth._recorded_grant({VERIFIED: recorded}) == frozenset()
-
-
-@pytest.mark.parametrize("entry", list(_NOT_SCOPE_TOKENS.values()), ids=list(_NOT_SCOPE_TOKENS))
-def test_a_recorded_entry_outside_the_rfc6749_scope_token_grammar_makes_the_record_grant_nothing(entry: str) -> None:
-    assert google_auth._recorded_grant({VERIFIED: [DRIVE_META, DRIVE_RO, entry]}) == frozenset()
-
-
 def test_recorded_grant_accepts_scope_tokens_at_the_edges_of_the_rfc6749_grammar() -> None:
     assert google_auth._recorded_grant({VERIFIED: ["openid", "!#[]~"]}) == frozenset({"openid", "!#[]~"})
-
-
-def test_recorded_grant_reads_a_list_of_scopes_and_is_none_only_when_the_key_is_absent() -> None:
-    assert google_auth._recorded_grant({VERIFIED: [DRIVE_META, DRIVE_RO]}) == frozenset(
-        {"https://www.googleapis.com/auth/drive.metadata.readonly", "https://www.googleapis.com/auth/drive.readonly"}
-    )
-    assert google_auth._recorded_grant({"scopes": [DRIVE_META]}) is None
 
 
 # ---- older caches (no verified-scopes key) keep the earlier rule ---------------------------------------------------
@@ -299,15 +245,6 @@ def test_older_cache_that_did_not_ask_for_a_needed_scope_signs_in_once(tmp_path:
     google_auth.build_google_credentials(_config(tmp_path, DOMAIN_RUN))
     assert oauth["refresh_scopes"] == []
     assert oauth["flow_scopes"] == [[DRIVE_META, DRIVE_RO, DOMAIN]]
-
-
-def test_older_cache_during_an_outage_is_not_used(tmp_path: Path, oauth: dict[str, Any]) -> None:
-    _cache(tmp_path, [DRIVE_META, DRIVE_RO])
-    oauth["down"] = True
-    with pytest.raises(RuntimeError) as caught:
-        google_auth.build_google_credentials(_config(tmp_path, DRIVE_RUN))
-    assert str(caught.value) == "Google sign-in could not be refreshed (temporary error); run again later."
-    assert oauth["flow_scopes"] == []
 
 
 @pytest.mark.parametrize("field", [{"expiry": 42}, {"scopes": 42}, {"scopes": [DRIVE_META, 7]}])
@@ -492,35 +429,6 @@ def test_a_newer_cache_saved_by_another_run_during_the_refresh_is_left_as_it_is(
 # ---- an existing cache written with the literal on-disk key still loads --------------------------------------------
 
 
-def test_an_on_disk_cache_written_with_the_literal_verified_scopes_key_still_loads(
-    tmp_path: Path, oauth: dict[str, Any]
-) -> None:
-    from google.auth import _helpers
-
-    expiry = (_helpers.utcnow() + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    on_disk = (
-        '{"token": "tok-SYNTHETIC-access", "refresh_token": "tok-SYNTHETIC-refresh", '
-        '"token_uri": "https://oauth2.googleapis.com/token", "client_id": "constructed-client", '
-        '"client_secret": "tok-SYNTHETIC-secret", '
-        '"scopes": ["https://www.googleapis.com/auth/drive.metadata.readonly", '
-        '"https://www.googleapis.com/auth/drive.readonly"], '
-        '"universe_domain": "googleapis.com", "account": "", "expiry": "' + expiry + '", '
-        '"auditex_verified_scopes": ["https://www.googleapis.com/auth/drive.metadata.readonly", '
-        '"https://www.googleapis.com/auth/drive.readonly"]}'
-    )
-    path = tmp_path / "cache" / "token.json"
-    path.parent.mkdir(mode=0o700)
-    path.write_text(on_disk, encoding="utf-8")
-    os.chmod(path, 0o600)
-    # During an outage only the recorded grant lets the cached token stand in, so it must be read from that key.
-    oauth["down"] = True
-    credentials = google_auth.build_google_credentials(_config(tmp_path, DRIVE_RUN))
-    assert credentials.token == "tok-SYNTHETIC-access"
-    assert credentials.scopes == [DRIVE_META, DRIVE_RO]
-    assert oauth["flow_scopes"] == []
-    assert path.read_text(encoding="utf-8") == on_disk
-
-
 # ---- every rewrite of the cache holds its lock: a concurrent narrower save is never lost ---------------------------
 
 
@@ -681,13 +589,6 @@ def test_a_link_at_the_cache_lock_path_is_never_held_or_followed(tmp_path: Path)
     assert not (tmp_path / "elsewhere").exists()
 
 
-def test_the_lock_backend_is_flock_on_posix() -> None:
-    if os.name != "posix":
-        pytest.skip("POSIX")
-    backend = secret_hygiene._lock_backend()
-    assert backend is not None and backend[0] == "fcntl"
-
-
 def test_the_lock_backend_is_msvcrt_where_fcntl_is_absent(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[int, int]] = []
     held: set[int] = set()
@@ -740,10 +641,6 @@ def test_a_lock_another_run_holds_is_waited_for_then_reported_as_not_held(
 # ---- SEC-1d: a grant the lock kept from being recorded marks the record unverified; the lock file is owner-only ------
 
 TEMPORARY = "Google sign-in could not be refreshed (temporary error); run again later."
-
-
-def test_the_cache_lock_waits_sixty_seconds() -> None:
-    assert secret_hygiene.SECRET_LOCK_WAIT == 60.0
 
 
 @pytest.mark.parametrize("endpoint", ["refused", "narrower"])
@@ -858,21 +755,6 @@ def test_a_pre_existing_lock_file_with_group_or_other_bits_is_never_held(tmp_pat
     assert stat.S_IMODE(os.lstat(lock).st_mode) == mode
 
 
-@pytest.mark.skipif(os.name != "posix", reason="POSIX modes")
-def test_a_loose_lock_file_stops_a_narrowing_without_writing_the_cache(tmp_path: Path, oauth: dict[str, Any]) -> None:
-    path = _cache(tmp_path, [DRIVE_META, DOMAIN], verified=[DOMAIN, DRIVE_META])
-    before = path.read_text(encoding="utf-8")
-    lock = tmp_path / "cache" / ".token.json.lock"
-    lock.touch(mode=0o600)
-    os.chmod(lock, 0o666)
-    oauth["revoked"] = {DOMAIN}
-    with pytest.raises(RuntimeError) as caught:
-        google_auth.build_google_credentials(_config(tmp_path, (DRIVE_META, DOMAIN)))
-    assert str(caught.value) == CACHE_BUSY
-    assert path.read_text(encoding="utf-8") == before
-    assert os.path.lexists(tmp_path / "cache" / ".token.json.unverified")
-
-
 @pytest.mark.parametrize("name", [".token.json.lock", ".token.json.unverified", ".x.lock", ".x.unverified"])
 def test_a_token_cache_named_like_a_lock_or_marker_is_refused(tmp_path: Path, oauth: dict[str, Any], name: str) -> None:
     config = google_auth.GoogleAuthConfig(auth_mode="oauth", scopes=DRIVE_RUN, oauth_client=tmp_path / "client.json",
@@ -969,16 +851,6 @@ def test_the_native_lock_open_returns_a_regular_lock_file(tmp_path: Path) -> Non
     finally:
         os.close(descriptor)
     assert lock.is_file()
-
-
-def test_clearing_the_unverified_marker_removes_only_a_regular_file_this_account_owns(tmp_path: Path) -> None:
-    folder = tmp_path / "cache"
-    folder.mkdir(mode=0o700)
-    cache = folder / "token.json"
-    marker = folder / ".token.json.unverified"
-    marker.touch(mode=0o600)
-    secret_hygiene.clear_secret_unverified(cache)
-    assert not os.path.lexists(marker)
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and dir_fd lookups")

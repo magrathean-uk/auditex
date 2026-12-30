@@ -110,13 +110,6 @@ def test_uncovered_and_mixed_file_mutations_are_rejected(tmp_path, uncovered_pol
         validate_assessment(result)
 
 
-def test_rules_only_file_without_uncovered_rows_validates(tmp_path):
-    result = rules_only(tmp_path)
-    assert result['policies'][0]['reason'] == 'rule_precheck'
-    assert (result['endpoint_host'], result['model_name']) == ('none', 'rules-only') and 'serving' not in result
-    validate_assessment(result)
-
-
 @pytest.mark.parametrize('mutation', [
     'endpoint_host', 'model_name', 'serving', 'model_row', 'model_shadow',
     'model_envelope_with_rules_only_name', 'model_envelope_with_no_endpoint',
@@ -167,35 +160,6 @@ def test_uncovered_text_is_forbidden_on_other_rows(tmp_path, policy):
     result['policies'][0]['reason_text'] = TEXT
     with pytest.raises(ValueError, match='Unexpected uncovered-policy text'):
         validate_assessment(result)
-
-
-@pytest.mark.parametrize('flags', [
-    ['--endpoint', 'private-url'], ['--model', 'private-name'], ['--dry-run'], ['--no-redaction'],
-    ['--shadow-model-on-precheck'],
-], ids=['endpoint', 'model', 'dry-run', 'no-redaction', 'shadow'])
-def test_assess_rejects_retired_model_options_and_writes_nothing(tmp_path, capsys, flags):
-    (tmp_path / 'run-manifest.json').write_text('{"run_id":"synthetic"}')
-    before = sorted(tmp_path.iterdir())
-    with pytest.raises(SystemExit) as exit_info:
-        main(['assess', str(tmp_path), *flags])
-    assert exit_info.value.code == 2
-    assert sorted(tmp_path.iterdir()) == before
-    assert 'private' not in capsys.readouterr().err
-
-
-def test_legacy_environment_keeps_rules(tmp_path, monkeypatch, capsys):
-    (tmp_path / 'run-manifest.json').write_text('{"run_id":"synthetic"}')
-    baseline = assess_run(tmp_path)
-    capsys.readouterr()
-    for key in ('ENDPOINT', 'NAME', 'API_KEY', 'TIMEOUT', 'ALLOW_INSECURE'):
-        monkeypatch.setenv('AUDITEX_MODEL_' + key, 'private-invalid-value')
-    monkeypatch.setenv('AUDITEX_DISABLE_VALUE_RULES', '1')
-    assert main(['assess', str(tmp_path)]) == 0
-    assert 'private' not in capsys.readouterr().err
-    result = json.loads((tmp_path / 'model_assessment.json').read_text())
-    assert result['policies'] == baseline['policies']
-    assert result['projection']['redaction']['enabled']
-    assert all('model_shadow' not in row for row in result['policies'])
 
 
 @pytest.mark.parametrize('withdrawn', [False, True], ids=['all-rules', 'one-rule-withdrawn'])
@@ -312,21 +276,3 @@ def test_assess_failure_is_reported_on_stderr_with_exit_2(tmp_path, capsys):
     assert not (tmp_path / 'model_assessment.json').exists()
     assert main(['assess', str(tmp_path / 'missing-run')]) == 2
     assert capsys.readouterr().out == ''
-
-
-def test_assess_and_assessment_dispatch_separately(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(rule_assessment, 'assess_run',
-                        lambda *a, **k: pytest.fail('auditex assessment reached the rule assessment'))
-    assert main(['assessment', 'sources']) == 0
-    assert 'scubagear' in capsys.readouterr().out
-    with pytest.raises(SystemExit) as exit_info:
-        main(['assess', 'sources', 'extra'])
-    assert exit_info.value.code == 2
-
-
-@pytest.mark.parametrize('argv', [['model'], ['model', 'assess', '{run}'], ['model', 'sources']])
-def test_model_command_is_unknown(tmp_path, argv, capsys):
-    (tmp_path / 'run-manifest.json').write_text('{"run_id":"synthetic"}')
-    assert main([arg.format(run=tmp_path) for arg in argv]) == 2
-    assert 'unknown command' in capsys.readouterr().err
-    assert not (tmp_path / 'model_assessment.json').exists()

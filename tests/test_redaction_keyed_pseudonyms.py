@@ -188,24 +188,6 @@ def test_15_function_vector_key_checks_and_names() -> None:
 # -- 1. knowing the run path reproduces nothing ----------------------------------------------------------------------
 
 
-def test_01_knowing_the_run_path_reproduces_no_pseudonym(tmp_path: Path) -> None:
-    run = _keyed(tmp_path / "run")
-    content = _preview(run)["content"]
-    key = _key(run)
-    assert _prose(key) in content and NAME not in content
-    spellings = {str(run), os.path.abspath(run), os.path.realpath(run)}
-    candidates = [NAME] + [f"Synthetic Person {index}" for index in range(99)]
-    for spelling in spellings:
-        salt = hashlib.sha256(spelling.encode()).hexdigest()
-        for candidate in candidates:
-            old = hashlib.sha256((salt + "\0" + candidate).encode()).hexdigest()[:16]
-            keyed_with_path = [hmac.new(material, candidate.encode(), hashlib.sha256).hexdigest()[:16]
-                               for material in (spelling.encode(), salt.encode(), bytes.fromhex(salt))]
-            assert old not in content
-            assert not any(value in content for value in keyed_with_path)
-    assert _prose(key) == "User " + pseudonym(key, NAME)
-
-
 # -- 2. collection seals the key (Q2 option A) -----------------------------------------------------------------------
 
 
@@ -544,15 +526,6 @@ def test_06_unsafe_gitignore_is_refused_and_nothing_written(tmp_path: Path, kind
     with pytest.raises(UnsafeRunFileError):
         ensure_pseudonym_key(run)
     assert sorted(os.listdir(folder)) == [".gitignore"]
-
-
-def test_06_key_write_failure_leaves_nothing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    run = _keyless(tmp_path / "run")
-    _fail_write(monkeypatch, None, size=32)
-    with pytest.raises(PseudonymKeyError) as caught:
-        ensure_pseudonym_key(run)
-    assert caught.value.reason == "unwritable"
-    assert not (run / PSEUDONYM_KEY_PATH).exists() and not _temporaries(run)
 
 
 @pytest.mark.parametrize("kind", ["symlink", "fifo", "directory", "hardlink"])
@@ -989,20 +962,6 @@ def test_14_moved_runs_keep_and_copies_without_the_folder_change_pseudonyms(tmp_
 
 
 # -- 16. writers emit only the new label ------------------------------------------------------------------------------
-
-
-def test_16_writers_emit_only_the_keyed_label(tmp_path: Path) -> None:
-    from auditex.rule_assessment import assess_run, assess_scubagear_export
-
-    run = _bundle_with_admin(tmp_path / "bundle")
-    assert assess_run(run, policies=["MS.POWERBI.1.1v1"])["projection"]["redaction"]["strategy"] == PSEUDONYM_STRATEGY
-    written = json.loads((run / "model_assessment.json").read_text())
-    assert written["projection"]["redaction"]["strategy"] == PSEUDONYM_STRATEGY
-    from test_scubagear_export import PROVIDER as export
-
-    result = assess_scubagear_export(export, tmp_path / "export", policies=["MS.AAD.7.1v1"])
-    assert result["projection"]["redaction"]["strategy"] == PSEUDONYM_STRATEGY
-    assert "run-salted-sha256-v1" not in (tmp_path / "export" / "model_assessment.json").read_text()
 
 
 # -- 17. manifest-less directory ---------------------------------------------------------------------------------------

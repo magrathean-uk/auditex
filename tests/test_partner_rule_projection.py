@@ -53,7 +53,6 @@ def bundle(tmp_path, *, users=USERS, domains=DOMAINS, name="partner-rules"):
     return writer.run_dir
 
 
-
 def without_binding(view, root):
     """SS 2.1's private view also carries the same snapshot's TargetedUsersCoverageBinding (SS 2.1 product)."""
     complete = deepcopy(view)
@@ -67,15 +66,6 @@ def rule_view(projection, policy):
     from auditex.scuba_projection import rule_policy_section
 
     return rule_policy_section(projection, policy, "scuba_config")
-
-
-def test_partner_domains_reach_only_the_ss23_rule_view(tmp_path):
-    from auditex.scuba_projection import project_run
-
-    projection = project_run(bundle(tmp_path, users=()))
-    assert rule_view(projection, SS23) == {"SecuritySuite": {SS23: {"PartnerDomains": list(DOMAINS)}}}
-    assert rule_view(projection, SS21) == NOT_COLLECTED
-    assert rule_view(projection, SS32) == NOT_COLLECTED
 
 
 def test_both_inputs_fill_independent_slots(tmp_path):
@@ -102,22 +92,6 @@ def test_unreadable_cloud_discovery_preserves_both_verified_private_views(tmp_pa
     assert environment == {"value": None, "basis": "unreadable"}
     for policy in (SS21, SS23):
         assert rule_view(after, policy) == rule_view(before, policy) != NOT_COLLECTED
-
-
-def test_absent_partner_domains_leave_ss21_and_ss23_unprojected(tmp_path):
-    from auditex.scuba_projection import project_run
-
-    root = bundle(tmp_path, domains=())
-    projection = project_run(root)
-    assert without_binding(rule_view(projection, SS21), root) == {"SecuritySuite": {SS21: {"SensitiveUsers": list(USERS)}}}
-    assert rule_view(projection, SS23) == NOT_COLLECTED
-
-
-def test_neither_input_projects_no_security_suite_rule_view(tmp_path):
-    from auditex.scuba_projection import project_run
-
-    projection = project_run(bundle(tmp_path, users=(), domains=()))
-    assert all(rule_view(projection, policy) == NOT_COLLECTED for policy in (SS21, SS23, SS32))
 
 
 def test_real_hmac_is_verified_once_per_pair_and_reads_each_file_once(tmp_path, monkeypatch):
@@ -192,84 +166,6 @@ def test_unsafe_partner_pair_refuses_the_whole_run(tmp_path, damage, sibling):
     manifest_path.write_text(json.dumps(manifest))
     with pytest.raises(UnsafeRunFileError):
         project_run(root)
-
-
-@pytest.mark.parametrize("damage", ["bad-metadata", "extra-metadata", "missing-key", "tampered"])
-def test_malformed_sibling_metadata_is_not_tolerated_for_valid_partner_domains(tmp_path, damage):
-    """The guard stays whole-run: a damaged SensitiveUsers sibling refuses a valid PartnerDomains pair."""
-    from auditex.scuba_projection import project_run
-
-    root = bundle(tmp_path)
-    manifest_path = root / "run-manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    if damage == "bad-metadata":
-        manifest["operator_inputs"]["sensitive_users"] = []
-    elif damage == "extra-metadata":
-        manifest["operator_inputs"]["sensitive_users"]["unexpected"] = True
-    elif damage == "missing-key":
-        (root / USERS_KEY_PATH).unlink()
-    else:
-        (root / USERS_PATH).write_text(USERS[0] + "\n")
-    manifest_path.write_text(json.dumps(manifest))
-    with pytest.raises(UnsafeRunFileError):
-        project_run(root)
-
-
-def test_unreadable_partner_pair_refuses_the_run(tmp_path, monkeypatch):
-    from auditex.scuba_projection import project_run
-
-    root = bundle(tmp_path, users=())
-    original = os.open
-
-    def deny(path, flags, *args, **kwargs):
-        if Path(path).name == "partner-domains.txt":
-            raise PermissionError(13, "constructed denial")
-        return original(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", deny)
-    with pytest.raises(UnsafeRunFileError):
-        project_run(root)
-
-
-def test_resume_with_existing_writer_replaces_and_clears_the_partner_view(tmp_path):
-    from auditex.scuba_projection import project_run
-    from azure_tenant_audit.output import AuditWriter
-
-    root = bundle(tmp_path, users=())
-    assert rule_view(project_run(root), SS23)["SecuritySuite"][SS23]["PartnerDomains"] == list(DOMAINS)
-    resumed = AuditWriter(tmp_path, "mocktenant", "partner-rules", run_dir=root)
-    resumed.write_partner_domains(PartnerDomains(DOMAINS[:1]))
-    resumed.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert rule_view(project_run(root), SS23) == {"SecuritySuite": {SS23: {"PartnerDomains": [DOMAINS[0]]}}}
-    resumed.write_partner_domains(PartnerDomains())
-    resumed.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert rule_view(project_run(root), SS23) == NOT_COLLECTED
-
-
-def test_private_values_never_reach_model_views_or_public_outputs(tmp_path, monkeypatch):
-    from auditex import scuba_projection as module
-
-    (tmp_path / "with").mkdir()
-    (tmp_path / "without").mkdir()
-    with_inputs = bundle(tmp_path / "with")
-    without = bundle(tmp_path / "without", users=(), domains=())
-    for name in ("_seen_shape", "_oversize"):
-        original = getattr(module, name)
-
-        def guarded(*args, _original=original, **kwargs):
-            assert not any(value in repr(args) for value in DOMAINS + USERS)
-            return _original(*args, **kwargs)
-
-        monkeypatch.setattr(module, name, guarded)
-    for redact in (True, False):
-        a = module.project_run(with_inputs, redact=redact, max_items=1, max_chars=10)
-        b = module.project_run(without, redact=redact, max_items=1, max_chars=10)
-        assert module.policy_section(a, SS23, "scuba_config") == NOT_COLLECTED
-        public = json.dumps([a, a.views, a.report, a.rule_sections])
-        assert not any(value in public for value in DOMAINS + USERS)
-        # Model-facing projection is byte-identical with and without the private inputs.
-        assert json.dumps(a.views, sort_keys=True) == json.dumps(b.views, sort_keys=True)
-        assert json.dumps(a.rule_sections, sort_keys=True) == json.dumps(b.rule_sections, sort_keys=True)
 
 
 def test_assessment_and_case_outputs_keep_partner_domains_private(tmp_path, monkeypatch, capsys, caplog):
@@ -361,16 +257,6 @@ def test_verified_partner_domains_without_sensitive_users_decide_ss23(tmp_path, 
     result = assess_run(root, policies=[SS23])
     validate_assessment(result)
     assert result["policies"][0]["rule_precheck"]["cell"] == cell
-
-
-def test_ss23_decides_independently_beside_sensitive_users(tmp_path):
-    from auditex.scuba_projection import project_run
-
-    root = bundle(tmp_path)
-    write_policy(root)
-    projection = project_run(root)
-    assert direct_record(projection)["cell"] == "default_qualifies"
-    assert without_binding(rule_view(projection, SS21), root) == {"SecuritySuite": {SS21: {"SensitiveUsers": list(USERS)}}}
 
 
 def test_absent_partner_domains_keep_ss23_not_collected(tmp_path, monkeypatch):

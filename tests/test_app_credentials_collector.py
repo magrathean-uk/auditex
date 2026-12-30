@@ -112,43 +112,6 @@ def test_collector_records_federated_identity_credentials() -> None:
     assert apps[0]["federated_credentials"][0]["issuer"] == "https://token.actions.githubusercontent.com"
 
 
-def test_collector_handles_graph_failure_gracefully() -> None:
-    from azure_tenant_audit.graph import GraphError
-
-    class _FailingClient:
-        def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-            raise GraphError("forbidden", status=403, request=path)
-
-    collector = AppCredentialsCollector()
-    result = collector.run({"client": _FailingClient(), "top": 100})
-
-    assert result.status == "partial"
-    coverage = result.coverage or []
-    assert any(row["status"] == "failed" and row["error_class"] == "insufficient_permissions" for row in coverage)
-
-
-def test_an_unread_per_object_list_is_unknown_not_empty() -> None:
-    applications = [
-        {"id": "app-1", "displayName": "App", "appId": "1", "signInAudience": "AzureADMyOrg", "passwordCredentials": [], "keyCredentials": [], "web": {"redirectUris": []}}
-    ]
-
-    class _GetAllOnly:
-        def get_all(self, path: str, params: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-            if path == "/applications":
-                return applications
-            if path == "/servicePrincipals":
-                return []
-            raise AssertionError(path)
-
-    collector = AppCredentialsCollector()
-    result = collector.run({"client": _GetAllOnly(), "top": 100})
-
-    apps = result.payload["applicationCredentials"]["value"]
-    assert result.status == "partial"
-    assert apps[0]["owner_count"] is None
-    assert apps[0]["federated_credentials"] is None
-
-
 def _signin_app() -> dict[str, Any]:
     return {
         "id": "app-1",

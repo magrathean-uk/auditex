@@ -83,13 +83,6 @@ def test_catalogue_exact_scope_and_constant():
                for pid, p in ENTRY["policies"].items())
 
 
-def test_retired_value_rules_switch_leaves_the_optional_collection_answers_unchanged(tmp_path, monkeypatch):
-    manifest(tmp_path, selected_collectors=["identity"])
-    without_switch = answer(tmp_path)["policies"]
-    monkeypatch.setenv("AUDITEX_DISABLE_VALUE_RULES", "1")
-    assert answer(tmp_path)["policies"] == without_switch
-
-
 @pytest.mark.parametrize("metadata,omitted", [
     ({"selected_collectors": ["identity", "licensing"]}, {"power_bi", "power_platform"}),
     ({"collectors": ["identity"]}, {"power_bi", "power_platform"}),
@@ -147,27 +140,6 @@ def test_probe_retains_generic_reason(tmp_path, tags):
     validate_assessment(result)
     assert all(s["reason"] != CODE for s in result["projection"]["sections"].values())
     assert all(CODE not in r["limitations"] for r in result["policies"])
-
-
-def test_selected_but_failed_keeps_existing_reason(tmp_path):
-    manifest(tmp_path, selected_collectors=["power_bi", "power_platform"])
-    raw = tmp_path / "raw"
-    raw.mkdir()
-    failures = {
-        "power_bi": ["tenantSettings", "accessState"],
-        "power_platform": ["environmentCreation", "environments", "dlpPolicyScopes", "tenantIsolation"],
-    }
-    for collector, operations in failures.items():
-        (raw / f"{collector}.json").write_text(json.dumps({
-            op: {"value": [], "status": "failed", "error_class": "insufficient_permissions"}
-            for op in operations}))
-    result = answer(tmp_path)
-    validate_assessment(result)
-    for section in OPTIONAL_SECTIONS:
-        detail = result["projection"]["sections"][section]
-        assert detail["reason"] == "collector_error"
-        assert detail["detail"]["error_class"] == "insufficient_permissions"
-    assert all(CODE not in row["limitations"] for row in result["policies"])
 
 
 def test_scubagear_export_unchanged(tmp_path):

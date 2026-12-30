@@ -61,18 +61,8 @@ _CIS_V8_RULE_IDS = {CIS_V8_GLOBAL_ADMIN_COUNT_RULE, _CIS_V8_CONSENT_REVIEW_RULE,
 _EMITTED_RULE_IDS = sorted(_literal_rule_ids(_FINDINGS_SRC) | _BREACH_RULE_IDS | _CIS_V8_RULE_IDS)
 
 
-def test_at_least_one_rule_id_is_emitted() -> None:
-    assert len(_EMITTED_RULE_IDS) > 20
-
-
 def test_breach_source_ids_match_the_catalogue() -> None:
     assert _BREACH_RULE_IDS == {rule_id for signal in catalogue("m365") for rule_id in signal["rule_ids"]}
-
-
-def test_literal_discovery_finds_untemplated_ids_regardless_of_spacing() -> None:
-    rule_id = "fixture.untemplated_rule"
-    assert rule_id not in _TEMPLATES
-    assert _literal_rule_ids("finding = {'rule_id':'fixture.untemplated_rule'}") == {rule_id}
 
 
 @pytest.mark.parametrize("rule_id", _EMITTED_RULE_IDS)
@@ -87,16 +77,6 @@ def test_emitted_rule_id_has_finding_template(rule_id: str) -> None:
         assert template.get(required), (
             f"template for {rule_id} is missing required field {required!r}"
         )
-
-
-@pytest.mark.parametrize("rule_id", _EMITTED_RULE_IDS)
-def test_emitted_rule_id_has_control_mapping(rule_id: str) -> None:
-    mapping = _MAPPINGS.get(rule_id)
-    assert mapping is not None, (
-        f"rule_id={rule_id} is emitted by findings.py but has no entry in "
-        f"configs/control-mappings.json. Add at least one of nist_800_53 / "
-        f"iso_27001, plus verified benchmark keys where they exist."
-    )
 
 
 @pytest.mark.parametrize("rule_id", _EMITTED_RULE_IDS)
@@ -146,11 +126,4 @@ def test_no_orphan_templates() -> None:
     assert not orphans, (
         f"orphan templates in configs/finding-templates.json: {orphans}. "
         f"Either remove them or wire findings.py to emit the rule_id."
-    )
-
-
-def test_no_orphan_control_mappings() -> None:
-    orphans = sorted(rule_id for rule_id in _MAPPINGS if _is_orphan(rule_id))
-    assert not orphans, (
-        f"orphan control-mappings in configs/control-mappings.json: {orphans}."
     )

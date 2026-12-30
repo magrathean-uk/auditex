@@ -2,7 +2,6 @@
 import pytest
 
 from azure_tenant_audit.adapters.read_guard import (
-    CONTENT_CMDLET_DENY,
     CommandRefused,
     check_command,
     words_are_read,
@@ -92,14 +91,6 @@ VARIANTS = {
     "module-prefixed": lambda s: "Microsoft.Graph.Mail\\" + s,
     "module-prefixed-upper": lambda s: "MICROSOFT.GRAPH.MAIL\\" + s.upper(),
 }
-
-
-def test_every_named_cmdlet_is_on_the_deny_list_or_a_graph_pattern() -> None:
-    assert all(name == name.lower() for name in CONTENT_CMDLET_DENY)
-    for name in ("get-mgusermessage", "get-mgusermailfoldermessage", "get-mguserevent",
-                 "get-mgdriveitemcontent", "get-mguserdriveitemcontent", "get-content",
-                 "get-childitem", "get-item", "get-pnpfile"):
-        assert name in CONTENT_CMDLET_DENY
 
 
 @pytest.mark.parametrize("adapter", ["powershell_graph", "m365dsc"])

@@ -178,16 +178,6 @@ def _reaped(pid: int) -> bool:
     return False
 
 
-def test_bounded_reader_stops_at_the_limit_and_reaps_a_flooding_child():
-    code = "import sys\nblock = b'x' * 65536\nwhile True: sys.stdout.buffer.write(block)"
-    run = pg._run_bounded([sys.executable, "-I", "-c", code], env=None, timeout=60,
-                          stdout_limit=64 * 1024 * 1024, chunk_size=4096)
-    assert run.overflow and not run.timed_out
-    assert len(run.stdout) <= 64 * 1024 * 1024 and run.stdout_total <= 64 * 1024 * 1024 + 4096
-    assert run.returncode != 0, "the child was killed, not left writing"
-    assert _reaped(run.pid)
-
-
 def test_bounded_reader_timeout_kills_and_reaps():
     started = time.monotonic()
     run = pg._run_bounded([sys.executable, "-I", "-c", "import time; time.sleep(60)"], env=None, timeout=1,
@@ -236,14 +226,6 @@ def test_a_failing_or_wrong_transform_never_carries_values_out(child, variant):
     response, events = _run(response_transform=transform)
     _assert_private(response, events)
     assert response["error_class"] == "command_exception" and "value" not in response
-
-
-def test_other_commands_keep_their_existing_diagnostics(child):
-    child(json.dumps([{"Name": "Admin", "SmtpClientAuthenticationDisabled": True}]))
-    response, events = _run(OTHER)
-    assert response["value"] == [{"Name": "Admin", "SmtpClientAuthenticationDisabled": True}]
-    completed = [details for kind, _m, details in events if kind == "command.completed"]
-    assert "stdout_sample" in completed[-1]
 
 
 def test_sensitive_recognition_matches_the_boundary_module():

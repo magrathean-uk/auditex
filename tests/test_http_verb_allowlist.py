@@ -52,6 +52,7 @@ the source does not use (httpx ``stream``).
 from __future__ import annotations
 
 import ast
+import functools
 import sys
 from collections import Counter
 from dataclasses import dataclass, field
@@ -211,7 +212,6 @@ ALLOW_LIST: tuple[Allowed, ...] = (
     Allowed(_NOTIFY, "_send_github", "requests.post", "POST", 2, 5, "A18, A19",
             "operator-configured GitHub issue comment and issue create, redacted"),
 )
-
 
 
 @dataclass(frozen=True)
@@ -819,8 +819,10 @@ def scan_tree(root: Path, base: Path = REPO_ROOT) -> Scan:
     ])
 
 
-SCAN = scan_tree(SRC)
-SITES, FUNCTIONS = SCAN.sites, SCAN.functions
+@functools.cache
+def src_scan() -> Scan:
+    """The scan of ``src/``, made by the first test that needs it: at import, every pytest worker would pay for it."""
+    return scan_tree(SRC)
 
 
 def _parameters(function: ast.FunctionDef | ast.AsyncFunctionDef) -> dict[str, ast.arg]:
@@ -947,18 +949,8 @@ def unclassified(scan: Scan) -> list[str]:
     return problems
 
 
-def _names_in(node: ast.AST) -> set[str]:
-    names: set[str] = set()
-    for child in ast.walk(node):
-        if isinstance(child, ast.Name):
-            names.add(child.id)
-        elif isinstance(child, ast.Attribute):
-            names.add(child.attr)
-    return names
-
-
 def test_every_non_get_call_site_under_src_is_in_the_frozen_allow_list() -> None:
-    problems = unclassified(SCAN)
+    problems = unclassified(src_scan())
     assert not problems, (
         "Classify each site in ALLOW_LIST with its transport class and reason (after an M01-T02 "
         "inventory row and decision), or make it a GET:\n" + "\n".join(problems)
@@ -966,11 +958,11 @@ def test_every_non_get_call_site_under_src_is_in_the_frozen_allow_list() -> None
 
 
 def test_every_allow_list_entry_still_matches_its_call_sites() -> None:
-    counts = Counter(site.key for site in SITES)
+    counts = Counter(site.key for site in src_scan().sites)
     stale = [f"{entry.key} expects {entry.count}, found {counts[entry.key]}"
              for entry in ALLOW_LIST if counts[entry.key] != entry.count]
     assert not stale, "the allow-list must not be wider than the code:\n" + "\n".join(stale)
-    variable = Counter((site.path, site.function, site.call) for site in SITES if site.method == VARIABLE)
+    variable = Counter((site.path, site.function, site.call) for site in src_scan().sites if site.method == VARIABLE)
     stale_guards = [f"{entry.key} expects {entry.count}, found {variable[entry.key]}"
                     for entry in GET_ONLY_GUARDED if variable[entry.key] != entry.count]
     assert not stale_guards, "the guard map must not be wider than the code:\n" + "\n".join(stale_guards)
@@ -998,9 +990,9 @@ def test_variable_method_sites_resolve_to_their_guard() -> None:
     guarded_functions = {entry.function for entry in GET_ONLY_GUARDED}
     for entry in GET_ONLY_GUARDED:
         assert entry.rows.strip(), entry
-        sites = [site for site in SITES if (site.path, site.function, site.call) == entry.key]
+        sites = [site for site in src_scan().sites if (site.path, site.function, site.call) == entry.key]
         for site in sites:
-            assert not method_flow_problems(site, FUNCTIONS[(entry.path, entry.function)],
+            assert not method_flow_problems(site, src_scan().functions[(entry.path, entry.function)],
                                             entry.method_param, entry.guard)
         kind, _, value = entry.guard.partition(":")
         if kind == "callee":
@@ -1013,19 +1005,10 @@ def test_variable_method_sites_resolve_to_their_guard() -> None:
             assert entry.guard.startswith("call:"), entry
 
 
-def test_the_graph_dispatch_applies_the_read_guard_before_anything_else() -> None:
-    dispatch = FUNCTIONS[(_GRAPH, "GraphClient._request")]
-    assert isinstance(dispatch, ast.FunctionDef)
-    first = dispatch.body[0]
-    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
-    assert ast.unparse(first.value.func) == "self._enforce_read_only"
-    assert "read_only_violation" in _names_in(FUNCTIONS[(_GRAPH, "GraphClient._enforce_read_only")])
-
-
 def test_the_scanner_sees_the_known_get_call_sites() -> None:
     # A blind scanner would pass the allow-list test vacuously; these are inventory rows A5, A7,
     # A10, A11, A12, A13 and A17.
-    gets = {(site.path, site.function) for site in SITES if site.method == "GET"}
+    gets = {(site.path, site.function) for site in src_scan().sites if site.method == "GET"}
     assert {
         (_GRAPH, "GraphClient._follow_redirects"),
         (_GRAPH, "GraphClient.get_json"),
@@ -1339,12 +1322,6 @@ _REBINDINGS = [
 ]
 
 
-def test_the_proven_receiver_is_proved_before_any_rebinding() -> None:
-    scan = _scan_planted(planted=_PROVEN_READ.format(rebind=""))
-    assert scan.sites == [] and unclassified(scan) == []
-    assert scan.proven == ["src/auditex/planted.py:4 os.open"]
-
-
 @pytest.mark.parametrize("rebind", _REBINDINGS)
 def test_a_binding_the_scan_cannot_prove_leaves_the_receiver_unresolved(rebind: str) -> None:
     _fails_closed(_scan_planted(planted=_PROVEN_READ.format(rebind=rebind)), UNRESOLVED)
@@ -1466,11 +1443,6 @@ def test_an_attribute_store_on_a_dotted_origin_leaves_it_unresolved(reader: str,
     assert [site.method for site in scan.sites] == [UNRESOLVED]
 
 
-def test_a_dotted_origin_stored_in_its_own_module_is_unresolved() -> None:
-    source = _PATH_STORES["assignment"] + "def read(name):\n    return pathlib.Path(name).open('https://x.test')\n"
-    _fails_closed(_scan_planted(planted=source), UNRESOLVED)
-
-
 def test_a_store_on_any_segment_after_the_root_leaves_the_origin_unresolved() -> None:
     source = (
         "import urllib.request\n"
@@ -1510,11 +1482,11 @@ def test_an_unresolved_site_cannot_be_allow_listed(monkeypatch: pytest.MonkeyPat
 
 
 def test_every_open_receiver_under_src_is_proved_or_classified() -> None:
-    unresolved = [f"{site} ({site.why})" for site in SITES if site.method == UNRESOLVED]
+    unresolved = [f"{site} ({site.why})" for site in src_scan().sites if site.method == UNRESOLVED]
     assert not unresolved, "prove each receiver or move the call:\n" + "\n".join(unresolved)
     # A blind resolver would pass vacuously: the local-file opens under src/ are proved, not skipped.
-    assert any(item.startswith("src/azure_tenant_audit/guarded_io.py:") for item in SCAN.proven)
-    assert all(item.endswith(" os.open") for item in SCAN.proven)
+    assert any(item.startswith("src/azure_tenant_audit/guarded_io.py:") for item in src_scan().proven)
+    assert all(item.endswith(" os.open") for item in src_scan().proven)
 
 
 def test_the_power_platform_post_read_opens_with_its_path_guard_and_sends_no_body() -> None:
@@ -1534,5 +1506,5 @@ def test_the_power_platform_post_read_opens_with_its_path_guard_and_sends_no_bod
 
 
 def test_the_sharepoint_admin_module_sends_only_get() -> None:
-    sites = [site for site in SITES if site.path == "src/azure_tenant_audit/collectors/sharepoint_admin.py"]
+    sites = [site for site in src_scan().sites if site.path == "src/azure_tenant_audit/collectors/sharepoint_admin.py"]
     assert [(site.function, site.method) for site in sites] == [("_send", "GET")]

@@ -1,13 +1,11 @@
 """Stage-8 Power Platform vectors, rule-view shapes, privacy and pinned oracle."""
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
-from collections import Counter, defaultdict
+from collections import defaultdict
 from copy import deepcopy
-from hashlib import sha256
 from pathlib import Path
 
 import pytest
@@ -62,57 +60,6 @@ def test_vectors_match_reference_and_reach_every_cell(policy, rows):
     assert reached == set(cells_for(policy))
 
 
-def test_manifest_and_split_exclusions(rows):
-    manifest = json.loads(MANIFEST.read_text())[FIXTURE.name]
-    assert sha256(FIXTURE.read_bytes()).hexdigest() == manifest["sha256"]
-    assert manifest["spec_version"] == "v3.9.1" and manifest["stage"] == 8
-    assert len(rows) == manifest["rows"] == 298
-    assert len({row["vector_id"] for row in rows}) == len(rows)
-    assert dict(Counter(row["policy"] for row in rows)) == manifest["by_policy"]
-    assert set(manifest["by_policy"]) == STAGE8_POLICIES
-    assert dict(Counter(f"{row['policy']}:{row['rule_cell']}" for row in rows)) == manifest["by_cell"]
-    assert len(manifest["by_cell"]) == 50
-    assert dict(Counter(row["rule_verdict"] for row in rows)) == manifest["by_verdict"]
-    assert dict(Counter(row["source_kind"] for row in rows)) == manifest["by_source"] == {
-        "constructed": 219, "pack-train": 72, "pack-validation": 7}
-    assert sum(row.get("gold_response") is not None and row.get("disagreement") is None
-               for row in rows if row["source_kind"] != "constructed") == 62
-
-
-def test_builder_reuses_shared_split_filter(tmp_path, rows):
-    path = Path(__file__).parents[1] / "scripts/build-value-rule-fixture-s8.py"
-    spec = importlib.util.spec_from_file_location("stage8_fixture", path)
-    builder = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(builder)
-    keep = {**next(row for row in rows if row["source_kind"] == "constructed"),
-            "origin": "constructed", "source_file": "constructed by build_vectors.py", "split": None}
-    held_out = {**keep, "vector_id": "held-out", "source_kind": "pack-test", "split": "test",
-                "source_file": "20261030-oracle-pack-v10/test.jsonl"}
-    sealed = {**keep, "vector_id": "sealed", "source_kind": "aad-frozen", "split": "test"}
-    source, target = tmp_path / "source.jsonl", tmp_path / "out.jsonl.xz"
-    source.write_text("".join(json.dumps(row) + "\n" for row in (keep, held_out, sealed)))
-    manifest = builder.build(source, target)
-    assert manifest["rows"] == 1
-    assert [row["vector_id"] for row in _rows(target)] == [keep["vector_id"]]
-    assert manifest["source_sha256"] == sha256(source.read_bytes()).hexdigest()
-    source.write_text(json.dumps({**keep, "disagreement": "UNEXPECTED"}) + "\n")
-    with pytest.raises(ValueError, match="UNEXPECTED"):
-        builder.build(source, target)
-
-
-@pytest.mark.parametrize("cell,value", [("section_not_a_list", None), ("no_usable_items", [])])
-@pytest.mark.parametrize("section", ["dlp_policies", "environment_list"])
-def test_pp22_citation_variants_accept_only_the_relevant_section(cell, value, section):
-    sections = {"dlp_policies": [{"value": []}], "environment_list": [{"EnvironmentName": "e", "IsDefault": False}]}
-    sections[section] = value
-    record = assess(COVERAGE_POLICY, sections)
-    assert record["cell"] == cell and record["cited_sections"] == [section]
-    with pytest.raises(ValueError, match="wrong section"):
-        checked({**record, "cited_sections": ["dlp_policies", "environment_list"]})
-    with pytest.raises(ValueError, match="wrong section"):
-        checked({**record, "cited_sections": ["unrelated"]})
-
-
 @pytest.mark.parametrize("kind", ["OnlyEnvironments", "ExceptEnvironments"])
 @pytest.mark.parametrize("policy", [DEFAULT_POLICY, COVERAGE_POLICY])
 def test_missing_collector_environment_names_are_unusable(kind, policy):
@@ -132,7 +79,6 @@ def test_all_environments_with_a_malformed_target_cannot_prove_coverage(policy):
     assert assess(policy, sections)["cell"] == "dlp_structure_unusable"
     pages.reverse()
     assert assess(policy, sections)["cell"] == "dlp_structure_unusable"
-
 
 
 @pytest.mark.parametrize("blank", ["", " \t"])

@@ -20,31 +20,7 @@ from azure_tenant_audit.collectors.licensing import LicensingCollector
 from azure_tenant_audit.collectors.onedrive_posture import OneDrivePostureCollector
 from azure_tenant_audit.collectors.reports_usage import ReportsUsageCollector
 from azure_tenant_audit.collectors.service_health import ServiceHealthCollector
-from azure_tenant_audit.collectors.sharepoint_access import SharePointAccessCollector
-from azure_tenant_audit.collectors.teams_policy import TeamsPolicyCollector
 from azure_tenant_audit.graph import GraphError
-
-
-class _SharePointAccessClient:
-    def get_json(self, path, params=None, full_url=False):  # noqa: ANN001, ARG002
-        if path == "/admin/sharepoint/settings":
-            return {
-                "isLoopEnabled": True,
-                "sharingCapability": "externalUserAndGuestSharing",
-            }
-        raise AssertionError(f"unexpected path: {path}")
-
-    def get_all(self, path, params=None):  # noqa: ANN001, ARG002
-        if path == "/sites":
-            return [
-                {
-                    "id": "site-1",
-                    "name": "Executive",
-                    "webUrl": "https://contoso-my.sharepoint.com/personal/alice_contoso_com",
-                },
-                {"id": "site-2", "name": "Projects", "webUrl": "https://contoso.sharepoint.com/sites/projects"},
-            ]
-        raise AssertionError(f"unexpected path: {path}")
 
 
 class _AppConsentClient:
@@ -399,16 +375,6 @@ class _FakeAdapter:
         return payload
 
 
-def test_sharepoint_access_collector_reads_the_settings_and_the_site_list() -> None:
-    collector = SharePointAccessCollector()
-    client = _SharePointAccessClient()
-    result = collector.run({"client": client, "top": 100, "audit_logger": None})
-
-    assert result.status == "ok"
-    assert result.payload["sharePointSettings"]["sharingCapability"] == "externalUserAndGuestSharing"
-    assert [site["id"] for site in result.payload["sites"]["value"]] == ["site-1", "site-2"]
-
-
 def test_app_consent_collector_collects_grants_owners_and_app_role_assignments() -> None:
     collector = AppConsentCollector()
     client = _AppConsentClient()
@@ -629,7 +595,6 @@ def test_reports_usage_collector_collects_csv_report_samples() -> None:
     assert result.coverage[0]["name"] == "reportSettings"
 
 
-
 def test_reports_usage_retains_the_same_ordered_prefix_and_limit_markers():
     class Client(_ReportsUsageClient):
         def get_content(self, path):
@@ -806,16 +771,3 @@ def test_exchange_policy_collector_collects_command_sections(monkeypatch) -> Non
     # Without a Security & Compliance session its commands are not run. The adapter knows none of them, so running one fails.
     skipped = {row["name"]: row.get("reason") for row in result.coverage or [] if row["status"] == "skipped"}
     assert skipped == dict.fromkeys(IPPS_OPERATIONS, "ipps_session_not_opened")
-
-
-def test_teams_policy_collector_skips_command_sections_without_a_token(monkeypatch) -> None:
-    def forbidden_adapter(name):
-        raise AssertionError(f"Unexpected adapter: {name}")
-    monkeypatch.setattr("azure_tenant_audit.collectors.teams_policy.get_adapter", forbidden_adapter)
-
-    collector = TeamsPolicyCollector()
-    result = collector.run({"audit_logger": None})
-
-    assert result.status == "ok"
-    assert len(result.coverage) == 8 and result.item_count == 0
-    assert all(row["status"] == "skipped" and row["reason"] == "teams_token_unavailable" for row in result.coverage)

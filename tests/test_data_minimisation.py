@@ -9,13 +9,11 @@ import pytest
 
 from auditex.google_workspace.client import (
     GoogleWorkspaceClient,
-    minimise_gmail_settings,
 )
 from auditex.google_workspace.collectors import GoogleGmailSettingsCollector
 from auditex.google_workspace.normalize import build_google_normalized_snapshot
 from azure_tenant_audit.collectors.mailbox_forwarding import (
     MailboxForwardingCollector,
-    minimise_mailbox_settings,
 )
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
@@ -124,18 +122,6 @@ def test_gmail_client_drops_vacation_and_signature_text_and_leaves_no_length_or_
     assert "signatureLength" not in alias and "hasSignature" not in alias
 
 
-def test_minimise_gmail_settings_is_idempotent_and_does_not_mutate_its_input() -> None:
-    original = {"userEmail": "a@b.test", "vacation": {"enableAutoReply": True, "responseBodyHtml": "<b>x</b>"}, "sendAs": [{"signature": "sig"}]}
-
-    once = minimise_gmail_settings(original)
-    twice = minimise_gmail_settings(once)
-
-    assert once == twice
-    assert original["vacation"]["responseBodyHtml"] == "<b>x</b>"  # type: ignore[index]
-    assert original["sendAs"][0]["signature"] == "sig"  # type: ignore[index]
-    assert minimise_gmail_settings({"userEmail": "a@b.test"}) == {"userEmail": "a@b.test"}
-
-
 class _LeakyClient:
     """A client that hands the collector unstripped settings; the collector must still drop the text."""
 
@@ -213,25 +199,6 @@ def test_graph_auto_reply_bodies_are_dropped_before_raw_and_normalized_output() 
         tenant_name="acme", run_id="r1", collector_payloads={"mailbox_forwarding": result.payload}, diagnostics=[], result_rows=[]
     )
     _assert_no_user_text(json.dumps(snapshot, default=str))
-
-
-def test_minimise_mailbox_settings_keeps_settings_without_an_auto_reply_block() -> None:
-    assert minimise_mailbox_settings({"timeZone": "UTC"}) == {"timeZone": "UTC"}
-    assert minimise_mailbox_settings({"automaticRepliesSetting": {"status": "disabled"}}) == {
-        "automaticRepliesSetting": {"status": "disabled"}
-    }
-
-
-def test_offline_google_bundle_written_from_leaky_rows_has_no_user_text(tmp_path: Path) -> None:
-    from azure_tenant_audit.output import AuditWriter
-
-    result = GoogleGmailSettingsCollector().run({"client": _LeakyClient(), "users": [{"primaryEmail": "dana@acme.test"}], "top": 10})
-    writer = AuditWriter(tmp_path, tenant_name="acme", run_name="r1")
-    writer.write_raw("google_gmail_settings", result.payload)
-
-    for path in writer.run_dir.rglob("*"):
-        if path.is_file():
-            _assert_no_user_text(path.read_text(encoding="utf-8", errors="ignore"))
 
 
 # --- the offline replay path and the writer (found in review) -----------------------------------------

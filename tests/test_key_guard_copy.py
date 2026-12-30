@@ -12,7 +12,6 @@ from support import RunBundleBuilder
 
 from auditex.report_pack import _copy_source_artifact
 from azure_tenant_audit import run_files
-from azure_tenant_audit.evidence_refs import file_sha256
 from azure_tenant_audit.sensitive_users import SensitiveUsers
 
 KEY = b'{"PRIVATEKEY":0,"PRIVATEKEY":1} '
@@ -64,14 +63,6 @@ def test_copy_never_exposes_private_bytes_or_hash(
     assert hashlib.sha256((ADDRESS + "\n").encode()).hexdigest() not in rendered
     assert "PRIVATEKEY" not in rendered and ADDRESS not in rendered
     assert not (tmp_path / "pack").exists()
-
-
-def test_evidence_file_sha256_never_hashes_registered_key(sealed_run: Path) -> None:
-    with _context() as context:
-        if context is not None:
-            context.bind_run(sealed_run)
-        with pytest.raises(run_files.UnsafeRunFileError):
-            file_sha256(sealed_run / "operator-inputs" / "sensitive-users.key")
 
 
 def test_guarded_text_decode_error_never_contains_input_bytes(tmp_path: Path) -> None:

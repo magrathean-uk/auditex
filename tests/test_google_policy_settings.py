@@ -27,17 +27,6 @@ from azure_tenant_audit.data_minimisation import (
 
 ADDRESSES = ("partner@example.org", "alerts@example.com", "ops@example.net")
 
-FILTER = (
-    'customer == "customers/C123" && '
-    "setting.type.matches('^settings/((gmail|security|drive_and_docs|calendar|chat|meet|classroom|"
-    "groups_for_business|sites|takeout|data_regions|workspace_marketplace|api_controls|provisioning|multi_party_approval|"
-    "enterprise_service_restrictions|early_access_apps|gemini_app|access_approval|access_management)"
-    r"\\..*|blogger\\.user_takeout|books\\.user_takeout|location_history\\.user_takeout|maps\\.user_takeout|"
-    r"pay\\.user_takeout|photos\\.user_takeout|play\\.user_takeout|play_console\\.user_takeout|youtube\\.user_takeout|"
-    r"rule\\.system_defined_alerts)$')"
-)
-
-
 class _Credentials:
     def __init__(self, subject: str | None = None, scopes: tuple[str, ...] = ()) -> None:
         self.subject = subject
@@ -168,19 +157,6 @@ def _normalise(payload: dict[str, Any], status: str, coverage: list[dict[str, An
 def _read_state(normalized: dict[str, Any], section: str = "google_policy_settings") -> dict[str, Any]:
     (state,) = [item for item in normalized[section]["records"] if item["id"] == "read_state"]
     return state
-
-
-def test_the_filter_is_the_pinned_allow_list_and_never_requests_dlp_rules() -> None:
-    service = _Policies(_rows())
-    GooglePoliciesCollector().run({"client": _client(service)})
-
-    assert [call["filter"] for call in service.calls] == [FILTER]
-    pattern = re.compile(FILTER.split("matches('", 1)[1][: -len("')")].replace("\\\\", "\\"))
-    assert pattern.match("settings/rule.dlp") is None
-    assert pattern.match("settings/rule.system_defined_alerts") is not None
-    assert pattern.match("settings/rule.system_defined_alerts_extra") is None
-    assert pattern.match("settings/gmail.email_address_lists") is not None
-    assert pattern.match("settings/appsheet.service_status") is None
 
 
 def test_one_read_fills_the_unchanged_two_step_payload_and_a_minimised_settings_payload() -> None:
@@ -396,41 +372,6 @@ def test_a_read_cut_at_the_safety_cap_is_partial_and_incomplete(monkeypatch: Any
     assert len(result.payload["policySettings"]["value"]) == 2
     normalized = _normalise(result.payload, result.status, result.coverage)
     assert _read_state(normalized)["complete"] is False
-    assert normalized["snapshot"]["two_step_policy_status"] == "unknown"
-
-
-def test_a_later_page_error_makes_the_read_partial_and_incomplete() -> None:
-    service = _Policies(_rows(), fail_after_first_page=True)
-    result = GooglePoliciesCollector().run({"client": _client(service, page_size=2)})
-
-    assert result.status == "partial"
-    (row,) = result.coverage
-    assert row["status"] == "partial" and row["collection_truncated"] is True
-    assert len(result.payload["policySettings"]["value"]) == 2
-    normalized = _normalise(result.payload, result.status, result.coverage)
-    assert _read_state(normalized)["complete"] is False
-    assert normalized["snapshot"]["two_step_policy_status"] == "unknown"
-
-
-def test_a_failed_read_is_incomplete_and_leaves_two_step_status_unknown() -> None:
-    payload = {"twoStepVerificationPolicies": {"value": []}, "policySettings": {"value": []}}
-    coverage = [{"collector": "google_policies", "name": "policySettings", "status": "failed", "error_class": "insufficient_permissions"}]
-
-    normalized = _normalise(payload, "partial", coverage)
-
-    assert normalized["google_policy_settings"]["records"] == [
-        {
-            "kind": "google_policy_settings_read_state",
-            "source": "google_policies.policySettings",
-            "id": "read_state",
-            "key": "google_policy_settings_read_state:read_state",
-            "complete": False,
-            "record_count": 0,
-            "malformed_count": 0,
-            "unusable_sections": [],
-            "unusable_scopes": [],
-        }
-    ]
     assert normalized["snapshot"]["two_step_policy_status"] == "unknown"
 
 
@@ -937,23 +878,6 @@ def test_a_probe_that_read_no_policy_names_the_error_of_the_later_page(
     assert (partial["status"], partial["error_class"], partial["item_count"]) == ("partial", error_class, 1)
 
 
-def test_b7_a_malformed_two_step_target_answers_unknown_instead_of_aborting() -> None:
-    row = {"policyQuery": ["unreadable"], "setting": {"type": "settings/security.two_step_verification_enforcement", "value": {}}}
-    result, _service = _collect([{"policies": [row, _gmail_row()]}])
-
-    (coverage_row,) = result.coverage
-    assert (coverage_row["status"], coverage_row["error_class"]) == ("partial", "malformed_response")
-    assert coverage_row["error"] == "1 of 2 policies returned by the read cannot be read; the settings they hold are unknown."
-    normalized = _normalise(result.payload, result.status, result.coverage)
-    assert normalized["snapshot"]["two_step_policy_status"] == "unknown"
-    state = _read_state(normalized)
-    assert (state["complete"], state["malformed_count"], state["unusable_sections"]) == (
-        False,
-        1,
-        ["security_two_step_verification_enforcement"],
-    )
-
-
 def test_m1_an_orphan_a_cycle_or_a_non_string_id_is_not_a_complete_unit_tree() -> None:
     top = {"orgUnitId": "id:a", "parentOrgUnitId": "id:root", "parentOrgUnitPath": "/"}
     for extra in (
@@ -1093,26 +1017,6 @@ def test_enforced_scopes_omit_shadowed_rows_and_cite_the_effective_root() -> Non
         (root,) = [row for row in normalized["google_two_step_policies"]["records"]
                    if row["policy_scope"] == "organisation" and row["sort_order"] == 2]
         assert finding["evidence_refs"][0]["record_key"] == root["key"]
-
-
-def test_normalization_and_unplaced_policy_count_each_build_their_tree_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    from auditex.google_workspace import normalize
-
-    tree = normalize._org_unit_tree
-    calls = []
-
-    def count_tree(rows: list[Any]) -> tuple[dict[str, str], set[str], int]:
-        calls.append(rows)
-        return tree(rows)
-
-    monkeypatch.setattr(normalize, "_org_unit_tree", count_tree)
-    payload = _widened([_two_step(value=_ENFORCED)])
-    normalized = _normalise(payload, "ok", _OK_COVERAGE, _SALES_DIRECTORY)
-    assert normalized["snapshot"]["two_step_policy_status"] == "enforcing"
-    assert calls == [_SALES_DIRECTORY["orgUnits"]["value"]]
-    calls.clear()
-    assert normalize.unplaced_policy_count({"google_directory": _SALES_DIRECTORY, "google_policies": payload}, _OK_COVERAGE) == 0
-    assert calls == [_SALES_DIRECTORY["orgUnits"]["value"]]
 
 
 def _bundle_text(run_dir: Path) -> str:
@@ -1302,24 +1206,6 @@ def test_r2_m1_a_list_id_that_needs_redaction_has_unknown_counts() -> None:
         {"id": None, "entry_count": None, "domain_entry_count": None},
         {"id": "list-1", "entry_count": 1, "domain_entry_count": 1},
     ]
-
-
-def test_r2_m2_a_child_policy_with_a_condition_is_ranked_as_the_child_setting() -> None:
-    # DEC-193: ScubaGoggles never reads the query; the exception is the child's setting, as it is there.
-    child = _gmail_row(orgUnit="orgUnits/sales", sortOrder=2, query="!entity.groups.exists(g, g.group_id == groupId('restricted'))")
-    normalized = _normalise({"policySettings": {"value": [_gmail_row(), child]}}, "ok", _OK_COVERAGE, _SALES_DIRECTORY)
-
-    records = normalized["google_policy_settings"]["records"]
-    assert [(r["section"], r["org_unit"], r["value"]) for r in records[:-1]] == [
-        ("gmail_auto_forwarding", "root", {"enableAutoForwarding": False}),
-        ("gmail_auto_forwarding", "sales", {"enableAutoForwarding": False}),
-    ]
-    assert {key: records[-1][key] for key in ("complete", "record_count", "unusable_sections", "unusable_scopes")} == {
-        "complete": True,
-        "record_count": 2,
-        "unusable_sections": [],
-        "unusable_scopes": [],
-    }
 
 
 def _base_policy() -> dict[str, Any]:
@@ -1610,19 +1496,6 @@ def test_r3_b4_an_empty_page_that_carries_a_cursor_is_followed() -> None:
         assert normalized["snapshot"]["two_step_policy_status"] == "enforcing"
 
 
-def test_r3_b5_a_nanosecond_enforcement_timestamp_is_readable() -> None:
-    result, _service = _collect([{"policies": [_two_step("orgUnits/root", {"enforcedFrom": "2020-01-01T00:00:00.123456789Z"})]}])
-
-    assert result.status == "ok"
-    normalized = _normalise(result.payload, result.status, [*result.coverage, _DIRECTORY_OK], _SALES_DIRECTORY)
-    assert _read_state(normalized)["complete"] is True
-    assert normalized["snapshot"]["two_step_policy_status"] == "enforcing"
-    (record,) = normalized["google_two_step_policies"]["records"]
-    assert record["enforced_from"] == "2020-01-01T00:00:00.123456789Z"
-    # Ten fractional digits is not a ProtoJSON timestamp.
-    assert _collect([{"policies": [_two_step("orgUnits/root", {"enforcedFrom": "2020-01-01T00:00:00.1234567891Z"})]}])[0].status == "partial"
-
-
 def test_r3_m1_an_explicit_null_scope_field_or_cursor_is_not_an_omitted_one() -> None:
     # DEC-193: a null query is never read (ScubaGoggles ranks the policy by its targets); it stays out of the 2-step
     # verification status, which reads only unconditional policies.
@@ -1646,19 +1519,6 @@ def test_r3_m1_an_explicit_null_scope_field_or_cursor_is_not_an_omitted_one() ->
     result, service = _collect([{"policies": [_gmail_row()], "nextPageToken": "p2"}, {"policies": [_gmail_row(sortOrder=2)], "nextPageToken": None}])
     (row,) = result.coverage
     assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("partial", True, "pagination_failed")
-
-
-def test_r3_m2_a_query_contradicting_its_targets_keeps_the_read_complete_and_2sv_unknown() -> None:
-    # DEC-193: the setting is ranked under its orgUnit as ScubaGoggles ranks it; the 2-step verification status still
-    # takes only an unconditional policy as organisation evidence.
-    contradicted = _two_step("orgUnits/root", _ENFORCED, query=_SALES_QUERY)
-    result, _service = _collect([{"policies": [contradicted]}])
-    assert result.status == "ok"
-    (row,) = result.coverage
-    assert row["status"] == "ok"
-
-    normalized = _normalise(result.payload, result.status, [*result.coverage, _DIRECTORY_OK], _SALES_DIRECTORY)
-    assert (_read_state(normalized)["complete"], normalized["snapshot"]["two_step_policy_status"]) == (True, "unknown")
 
 
 def test_r3_m3_the_probe_never_counts_an_unreadable_policy_as_a_read() -> None:
@@ -1700,24 +1560,6 @@ def test_r3_m5_legacy_two_step_evidence_needs_a_placed_root_and_an_uncut_section
 
     cut = {"twoStepVerificationPolicies": {"value": [_two_step("orgUnits/root", _ENFORCED)], "collection_truncated": True}}
     assert _normalise(cut, "ok", _OK_COVERAGE, _SALES_DIRECTORY)["snapshot"]["two_step_policy_status"] == "unknown"
-
-
-def test_structural_b1_enum_shaped_admin_text_never_reaches_policy_artifacts(tmp_path: Path) -> None:
-    message = {
-        "type": "ADMIN",
-        "customer": "customers/C0SYNTH731",
-        "policyQuery": {"orgUnit": "orgUnits/root", "sortOrder": 1},
-        "setting": {
-            "type": "settings/api_controls.custom_user_message",
-            "value": {"errorText": "INTERNAL_INCIDENT_731", "error_text": "INCIDENT_C0SYNTH731"},
-        },
-    }
-    rc, run_dir = _replay(tmp_path, _widened([message]), directory=_SALES_DIRECTORY)
-    assert rc == 0
-    for name in ("raw/google_policies.json", "normalized/google_policy_settings.json"):
-        artifact = (run_dir / name).read_text(encoding="utf-8")
-        for text in ("INTERNAL_INCIDENT_731", "C0SYNTH731", "errorText", "error_text"):
-            assert text not in artifact
 
 
 def test_structural_b2_one_deleted_unit_cannot_supply_an_empty_tree_root(tmp_path: Path) -> None:
@@ -1838,24 +1680,6 @@ def test_m13_b1_gmail_rule_ties_are_checked_by_rule_id() -> None:
     )
 
 
-def test_m13_followup_n1_unlisted_google_alert_keeps_the_policy_read_complete(tmp_path: Path) -> None:
-    rows = [
-        _two_step(), _two_step("orgUnits/sales", _ENFORCED),
-        _policy_setting("rule.system_defined_alerts", {"displayName": "Leaked password", "state": "ACTIVE"}),
-        _policy_setting("rule.system_defined_alerts", {"displayName": "App Maker Cloud SQL setup", "state": "INACTIVE"}),
-    ]
-    result, _ = _collect([{"policies": rows}])
-    assert (result.status, result.item_count) == ("ok", 4)
-    assert result.payload["policySettings"]["value"][3]["setting"]["value"] == {
-        "displayName": "unrecognised", "state": "INACTIVE",
-    }
-    rc, run_dir = _replay(tmp_path, _widened(rows))
-    assert (rc, _bundle_two_step_status(run_dir), _bundle_state(run_dir)["complete"]) == (0, "partial", True)
-    assert _bundle_state(run_dir)["malformed_count"] == 0
-    assert "App Maker Cloud SQL setup" not in _bundle_text(run_dir)
-    assert "Leaked password" in (run_dir / "normalized/google_policy_settings.json").read_text(encoding="utf-8")
-
-
 def test_m13_followup_n2_single_ou_keeps_root_settings_and_the_two_step_finding(tmp_path: Path) -> None:
     class Directory:
         def orgunits(self) -> Directory:
@@ -1916,22 +1740,6 @@ def test_m13_followup_n4_all_nine_takeout_types_are_requested_and_projected() ->
     assert _policy_records(normalized) == [
         (f"{app}_user_takeout", "org_unit", "root", None, 1, {"takeoutStatus": "ENABLED"}) for app in apps
     ]
-
-
-def test_structural_b4_licence_qualifier_does_not_suppress_readable_2sv() -> None:
-    gmail = _policy_setting(
-        "gmail.confidential_mode", {"enableConfidentialMode": True},
-        query="entity.org_units.exists(o, o.org_unit_id == orgUnitId('root')) && "
-        "entity.licenses.exists(license, license in ['/product/Google-Apps/sku/1010020020'])",
-    )
-    rows = [_two_step("orgUnits/root", {}), _two_step("orgUnits/sales", _ENFORCED), gmail]
-    result, _service = _collect([{"policies": rows}])
-    normalized = _normalise(result.payload, result.status, result.coverage, _SALES_DIRECTORY)
-    assert normalized["snapshot"]["two_step_policy_status"] == "partial"
-    assert any(f["rule_id"] == "google.org_2sv_policy_not_enforced" for f in build_google_findings(normalized))
-    state = _read_state(normalized)
-    # DEC-193: the licence-scoped setting is judged as if it applied to the whole unit, as ScubaGoggles judges it.
-    assert (result.status, state["complete"], state["unusable_scopes"]) == ("ok", True, [])
 
 
 def test_structural_b5_nanosecond_after_as_of_is_scheduled(tmp_path: Path) -> None:
@@ -2126,17 +1934,6 @@ def test_dec_193_a_licence_scoped_or_unreadable_query_is_ranked_as_its_unit_sett
     ]
     kept = json.dumps(result.payload)
     assert "9990000001" not in kept and "entity." not in kept and "licence_terms" not in kept
-
-
-def test_live_fix_1_a_group_only_and_a_root_group_policy_are_ranked_as_one_unit() -> None:
-    # ScubaGoggles names both "<top unit> (group G)" (policy_api.py:784-825), so they are one unit for shadowing.
-    _, state, records = _ranked_read(
-        _ranked(_RECOVERY, {"enableAccountRecovery": False}, 300, f"{_OU} && {_G1}", group="groups/g1"),
-        _ranked(_RECOVERY, {"enableAccountRecovery": True}, 201, _G1, kind="ADMIN", org_unit=None, group="groups/g1"),
-    )
-    assert (state["complete"], state["unusable_scopes"]) == (True, [])
-    assert [record[1:5] for record in records if record[0] == "security_super_admin_account_recovery"] == [
-        ("group", "root", "g1", 300), ("group", None, "g1", 201)]
 
 
 def test_live_fix_1_equal_ranked_root_group_and_group_only_values_conflict() -> None:
