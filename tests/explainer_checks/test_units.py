@@ -172,9 +172,9 @@ def inherited_cases():
     return RESULTS
 
 
-@pytest.mark.parametrize("name,passed,detail", inherited_cases(), ids=lambda x: x if isinstance(x,str) else None)
-def test_inherited_checkers(name, passed, detail):
-    assert passed, (name, detail)
+def test_inherited_checkers():
+    # One test for all cases: as parameters they were computed while pytest loaded the file, by every worker.
+    assert not [(name, detail) for name, passed, detail in inherited_cases() if not passed]
 
 
 @pytest.mark.parametrize("field,value", [
