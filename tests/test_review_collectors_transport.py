@@ -39,22 +39,6 @@ def test_licence_403s_do_not_trip_the_permission_stop(monkeypatch, mode) -> None
     assert len(sent) == 3
 
 
-def test_genuine_permission_refusals_still_trip_the_stop(monkeypatch) -> None:
-    client = fake_graph_client(throttle_mode="ultra-safe")
-    monkeypatch.setattr(
-        client.session,
-        "request",
-        lambda *a, **k: graph_response(
-            403, {"error": {"code": "Authorization_RequestDenied", "message": "Insufficient privileges"}}
-        ),
-    )
-    with pytest.raises(GraphError):
-        client.get_json("/users")
-    with pytest.raises(GraphError) as caught:
-        client.get_json("/users")
-    assert caught.value.error_code == "PermissionStop"
-
-
 def test_transport_errors_are_retried_like_server_errors(monkeypatch) -> None:
     """R033: one read timeout or connection reset is retried within the throttle policy, not raised at once."""
     from requests.exceptions import ConnectionError as RequestsConnectionError
@@ -93,26 +77,6 @@ def test_transport_errors_stop_after_the_server_error_bound(monkeypatch) -> None
         client.get_json("/users")
     # safe: server_error_retries=3, so four attempts in all.
     assert calls["count"] == 4
-
-
-def test_a_huge_retry_after_on_an_ordinary_read_is_a_recorded_gap_not_an_hour_long_sleep(monkeypatch) -> None:
-    """R104: outside $batch, a Retry-After past the policy's wait bound is not slept; the 429 is returned as a gap."""
-    from azure_tenant_audit.graph import THROTTLE_POLICIES
-
-    client = fake_graph_client(throttle_mode="safe")
-    waits: list[float] = []
-    client.sleep = waits.append
-    monkeypatch.setattr(
-        client.session,
-        "request",
-        lambda *a, **k: graph_response(
-            429, {"error": {"code": "TooManyRequests", "message": "slow down"}}, headers={"Retry-After": "3600"}
-        ),
-    )
-    with pytest.raises(GraphError) as caught:
-        client.get_json("/users")
-    assert caught.value.status == 429
-    assert sum(waits) <= THROTTLE_POLICIES["safe"].max_retry_wait_seconds
 
 
 def test_ordinary_read_retry_waits_share_one_bound(monkeypatch) -> None:

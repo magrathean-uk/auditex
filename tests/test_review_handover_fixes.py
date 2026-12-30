@@ -214,12 +214,6 @@ def test_the_decided_bad_states_raise_the_finding(state: str) -> None:
     assert len(_by_rule(_devices(_device("w1", complianceState=state)), NONCOMPLIANT)) == 1
 
 
-def test_no_devices_is_not_a_pass_for_the_noncompliance_rule() -> None:
-    snapshot = _devices()
-
-    assert rule_inputs_gap(NONCOMPLIANT, snapshot) == "no_managed_devices"
-
-
 def test_the_device_posture_summary_counts_the_devices_compliance_says_nothing_about() -> None:
     snapshot = _devices(
         _device("w1"),

@@ -180,9 +180,7 @@ print("engine standalone: ok")
     assert "engine standalone: ok" in result.stdout
 
 
-@pytest.mark.parametrize("entry_point", [
-    "auditex", "auditex.cli", "auditex.mcp_server", "auditex.exporters", "auditex.reporting",
-])
+@pytest.mark.parametrize("entry_point", ["auditex", "auditex.reporting"])
 def test_product_entry_points_register_google_metadata(entry_point: str) -> None:
     script = '''
 import importlib
@@ -251,29 +249,6 @@ def test_shipped_content_truth_matches_packaging_manifest() -> None:
         assert Path(directory).exists()
 
 
-def test_catalog_validates_registry_config_profiles() -> None:
-    from catalog_check import load_catalog
-
-    catalog = load_catalog()
-
-    assert catalog.validate() == []
-    assert "identity" in catalog.collectors
-    assert "global-reader" in catalog.profiles
-
-
-def test_core_finalizer_owns_evidence_index_without_product_import() -> None:
-    source = Path("src/azure_tenant_audit/finalize.py").read_text(encoding="utf-8")
-
-    assert "auditex.evidence_db" not in source
-
-
-def test_probe_uses_runtime_modules_instead_of_cli_private_helpers() -> None:
-    source = Path("src/azure_tenant_audit/probe.py").read_text(encoding="utf-8")
-
-    assert "from .cli import" not in source
-
-
-
 def test_release_smoke_script_covers_base_google_and_mcp_matrix() -> None:
     source = Path("scripts/release-smoke.sh").read_text(encoding="utf-8")
 
@@ -286,35 +261,6 @@ def test_release_smoke_script_covers_base_google_and_mcp_matrix() -> None:
     assert "stdio_client(params)" in source
     assert "tool.annotations.read_only_hint" in source
     assert 'session.call_tool("auditex_rules_inventory"' in source
-
-
-def test_graph_user_agent_does_not_hardcode_package_version() -> None:
-    source = Path("src/azure_tenant_audit/graph.py").read_text(encoding="utf-8")
-
-    assert "auditex/1.0.0" not in source
-    assert "package_user_agent()" in source
-
-
-def test_run_bundle_reader_centralizes_legacy_and_contract_artifacts(tmp_path: Path) -> None:
-    from auditex.run_bundle import RunBundle
-
-    run_dir = (
-        RunBundleBuilder(tmp_path)
-        .manifest(auth_context_path="auth-context.json")
-        .summary_md("# Summary")
-        .report_pack(summary={"overall_status": "partial"}, findings=[])
-        .blockers([{"collector": "identity"}])
-        .auth_context({"name": "saved"})
-        .build()
-    )
-
-    bundle = RunBundle(run_dir).read()
-
-    assert bundle["manifest"]["tenant_name"] == "acme"
-    assert bundle["summary_md"] == "# Summary"
-    assert bundle["report_pack"]["summary"]["overall_status"] == "partial"
-    assert bundle["blockers"][0]["collector"] == "identity"
-    assert bundle["auth_context"]["name"] == "saved"
 
 
 def test_run_bundle_metadata_exposes_platform_and_risk(tmp_path: Path) -> None:

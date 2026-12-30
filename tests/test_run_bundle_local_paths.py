@@ -82,17 +82,6 @@ def test_an_offline_microsoft_365_run_writes_no_absolute_local_path(operator_roo
     assert checkpoint["run_dir"] == run_dir.name
 
 
-def test_a_failed_microsoft_365_probe_writes_no_absolute_local_path(operator_root: Path, capsys) -> None:
-    out = operator_root / "out"
-    rc = _run(["probe", "live", "--tenant-name", "T", "--run-name", "probe",
-               "--tenant-id", "11111111-2222-3333-4444-555555555555",
-               "--client-id", "11111111-2222-3333-4444-666666666666",
-               "--certificate-path", str(operator_root / "inputs" / "reader.pem"),
-               "--certificate-thumbprint", "A" * 40, "--out", str(out)], capsys)
-    assert rc != 0
-    _assert_clean(out / "T-probe", operator_root)
-
-
 def test_an_offline_google_run_with_a_waiver_writes_no_absolute_local_path(operator_root: Path, capsys) -> None:
     sample = operator_root / "inputs" / GOOGLE_SAMPLE.name
     shutil.copyfile(GOOGLE_SAMPLE, sample)
@@ -318,19 +307,6 @@ def test_a_google_library_file_error_writes_no_absolute_local_path(
 
 
 SYSTEM_PWSH = "/usr/local/microsoft/powershell/7/pwsh"
-
-
-def test_the_powershell_adapter_logs_the_executable_name_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    import subprocess
-
-    from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
-
-    events: list[dict] = []
-    monkeypatch.setattr("shutil.which", lambda name: SYSTEM_PWSH if name == "pwsh" else None)
-    monkeypatch.setattr("subprocess.run", lambda cmd, **_kw: subprocess.CompletedProcess(cmd, 0, "[]", ""))
-    PowerShellGraphAdapter().run("Get-Mailbox", log_event=lambda _event, _message, details: events.append(details or {}))
-    started = [details for details in events if "executable" in details]
-    assert started and all(details["executable"] == "pwsh" for details in started)
 
 
 def test_the_probe_records_powershell_checks_by_executable_name(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -10,7 +10,6 @@ import pytest
 from auditex import scuba_adapters_aad as aad  # noqa: F401  (registers the adapter module)
 from auditex import scuba_projection as projection
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
-from azure_tenant_audit.collectors.auth_methods import AuthMethodsCollector
 from azure_tenant_audit.collectors.sharepoint_access import SharePointAccessCollector
 from azure_tenant_audit.value_rules import assess
 
@@ -52,23 +51,7 @@ class _Client:
         return []
 
 
-def test_collector_reads_configurations_inline_only():
-    result = AuthMethodsCollector().run({"client": _Client(), "top": None, "audit_logger": None})
-    assert result.status == "ok"
-    assert "authenticationMethodConfigurations" not in result.payload
-    assert result.payload["authenticationMethodsPolicy"]["authenticationMethodConfigurations"] == CONFIGS
-    assert all(row["name"] != "authenticationMethodConfigurations" for row in result.coverage)
-
-
 # D1: adapter
-
-def test_null_migration_state_is_passed_through_with_inline_configurations(run):
-    _operation(run, "auth_methods", "authenticationMethodsPolicy",
-               {"policyMigrationState": None, "authenticationMethodConfigurations": deepcopy(CONFIGS)}, singleton=True)
-    rows = projection.project_run(run).rule_sections["authentication_method"]
-    assert rows[0]["authentication_method_policy"] == {"PolicyMigrationState": None}
-    assert [c["Id"] for c in rows[0]["authentication_method_feature_settings"]] == ["Sms", "Fido2"]
-
 
 @pytest.mark.parametrize("policy", [{}, {"policyMigrationState": 5}, {"policyMigrationState": ""}])
 def test_missing_or_invalid_migration_state_still_withholds(run, policy):

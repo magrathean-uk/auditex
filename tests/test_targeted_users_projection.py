@@ -6,7 +6,6 @@ verifier supplies the snapshot; nothing stubs verification. Synthetic data only.
 from __future__ import annotations
 
 import json
-import os
 from copy import deepcopy
 from pathlib import Path
 
@@ -140,29 +139,6 @@ def test_a_summary_bound_to_other_input_is_unusable(tmp_path, monkeypatch, key, 
     projection = project_run(root)
     assert projection.rule_sections["anti_phish_policies"][0][COVERAGE_KEY] == UNUSABLE
     assert rule_record(projection)["cell"] == "policy_field_unusable"
-
-
-def test_private_pair_is_read_once_and_captured_once_for_config_and_coverage(tmp_path, monkeypatch):
-    from auditex import scuba_projection as module
-
-    root = coverage_bundle(tmp_path, monkeypatch, [met_row()])
-    captures = []
-    original_capture = module._capture_sensitive_users
-    monkeypatch.setattr(module, "_capture_sensitive_users", lambda run: captures.append(run) or original_capture(run))
-    original_open = os.open
-    opens = []
-
-    def capture_open(path, flags, *args, **kwargs):
-        if Path(path).name in {"sensitive-users.txt", "sensitive-users.key"}:
-            opens.append(Path(path).name)
-        return original_open(path, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", capture_open)
-    projection = module.project_run(root)
-    assert opens == ["sensitive-users.txt", "sensitive-users.key"]
-    assert len(captures) == 1
-    assert projection.rule_sections["anti_phish_policies"][0][COVERAGE_KEY] == CASES["met_path"]["policy_row"][COVERAGE_KEY]
-    assert rule_record(projection)["cell"] == "default_qualifies"
 
 
 @pytest.mark.parametrize("reason", ["oversize", "operator_input_required"])

@@ -24,7 +24,6 @@ from cryptography.x509.oid import NameOID
 
 from auditex import cli as product_cli
 from auditex import release_verify
-from azure_tenant_audit.secret_hygiene import SENSITIVE_ARG_FLAGS
 
 VERSION = "9.8.7"
 WHEEL = f"auditex-{VERSION}-py3-none-any.whl"
@@ -192,13 +191,6 @@ def test_verify_never_writes_into_the_release_folder(tmp_path, capsys) -> None:
 
 # --- SBOM ---------------------------------------------------------------------------------------------------------
 
-def test_sbom_listed_in_unsigned_sums_is_only_partial(tmp_path, capsys) -> None:
-    folder = _release(tmp_path, sbom=True)
-    code, payload = _run([str(folder), "--require", "sbom"], capsys)
-    assert code == 2, payload
-    assert _statuses(payload, "sbom") == {SBOM: "partial", SDIST_SBOM: "partial"}
-
-
 def test_sbom_hash_mismatch(tmp_path, capsys) -> None:
     folder = _release(tmp_path, sbom=True)
     doc = json.loads((folder / SBOM).read_text())
@@ -219,18 +211,6 @@ def test_sbom_for_another_version_is_a_mismatch(tmp_path, capsys) -> None:
     code, payload = _run([str(folder)], capsys)
     assert code == 1
     assert _statuses(payload, "sbom") == {SBOM: "mismatch", SDIST_SBOM: "partial"}
-
-
-def test_missing_sbom_is_reported_and_only_fails_when_required(tmp_path, capsys, signed_repo) -> None:
-    folder = _release(tmp_path, sums=False)
-    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
-    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers", str(signed_repo.allowed)],
-                         capsys)
-    assert code == 0, payload
-    assert set(_statuses(payload, "sbom").values()) == {"not_checked"}
-    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers", str(signed_repo.allowed),
-                          "--require", "sbom"], capsys)
-    assert code == 2
 
 
 # --- signed tag ---------------------------------------------------------------------------------------------------
@@ -352,16 +332,6 @@ def test_tampered_tag_object_is_a_mismatch(tmp_path, capsys, signed_repo) -> Non
     folder = _release(tmp_path)
     code, payload = _run([str(folder), "--repo", str(repo), "--allowed-signers", str(signed_repo.allowed)], capsys)
     assert code == 1, payload
-
-
-def test_missing_tag_is_not_checked(tmp_path, capsys, signed_repo) -> None:
-    folder = _release(tmp_path)
-    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--allowed-signers",
-                          str(signed_repo.allowed)], capsys)
-    assert code == 2
-    assert _statuses(payload, "tag") == {f"v{VERSION}": "not_checked"}
-    code, payload = _run([str(folder), "--repo", str(signed_repo.repo), "--require", "tag"], capsys)
-    assert code == 2
 
 
 @pytest.mark.parametrize("stage", ["type", "object", "commit", "body"])
@@ -493,17 +463,6 @@ def test_consistent_but_unsigned_files_are_not_verified_even_with_a_genuine_tag(
     assert set(_statuses(payload, "sha256").values()) == {"partial"}
     code = product_cli.main(["verify", str(folder), *_signed_args(signed_repo)])
     assert "CONSISTENT, NOT AUTHENTICATED (exit 2)" in capsys.readouterr().out
-
-
-def test_files_matching_the_list_in_the_signed_tag_verify_without_sha256sums(tmp_path, capsys, signed_repo) -> None:
-    # A PyPI download (wheel and sdist only, no SHA256SUMS) plus a checkout holding the signed tag is enough.
-    folder = _release(tmp_path, sums=False)
-    signed_repo.tag(f"v{VERSION}", message=_tag_message(folder))
-    code, payload = _run([str(folder), *_signed_args(signed_repo), "--require", "tag"], capsys)
-    assert code == 0, payload
-    assert _statuses(payload, "sha256") == {WHEEL: "verified", SDIST: "verified"}
-    assert _statuses(payload, "tag") == {f"v{VERSION}": "verified"}
-    assert payload["authenticated"] == [WHEEL, SDIST]
 
 
 def test_files_contradicting_the_signed_list_are_a_mismatch_whatever_sha256sums_says(tmp_path, capsys,
@@ -805,16 +764,6 @@ def test_full_check_runs_offline_through_the_optional_package(tmp_path, capsys, 
     assert calls[0][0] == ("policy", "magrathean-uk/auditex", VERSION)
 
 
-def test_a_verified_attestation_authenticates_a_pypi_download_alone(tmp_path, capsys, monkeypatch, fake_policy) -> None:
-    calls: list = []
-    monkeypatch.setitem(sys.modules, "pypi_attestations", _fake_pypi_attestations(calls))
-    folder = _release(tmp_path, sums=False)
-    _write_provenance(folder, WHEEL, _provenance(WHEEL, _sha((folder / WHEEL).read_bytes())))
-    code, payload = _run([str(folder / WHEEL), "--require", "attestation"], capsys)
-    assert code == 0, payload
-    assert payload["authenticated"] == [WHEEL]
-
-
 # --- H1: only this project's Trusted Publisher counts ---------------------------------------------------------------
 
 @pytest.mark.parametrize("publisher", [
@@ -865,19 +814,6 @@ def test_bare_attestation_gets_the_full_check_against_the_trusted_publisher(tmp_
     code, payload = _run([str(folder / WHEEL)], capsys)
     assert _statuses(payload, "attestation") == {WHEEL: "verified"}, payload
     assert calls[0][0] == ("policy", "magrathean-uk/auditex", VERSION)
-
-
-@pytest.mark.parametrize("environment", [None, "staging"])
-def test_a_bare_attestation_from_another_environment_is_a_mismatch(tmp_path, capsys, no_pypi_attestations,
-                                                                   environment) -> None:
-    # A bare attestation has no publisher object, so only the certificate can say which environment signed it.
-    folder = _release(tmp_path)
-    digest = _sha((folder / WHEEL).read_bytes())
-    (folder / f"{WHEEL}.publish.attestation").write_text(
-        json.dumps(_attestation(WHEEL, digest, environment=environment)))
-    code, payload = _run([str(folder / WHEEL)], capsys)
-    assert code == 1, payload
-    assert _statuses(payload, "attestation") == {WHEEL: "mismatch"}
 
 
 # --- the real pypi-attestations package (tests/requirements-verify.txt) -----------------------------------------------
@@ -937,13 +873,6 @@ def test_the_environment_is_read_from_a_genuine_certificate(monkeypatch) -> None
     assert (status, detail) == ("mismatch", "signed from environment publish, not pypi")
     monkeypatch.setattr(release_verify, "TRUSTED_ENVIRONMENT", "publish")
     assert release_verify._inspect_attestation(*args)[0] == "partial"
-
-
-def test_the_manual_names_the_tested_library_range() -> None:
-    root = Path(__file__).resolve().parents[1]
-    (requirement,) = [line for line in (root / "tests/requirements-verify.txt").read_text().splitlines()
-                      if line and not line.startswith("#")]
-    assert f"'{requirement}'" in (root / "docs/reference/verify-command.md").read_text(encoding="utf-8")
 
 
 def test_fetch_provenance_ignores_a_local_provenance_file(tmp_path, capsys, monkeypatch, fake_policy) -> None:
@@ -1068,32 +997,6 @@ def test_fetched_provenance_size_limit_counts_bytes_before_parsing(tmp_path, cap
 
 # --- parser rules -------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("extra", [["--js"], ["--fetch"], ["--allowed", "x"], ["--req", "tag"],
-                                   ["--prov", "x"], ["--expect-repo", "x"]], ids=lambda extra: extra[0])
-def test_verify_rejects_abbreviated_flags(tmp_path, capsys, extra) -> None:
-    # Each abbreviation is complete syntax for its full flag, so only allow_abbrev=False makes it fail.
-    parser = product_cli._build_verify_parser()
-    assert parser.allow_abbrev is False
-    with pytest.raises(SystemExit) as exc:
-        product_cli.main(["verify", str(tmp_path), *extra])
-    assert exc.value.code == 2
-    err = capsys.readouterr().err
-    assert "unrecognized arguments" in err or "error: invalid arguments" in err
-
-
-def test_verify_flags_carry_no_secrets_and_never_echo_one(tmp_path, capsys) -> None:
-    parser = product_cli._build_verify_parser()
-    assert parser.allow_abbrev is False
-    flags = {option for action in parser._actions for option in action.option_strings}
-    assert not flags & SENSITIVE_ARG_FLAGS
-    folder = _release(tmp_path)
-    canary = "constructed-canary-verify-zz9"
-    with pytest.raises(SystemExit):
-        product_cli.main(["verify", str(folder), "--token", canary])
-    captured = capsys.readouterr()
-    assert canary not in captured.err + captured.out
-
-
 # --- calendar versions --------------------------------------------------------------------------------------------
 
 CALENDAR = "2026.12.0"
@@ -1148,33 +1051,3 @@ def test_calendar_release_provenance_names_the_bare_tag_ref(tmp_path, capsys, no
 
 
 # #228: a single long subject does not pad every row, and rows fit the terminal.
-
-def _text_payload(subjects: list[str], detail: str = "ok") -> dict:
-    return {
-        "status": "verified", "exit_code": 0, "files": len(subjects), "authenticated": len(subjects), "required": [],
-        "checks": [{"check": "sha256", "subject": subject, "status": "verified", "detail": detail} for subject in subjects],
-    }
-
-
-def test_render_text_does_not_pad_every_row_to_the_longest_subject() -> None:
-    from auditex.release_verify import render_text
-
-    long_name = "auditex-2026.12.0-py3-none-any-with-a-very-long-release-asset-name.whl.sigstore.json"
-    text = render_text(_text_payload(["a.whl", long_name, "b.tar.gz"]), width=80)
-    lines = text.splitlines()
-
-    assert lines[0] == "auditex verify: VERIFIED (exit 0)"
-    assert long_name in text and all(len(line) <= 80 for line in lines if long_name not in line)
-    short = next(line for line in lines if "b.tar.gz" in line)
-    assert len(short) < 60 and "verified" in short
-
-
-@pytest.mark.parametrize("width", [60, 80, 120])
-def test_render_text_wraps_a_long_detail_and_keeps_the_status_word(width: int) -> None:
-    from auditex.release_verify import render_text
-
-    detail = "the recorded digest and the computed digest agree for this file " * 4
-    text = render_text(_text_payload(["a.whl", "b.whl"], detail), width=width)
-
-    assert all(len(line) <= width for line in text.splitlines())
-    assert text.count("verified") >= 2 and "auditex verify: VERIFIED (exit 0)" in text

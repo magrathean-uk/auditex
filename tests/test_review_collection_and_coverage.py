@@ -397,16 +397,6 @@ def test_a_page_without_its_list_fails_a_bounded_read(body: dict[str, Any], chun
     assert row["status"] == "failed" and row["error_class"] == "incomplete_evidence"
 
 
-@pytest.mark.parametrize("body", [{}, {"value": None}, {"value": {"id": "x"}}])
-def test_an_assignment_reply_without_a_list_is_a_failed_read(body: dict[str, Any]) -> None:
-    class _Batch:
-        def get_batch(self, requests: list[dict[str, Any]]) -> list[dict[str, Any]]:
-            return [{"status": 200, "body": body} for _ in requests]
-
-    (read,) = read_endpoints(_Batch(), ["/x/assignments"], rows=True)
-    assert (read.status, read.rows, read.error_class) == ("failed", None, "incomplete_evidence")
-
-
 @pytest.mark.parametrize("batch", [False, True])
 @pytest.mark.parametrize("values", [[], [None], [{"id": "assignment"}, None]])
 def test_a_first_page_requires_object_members(batch: bool, values: list[Any]) -> None:

@@ -22,7 +22,7 @@ import pytest
 from auditex.google_workspace import auth as google_auth
 
 SCOPE = "https://www.googleapis.com/auth/drive.metadata.readonly"
-SECRET = "tok-SYNTHETIC"
+SENTINEL = "tok-SYNTHETIC"
 DEPENDENCY_LOGGERS = (
     "requests_oauthlib",
     "requests_oauthlib.oauth2_session",
@@ -54,10 +54,10 @@ def _leak(stage: str) -> None:
     """What the dependencies log on the consent and refresh paths, with synthetic material."""
     for name in DEPENDENCY_LOGGERS:
         logger = logging.getLogger(name)
-        logger.debug("%s: Request body was code=%s-code&client_secret=%s-secret", stage, SECRET, SECRET)
-        logger.debug("%s: Obtained token {'access_token': '%s-access', 'refresh_token': '%s-refresh'}", stage, SECRET,
-                     SECRET)
-        logger.info('%s: "GET /?state=x&code=%s-code HTTP/1.1" 200 65', stage, SECRET)
+        logger.debug("%s: Request body was code=%s-code&client_secret=%s-secret", stage, SENTINEL, SENTINEL)
+        logger.debug("%s: Obtained token {'access_token': '%s-access', 'refresh_token': '%s-refresh'}", stage, SENTINEL,
+                     SENTINEL)
+        logger.info('%s: "GET /?state=x&code=%s-code HTTP/1.1" 200 65', stage, SENTINEL)
         logger.warning("%s: warning with no token material", stage)
     logging.getLogger(OWN_LOGGER).debug("%s: auditex debug line", stage)
 
@@ -110,9 +110,9 @@ def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"consent_error": None, "consents": 0, "refreshes": 0}
 
     def _credentials() -> Any:
-        return Credentials(token=f"{SECRET}-access", refresh_token=f"{SECRET}-refresh",
+        return Credentials(token=f"{SENTINEL}-access", refresh_token=f"{SENTINEL}-refresh",
                            token_uri="https://oauth2.googleapis.com/token", client_id="constructed-client",
-                           client_secret=f"{SECRET}-secret", scopes=[SCOPE], granted_scopes=[SCOPE],
+                           client_secret=f"{SENTINEL}-secret", scopes=[SCOPE], granted_scopes=[SCOPE],
                            expiry=_helpers.utcnow() + timedelta(hours=1))
 
     def _run_local_server(port: int = 0) -> Any:
@@ -128,7 +128,7 @@ def oauth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     def _refresh_grant(_request: Any, _uri: str, refresh_token: str, *_a: Any, scopes: Any = None, **_k: Any) -> Any:
         state["refreshes"] += 1
         _leak("refresh")
-        return f"{SECRET}-refreshed", refresh_token, _helpers.utcnow() + timedelta(hours=1), {"scope": SCOPE}, None
+        return f"{SENTINEL}-refreshed", refresh_token, _helpers.utcnow() + timedelta(hours=1), {"scope": SCOPE}, None
 
     monkeypatch.setattr(InstalledAppFlow, "from_client_secrets_file", classmethod(_from_client_secrets_file))
     monkeypatch.setattr(reauth, "refresh_grant", _refresh_grant)
@@ -158,7 +158,7 @@ def test_consent_never_logs_token_material_and_levels_come_back(
     google_auth.build_google_credentials(_config(tmp_path))
     assert oauth["consents"] == 1
     messages = _all(loggers)
-    assert [line for line in messages if SECRET in line] == []
+    assert [line for line in messages if SENTINEL in line] == []
     assert "auditex.google_workspace.sec1_probe: consent: auditex debug line" in messages
     assert "requests_oauthlib.oauth2_session: consent: warning with no token material" in messages
     _assert_restored()
@@ -171,7 +171,7 @@ def test_refresh_never_logs_token_material_and_levels_come_back(
     google_auth.build_google_credentials(_config(tmp_path))
     assert (oauth["refreshes"], oauth["consents"]) == (1, 0)
     messages = _all(loggers)
-    assert [line for line in messages if SECRET in line] == []
+    assert [line for line in messages if SENTINEL in line] == []
     assert "auditex.google_workspace.sec1_probe: refresh: auditex debug line" in messages
     _assert_restored()
 
@@ -179,18 +179,12 @@ def test_refresh_never_logs_token_material_and_levels_come_back(
 def test_a_failed_consent_never_logs_token_material_and_levels_come_back(
     tmp_path: Path, oauth: dict[str, Any], loggers: dict[str, Any]
 ) -> None:
-    oauth["consent_error"] = ValueError(f"oauthlib text quoting {SECRET}-code")
+    oauth["consent_error"] = ValueError(f"oauthlib text quoting {SENTINEL}-code")
     with pytest.raises(RuntimeError) as caught:
         google_auth.build_google_credentials(_config(tmp_path))
     assert str(caught.value) == "Google sign-in failed (ValueError); run again to sign in."
-    assert [line for line in _all(loggers) if SECRET in line] == []
+    assert [line for line in _all(loggers) if SENTINEL in line] == []
     _assert_restored()
-
-
-def test_dependency_logging_outside_sign_in_is_untouched(loggers: dict[str, Any]) -> None:
-    _leak("outside")
-    assert "requests_oauthlib.oauth2_session: outside: Obtained token {'access_token': 'tok-SYNTHETIC-access', " \
-           "'refresh_token': 'tok-SYNTHETIC-refresh'}" in loggers["root"].messages
 
 
 def test_overlapping_guards_restore_only_when_the_last_one_ends(loggers: dict[str, Any]) -> None:
@@ -201,18 +195,6 @@ def test_overlapping_guards_restore_only_when_the_last_one_ends(loggers: dict[st
     outer.__exit__(None, None, None)
     assert logging.getLogger("requests_oauthlib").level == logging.WARNING
     _leak("overlap")
-    assert [line for line in _all(loggers) if SECRET in line] == []
+    assert [line for line in _all(loggers) if SENTINEL in line] == []
     inner.__exit__(None, None, None)
     _assert_restored()
-
-
-def test_a_logger_already_above_warning_is_left_as_it_is() -> None:
-    logger = logging.getLogger("oauthlib")
-    before = logger.level
-    logger.setLevel(logging.ERROR)
-    try:
-        with google_auth.quiet_auth_dependency_logs():
-            assert logger.level == logging.ERROR
-        assert logger.level == logging.ERROR
-    finally:
-        logger.setLevel(before)

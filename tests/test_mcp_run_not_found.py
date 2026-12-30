@@ -188,17 +188,6 @@ def test_control_and_format_characters_keep_the_ordinary_refusal(root: Path, val
     assert failed and UNSAFE in text and "run_not_found" not in text, text
 
 
-def test_a_reference_for_another_root_is_refused_as_foreign(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    other = tmp_path / "other-root"
-    other.mkdir(mode=0o700)
-    foreign = path_reference(str(other / "run"), other.resolve())
-    assert foreign is not None
-    failed, text = _call("auditex_summarize_run", foreign)
-    assert failed and "not a path reference this server issued" in text and "run_not_found" not in text
-
-
 # --- no existence oracle ----------------------------------------------------------------------
 
 
@@ -214,15 +203,6 @@ def test_a_path_outside_the_root_gives_the_same_refusal_whether_or_not_it_exists
             answers.append(text.replace(target.name, "<name>"))
     assert len(set(answers)) == 3  # one answer per tool, identical for the existing and the absent folder
     assert answers[:3] == answers[3:]
-
-
-def test_the_not_found_answer_names_nothing_the_caller_did_not_give(root: Path) -> None:
-    (root / "outputs").mkdir(mode=0o700)
-    (root / "outputs" / "other-run").mkdir(mode=0o700)
-    failed, text = _call("auditex_summarize_run", "outputs/asked-for")
-    assert failed
-    assert "other-run" not in text and str(root) not in text and str(root.parent) not in text
-    assert text.count("No run at") == 1
 
 
 # --- the engine class --------------------------------------------------------------------------

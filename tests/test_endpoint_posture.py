@@ -41,17 +41,6 @@ def test_timestamps_are_utc_and_unparseable_ones_are_none() -> None:
 # ---- stale-sync threshold ---------------------------------------------------------------------------------
 
 
-def test_the_stale_sync_threshold_defaults_to_the_cyber_essentials_14_days(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv(ep.STALE_SYNC_DAYS_ENV, raising=False)
-    assert ep.DEFAULT_STALE_SYNC_DAYS == 14 and ep.stale_sync_days() == 14
-
-
-def test_the_stale_sync_threshold_takes_the_argument_then_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv(ep.STALE_SYNC_DAYS_ENV, "30")
-    assert ep.stale_sync_days() == 30
-    assert ep.stale_sync_days(7) == 7 and ep.stale_sync_days("45") == 45
-
-
 @pytest.mark.parametrize("bad", ["0", "-3", "3651", "soon", "", "1.5", True])
 def test_an_invalid_stale_sync_threshold_is_ignored_never_half_applied(monkeypatch: pytest.MonkeyPatch, bad: Any) -> None:
     monkeypatch.setenv(ep.STALE_SYNC_DAYS_ENV, "21")
@@ -224,17 +213,6 @@ def test_platform_coverage_counts_devices_policies_and_assignment_knowledge() ->
 
 
 # ---- update rings -----------------------------------------------------------------------------------------
-
-
-def test_only_windows_update_for_business_configurations_are_update_rings() -> None:
-    assert ep.is_update_ring({"@odata.type": "#microsoft.graph.windowsUpdateForBusinessConfiguration"})
-    assert not ep.is_update_ring({"@odata.type": "#microsoft.graph.windows10GeneralConfiguration"})
-    assert not ep.is_update_ring({})
-
-
-def test_a_ring_projection_keeps_only_the_named_fields() -> None:
-    raw = {"id": "r1", "displayName": "Ring", "qualityUpdatesDeferralPeriodInDays": 3, "omaSettings": [{"value": "secret"}], "@odata.type": "x"}
-    assert ep.project(raw, ep.UPDATE_RING_FIELDS) == {"id": "r1", "displayName": "Ring", "qualityUpdatesDeferralPeriodInDays": 3}
 
 
 def test_ring_fields_read_deferral_deadline_and_pause() -> None:

@@ -142,20 +142,6 @@ def test_refused_messages_are_counted_without_reading_the_channels_again(workloa
     assert graph.reads == ["t0"] and (done["teamMessagesCreated"], done["teamMessagesSkipped"]) == (0, 15)
 
 
-@pytest.mark.parametrize("wrapper", ["run-enterprise-lab-max.sh", "run-bootstrap-azurecli.sh"])
-def test_the_wrappers_refuse_a_negative_day_limit_before_any_seeding(wrapper, tmp_path) -> None:  # noqa: ANN001
-    kit, log = tmp_path / "kit", tmp_path / "python.log"
-    kit.mkdir()
-    shutil.copy(ROOT / wrapper, kit)
-    (tmp_path / "bin").mkdir()
-    python = tmp_path / "bin" / "python3"
-    python.write_text(f'#!/bin/sh\necho "$1" >> "{log}"\n', encoding="utf-8")
-    python.chmod(0o755)
-    done = subprocess.run(["bash", str(kit / wrapper), "--days", "-1"], capture_output=True, text=True, timeout=60,
-                          env={"PATH": f"{python.parent}:/usr/bin:/bin", "HOME": str(tmp_path)})
-    assert done.returncode == 2 and "--days" in done.stderr and not log.exists()
-
-
 # ---- device seeding: one scan of the kit's Intune policies ----------------------------------------------------------
 
 

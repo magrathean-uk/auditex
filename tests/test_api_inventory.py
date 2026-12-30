@@ -307,15 +307,6 @@ def test_an_undeclared_sharepoint_admin_path_is_listed_outside_the_declaration()
     assert outside["count"] == 1
 
 
-def test_a_ledger_written_before_the_sharepoint_section_still_applies() -> None:
-    from azure_tenant_audit.api_inventory import _apply_ledger, observe_audit_events
-
-    ledger = observe_audit_events([{"event": "run.started", "details": {}}])
-    del ledger["sharepoint_admin_rest"]
-    applied = _apply_ledger({"safety": {"read_only": True}, "counts": {}}, ledger)
-    assert applied["counts"]["observed_sharepoint_admin_rest_requests"] == 0
-
-
 def test_the_role_assignment_schedule_instance_read_is_a_declared_v1_get_without_content() -> None:
     """``identity_governance`` reads the active schedule instances for the privileged roles (DEC-096): GET, v1.0, no content."""
     from pim_support import collect

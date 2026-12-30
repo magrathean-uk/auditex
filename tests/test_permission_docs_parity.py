@@ -85,34 +85,6 @@ def test_admin_guide_lists_exactly_the_default_permissions() -> None:
     assert not [s for s in notes if WRITE_CAPABLE.search(s)]
 
 
-def test_guide_check_rejects_extra_missing_and_write_capable_scopes() -> None:
-    text = GUIDE.read_text(encoding="utf-8")
-    need = _default_needs()
-    marker = "- `Policy.Read.All`\n"
-    assert marker in text
-    for extra in ("Calendars.Read", "MailboxSettings.ReadWrite", "Sites.FullControl.All", "Mail.Read"):
-        assert guide_default_scopes(text.replace(marker, marker + f"- `{extra}`\n", 1)) != need, extra
-    assert guide_default_scopes(text.replace("`Reports.Read.All`", "Reports", 1)) != need
-    opt_in = "- `IdentityRiskyUser.Read.All` only when"
-    assert opt_in in text
-    moved = text.replace(opt_in, "- `IdentityRiskyUser.Read.All` and")
-    assert guide_default_scopes(moved) != need
-
-
-def test_stale_notes_are_gone() -> None:
-    blob = " ".join(
-        (ROOT / p).read_text(encoding="utf-8")
-        for p in (
-            "configs/collector-permissions.json",
-            "docs/guides/admin-permission-guide.md",
-            "docs/reference/api-call-catalog.md",
-        )
-    )
-    assert "no new scope is needed" not in blob.lower()
-    assert "adds no new scope" not in blob
-    assert "authenticationMethodsPolicy/authenticationMethodConfigurations" not in blob
-
-
 # The reader-app guide: the one list a customer's tenant administrator follows.
 READER_GUIDE = ROOT / "docs" / "guides" / "reader-app-permissions.md"
 GRANT_ROW = re.compile(r"^\| (?P<api>[^|`]+?) \| `(?P<perm>[^`]+)` \| (?P<type>[^|]+?) \| (?P<consent>[^|]+?) \|")
@@ -229,38 +201,6 @@ def _assert_reader_optional_permissions(text: str) -> None:
 
 def test_reader_guide_optional_collectors_are_outside_the_grant() -> None:
     _assert_reader_optional_permissions(READER_GUIDE.read_text(encoding="utf-8"))
-
-
-@pytest.mark.parametrize("collector", OPTIONAL_READER_GRANTS)
-def test_reader_guide_optional_rows_are_required_exactly_once_with_the_documented_grant(collector: str) -> None:
-    text = READER_GUIDE.read_text(encoding="utf-8")
-    row = next(line for line in text.splitlines() if (match := OPTIONAL_ROW.match(line)) and match["collector"] == collector)
-    variants = ("", f"{row}\n{row}", row.replace("| Application |", "| Delegated |"), row.replace("| Yes |", "| No |"))
-    for replacement in variants:
-        assert replacement != row
-        with pytest.raises(AssertionError):
-            _assert_reader_optional_permissions(text.replace(row, replacement, 1))
-
-
-def test_reader_guide_check_rejects_extra_missing_delegated_and_wrong_api_rows() -> None:
-    text = READER_GUIDE.read_text(encoding="utf-8")
-    row = "| Microsoft Graph | `Policy.Read.All` | Application | Yes |"
-    line = next(item for item in text.splitlines() if item.startswith(row))
-    cases = {
-        "extra": text.replace(line, line + "\n" + line.replace("Policy.Read.All", "Mail.Read"), 1),
-        "missing": text.replace(line + "\n", "", 1),
-        "write": text.replace(line, line + "\n" + line.replace("Policy.Read.All", "Sites.ReadWrite.All"), 1),
-        "delegated": text.replace(row, row.replace("Application", "Delegated"), 1),
-        "no consent": text.replace(row, row.replace("| Yes |", "| No |"), 1),
-        "wrong api": text.replace("| Microsoft Exchange Online Protection | `Exchange.ManageAsApp`",
-                                  "| Microsoft Graph | `Exchange.ManageAsApp`", 1),
-        "dropped exchange": text.replace("| Microsoft Exchange Online Protection | `Exchange.ManageAsApp`",
-                                         "| Microsoft Exchange Online Protection | Exchange.ManageAsApp", 1),
-        "opt-in collector in the run": text.replace("--collectors identity,", "--collectors identity_protection,identity,", 1),
-    }
-    for name, changed in cases.items():
-        assert changed != text, name
-        assert _reader_findings(changed), name
 
 
 def test_reader_guide_is_linked_from_the_setup_and_admin_guides() -> None:

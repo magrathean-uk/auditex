@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -73,17 +74,6 @@ def _fake_dns_run(
     return contexts
 
 
-def test_x1_bad_doh_endpoint_stops_the_run_before_any_call(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    contexts = _fake_dns_run(monkeypatch)
-    monkeypatch.setenv(DOH_ENDPOINT_ENV, "ftp://dns.example.net/q")
-    rc = run_google_live(GoogleRunConfig(tenant_name="Example", out=tmp_path, collectors="google_dns_posture"))
-    assert rc == 2 and contexts == []
-    assert json.loads(capsys.readouterr().err)["error"] == "invalid_doh_endpoint"
-    assert not any(tmp_path.iterdir())
-
-
 def test_l6_google_dns_lookups_carry_the_notice_and_off_switch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -129,7 +119,7 @@ def test_l6_notice_names_only_the_host_of_a_configured_resolver(
     with caplog.at_level(logging.INFO, logger="auditex.google_workspace"):
         run_google_live(GoogleRunConfig(tenant_name="Example", out=tmp_path, run_name="dns", collectors="google_dns_posture"))
     notice = " ".join(record.getMessage() for record in caplog.records)
-    assert "dns.example.net" in notice and "profile-abc123" not in notice
+    assert re.search(r"\bdns\.example\.net\b", notice) and "profile-abc123" not in notice
     assert "profile-abc123" not in (tmp_path / "Example-dns" / "audit-log.jsonl").read_text(encoding="utf-8")
 
 
@@ -140,4 +130,4 @@ def test_l6_data_handling_record_carries_the_dns_notice(tmp_path: Path, monkeypa
     record = json.loads((tmp_path / "Example-dns" / "data-handling.json").read_text(encoding="utf-8"))
     notices = " ".join(record["collection_notices"])
     assert "--exclude google_dns_posture" in notices
-    assert "dns.example.net" in notices and "profile-abc123" not in notices
+    assert re.search(r"\bdns\.example\.net\b", notices) and "profile-abc123" not in notices

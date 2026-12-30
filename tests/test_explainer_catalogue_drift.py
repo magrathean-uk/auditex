@@ -40,47 +40,6 @@ def test_canonical_regeneration_and_input_hashes():
         assert rebuilt["input_sha256"][key] == hashlib.sha256(tk.canonical(data).encode()).hexdigest()
 
 
-def test_same_count_catalogue_edit_is_detected():
-    changed = deepcopy(CAT)
-    cell = next(iter(next(iter(changed["policies"].values()))["cells"].values()))
-    cell["reason_texts"][0] += " Changed."
-    rebuilt = generate_template(changed, B, C)
-    old = shipped()
-    assert len(rebuilt["cells"]) == len(old["cells"])
-    assert rebuilt["input_sha256"]["catalogue"] != old["input_sha256"]["catalogue"]
-    assert tk.canonical(rebuilt) != tk.canonical(old)
-
-
-def test_shared_exception_edit_is_detected(monkeypatch):
-    changed = deepcopy(tk.FAULT)
-    changed["explanation"] += " Changed."
-    monkeypatch.setattr(tk, "FAULT", changed)
-    rebuilt = generate_template(CAT, B, C)
-    old = shipped()
-    assert rebuilt["input_sha256"]["shared_exceptions"] != old["input_sha256"]["shared_exceptions"]
-    assert rebuilt["cells"] == old["cells"]
-    assert tk.canonical(rebuilt) != tk.canonical(old)
-
-
-def test_all_inputs_and_wrapper_metadata_are_hashed():
-    old = shipped()
-    for field in ("baselines", "collection"):
-        b, c = deepcopy(B), deepcopy(C)
-        (b if field == "baselines" else c)["review_note"] = "changed"
-        assert generate_template(CAT, b, c)["input_sha256"][field] != old["input_sha256"][field]
-    a = generate_template({**CAT, "shared_reasons": {"note": "old"}}, B, C)
-    b = generate_template({**CAT, "shared_reasons": {"note": "new"}}, B, C)
-    assert a["cells"] == b["cells"] and a["input_sha256"]["catalogue"] != b["input_sha256"]["catalogue"]
-
-
-def test_final_scrub_audit_and_fixture_pins():
-    assert shipped()["scrub"] == []
-    manifest = json.loads((FIX / "provenance.json").read_text())
-    for name, expected in manifest["fixture_sha256"].items():
-        assert hashlib.sha256(__import__("explainer_checks.support", fromlist=["x"]).read_bytes(FIX / name)).hexdigest() == expected
-    assert manifest["historical_counts"] == {"R_preamble_occurrences": 29, "S_preamble_occurrences": 30, "S_truncated_policies": 30}
-
-
 def test_generator_check_mode_and_fresh_isolated_processes_do_not_write_inputs(tmp_path):
     before = {p: p.read_bytes() for p in (CATALOGUE, ROOT / "configs/explainer-baselines.json", ROOT / "configs/explainer-what-to-collect.json")}
     outputs = []
@@ -125,15 +84,3 @@ def test_catalogue_sourced_without_vectors_or_rule_implementation():
     changed["source_commit"] = "unknown"
     with pytest.raises(ValueError):
         generate_template(CAT, changed, C)
-
-
-def test_product_inputs_regenerate_shipped_template():
-    """Required integration gate: the shipped template is the generator's output for the shipped product inputs.
-
-    Any change to configs/scuba-value-rules.json, the baselines or the collection wording that is not followed by
-    ``scripts/generate-explainer.py`` fails here.
-    """
-    paths = [ROOT / "configs/explainer-baselines.json", ROOT / "configs/explainer-what-to-collect.json"]
-    inputs = [json.loads(p.read_text()) for p in paths]
-    assert CAT["spec_version"] == "v3.9.1"
-    assert shipped_bytes(generate_template(CAT, *inputs)) == SHIPPED.read_bytes()

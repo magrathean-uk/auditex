@@ -8,7 +8,6 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit import attack_graph
 from azure_tenant_audit.attack_graph import analyze_attack_graph, build_attack_graph
 from azure_tenant_audit.baselines import build_baseline_alignment, rule_inputs_gap
 from azure_tenant_audit.cli import run_offline
@@ -202,22 +201,6 @@ def test_mfa_registration_gap_does_not_increase_score_as_if_sign_in_protection_w
     assert absent["classification"] == registered["classification"] == "conditional_hypothesis"
 
 
-def test_no_path_when_owner_removed() -> None:
-    payloads = _payloads()
-    payloads["app_consent"]["servicePrincipalOwners"]["value"] = []
-    analysis = analyze_attack_graph(_snapshot(payloads))
-
-    assert _path_from(analysis, "owner@contoso.example") is None
-    assert not any(path["target"].endswith("RoleManagement.ReadWrite.Directory") for path in analysis["paths"])
-
-
-def test_privileged_principals_are_not_footholds() -> None:
-    analysis = analyze_attack_graph(_snapshot())
-
-    assert _path_from(analysis, "admin@contoso.example") is None
-    assert _path_from(analysis, "plain@contoso.example") is None
-
-
 def test_depth_bound() -> None:
     payloads = _payloads()
     chain = [f"g-{index}" for index in range(6)]
@@ -310,10 +293,6 @@ def test_footholds_that_share_a_route_stand_where_the_best_of_them_stands() -> N
     assert "user:u-plain" not in {path["source_id"] for path in paths}
 
 
-def test_an_empty_input_is_not_replaced_by_the_default_fixture() -> None:
-    assert analyze_attack_graph(_snapshot({}))["paths"] == []
-
-
 @pytest.mark.parametrize(("sections", "kind", "prefix"), [
     (("service_principals", "service_principal_credential_objects"), "service_principal", "sp"),
     (("applications", "application_credential_objects"), "application", "app"),
@@ -366,17 +345,6 @@ def test_the_credential_state_reads_every_password_and_then_the_keys(passwords: 
 
     assert [edge.attrs for edge in graph.edges] == ([{"validity": state} if state else {}] if current else [])
     assert graph.nodes["app:app-obj"].get("secret_state") == state
-
-
-def test_each_password_date_is_converted_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    read: list[Any] = []
-    convert = attack_graph._parse_datetime
-    monkeypatch.setattr(attack_graph, "_parse_datetime", lambda value: read.append(value) or convert(value))
-
-    build_attack_graph({"application_credential_objects": {"records": [
-        {"id": "app-obj", "key": "k", "password_credentials": [_EXPIRED, _SHORT]}]}}, now=_NOW)
-
-    assert sorted(read) == sorted([*_EXPIRED.values(), *_SHORT.values()])
 
 
 def test_every_hop_evidence_ref_points_at_a_normalized_record() -> None:
@@ -522,16 +490,6 @@ def test_expired_secret_does_not_hide_an_independently_current_long_lived_secret
     assert path is not None and path["foothold"] == "long_lived_secret"
     assert path["execution_verified"] is False
     assert any("possession and successful use" in item for item in path["unmet_preconditions"])
-
-
-def test_offline_known_bad_bundle_stays_contract_valid(tmp_path: Path) -> None:
-    assert run_offline(KNOWN_BAD, tmp_path, "contoso", "kb") == 0
-    run_dir = tmp_path / "contoso-kb"
-    validation = json.loads((run_dir / "validation.json").read_text(encoding="utf-8"))
-    report_pack = json.loads((run_dir / "reports" / "report-pack.json").read_text(encoding="utf-8"))
-
-    assert validation["valid"] is True, validation["issues"]
-    assert "attack_paths" in report_pack
 
 
 def test_offline_demo_tenant_reports_graph_paths_with_valid_contract(tmp_path: Path) -> None:

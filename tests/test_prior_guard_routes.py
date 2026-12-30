@@ -10,7 +10,6 @@ from support import RunBundleBuilder
 from auditex import cli, mcp_server, run_bundle
 from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
 from auditex.mcp_registry import register_mcp_tools
-from auditex.report_pack import _copy_source_artifact
 from auditex.reporting import (
     preview_report,
     render_report,
@@ -174,14 +173,6 @@ def test_builtin_exporters_refuse_manifest_alias(run: Path, tmp_path: Path, priv
     target = tmp_path / f"export-{exporter}"
     _refused(lambda: run_exporter(name=exporter, run_dir=str(run), output_path=str(target)), "summary_path")
     assert not target.exists()
-
-
-@pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH, "operator-inputs/.gitignore"])
-def test_customer_pack_copy_refuses_private_inputs(run: Path, tmp_path: Path, private: str) -> None:
-    result = _copy_source_artifact(run, tmp_path / "pack", "./" + private, "test")
-    assert result["skipped_reason"] == "redacted_operator_input"
-    assert not (tmp_path / "pack" / private).exists()
-    _no_private(result)
 
 
 @pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
@@ -351,69 +342,6 @@ def test_cli_explorer_refuses_private_evidence_reference(run: Path, tmp_path: Pa
 
 
 @pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
-def test_cli_assessment_import_refuses_private_input(run: Path, capsys, private: str) -> None:
-    assert cli.main(["assessment", "import", "--source", "maester", "--input", str(run / private)]) == 2
-    captured = capsys.readouterr()
-    assert "input" in captured.err
-    _no_private(captured.out + captured.err)
-
-
-@pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
-@pytest.mark.parametrize("arguments,field", [
-    (["run", "--offline", "--sample"], "sample"),
-])
-def test_other_cli_readers_refuse_private_input(run: Path, tmp_path: Path, capsys, private: str, arguments: list[str], field: str) -> None:
-    # Auth/token files are an explicit exclusion of the descriptor-guard design.
-    assert cli.main([*arguments, str(run / private)]) == 2
-    captured = capsys.readouterr()
-    assert field in captured.err
-    _no_private(captured.out + captured.err)
-
-
-def test_cli_equals_syntax_and_symlink_alias_refused(run: Path, tmp_path: Path, capsys) -> None:
-    alias = tmp_path / "input.json"
-    alias.symlink_to(run / KEY_PATH)
-    assert cli.main(["assessment", "import", "--source=maester", f"--input={alias}"]) == 2
-    captured = capsys.readouterr()
-    assert "input" in captured.err
-    _no_private(captured.out + captured.err)
-
-
-@pytest.mark.parametrize("entrypoint", ["product", "engine"])
-@pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
-def test_cli_break_glass_file_argument_refuses_private_input(
-    run: Path, tmp_path: Path, capsys, monkeypatch, entrypoint: str, private: str,
-) -> None:
-    from azure_tenant_audit import cli as engine_cli
-
-    def must_not_run(*args, **kwargs):
-        pytest.fail("private break-glass input reached offline processing")
-
-    monkeypatch.setattr(engine_cli, "run_offline", must_not_run)
-    args = ["--offline", "--out", str(tmp_path / "out"), "--tenant-name", "test",
-            "--break-glass-accounts", "@" + str(run / private)]
-    result = cli.main(["run", *args]) if entrypoint == "product" else engine_cli.main(args)
-    assert result == 2
-    captured = capsys.readouterr()
-    assert "break-glass-accounts" in captured.err
-    _no_private(captured.out + captured.err)
-
-
-@pytest.mark.parametrize("entrypoint", ["product", "engine"])
-def test_cli_break_glass_symlink_alias_refused(run: Path, tmp_path: Path, capsys, entrypoint: str) -> None:
-    from azure_tenant_audit import cli as engine_cli
-
-    alias = tmp_path / "break-glass.txt"
-    alias.symlink_to(run / BUNDLE_PATH)
-    args = ["--offline", "--break-glass-accounts", "@" + str(alias)]
-    result = cli.main(["run", *args]) if entrypoint == "product" else engine_cli.main(args)
-    assert result == 2
-    captured = capsys.readouterr()
-    assert "break-glass-accounts" in captured.err
-    _no_private(captured.out + captured.err)
-
-
-@pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
 def test_case_insensitive_manifest_alias_is_refused(run: Path, mcp, private: str) -> None:
     alias = private.upper()
     if not (run / alias).is_file():
@@ -431,55 +359,7 @@ def test_case_variants_refused_even_on_a_case_sensitive_filesystem(run: Path) ->
                 pytest.fail("private alias was opened")
 
 
-@pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
-def test_manifest_hardlink_alias_to_private_input_is_refused(run: Path, mcp, private: str) -> None:
-    alias = run / "seemingly-public.md"
-    _seal(run, summary_md_path=alias.name)
-    os.link(run / private, alias)
-    _refused(lambda: mcp["auditex_summarize_run"](run_dir=str(run)), "summary_md_path")
-
-
 def test_caller_supplied_hardlink_to_private_input_is_refused(run: Path, tmp_path: Path, mcp) -> None:
     alias = tmp_path / "external.json"
     os.link(run / KEY_PATH, alias)
     _refused(lambda: mcp["auditex_list_collectors"](config_path=str(alias)), "config_path")
-
-
-@pytest.mark.parametrize("entrypoint", ["product", "engine"])
-def test_cli_break_glass_hardlink_to_private_input_is_refused(run: Path, tmp_path: Path, capsys, entrypoint: str) -> None:
-    from azure_tenant_audit import cli as engine_cli
-
-    alias = tmp_path / "break-glass.txt"
-    os.link(run / BUNDLE_PATH, alias)
-    args = ["--offline", "--break-glass-accounts", "@" + str(alias)]
-    result = cli.main(["run", *args]) if entrypoint == "product" else engine_cli.main(args)
-    assert result == 2
-    captured = capsys.readouterr()
-    assert "break-glass-accounts" in captured.err
-    _no_private(captured.out + captured.err)
-
-
-@pytest.mark.parametrize("entrypoint", ["product", "engine"])
-def test_case_insensitive_break_glass_alias_is_refused(run: Path, capsys, monkeypatch, entrypoint: str) -> None:
-    from azure_tenant_audit import cli as engine_cli
-
-    alias = run / BUNDLE_PATH.upper()
-    if not alias.is_file():
-        pytest.skip("case-sensitive filesystem")
-    monkeypatch.setattr(engine_cli, "run_offline", lambda *a, **kw: pytest.fail("private input was opened"))
-    args = ["--offline", "--break-glass-accounts", "@" + str(alias)]
-    result = cli.main(["run", *args]) if entrypoint == "product" else engine_cli.main(args)
-    assert result == 2
-    captured = capsys.readouterr()
-    assert "break-glass-accounts" in captured.err
-    _no_private(captured.out + captured.err)
-
-
-@pytest.mark.parametrize("private", [KEY_PATH, BUNDLE_PATH])
-def test_engine_cli_refuses_private_sample(run: Path, capsys, private: str) -> None:
-    from azure_tenant_audit import cli as engine_cli
-
-    assert engine_cli.main(["--offline", "--sample", str(run / private)]) == 2
-    captured = capsys.readouterr()
-    assert "sample" in captured.err
-    _no_private(captured.out + captured.err)

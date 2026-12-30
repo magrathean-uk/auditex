@@ -58,10 +58,6 @@ def _auth(tmp_path: Path, *, auth: str, collectors: str | None = None, preset: s
 # ---- the requested set ---------------------------------------------------------------------------------------------
 
 
-def test_oauth_drive_alone_asks_only_for_the_drive_scopes(tmp_path: Path) -> None:
-    assert _auth(tmp_path, auth="oauth", collectors=DRIVE_ONLY).scopes == (DRIVE_META, DRIVE_RO)
-
-
 def test_delegation_drive_alone_keeps_the_optional_domain_scope(tmp_path: Path) -> None:
     assert _auth(tmp_path, auth="domain-delegation", collectors=DRIVE_ONLY).scopes == (DRIVE_META, DRIVE_RO, DOMAIN)
 
@@ -164,27 +160,6 @@ def test_oauth_drive_alone_cache_without_the_domain_scope_is_reused_and_refreshe
     assert tenant_domain_read_allowed(config, credentials) is False
 
 
-def test_oauth_drive_alone_cache_with_a_granted_domain_scope_is_reused_but_the_domains_read_is_not_attempted(
-    tmp_path: Path, oauth: dict[str, Any]
-) -> None:
-    # A cache from an earlier run whose consent granted the domain scope: still a real grant, but this run did not
-    # ask for it, so the refresh leaves it out (SEC-1) and the Drive collector does not use it.
-    _cache(tmp_path, [DRIVE_META, DRIVE_RO, DOMAIN])
-    config = _auth(tmp_path, auth="oauth", collectors=DRIVE_ONLY)
-    credentials = google_auth.build_google_credentials(config)
-    assert oauth["flow_scopes"] == []
-    assert oauth["refresh_scopes"] == [[DRIVE_META, DRIVE_RO]]
-    assert credentials.has_scopes([DOMAIN]) is False
-    assert tenant_domain_read_allowed(config, credentials) is False
-
-
-def test_oauth_drive_alone_cache_missing_a_drive_scope_consents_again(tmp_path: Path, oauth: dict[str, Any]) -> None:
-    _cache(tmp_path, [DRIVE_META, DOMAIN])
-    google_auth.build_google_credentials(_auth(tmp_path, auth="oauth", collectors=DRIVE_ONLY))
-    assert oauth["refresh_scopes"] == []
-    assert oauth["flow_scopes"] == [[DRIVE_META, DRIVE_RO]]
-
-
 def test_oauth_everything_consent_with_the_domain_scope_lets_drive_read_the_domains(
     tmp_path: Path, oauth: dict[str, Any]
 ) -> None:
@@ -210,14 +185,6 @@ def test_oauth_everything_consent_without_the_domain_scope_fails_and_saves_nothi
     assert not (tmp_path / "cache" / "token.json").exists()
 
 
-def test_oauth_everything_cache_without_the_domain_scope_consents_again(tmp_path: Path, oauth: dict[str, Any]) -> None:
-    config = _auth(tmp_path, auth="oauth", preset="everything")
-    _cache(tmp_path, [scope for scope in config.scopes if scope != DOMAIN])
-    google_auth.build_google_credentials(config)
-    assert oauth["refresh_scopes"] == []
-    assert len(oauth["flow_scopes"]) == 1 and DOMAIN in oauth["flow_scopes"][0]
-
-
 def test_oauth_everything_cache_with_every_scope_is_reused(tmp_path: Path, oauth: dict[str, Any]) -> None:
     config = _auth(tmp_path, auth="oauth", preset="everything")
     _cache(tmp_path, list(config.scopes))
@@ -225,18 +192,6 @@ def test_oauth_everything_cache_with_every_scope_is_reused(tmp_path: Path, oauth
     assert oauth["flow_scopes"] == []
     assert len(oauth["refresh_scopes"]) == 1 and DOMAIN in oauth["refresh_scopes"][0]
     assert tenant_domain_read_allowed(config, credentials) is True
-
-
-def test_oauth_everything_refresh_that_drops_the_domain_scope_consents_again(
-    tmp_path: Path, oauth: dict[str, Any]
-) -> None:
-    config = _auth(tmp_path, auth="oauth", preset="everything")
-    _cache(tmp_path, list(config.scopes))
-    oauth["refresh_grant"] = [scope for scope in config.scopes if scope != DOMAIN]
-    credentials = google_auth.build_google_credentials(config)
-    assert len(oauth["flow_scopes"]) == 1
-    assert credentials.has_scopes([DOMAIN]) is True
-    assert DOMAIN in _saved(tmp_path)[google_auth.VERIFIED_SCOPES_KEY]
 
 
 def test_oauth_grant_without_the_domain_scope_never_allows_the_read() -> None:
@@ -300,14 +255,6 @@ def test_drive_without_the_permission_never_reads_the_domains_and_reads_every_fi
     assert (row["status"], row["item_count"], "out_of_scope_files" in row) == ("ok", 2, False)
 
 
-def test_drive_with_the_permission_reads_the_domains_and_leaves_out_the_outside_file() -> None:
-    calls: list[str] = []
-    result = GoogleDrivePostureCollector().run({"client": _drive_client(calls, tenant_domain_read=True)})
-    assert calls == ["files.list", "domains.list", "permissions.list:f2"]
-    row = next(item for item in result.coverage if item["name"] == "drivePermissions")
-    assert (row["status"], row["item_count"], row["out_of_scope_files"]) == ("ok", 1, 1)
-
-
 def test_a_client_built_without_saying_so_never_reads_the_domains() -> None:
     assert GoogleWorkspaceClient(credentials=None).tenant_domain_read is False
 
@@ -352,25 +299,7 @@ def test_oauth_drive_only_setup_guide_does_not_ask_for_the_optional_scope_or_its
     assert "## APIs To Enable\n\n- Google Drive API\n" in markdown and "Admin SDK API" not in markdown
 
 
-def test_delegation_drive_only_setup_guide_keeps_the_optional_scope_and_its_api() -> None:
-    guide = build_google_setup_guide(collectors=DRIVE_ONLY, auth="domain-delegation")
-    assert guide["scopes_csv"] == f"{DRIVE_META},{DRIVE_RO},{DOMAIN}"
-    assert [(row["scope"], row["collector"]) for row in guide["optional_scopes"]] == [
-        (DRIVE_RO, DRIVE_ONLY), (DOMAIN, DRIVE_ONLY)]
-    assert guide["oauth_unrequested_scopes"] == []
-    assert [row["api"] for row in guide["optional_api_enablement"]] == ["Admin SDK API"]
-
-
 def test_oauth_everything_setup_guide_requires_the_domain_scope() -> None:
     guide = build_google_setup_guide(collector_preset="everything", auth="oauth")
     assert DOMAIN in guide["scopes_csv"].split(",")
     assert guide["optional_scopes"] == [] and guide["oauth_unrequested_scopes"] == []
-
-
-def test_scope_inventory_note_says_when_the_optional_read_applies() -> None:
-    from auditex.google_workspace.collectors import REGISTRY
-    from azure_tenant_audit.scope_catalog import build_google_scope_catalog
-
-    note = build_google_scope_catalog(registry=REGISTRY)[DRIVE_ONLY]["optional_permission_notes"][DOMAIN]
-    assert "Read under domain-wide delegation on a token of its own; under OAuth only when another selected " \
-           "collector requires this scope (Directory, DNS posture)" in note

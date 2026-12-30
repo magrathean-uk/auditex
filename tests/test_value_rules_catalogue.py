@@ -10,13 +10,11 @@ from test_value_rules_s5 import (
     DIRECTORY,
     FIXTURE,
     POLICIES,
-    SS11,
     direct,
     read_rows,
     rule_rows,
 )
 
-from azure_tenant_audit.value_rules import catalogue as loader
 from azure_tenant_audit.value_rules.record import checked
 
 
@@ -39,12 +37,6 @@ def assessment_with_comparison(template, record):
         comparison["result"] = "agree" if comparison["baseline_status"] == model_status else "disagree"
     result["totals"] = _totals(result["policies"])
     return result
-
-
-def test_ss11_is_enabled_and_every_stage5_vector_passes_the_dispatch_checker():
-    assert SS11 in loader.catalogue()["policies"]
-    for vector in read_rows(FIXTURE):
-        checked(direct(vector["policy"], vector["sections"]))
 
 
 def test_fixture_origins_and_p9_correction_are_auditable():

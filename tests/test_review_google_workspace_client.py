@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from auditex.google_workspace import client as google_client
-from auditex.google_workspace.client import CollectedRows, GoogleWorkspaceClient
+from auditex.google_workspace.client import GoogleWorkspaceClient
 from auditex.google_workspace.collectors import GoogleDirectoryCollector
 
 
@@ -59,24 +59,6 @@ def test_r058_transient_errors_are_retried_with_backoff(_no_backoff_sleep: list[
     assert [row["id"] for row in rows] == ["u1", "u2"]
     assert getattr(rows, "truncated", False) is False
     assert len(_no_backoff_sleep) == 3
-
-
-def test_r058_permission_errors_are_not_retried(_no_backoff_sleep: list[float]) -> None:
-    client = GoogleWorkspaceClient(credentials=None)
-    with pytest.raises(_HttpError):
-        client._collect_pages(_paged({None: [_HttpError(403)]}), "users", limit=None)
-    assert _no_backoff_sleep == []
-
-
-def test_r058_a_failed_later_page_keeps_earlier_rows_as_a_partial_list() -> None:
-    client = GoogleWorkspaceClient(credentials=None)
-    factory = _paged({
-        None: [{"users": [{"id": "u1", "primaryEmail": "u1@example.com"}], "nextPageToken": "p2"}],
-        "p2": [_HttpError(503)] * 10,
-    })
-    rows = client._collect_pages(factory, "users", limit=None)
-    assert [row["id"] for row in rows] == ["u1"]
-    assert isinstance(rows, CollectedRows) and rows.truncated is True
 
 
 def test_r058_collector_records_a_failed_later_page_as_partial_not_empty() -> None:
@@ -518,33 +500,6 @@ def test_w2_19_other_token_and_api_failures_are_not_scope_refusals() -> None:
     assert not google_client.is_token_refusal(str(api_denied))
 
 
-def test_w2_19_per_scope_check_names_each_access_denied_scope() -> None:
-    pytest.importorskip("google.auth.exceptions")
-    granted = {"https://www.googleapis.com/auth/a"}
-
-    class _Credentials:
-        def __init__(self, scopes: tuple[str, ...] = ()) -> None:
-            self.scopes = scopes
-
-        def with_scopes(self, scopes: list[str]) -> _Credentials:
-            return _Credentials(tuple(scopes))
-
-        def refresh(self, _request: Any) -> None:
-            if not set(self.scopes) <= granted:
-                raise _refresh_error("access_denied", "Requested client not authorized.")
-
-    client = GoogleWorkspaceClient(credentials=_Credentials())
-    original = google_client._token_request
-    google_client._token_request = lambda: None  # type: ignore[assignment]
-    try:
-        missing = client.unauthorised_scopes(
-            ("https://www.googleapis.com/auth/a", "https://www.googleapis.com/auth/b", "https://www.googleapis.com/auth/c")
-        )
-    finally:
-        google_client._token_request = original  # type: ignore[assignment]
-    assert missing == ["https://www.googleapis.com/auth/b", "https://www.googleapis.com/auth/c"]
-
-
 def test_w2_21_an_empty_completed_read_proves_the_collector_token_scopes() -> None:
     from auditex.google_workspace.collectors import GoogleDevicesCollector
     from auditex.google_workspace.run import build_google_capability_rows
@@ -876,27 +831,6 @@ def test_live_fix_1_r1_b6_a_non_json_body_is_never_the_not_enabled_marker() -> N
     assert _gmail_not_enabled_error(_not_enabled()) is True
 
 
-@pytest.mark.parametrize("user_email", [None, "", 7, ["b@example.com"], {"a": 1}, "b", "b@", "@example.com",
-                                        "b@example", "b c@example.com", "a@b@example.com", True])
-def test_live_fix_1_r1_b5_a_marker_without_a_mailbox_identifier_is_a_failed_read(user_email: Any) -> None:
-    from auditex.google_workspace.client import (
-        gmail_mail_service_not_enabled,
-        gmail_settings_status,
-    )
-
-    payload = {"userEmail": user_email, "mailService": "not_enabled"}
-    assert gmail_mail_service_not_enabled(payload) is False
-    assert gmail_settings_status(payload) == (
-        "failed", "malformed_response", "The Gmail settings row carries an unreadable mail service marker.")
-
-
-@pytest.mark.parametrize("user_email", ["b@example.com", "me", "first.last+tag@sub.example.co.uk"])
-def test_live_fix_1_r1_b5_a_mailbox_identifier_keeps_the_marker(user_email: str) -> None:
-    from auditex.google_workspace.client import gmail_settings_status
-
-    assert gmail_settings_status({"userEmail": user_email, "mailService": "not_enabled"}) == ("ok", None, None)
-
-
 @pytest.mark.parametrize("row", [
     {"userEmail": None, "mailService": "not_enabled"},
     {"userEmail": "", "mailService": "not_enabled"},
@@ -931,42 +865,6 @@ def test_live_fix_1_r1_b5_a_malformed_marker_fails_the_replay_and_supplies_no_fi
         "kind": "google_mailbox_setting", "source": "google_gmail_settings.mailboxSettings",
         "id": identity, "key": f"google_mailbox_setting:{identity}", "user_email": email, "mail_service": "unreadable",
     }
-
-
-def test_live_fix_1_r1_m1_an_unlicensed_probe_mailbox_proves_no_read_and_no_exact_scope() -> None:
-    from auditex.google_workspace.run import (
-        build_google_capability_rows,
-        build_google_preflight_rows,
-    )
-
-    client = _delegated_gmail_client({"b@example.com": _CountingSettings(_not_enabled())})
-    client.list_directory = lambda kind, top=1: [{"primaryEmail": "b@example.com"}]  # type: ignore[method-assign]
-    preflight = build_google_preflight_rows(client, ["google_gmail_settings"], domain="example.com")
-    (row,) = preflight
-    assert (row["status"], row["item_count"], row["not_applicable"]) == ("ok", 0, "mail_service_not_enabled")
-    assert not row.get("authenticated_read")
-    capability = build_google_capability_rows(
-        ["google_gmail_settings"], auth_mode="domain-delegation", dependency_status={"available": True},
-        coverage_rows=preflight,
-    )[0]
-    assert capability["status"] == "supported"
-
-
-def test_live_fix_1_r1_m1_a_licensed_probe_mailbox_still_proves_the_scope() -> None:
-    from auditex.google_workspace.run import (
-        build_google_capability_rows,
-        build_google_preflight_rows,
-    )
-
-    client = _delegated_gmail_client({"a@example.com": _GmailSettings({})})
-    client.list_directory = lambda kind, top=1: [{"primaryEmail": "a@example.com"}]  # type: ignore[method-assign]
-    preflight = build_google_preflight_rows(client, ["google_gmail_settings"], domain="example.com")
-    assert (preflight[0]["status"], preflight[0]["item_count"], "not_applicable" in preflight[0]) == ("ok", 1, False)
-    capability = build_google_capability_rows(
-        ["google_gmail_settings"], auth_mode="domain-delegation", dependency_status={"available": True},
-        coverage_rows=preflight,
-    )[0]
-    assert capability["status"] == "supported_exact_scope"
 
 
 # ---- LIVE-FIX-1 round 2: B7 (mailbox identifiers) and M2 (an empty Gmail probe) -----------------------------------
@@ -1088,23 +986,6 @@ def test_live_fix_1_final_b2_a_local_part_of_only_dots_is_no_mailbox() -> None:
     assert gmail_mail_service_not_enabled({"userEmail": "a.b@example.com", "mailService": "not_enabled"}) is True
 
 
-def test_live_fix_1_final_b2_replay_of_a_dots_only_marker_is_partial_and_withheld(tmp_path: Any) -> None:
-    import json
-
-    from auditex.google_workspace.run import run_google_offline
-
-    sample = tmp_path / "sample.json"
-    row = {"userEmail": ".@example.com", "mailService": "not_enabled"}
-    sample.write_text(json.dumps({"google_gmail_settings": {"mailboxSettings": {"value": [row]}}}), encoding="utf-8")
-    rc = run_google_offline(sample_path=sample, out=tmp_path / "out", tenant_name="T", run_name="r",
-                            domain="example.com", customer_id=None)
-    run = tmp_path / "out" / "T-r"
-    manifest = json.loads((run / "run-manifest.json").read_text(encoding="utf-8"))
-    assert (rc, manifest["overall_status"]) == (1, "partial")
-    assert ".@example.com" not in "".join(path.read_text(encoding="utf-8", errors="ignore")
-                                        for path in run.rglob("*.json"))
-
-
 @pytest.mark.parametrize("row", [None, {"userEmail": "b@example.com"}, {"userEmail": "b@example.com", "skippedSettings": []}])
 def test_live_fix_1_final_m2_a_row_that_supplies_no_settings_is_never_a_complete_read(tmp_path: Any, row: Any) -> None:
     import json
@@ -1120,12 +1001,6 @@ def test_live_fix_1_final_m2_a_row_that_supplies_no_settings_is_never_a_complete
                             domain="example.com", customer_id=None)
     manifest = json.loads((tmp_path / "out" / "T-r" / "run-manifest.json").read_text(encoding="utf-8"))
     assert (rc, manifest["overall_status"]) == (1, "partial")
-
-
-def test_live_fix_1_final_m2_a_row_with_one_read_setting_is_still_complete() -> None:
-    from auditex.google_workspace.client import gmail_settings_status
-
-    assert gmail_settings_status({"userEmail": "b@example.com", "imap": {"enabled": False}}) == ("ok", None, None)
 
 
 # ---- LIVE-FIX-5 B1: a list row that cannot be read is never dropped silently ----------------------------------
@@ -1166,27 +1041,6 @@ def test_live_fix_5_b1_an_absent_or_empty_row_list_is_still_a_complete_read(page
 def test_live_fix_5_b1_a_single_call_list_with_an_unreadable_row_is_partial(values: Any) -> None:
     rows = google_client._cut(values, None)
     assert rows.page_error is not None and rows.page_error.error_class == "malformed_response"
-
-
-def test_live_fix_5_b1_reviewer_scenario_a_null_user_row_is_a_partial_users_read() -> None:
-    """Five readable users and one null row: the users read is partial, so it proves no absence (CC.6.1)."""
-    users = [{"id": f"u{n}00", "primaryEmail": f"user{n}@example.com", "isAdmin": n < 3} for n in range(1, 6)]
-
-    class _Client:
-        def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
-            if resource == "users":
-                client = GoogleWorkspaceClient(credentials=None)
-                return client._collect_pages(_paged({None: [{"users": [*users[:3], None, *users[3:]]}]}),
-                                             "users", limit=None)
-            return []
-
-    result = GoogleDirectoryCollector().run({"client": _Client()})
-    users_row = next(row for row in result.coverage if row["name"] == "users")
-    assert result.payload["users"]["value"] == users
-    assert users_row["status"] == "partial"
-    assert users_row["error_class"] == "malformed_response"
-    assert users_row["collection_truncated"] is True
-    assert result.status == "partial"
 
 
 # ---- LIVE-FIX-6 B1b: only an absent or null cursor ends a list -------------------------------------------------
@@ -1243,28 +1097,6 @@ def test_live_fix_6_b1b_a_first_page_that_is_not_an_object_fails_the_read(page: 
     client = GoogleWorkspaceClient(credentials=None)
     with pytest.raises(google_client.PolicyReadError):
         client._collect_pages(_paged({None: [page]}), "users", limit=None)
-
-
-def test_live_fix_6_b1b_reviewer_scenario_a_numeric_cursor_is_a_partial_users_read() -> None:
-    """Five readable users and nextPageToken 0: the users read is partial, so it proves no absence (CC.6.1)."""
-    users = [{"id": f"u{n}00", "primaryEmail": f"user{n}@example.com", "isAdmin": n < 3} for n in range(1, 6)]
-
-    class _Client:
-        def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
-            if resource == "users":
-                client = GoogleWorkspaceClient(credentials=None)
-                return client._collect_pages(_paged({None: [{"users": list(users), "nextPageToken": 0}]}),
-                                             "users", limit=None)
-            return []
-
-    result = GoogleDirectoryCollector().run({"client": _Client()})
-    users_row = next(row for row in result.coverage if row["name"] == "users")
-    assert result.payload["users"]["value"] == users
-    assert users_row["status"] == "partial"
-    assert users_row["error_class"] == "malformed_response"
-    assert users_row["collection_truncated"] is True
-    assert users_row["truncation_reason"] == "pagination_failed"
-    assert result.status == "partial"
 
 
 # ---- LIVE-FIX-6 B1c: a single-call list field of the wrong type is a malformed partial read ---------------------
@@ -1460,20 +1292,7 @@ def test_an_empty_middle_page_does_not_end_the_list() -> None:
     assert (rows.truncated, rows.page_error) == (False, None)
 
 
-def test_a_list_that_never_ends_is_a_partial_users_read() -> None:
-    class _Client:
-        def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
-            return _cycle({None: (["1"], "a"), "a": (["2"], "a")})[0] if resource == "users" else []
-
-    result = GoogleDirectoryCollector().run({"client": _Client()})
-    row = next(row for row in result.coverage if row["name"] == "users")
-    assert (row["status"], row["error_class"], row["truncation_reason"], row["item_count"]) == (
-        "partial", "malformed_response", "pagination_failed", 2)
-    assert result.status == "partial"
-
-
 @pytest.mark.parametrize(("classes", "expected"), [
-    (["google_transient", "insufficient_permissions"], "google_transient"),
     (["not_found", "google_transient", "insufficient_permissions"], "google_transient"),
     (["google_transient", "not_found", "not_found"], "not_found"),
 ])

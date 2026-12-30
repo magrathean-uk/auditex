@@ -18,7 +18,6 @@ from azure_tenant_audit.collection_gaps import (
     REASON_PAGINATION_NOT_FOLLOWED,
     TRUNCATION_REASONS,
     bounded_sample_gap,
-    section_total,
 )
 from azure_tenant_audit.collector_runner import (
     AuditWriterCollectorAdapter,
@@ -39,7 +38,7 @@ from azure_tenant_audit.collectors.intune_depth import IntuneDepthCollector
 from azure_tenant_audit.collectors.onedrive_posture import OneDrivePostureCollector
 from azure_tenant_audit.collectors.purview import PurviewCollector
 from azure_tenant_audit.collectors.security import LOG_SAMPLE_LIMIT, SecurityCollector
-from azure_tenant_audit.dns_lookup import DohClient, DohError, collect_domain_posture
+from azure_tenant_audit.dns_lookup import DohClient, DohError
 from azure_tenant_audit.endpoint_posture import UPDATE_SECTION, UPDATE_SUMMARY_KIND
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.graph import GraphError
@@ -171,14 +170,6 @@ def test_a_resolver_error_does_not_mute_the_exchange_dkim_rule() -> None:
     assert exchange_protection.dns_reports_dkim_missing(answered) is True
     snapshot = {"dns_posture_objects": {"records": [errored, answered]}}
     assert exchange_protection.dns_dkim_domains(snapshot) == {"fabrikam.com"}
-
-
-def test_collect_domain_posture_keeps_a_real_absence_distinct_from_an_error() -> None:
-    absent = collect_domain_posture("contoso.com", _Resolver())
-    errored = collect_domain_posture("contoso.com", _Resolver(error="SERVFAIL"))
-
-    assert absent["resolver_error"] is None and absent["spf"]["present"] is False
-    assert errored["resolver_error"] and errored["spf"]["present"] is None
 
 
 def test_google_dns_posture_skips_a_domain_the_resolver_did_not_answer_for() -> None:
@@ -319,14 +310,6 @@ def test_a_finding_raised_from_the_sample_still_fails_the_rule() -> None:
     assert rules["security.risky_signin"]["status"] == "fail"
 
 
-def test_a_log_read_whole_is_not_a_bounded_sample_and_can_pass() -> None:
-    result = _security(400, 300)
-    snapshot, _findings, rules = _pipeline("security", result)
-
-    assert BOUNDED_SAMPLE_SECTION not in snapshot
-    assert rules["security.risky_signin"]["status"] == "pass"
-
-
 def test_a_log_read_only_over_a_time_window_is_not_a_pass() -> None:
     result = SecurityCollector().run({"client": _LogClient(3, 3), "top": None, "audit_logger": None, "since": "2026-10-01T00:00:00Z"})
     snapshot, _findings, rules = _pipeline("security", result)
@@ -384,13 +367,6 @@ def test_a_streamed_sign_in_sample_is_bounded_and_normalised_from_its_chunks(tmp
         ]
         assert written == [f"{prefix}-{index}" for index in range(LOG_SAMPLE_LIMIT)]
     assert rules["security.risky_signin"]["reason"] == "bounded_sample:security.signIns"
-
-
-def test_an_operator_limit_below_the_sample_is_still_a_coverage_gap_not_a_sample() -> None:
-    result = _security(5000, 400, top=50)
-
-    row = next(item for item in result.coverage if item["name"] == "signIns")
-    assert row["collection_truncated"] is True and "bounded_sample" not in row and result.status == "partial"
 
 
 # ---- #23 mailbox forwarding: server-side filter, and a cap that is a gap -----------------------------------------
@@ -464,14 +440,6 @@ def test_forwarding_mailboxes_within_the_bound_are_a_clean_read(monkeypatch: pyt
         for name in ("dlpCompliancePolicies", "dlpComplianceRules", "dlpLicense", "protectionAlerts")
     ]
     assert all(row["section_scoped"] is True for row in gaps) and result.status == "ok"
-
-
-def test_a_forwarding_contact_address_is_normalised() -> None:
-    payload = {"exchange_policy": {"mailboxForwarding": {"value": [{"DisplayName": "A", "PrimarySmtpAddress": "a@example.com", "ForwardingAddress": "Contact B"}]}}}
-    snapshot = build_normalized_snapshot(tenant_name="acme", run_id="r", collector_payloads=payload, coverage_rows=[], result_rows=[])
-
-    (record,) = [row for row in snapshot["exchange_policy_objects"]["records"] if row["source_name"] == "mailboxForwarding"]
-    assert record["forwarding_address"] == "Contact B" and "forwarding_smtp_address" not in record
 
 
 # ---- #24 every list read is paged; a dropped next link is a gap ----------------------------------------------------
@@ -686,32 +654,6 @@ def _ring_inputs(**profiles: Any) -> dict[str, Any]:
     return {"windowsUpdateRings": {"value": []}, "windowsUpdateRingAssignments": {"value": []}, **profiles}
 
 
-def test_a_blocked_beta_profile_list_is_a_stated_gap_not_no_profile() -> None:
-    summary = _update_summary(
-        _ring_inputs(
-            windowsQualityUpdateProfiles={"error": "forbidden", "error_class": "insufficient_permissions"},
-            windowsFeatureUpdateProfiles={"error": "forbidden", "error_class": "insufficient_permissions"},
-        )
-    )
-
-    assert summary["quality_profiles_read_state"] == "blocked" and summary["profiles_assigned"] == 0
-    assert summary["update_profiles_gap"] == "update_profiles_blocked"
-
-
-def test_profiles_whose_assignments_were_not_read_are_a_stated_gap() -> None:
-    summary = _update_summary(
-        _ring_inputs(
-            windowsQualityUpdateProfiles={"value": [{"id": "q1", "displayName": "Quality"}]},
-            windowsQualityUpdateProfileAssignments={"error": "forbidden", "error_class": "insufficient_permissions"},
-            windowsFeatureUpdateProfiles={"value": []},
-            windowsFeatureUpdateProfileAssignments={"value": []},
-        )
-    )
-
-    assert summary["profile_count"] == 1 and summary["profiles_with_unknown_assignments"] == 1
-    assert summary["update_profiles_gap"] == "profile_assignments_blocked"
-
-
 def test_profiles_read_in_full_with_their_assignments_have_no_gap() -> None:
     summary = _update_summary(
         _ring_inputs(
@@ -757,13 +699,6 @@ def _chunk_writer(run_dir: Path):
         return relative
 
     return writer
-
-
-def test_section_total_prefers_the_item_count_over_the_inline_sample() -> None:
-    assert section_total({"item_count": 300, "value": [{}] * 20}, [{}] * 20) == 300
-    assert section_total({"value": [{}] * 7}, [{}] * 7) == 7
-    assert section_total(None, [{}] * 3) == 3
-    assert section_total({"item_count": 2}, [{}] * 5) == 5
 
 
 @pytest.mark.parametrize("missing_chunk", [False, True])

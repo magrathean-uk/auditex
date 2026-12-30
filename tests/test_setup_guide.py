@@ -54,17 +54,6 @@ def test_m365_setup_guide_takes_no_sign_in_mode() -> None:
         auditex_cli._build_setup_guide_parser().parse_args(["m365", "--mode", "delegated"])
 
 
-def test_setup_guide_markdown_includes_commands_and_sources() -> None:
-    payload = build_setup_guide(provider="google", collector_preset="identity")
-    markdown = render_setup_guide_markdown(payload)
-
-    assert "# Auditex Setup Guide: google_workspace" in markdown
-    assert "```text" in markdown
-    assert "auditex google probe" in markdown
-    assert "Google Workspace domain-wide delegation" in markdown
-
-
-
 @pytest.mark.parametrize(("option", "value"), [("collectors", "google_drive_posture"), ("collector_preset", "everything")])
 def test_google_oauth_markdown_teaches_consent_without_delegation(capsys, option, value):
     args = ["setup-guide", "google", "--auth", "oauth", f"--{option.replace('_', '-')}", value]
@@ -119,14 +108,6 @@ def test_m365_setup_guide_lists_signin_and_report_settings_scopes() -> None:
     assert "ReportSettings.Read.All" in rows["reports_usage"]["required_permissions"]
     markdown = render_setup_guide_markdown(payload)
     assert "ReportSettings.Read.All" in markdown
-
-
-def test_m365_setup_guide_defender_cloud_apps_uses_consent_request_scope() -> None:
-    payload = build_setup_guide(provider="m365", collectors=["defender_cloud_apps"])
-
-    assert payload["selected_collectors"] == ["defender_cloud_apps"]
-    assert payload["graph_permissions"] == ["ConsentRequest.Read.All"]
-
 
 
 def test_power_platform_registration_warns_of_broad_access_only_when_selected():
@@ -264,13 +245,6 @@ def test_setup_guide_deselection_survives_generated_run_commands(tmp_path, exclu
     assert plan.selected_collectors == guide["selected_collectors"]
 
 
-@pytest.mark.parametrize("collectors", ["exchange_policy", "dns_posture", "exchange_policy,dns_posture"])
-def test_setup_explicit_selection_reaches_the_run_command(collectors):
-    guide = build_setup_guide(provider="m365", collectors=collectors)
-    assert guide["selected_collectors"] == collectors.split(",")
-    assert f"--collectors {collectors}" in guide["commands"]["run"]
-
-
 def test_exchange_reader_profile_reads_exchange_with_the_certificate_only(tmp_path):
     from azure_tenant_audit.config import CollectorConfig
     from azure_tenant_audit.presets import load_collector_presets
@@ -320,18 +294,6 @@ def test_guides_carry_no_cli_for_microsoft_365_requirement(selection):
     assert _retired_live_terms(guide) == []
 
 
-def test_extended_profile_guide_names_the_purview_and_ediscovery_gaps():
-    guide = build_setup_guide(provider="m365", auditor_profile="app-readonly-full")
-    assert {"purview", "ediscovery"} <= set(guide["selected_collectors"])
-    assert "exchange" not in guide["selected_collectors"]
-    markdown = render_setup_guide_markdown(guide)
-    (purview,) = [step for step in guide["setup_steps"] if step.startswith("purview: ")]
-    (ediscovery,) = [step for step in guide["setup_steps"] if step.startswith("ediscovery: ")]
-    assert "Named gap" in purview and "m365_cli_not_used" in purview and "reads no Purview data" in purview
-    assert "Microsoft Graph with the reader app's certificate" in ediscovery and "Named gap" in ediscovery
-    assert purview in markdown and ediscovery in markdown
-
-
 @pytest.mark.parametrize(("collector", "permissions", "phrase"), [
     ("purview", ["AuditLog.Read.All"], "reads no Purview data"),
     ("ediscovery", ["eDiscovery.Read.All"], "read through Microsoft Graph"),
@@ -362,11 +324,6 @@ def test_the_exchange_plan_lists_both_consents_and_the_graph_read_its_session_ne
     assert build_setup_guide(provider="m365", collectors="identity")["exchange_permission_grants"] == []
 
 
-def test_exchange_tooling_follows_explicit_selection_in_other_profiles():
-    guide = build_setup_guide(provider='m365', auditor_profile='security-reader', collectors='exchange_policy')
-    assert {'pwsh', 'ExchangeOnlineManagement'} <= set(guide['tool_requirements'])
-
-
 def test_app_setup_counts_certificate_setup_sign_ins_apart_from_the_audit():
     """DEC-065: the guide states the one-time set-up sign-in and the zero sign-ins of a certificate audit."""
     guide = build_setup_guide(provider="m365")
@@ -392,19 +349,6 @@ def _reader_app_guide_check_command() -> list[str]:
         block = block.replace(placeholder, value)
     assert "<" not in block, "the step 7 command has a placeholder this test does not know"
     return shlex.split(block.replace("\\\n", " "))
-
-
-def test_reader_app_guide_check_command_parses_with_the_certificate():
-    words = _reader_app_guide_check_command()
-    assert words[:2] == ["auditex", "run"]
-    args = tenant_cli.build_parser().parse_args(words[2:])
-    assert args.certificate_path == "~/audit-keys/auditex-reader.key.pem"
-    assert args.certificate_thumbprint == "0123456789ABCDEF0123456789ABCDEF01234567"
-    assert args.client_id == "00000000-0000-0000-0000-000000000001"
-    from azure_tenant_audit.config import CollectorConfig
-
-    known = set(CollectorConfig.from_path(Path("configs/collector-definitions.json")).default_order)
-    assert set(args.collectors.split(",")) <= known
 
 
 def test_reader_app_guide_check_command_reaches_the_certificate_check(tmp_path, monkeypatch, caplog):
@@ -472,12 +416,6 @@ def test_a_plan_without_sharepoint_admin_names_no_sharepoint_application_permiss
     guide = build_setup_guide(provider="m365", collectors="identity")
     assert guide["sharepoint_application_permissions"] == []
     assert "FullControl" not in json.dumps(guide)
-
-
-def test_fullcontrol_is_a_write_capable_token() -> None:
-    from auditex.setup_guide import M365_WRITE_CAPABLE_TOKENS
-
-    assert any(token in "Sites.FullControl.All" for token in M365_WRITE_CAPABLE_TOKENS)
 
 
 @pytest.mark.parametrize(

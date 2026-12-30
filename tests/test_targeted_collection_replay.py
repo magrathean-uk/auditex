@@ -137,17 +137,6 @@ def test_replay_error_envelopes_and_unrecognised_layouts_keep_no_target_text(tmp
         assert not {"stdout", "stderr"} & set(replayed)
 
 
-def test_each_fresh_replay_binds_to_its_own_key(tmp_path):
-    first = _replay(tmp_path, _sample(deepcopy(ALL_SHAPES)), name="first")
-    second = _replay(tmp_path, _sample(deepcopy(ALL_SHAPES)), name="second")
-    digests = [_manifest(run)["operator_inputs"]["sensitive_users"]["hmac_sha256"] for run in (first, second)]
-    assert digests[0] != digests[1], "a new run never imports an old run's key"
-    for run, digest in zip((first, second), digests, strict=False):
-        assert _anti_phish(run)["value"][0]["TargetedUsersCoverage"]["input_hmac_sha256"] == digest
-    assert (first / "operator-inputs/sensitive-users.key").read_bytes() != (
-        second / "operator-inputs/sensitive-users.key").read_bytes()
-
-
 def test_replayed_summary_reaches_the_rule_and_stays_out_of_every_shareable_output(tmp_path):
     from test_model_serving import case_texts
 

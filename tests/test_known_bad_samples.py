@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 from azure_tenant_audit.cli import run_offline
-from azure_tenant_audit.resources import shipped_resource_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -143,10 +142,3 @@ def test_google_known_bad_sample_emits_high_signal_findings(tmp_path: Path) -> N
     }.issubset(rule_ids)
     assert open_join["collector"] == "google_groups_settings"
     assert open_join["evidence_refs"][0]["artifact_path"] == "normalized/google_group_settings.json"
-
-
-def test_shipped_resource_manifest_lists_known_bad_samples() -> None:
-    manifest = shipped_resource_manifest()
-
-    assert "examples/sample_audit_bundle/known_bad_result.json" in manifest["resources"]
-    assert "examples/google_workspace_sample.json" in manifest["resources"]

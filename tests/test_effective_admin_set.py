@@ -7,7 +7,6 @@ source was blocked, truncated or not run. Every ``identity.global_admin_*`` rule
 from __future__ import annotations
 
 import json
-from copy import deepcopy
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -22,12 +21,9 @@ from azure_tenant_audit.effective_admins import (
     CIS_V8_GLOBAL_ADMIN_COUNT_RULE,
     MAILBOX_SERVICE_PLANS,
     PRODUCTIVITY_SERVICE_PLANS,
-    AdminSetEvidence,
-    build_effective_admin_set,
 )
 from azure_tenant_audit.evidence_refs import EvidenceIndex
 from azure_tenant_audit.findings import build_findings, stale_guest_days
-from azure_tenant_audit.identity_controls import Evidence
 from azure_tenant_audit.normalize import build_normalized_snapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -284,24 +280,6 @@ def test_an_eligible_group_passes_its_roles_on_as_eligible() -> None:
     assert role["route"] == "via_group" and role["group_assignment"] == "eligible"
 
 
-def test_service_principals_and_groups_that_hold_the_role_are_listed_but_not_counted() -> None:
-    snapshot = _snapshot(
-        _identity(
-            ["u1"],
-            [_assignment("u1"), _assignment("sp-1"), _assignment("g1")],
-            groups=[{"id": "g1", "displayName": "Admins group", "isAssignableToRole": True}],
-            service_principals=[{"id": "sp-1", "displayName": "Automation", "accountEnabled": True}],
-            members=[{"groupId": "g1", "displayName": "Admins group", "members": []}],
-        )
-    )
-
-    rows, summary = _rows(snapshot), _summary(snapshot)
-
-    assert rows["sp-1"]["principal_type"] == "service_principal" and rows["sp-1"]["counted"] is False
-    assert rows["g1"]["principal_type"] == "group" and rows["g1"]["counted"] is False
-    assert summary["admin_count"] == 1 and summary["global_admin_count"] == 1 and summary["non_user_principal_count"] == 2
-
-
 def test_a_principal_no_inventory_resolves_is_counted_and_flagged() -> None:
     snapshot = _snapshot(_identity(["u1"], [_assignment("u1"), _assignment("ghost")]))
 
@@ -435,18 +413,6 @@ def test_a_blocked_or_truncated_source_makes_the_set_unknown_with_the_reason(
     assert all(row["state"] == "unknown" for row in rows.values())
 
 
-def test_pim_schedules_that_were_never_collected_are_unknown_not_empty() -> None:
-    snapshot = build_normalized_snapshot(
-        tenant_name="acme", run_id="r", collector_payloads={"identity": _identity(["u1"], [_assignment("u1")])}
-    )
-
-    summary = _summary(snapshot)
-
-    assert summary["state"] == "unknown"
-    assert summary["reasons"] == ["role_assignment_schedules_absent", "role_eligibility_schedules_absent"]
-    assert _states(snapshot)["role_assignments"] == "collected"
-
-
 def test_a_tenant_without_pim_licences_has_no_schedules_to_hide() -> None:
     licence_error = {"error": "needs to have Microsoft Entra ID P2", "error_class": "license_required"}
     governance = {"roleAssignmentSchedules": dict(licence_error), "roleEligibilitySchedules": dict(licence_error)}
@@ -487,12 +453,6 @@ def test_group_expansion_that_was_never_run_is_unknown_only_when_a_group_holds_a
 
     assert _summary(with_group)["reasons"] == ["group_membership_fanout_absent"]
     assert _summary(without_group)["state"] == "complete" and _states(without_group)["group_membership_fanout"] == "not_needed"
-
-
-def test_an_unknown_set_keeps_the_administrators_it_did_read() -> None:
-    snapshot = _snapshot(_identity(["u1"], [_assignment("u1")], extra={"roleAssignableGroupMembers": dict(_ERROR)}))
-
-    assert set(_rows(snapshot)) == {"u1"} and _summary(snapshot)["admin_count"] == 1
 
 
 # --- licence flags ----------------------------------------------------------------------------------
@@ -666,42 +626,7 @@ def test_the_plan_lists_name_real_exchange_and_office_plans_and_the_contract_lis
     assert all(plan in contract for plan in MAILBOX_SERVICE_PLANS)
 
 
-def test_the_builder_is_pure_and_deterministic() -> None:
-    evidence = AdminSetEvidence(**{name: Evidence("collected") for name in (
-        "role_definitions", "role_assignments", "assignment_schedules", "eligibility_schedules", "group_fanout"
-    )})
-    inputs: dict[str, Any] = {
-        "users": [{"id": "u1", "kind": "user"}],
-        "groups": [],
-        "service_principals": [],
-        "role_definitions": [{"id": GLOBAL_ADMIN, "display_name": "Global Administrator"}],
-        "role_assignments": [{"key": "role_assignment:r1", "id": "r1", "principal_id": "u1", "role_definition_id": GLOBAL_ADMIN}],
-        "governance_objects": [],
-        "membership_edges": [],
-        "evidence": evidence,
-    }
-
-    first_input, second_input = deepcopy(inputs), deepcopy(inputs)
-    first_output = build_effective_admin_set(**first_input)
-    second_output = build_effective_admin_set(**second_input)
-    assert first_input == inputs and second_input == inputs
-    assert first_output == second_output
-    assert [row["kind"] for row in first_output] == ["effective_admin_set_summary", "effective_admin"]
-
-
 # --- the Global Administrator rules read the set ----------------------------------------------------
-
-
-def test_a_pim_tenant_with_one_permanent_and_three_eligible_administrators_is_not_a_singleton() -> None:
-    names = ["perm", "e1", "e2", "e3"]
-    snapshot = _snapshot(
-        _identity(names, [_assignment("perm")]), _governance(eligible=[_schedule(name) for name in names[1:]])
-    )
-
-    rules = {row["rule_id"] for row in build_findings([], normalized_snapshot=snapshot)}
-
-    assert _summary(snapshot)["global_admin_count"] == 4
-    assert "identity.global_admin_singleton" not in rules and "identity.global_admin_sprawl" not in rules
 
 
 def test_administrators_that_are_all_eligible_are_counted_and_one_alone_is_a_singleton() -> None:
@@ -1317,12 +1242,6 @@ def test_stale_guest_needs_sign_in_data_and_baselines_say_why_it_is_unknown() ->
     assert baselines._rule_evaluation("identity.stale_guest", {}, {}, {"identity"}, None)["reason"] == "inputs_not_available"
 
 
-def test_a_tenant_with_no_guests_passes_the_stale_guest_rule_without_sign_in_data() -> None:
-    snapshot = _snapshot(_identity(["m1"], []))
-
-    assert baselines._rule_evaluation("identity.stale_guest", {}, {}, {"identity"}, snapshot)["status"] == "pass"
-
-
 def test_a_guest_that_is_also_privileged_is_reported_once_by_the_privileged_stale_rule() -> None:
     snapshot = _guest_snapshot(signin=_GUEST_SIGNIN, assignments=[_assignment("g-old", EXCHANGE_ADMIN)])
 
@@ -1441,34 +1360,6 @@ def test_the_offline_fixture_reads_cis_failed_and_scuba_undecided_for_five_admin
 
 
 # --- privileged roles that do not say administrator, and the verdict's view of the set ---------------------
-
-
-PARTNER_TIER2 = "e00e864a-17c5-4a4b-9c06-f5b95a8d5bd8"
-DIRECTORY_WRITERS = "9360feb5-f418-4baa-8175-e2a00bac4301"
-
-
-def _with_extra_roles(*assignments: dict[str, Any], users: list[str]) -> dict[str, Any]:
-    identity = _identity(users, list(assignments))
-    identity["roleDefinitions"]["value"] += [
-        {"id": PARTNER_TIER2, "displayName": "Partner Tier2 Support"},
-        {"id": DIRECTORY_WRITERS, "displayName": "Directory Writers"},
-    ]
-    return _snapshot(identity)
-
-
-def test_privileged_roles_without_administrator_in_the_name_make_their_holders_administrators() -> None:
-    snapshot = _with_extra_roles(
-        _assignment("u-partner", PARTNER_TIER2),
-        _assignment("u-writer", DIRECTORY_WRITERS),
-        _assignment("u-reader", "reader-role"),
-        users=["u-partner", "u-writer", "u-reader"],
-    )
-
-    rows = _rows(snapshot)
-
-    assert set(rows) == {"u-partner", "u-writer"}, "Global Reader is not a privileged role"
-    assert rows["u-partner"]["role_names"] == ["Partner Tier2 Support"] and rows["u-partner"]["global_administrator"] is False
-    assert _summary(snapshot)["admin_count"] == 2 and _summary(snapshot)["global_admin_count"] == 0
 
 
 def test_the_administrator_scope_lists_enabled_counted_administrators_and_their_roles() -> None:

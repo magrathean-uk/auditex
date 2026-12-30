@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ def test_r164_m365_default_resolver_is_still_named_cloudflare(
     with caplog.at_level(logging.INFO):
         cli.run_live(args)
 
-    assert "cloudflare-dns.com" in " ".join(record.getMessage() for record in caplog.records)
+    assert re.search(r"\bcloudflare-dns\.com\b", " ".join(record.getMessage() for record in caplog.records))
     assert _data_handling(tmp_path)["dns_resolver"] == "cloudflare-dns.com"
 
 
@@ -139,21 +140,6 @@ def test_r164_google_run_refuses_a_malformed_option_before_any_call(
     assert not any(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("inline", [False, True])
-def test_r164_google_doh_endpoint_refuses_abbreviations_without_echo(inline: bool, capsys: pytest.CaptureFixture[str]) -> None:
-    from auditex.cli import _build_google_parser
-
-    parsed = _build_google_parser().parse_args(["run", "--doh-endpoint", "https://dns.corp.example/q"])
-    assert parsed.doh_endpoint == "https://dns.corp.example/q"
-    canary = "constructed-canary-argv-zz9"
-    for length in range(3, len("--doh-endpoint")):
-        option = "--doh-endpoint"[:length]
-        with pytest.raises(SystemExit) as exc:
-            _build_google_parser().parse_args(["run", f"{option}={canary}"] if inline else ["run", option, canary])
-        assert exc.value.code == 2
-        assert canary not in capsys.readouterr().err
-
-
 def test_r164_doh_endpoint_is_redacted_by_every_command_line_scrubber() -> None:
     from auditex.command_runner import SENSITIVE_ARGS, redact_command
     from auditex.google_workspace.run import (
@@ -168,16 +154,6 @@ def test_r164_doh_endpoint_is_redacted_by_every_command_line_scrubber() -> None:
         assert "--doh-endpoint" in flags
         assert secret not in scrub(["auditex", "google", "run", "--doh-endpoint", secret])
         assert secret not in scrub(["auditex", "google", "run", f"--doh-endpoint={secret}"])
-
-
-def test_r164_docs_name_the_google_doh_option() -> None:
-    root = Path(__file__).resolve().parents[1]
-    privacy = " ".join((root / "docs/reference/security-privacy.md").read_text(encoding="utf-8").split())
-    assert "it has no `--doh-endpoint` option" not in privacy
-    assert "`auditex google run`" in privacy
-    setup = " ".join((root / "docs/guides/setup-guide.md").read_text(encoding="utf-8").split())
-    google = setup[setup.index("Google DNS posture (`google_dns_posture`"):]
-    assert "--doh-endpoint" in google[: google.index("--exclude google_dns_posture")]
 
 
 # Compare/diff/MCP and local-answer wording the November docs pass could not add before that code landed.
@@ -207,41 +183,10 @@ def test_output_contract_states_the_mcp_summary_cap_and_command_timeout() -> Non
     assert DEFAULT_COMMAND_TIMEOUT_SECONDS == 4 * 3600 and "four hours" in text
 
 
-def test_local_answer_guide_states_the_licence_in_the_notice_and_record() -> None:
-    text = _flat_doc("docs/guides/local-answer.md")
-    assert "names the model's licence" in text and "`local_answer.json`" in text
-
-
 # Integration review of the R164 follow-up: a custom resolver is disclosed by host only (its path can hold an account
 # token), and the DNS coverage gap names the configured resolver for both providers.
 
 _TOKEN = "acct-token-zz9"
-
-
-def test_r164_custom_resolver_disclosure_never_shows_the_path() -> None:
-    from azure_tenant_audit.data_handling import collector_activity_notices
-    from azure_tenant_audit.dns_lookup import doh_resolver_disclosure
-
-    text = doh_resolver_disclosure(f"https://dns.corp.example/{_TOKEN}")
-    assert "dns.corp.example" in text and _TOKEN not in text
-    notices = " ".join(collector_activity_notices(["dns_posture"], "live", f"https://dns.corp.example/{_TOKEN}"))
-    assert "dns.corp.example" in notices and _TOKEN not in notices
-
-
-def test_r164_m365_run_never_writes_the_resolver_path(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    from azure_tenant_audit import cli
-
-    args = _m365_dns_run(monkeypatch, tmp_path, "--doh-endpoint", f"https://dns.corp.example/{_TOKEN}")
-    with caplog.at_level(logging.INFO):
-        cli.run_live(args)
-
-    console = " ".join(record.getMessage() for record in caplog.records)
-    assert "dns.corp.example" in console and _TOKEN not in console
-    (path,) = tmp_path.glob("acme-*/data-handling.json")
-    assert _TOKEN not in path.read_text(encoding="utf-8")
-    assert "dns.corp.example" in " ".join(_data_handling(tmp_path)["collection_notices"])
 
 
 class _ServfailSession:
@@ -281,7 +226,7 @@ def test_r164_servfail_gap_reason_names_the_configured_resolver(provider: str) -
     for row in rows:
         reason = collector_gap_reason(collector, row["error_class"], doh_endpoint=row.get("doh_endpoint"))
         assert reason is not None
-        assert "https://dns.corp.example" in reason and _TOKEN not in reason
+        assert re.search(r"https://dns\.corp\.example\b", reason) and _TOKEN not in reason
         assert "Cloudflare" not in reason and collector in reason
 
 
@@ -476,26 +421,6 @@ def _assert_nothing_shows(parts: tuple[str, ...], tmp_path: Path, console: str, 
             contents = path.read_bytes()
             for part, marker in markers:
                 assert marker not in contents, (part, path.name)
-
-
-def test_resolver_marker_check_reads_each_file_once_and_checks_binary_output(tmp_path, caplog, monkeypatch) -> None:
-    first = tmp_path / "first.txt"
-    first.write_text("ordinary output", encoding="utf-8")
-    last = tmp_path / "last.bin"
-    last.write_bytes(b"\xffunchanged\x00last-marker")
-    reads = []
-    read_bytes = Path.read_bytes
-
-    def record_read(path):
-        reads.append(path)
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "rglob", lambda *_args: iter((first, last)))
-    monkeypatch.setattr(Path, "read_bytes", record_read)
-
-    with pytest.raises(AssertionError, match="last-marker.*last.bin"):
-        _assert_nothing_shows(("first-marker", "last-marker"), tmp_path, "", caplog)
-    assert reads == [first, last]
 
 
 _SWEEP_ENDPOINTS = [

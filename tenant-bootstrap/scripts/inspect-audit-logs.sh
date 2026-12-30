@@ -200,7 +200,7 @@ fi
 
 if [[ -d "$TARGET_DIR/raw" ]]; then
   echo "RAW ARTIFACTS:"
-  find "$TARGET_DIR/raw" -maxdepth 1 -type f -name '*.json' -printf "%f\n" | sort
+  find "$TARGET_DIR/raw" -maxdepth 1 -type f -name '*.json' -exec basename {} \; | sort
   echo
 fi
 

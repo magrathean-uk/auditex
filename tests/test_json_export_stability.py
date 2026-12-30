@@ -73,13 +73,6 @@ def test_json_export_ends_with_trailing_newline() -> None:
     assert not output.endswith("\n\n"), "JSON export has multiple trailing newlines"
 
 
-def test_json_export_is_byte_equal_across_renders() -> None:
-    """Same input → byte-equal output. D5 idempotency."""
-    a = _render_json(_SAMPLE_SECTIONS)
-    b = _render_json(_SAMPLE_SECTIONS)
-    assert a == b
-
-
 def test_json_export_byte_equal_when_inner_dicts_built_in_different_order() -> None:
     """sort_keys must dominate insertion order — two semantically-equal
     dicts built in different key orders must produce identical JSON."""

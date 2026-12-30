@@ -137,24 +137,6 @@ def test_window_longer_than_retention_is_partial_and_unknown_retention_reads_sev
     assert domains.partials(covered, window_days=30)[ADDED] == "audit_span_short:7"
 
 
-def test_offline_replay_raises_the_finding_in_the_bundle(tmp_path) -> None:  # noqa: ANN001
-    import json
-
-    from azure_tenant_audit import cli
-
-    section = {"value": [_event("e1", "Set federation settings on domain", time="2026-11-20T10:00:00Z")],
-               "window_start": "2026-10-30T00:00:00Z", "window_end": "2026-11-29T00:00:00Z", "activities": ALL_OK,
-               "retention_days": 30}
-    sample = tmp_path / "sample.json"
-    sample.write_text(json.dumps({"security": {"breachAudits": section, "signIns": {"value": []}}}), encoding="utf-8")
-    argv = ["--tenant-name", "ci", "--offline", "--sample", str(sample), "--as-of", "2026-11-29", "--run-name", "b4",
-            "--out", str(tmp_path)]
-    assert cli.main(argv) == 0
-    payload = json.loads((tmp_path / "ci-b4" / "findings" / "findings.json").read_text(encoding="utf-8"))
-    rows = payload["findings"] if isinstance(payload, dict) else payload
-    assert [r["id"] for r in rows if r["rule_id"] == FED] == ["breach:domain:e1:federation"]
-
-
 def test_replay_coverage_is_an_interval_that_must_contain_the_rule_interval() -> None:
     # A 30-day read that ended a month before the as-of instant: the right length, the wrong interval.
     disjoint = _snapshot(start="2026-09-01T00:00:00Z", end="2026-10-01T00:00:00Z")

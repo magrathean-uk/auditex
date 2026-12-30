@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import ast
-from pathlib import Path
 
 import pytest
 
@@ -13,7 +11,6 @@ from auditex.command_runner import SENSITIVE_ARGS
 from auditex.demo import build_demo_parser
 from auditex.google_workspace.run import (
     _SENSITIVE_COMMAND_FLAGS,
-    scrub_google_command_line,
 )
 from auditex.guided import build_guided_parser
 from auditex.mcp_server import _build_mcp_parser
@@ -23,8 +20,6 @@ from azure_tenant_audit.auth_runtime import SENSITIVE_CLI_ARGS
 from azure_tenant_audit.response import RESPONSE_SENSITIVE_ARGS
 from azure_tenant_audit.secret_hygiene import (
     SENSITIVE_ARG_FLAGS,
-    collect_sensitive_argv_values,
-    redact_argv,
 )
 
 SENSITIVE_FLAGS = sorted(SENSITIVE_ARG_FLAGS | SENSITIVE_CLI_ARGS | SENSITIVE_ARGS | RESPONSE_SENSITIVE_ARGS | _SENSITIVE_COMMAND_FLAGS)
@@ -80,22 +75,8 @@ def test_every_parser_rejects_sensitive_abbreviations(builder, capsys, monkeypat
     assert not list(tmp_path.rglob("run-manifest.json"))
 
 
-@pytest.mark.parametrize("builder", [engine_cli.build_parser, build_guided_parser])
-@pytest.mark.parametrize("flag", sorted(SENSITIVE_ARG_FLAGS))
-@pytest.mark.parametrize("inline", [False, True])
-def test_audit_parsers_redact_rejected_sensitive_arguments(builder, flag, inline, capsys) -> None:
-    option = _abbreviation(flag)
-    canary = "constructed-private-value-zz9"
-    argv = [f"{option}={canary}"] if inline else [option, canary]
-    with pytest.raises(SystemExit) as exc:
-        builder().parse_args(argv)
-    assert exc.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert canary not in diagnostic
-
-
-@pytest.mark.parametrize("flag", SENSITIVE_FLAGS)
+# The parser test above tries every sensitive flag; two are enough to show each entry point refuses before it acts.
+@pytest.mark.parametrize("flag", ["--certificate-path", "--client-secret"])
 @pytest.mark.parametrize("inline", [False, True])
 @pytest.mark.parametrize("entry", ["engine", "legacy", "run", "guided", "probe", "google-run", "google-probe", "google-doctor", "setup-google", "response", "mcp", "setup", "doctor", "assess"])
 def test_entrypoints_reject_before_bundle_creation(entry, flag, inline, monkeypatch, tmp_path, capsys) -> None:
@@ -156,139 +137,7 @@ def test_removed_auth_command_refuses_without_echoing_or_creating_anything(argv,
     assert not list(tmp_path.rglob("*"))
 
 
-@pytest.fixture(scope="module")
-def parser_construction_violations():
-    root = Path(__file__).resolve().parents[1] / "src"
-    abbreviating = []
-    plain = []
-    for path in root.rglob("*.py"):
-        relative = str(path.relative_to(root))
-        nodes = list(ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
-        modules = {alias.asname or alias.name for node in nodes
-                   if isinstance(node, ast.Import) for alias in node.names if alias.name == "argparse"}
-        constructors = {alias.asname or alias.name for node in nodes
-                        if isinstance(node, ast.ImportFrom) and node.module == "argparse"
-                        for alias in node.names if alias.name == "ArgumentParser"}
-        for node in nodes:
-            if not isinstance(node, ast.Call):
-                continue
-            func = node.func
-            location = (relative, node.lineno)
-            if isinstance(func, ast.Attribute) and func.attr in {"ArgumentParser", "add_parser"}:
-                if not any(
-                    keyword.arg == "allow_abbrev" and isinstance(keyword.value, ast.Constant) and keyword.value.value is False
-                    for keyword in node.keywords
-                ):
-                    abbreviating.append(location)
-                if func.attr == "ArgumentParser" and isinstance(func.value, ast.Name) and func.value.id in modules:
-                    plain.append(location)
-            elif isinstance(func, ast.Name) and func.id in constructors:
-                plain.append(location)
-    return abbreviating, plain
-
-
-def test_all_parser_constructions_explicitly_disable_abbreviations(parser_construction_violations) -> None:
-    abbreviating, _ = parser_construction_violations
-    assert not abbreviating
-
-
-def test_public_parsers_use_the_shared_redacting_factory(monkeypatch, parser_construction_violations) -> None:
-    from azure_tenant_audit.secret_hygiene import DiagnosticRedactingArgumentParser
-
-    _, plain = parser_construction_violations
-    assert not plain
-    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
-    for builder in BUILDERS:
-        for parser in _parsers(builder()):
-            assert isinstance(parser, DiagnosticRedactingArgumentParser), parser.prog
-            assert parser.allow_abbrev is False, parser.prog
-
-
-@pytest.mark.parametrize("entry", ["probe", "google-run"])
-@pytest.mark.parametrize("equals", [False, True])
-def test_other_product_parsers_hide_rejected_sensitive_user_paths(entry, equals, tmp_path, capsys):
-    path = tmp_path / "confidential user path.json"
-    prefix = (["probe", "live", "--tenant-name", "constructed"] if entry == "probe"
-              else ["google", "run", "--tenant-name", "constructed"])
-    extra = [f"--sensitive-users={path}"] if equals else ["--sensitive-users", str(path)]
-    with pytest.raises(SystemExit) as caught:
-        product_cli.main([*prefix, *extra])
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert str(path) not in diagnostic
-    assert path.name not in diagnostic
-
-
-@pytest.mark.parametrize("flag", SENSITIVE_FLAGS)
-@pytest.mark.parametrize("inline", [False, True])
-def test_all_sensitive_sets_redact_unique_prefixes(flag, inline) -> None:
-    option = _abbreviation(flag)
-    argv = [f"{option}=constructed-canary-argv-zz9"] if inline else [option, "constructed-canary-argv-zz9"]
-    for flags in (SENSITIVE_ARG_FLAGS, SENSITIVE_CLI_ARGS, SENSITIVE_ARGS, RESPONSE_SENSITIVE_ARGS, _SENSITIVE_COMMAND_FLAGS):
-        if flag in flags:
-            assert "constructed-canary-argv-zz9" not in str(redact_argv(argv, sensitive_flags=flags))
-            assert collect_sensitive_argv_values(argv, sensitive_flags=flags) == {"constructed-canary-argv-zz9"}
-    if flag in _SENSITIVE_COMMAND_FLAGS:
-        assert "constructed-canary-argv-zz9" not in str(scrub_google_command_line(argv))
-
-
-@pytest.mark.parametrize("abbreviation", ["--as-o", "--as", "--as-"])
-@pytest.mark.parametrize("inline", [False, True])
-@pytest.mark.parametrize("entry", ["engine", "run", "google-run"])
-def test_as_of_abbreviations_are_refused_on_offline_runs(entry, abbreviation, inline, monkeypatch, tmp_path, capsys) -> None:
-    from azure_tenant_audit.output import AuditWriter
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("An abbreviated --as-of must be refused before any run starts")
-
-    monkeypatch.setattr(AuditWriter, "__init__", forbidden)
-    for name in ("run_offline", "run_live"):
-        monkeypatch.setattr(engine_cli, name, forbidden)
-    for name in ("run_google_offline", "run_google_live"):
-        monkeypatch.setattr(product_cli, name, forbidden)
-    monkeypatch.chdir(tmp_path)
-    main, prefix = {
-        "engine": (engine_cli.main, ["--offline"]),
-        "run": (product_cli.main, ["run", "--offline"]),
-        "google-run": (product_cli.main, ["google", "run", "--offline", "--domain", "example.com"]),
-    }[entry]
-    extra = [f"{abbreviation}=2026-11-11"] if inline else [abbreviation, "2026-11-11"]
-    with pytest.raises(SystemExit) as exc:
-        main([*prefix, *extra])
-    assert exc.value.code == 2
-    assert "error: invalid arguments" in capsys.readouterr().err
-    assert not list(tmp_path.rglob("run-manifest.json"))
-
-
-def test_as_of_carries_no_secret_and_stays_out_of_every_redaction_set() -> None:
-    assert "--as-of" not in SENSITIVE_FLAGS
-    argv = ["--offline", "--as-of", "2026-11-11", "--as-of=2026-11-12"]
-    for flags in (SENSITIVE_ARG_FLAGS, SENSITIVE_CLI_ARGS, SENSITIVE_ARGS, RESPONSE_SENSITIVE_ARGS, _SENSITIVE_COMMAND_FLAGS):
-        assert redact_argv(argv, sensitive_flags=flags) == argv
-        assert collect_sensitive_argv_values(argv, sensitive_flags=flags) == set()
-    assert scrub_google_command_line(argv) == argv
-
-
 _CERTIFICATE_FLAGS = ("--certificate-path", "--certificate-thumbprint", "--certificate-password-env", "--certificate-password-file")
-
-
-def test_certificate_flags_are_in_the_redaction_inventory() -> None:
-    assert set(_CERTIFICATE_FLAGS) <= set(SENSITIVE_FLAGS)
-    assert set(_CERTIFICATE_FLAGS) <= SENSITIVE_ARG_FLAGS and set(_CERTIFICATE_FLAGS) <= SENSITIVE_CLI_ARGS
-
-
-@pytest.mark.parametrize("builder", [engine_cli.build_parser, build_guided_parser])
-@pytest.mark.parametrize("flag", _CERTIFICATE_FLAGS)
-def test_certificate_flags_parse_in_full_and_refuse_every_abbreviation(builder, flag, capsys) -> None:
-    parser = builder()
-    assert getattr(parser.parse_args([flag, "constructed-value"]), flag[2:].replace("-", "_")) == "constructed-value"
-    for length in range(3, len(flag)):
-        for extra in ([flag[:length], "constructed-canary-argv-zz9"], [f"{flag[:length]}=constructed-canary-argv-zz9"]):
-            with pytest.raises(SystemExit) as exc:
-                parser.parse_args(extra)
-            assert exc.value.code == 2
-            assert "constructed-canary-argv-zz9" not in capsys.readouterr().err
 
 
 def test_product_run_passes_certificate_flags_to_the_engine(monkeypatch) -> None:

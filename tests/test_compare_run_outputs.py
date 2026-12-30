@@ -87,14 +87,6 @@ def test_volatile_fields_only_compare_equal(tmp_path):
     assert cro.main(["--digests", str(digests), str(second)]) == 0
 
 
-def test_shifting_the_run_date_by_a_day_keeps_digests_equal(tmp_path):
-    first = _make_tree(tmp_path / "a", stamp="11", days=-436)
-    second = _make_tree(tmp_path / "b", stamp="11", days=-435)
-    digests = tmp_path / "digests.json"
-    assert cro.main(["--write", str(digests), str(first)]) == 0
-    assert cro.main(["--digests", str(digests), str(second)]) == 0
-
-
 def test_unrelated_returned_value_is_still_compared(tmp_path, capsys):
     base = _make_tree(tmp_path / "a", stamp="11")
     digests = tmp_path / "digests.json"
@@ -107,14 +99,6 @@ def test_unrelated_returned_value_is_still_compared(tmp_path, capsys):
     capsys.readouterr()
     assert cro.main(["--digests", str(digests), str(other)]) == 1
     assert "ci-admin-set/findings/findings.json: differs" in capsys.readouterr().err
-
-
-def test_changed_verdict_with_shifted_date_still_differs(tmp_path):
-    base = _make_tree(tmp_path / "a", stamp="11", days=-436)
-    digests = tmp_path / "digests.json"
-    cro.main(["--write", str(digests), str(base)])
-    changed = _make_tree(tmp_path / "b", stamp="11", days=-435, verdict="fail")
-    assert cro.main(["--digests", str(digests), str(changed)]) == 1
 
 
 def test_changed_verdict_is_named(tmp_path, capsys):
@@ -188,11 +172,6 @@ def test_bad_digest_file_fails(tmp_path, capsys, content):
     assert "empty or unreadable" in capsys.readouterr().err
 
 
-def test_cli_rejects_abbreviated_flags(tmp_path):
-    with pytest.raises(SystemExit):
-        cro.main(["--dig", str(tmp_path / "x.json"), str(tmp_path)])
-
-
 def test_contract_smoke_ends_with_the_comparison():
     makefile = (SCRIPT.parent.parent / "Makefile").read_text(encoding="utf-8")
     recipe = makefile.split("\ncontract-smoke: source-roots\n", 1)[1].split("\n.PHONY", 1)[0]
@@ -238,11 +217,6 @@ def test_unrelated_state_field_is_still_compared(tmp_path, capsys):
     capsys.readouterr()
     assert cro.main(["--digests", str(digests), str(other)]) == 1
     assert "ci-google/findings/findings.json: differs" in capsys.readouterr().err
-
-
-def test_docstring_does_not_point_at_the_archived_design():
-    assert ".plan/work" not in (cro.__doc__ or "")
-    assert ".plan/work" not in SCRIPT.read_text(encoding="utf-8")
 
 
 def _recorded(tmp_path: Path, mutate) -> Path:

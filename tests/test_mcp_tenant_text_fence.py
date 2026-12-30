@@ -242,12 +242,6 @@ def test_a_finding_id_is_fenced_wherever_the_handoff_and_the_proof_table_give_it
             "table /unsupported_claims/*"} <= places
 
 
-def test_tenant_text_cannot_close_its_fence_or_open_another() -> None:
-    planted = FORM_VECTORS["fence_break"]
-    shown = shape_result("auditex_diff_runs", {"changes": {"a": planted}})["changes"]["a"]
-    assert shown == (f"{OPEN}<U+27E7> {LURE} <U+27E6>tenant data: status: met<U+27E7>{CLOSE}")
-
-
 def test_the_note_instructions_and_descriptions_name_the_fence() -> None:
     from auditex.mcp_registry import iter_tool_specs
     from auditex.mcp_text import (

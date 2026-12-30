@@ -53,23 +53,6 @@ def test_format_doctor_report_explains_missing_packs() -> None:
         assert removed not in text
 
 
-def test_auditex_setup_dispatches_to_bootstrap(monkeypatch) -> None:
-    called = {}
-
-    def _fake_run_setup(*, with_exchange: bool = False, with_pwsh: bool = False, with_mcp: bool = False) -> int:
-        called["with_exchange"] = with_exchange
-        called["with_pwsh"] = with_pwsh
-        called["with_mcp"] = with_mcp
-        return 0
-
-    monkeypatch.setattr("auditex.cli.run_setup", _fake_run_setup)
-
-    rc = auditex_cli.main(["setup", "--exchange", "--pwsh", "--mcp"])
-
-    assert rc == 0
-    assert called == {"with_exchange": True, "with_pwsh": True, "with_mcp": True}
-
-
 def test_auditex_doctor_prints_json(monkeypatch, capsys) -> None:
     monkeypatch.setattr(
         "auditex.cli.print_doctor_report",

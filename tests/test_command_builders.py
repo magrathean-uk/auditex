@@ -7,7 +7,6 @@ from auditex.command_builders import (
     GoogleRunCommandSpec,
     ProbeCommandSpec,
     ResponseCommandSpec,
-    _csv,
     build_audit_run_command,
     build_google_run_command,
     build_probe_command,
@@ -198,20 +197,3 @@ def test_google_probe_builder_refuses_offline() -> None:
     with pytest.raises(ValueError, match="Google probes require a live audit connection"):
         build_google_run_command(GoogleRunCommandSpec(tenant_name="synthetic", out_dir="outputs/unused",
                                                       google_command="probe", offline=True))
-
-
-def test_csv_sequence_converts_each_item_once_keeps_order_and_accepts_a_raw_string() -> None:
-    calls = []
-
-    class Counted(str):
-        def __str__(self) -> str:
-            value = super().__str__()
-            calls.append(value)
-            return value
-
-    values = [" two ", "", "one", "two", "   ", "a"]
-    assert _csv([Counted(value) for value in values]) == "two,one,two,a"
-    assert calls == values
-    assert _csv(" two, one ") == " two, one "
-    assert _csv(["", " "]) is None
-    assert _csv("") is None

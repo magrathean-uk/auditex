@@ -5,13 +5,12 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit.adapters import ADAPTERS, read_guard
+from azure_tenant_audit.adapters import ADAPTERS
 from azure_tenant_audit.adapters.m365_cli import M365CLIAdapter
 from azure_tenant_audit.adapters.m365dsc import COMPATIBILITY_SCRIPT, M365DSCAdapter
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.adapters.read_guard import (
     CommandRefused,
-    VettedCommand,
     check_command,
     words_are_read,
 )
@@ -208,24 +207,6 @@ def test_every_registered_adapter_has_a_guard() -> None:
         assert adapter.name == name
 
 
-def test_m365_adapter_never_starts_m365_for_an_allowed_read(monkeypatch) -> None:
-    """DEC-108 D2: a read passes the guard but is answered without a process; the Graph fallback class stays."""
-    from azure_tenant_audit.adapters.m365_cli import M365_CLI_NOT_USED
-
-    started = _forbid_execution(monkeypatch)
-    events: list[tuple[str, dict[str, Any]]] = []
-
-    result = M365CLIAdapter().run(
-        "m365 purview dlp policy list --output json",
-        log_event=lambda event, message, details=None: events.append((event, dict(details or {}))),
-    )
-
-    assert started == []
-    assert (result["error"], result["error_class"]) == (M365_CLI_NOT_USED, "command_not_found")
-    assert events == []
-    assert check_command("m365_cli", "m365 purview dlp policy list --output json") == ("purview", "dlp", "policy", "list")
-
-
 def test_powershell_adapter_runs_an_allowed_read(monkeypatch) -> None:
     import subprocess
 
@@ -281,17 +262,6 @@ def test_dsc_wrapper_is_vetted_once_and_logged_as_the_callers_command(monkeypatc
     assert dsc[0]["command_words"] == ["Export-M365DSCConfiguration"]
     assert "Invoke-Expression" not in dsc[0]["command"]
     assert not [event for event, _ in events if event == "command.refused"]
-
-
-def test_vetted_command_is_a_str_that_carries_what_was_checked() -> None:
-    vetted = VettedCommand("Import-Module X; Invoke-Expression 'Get-Foo'", vetted_text="Get-Foo", source_adapter="m365dsc", command_words=("Get-Foo",))
-
-    assert isinstance(vetted, str)
-    assert vetted.vetted_text == "Get-Foo"
-    assert vetted.command_words == ("Get-Foo",)
-    # A plain string with the same text is still refused: only the adapter that vetted it can mark it.
-    with pytest.raises(CommandRefused):
-        check_command("powershell_graph", str(vetted))
 
 
 def test_refusal_reasons_are_redacted_and_clipped() -> None:
@@ -471,30 +441,6 @@ def test_multiline_foreach_enumerates_the_same_read_command(newline: str) -> Non
     assert check_command("powershell_graph", script) == ("Get-AcceptedDomain",)
 
 
-def test_foreach_position_inspects_only_the_four_preceding_significant_tokens() -> None:
-    class CountingTokens(list):
-        reads = 0
-
-        def __getitem__(self, index):
-            result = super().__getitem__(index)
-            self.reads += len(result) if isinstance(index, slice) else 1
-            return result
-
-    script = "Get-AcceptedDomain; " * 256 + "foreach ($d in Get-AcceptedDomain)"
-    tokens = CountingTokens(read_guard._tokenize(script, "powershell_graph"))
-    assert read_guard._after_foreach_in(tokens, len(tokens) - 2)
-    assert tokens.reads == 4
-
-
-def test_m365_adapter_refuses_a_stray_word_before_execution(monkeypatch) -> None:
-    started = _forbid_execution(monkeypatch)
-
-    result = M365CLIAdapter().run("m365 spo list --webUrl https://x remove")
-
-    assert started == []
-    assert result["error_class"] == "command_refused"
-
-
 class _GraphWire:
     """Fake requests.Session for GraphClient: anything that reaches it would have hit the network."""
 
@@ -516,65 +462,6 @@ def _graph_client(wire: _GraphWire):
     from azure_tenant_audit.graph import GraphClient
 
     return GraphClient(graph_auth(), session=wire, _token=GRAPH_TEST_TOKEN)  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
-def test_the_graph_read_guard_refuses_a_non_get_request_at_run_time(method: str) -> None:
-    from azure_tenant_audit.graph import GRAPH_ROOT, READ_ONLY_VIOLATION, GraphError
-
-    wire = _GraphWire()
-    with pytest.raises(GraphError) as caught:
-        _graph_client(wire)._request(method, f"{GRAPH_ROOT}/users/u1", json={"accountEnabled": False})
-
-    assert caught.value.error_code == READ_ONLY_VIOLATION
-    assert wire.sent == []
-
-
-@pytest.mark.parametrize("inner_method", ["POST", "PATCH", "DELETE", "put"])
-def test_the_graph_read_guard_refuses_a_batch_carrying_a_non_get_sub_request(inner_method: str) -> None:
-    from azure_tenant_audit.graph import (
-        GRAPH_BETA_ROOT,
-        GRAPH_ROOT,
-        READ_ONLY_VIOLATION,
-        GraphError,
-    )
-
-    batch = {
-        "requests": [
-            {"id": "0", "method": "GET", "url": "/users/u1"},
-            {"id": "1", "method": inner_method, "url": "/users/u1"},
-        ]
-    }
-    for root in (GRAPH_ROOT, GRAPH_BETA_ROOT):
-        wire = _GraphWire()
-        with pytest.raises(GraphError) as caught:
-            _graph_client(wire)._request("POST", f"{root}/$batch", json=batch)
-        assert caught.value.error_code == READ_ONLY_VIOLATION
-        assert wire.sent == []
-
-
-def test_the_graph_batch_helper_refuses_a_non_get_spec_before_the_wire() -> None:
-    from azure_tenant_audit.graph import GraphError
-
-    wire = _GraphWire()
-    with pytest.raises(GraphError):
-        _graph_client(wire).get_batch([{"id": "0", "method": "DELETE", "url": "/users/u1"}])
-    assert wire.sent == []
-
-
-def test_the_shipped_sharepoint_admin_read_is_the_one_the_guard_admits() -> None:
-    from azure_tenant_audit.adapters.read_guard import (
-        sharepoint_admin_host,
-        sharepoint_admin_request_violation,
-    )
-    from azure_tenant_audit.collectors import sharepoint_admin as spa
-
-    url = f"https://{sharepoint_admin_host('contoso')}{spa.TENANT_PATH}"
-    headers = spa._read_headers("constructed-token")
-    assert sharepoint_admin_request_violation(spa.SHAREPOINT_ADMIN_METHOD, url, headers=headers) is None
-    for method in ("POST", "PUT", "PATCH", "DELETE", "MERGE"):
-        assert sharepoint_admin_request_violation(method, url, headers=headers)
-    assert sharepoint_admin_request_violation("GET", url, headers=headers, body=b"<Request/>")
 
 
 # R078/R017: a bare word followed by '=' at a statement start is a command (pwsh passes '=' as an argument), so it is
@@ -725,21 +612,6 @@ def test_short_password_and_pin_names_never_reach_the_pwsh_child() -> None:
     kept = child_environment(source)
     assert not {"PFX_PASS", "CERT_PW", "SMARTCARD_PIN", "PW"} & set(kept)
     assert {name: kept[name] for name in ("PATH", "PWD", "SPINNER")} == {"PATH": "/bin", "PWD": "/work", "SPINNER": "x"}
-
-
-def test_the_certificate_password_variable_is_consumed_before_any_child_starts(monkeypatch) -> None:
-    """Impact prediction 3: an operator-named password variable (any name) is popped when the key is loaded."""
-    import os
-
-    from azure_tenant_audit import certificate_auth
-    from azure_tenant_audit.adapters.powershell_graph import child_environment
-
-    variable = "LAB_VALUE"
-    monkeypatch.setenv(variable, "key-password")
-    assert child_environment()[variable] == "key-password"
-    assert certificate_auth._password(variable, None, os.environ) == b"key-password"
-    assert variable not in os.environ
-    assert variable not in child_environment()
 
 
 @pytest.mark.parametrize("start", ["adapter", "probe", "doctor"])

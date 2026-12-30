@@ -171,6 +171,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 - Google OAuth setup Markdown directs users to the desktop client's consent screen. The Microsoft 365 setup guide
   records optional Power Platform management app registration as broad access and displays its warning (#456).
 - `auditex --help` starts faster. The command line loads the MCP summary and blocker readers only when needed.
+- Assessments, reports and comparisons do less repeated work. A shipped file is taken from the first resource folder
+  that holds it without a look at the others, and the check of the folders above a run file is cheaper for each read.
 - Audit runs retain less data in memory while reusing Google Directory lists, building evidence gates and indexes,
   and sampling usage reports. Usage CSVs are still validated through the last row (#455).
 - `auditex summarize`, `blockers` and `diff` now print their usage and exit 0 for `-h` or `--help` alone.

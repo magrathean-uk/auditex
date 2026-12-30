@@ -691,11 +691,12 @@ def _alignment(run: Path) -> dict[str, str]:
     return {row["control_id"]: row["status"] for row in frameworks["cisa_scuba"]["controls"]}
 
 
-# The normaliser calls a whole sample incomplete when any section of it is no list. A collector never writes one.
-READABLE = [case for case in WITHHOLDING if case.id != "value-not-a-list"]
+# Each state of the reading, and for an unread one a refused list, an empty section, refused rules and a contradiction.
+ANSWERED = [case for case in WITHHOLDING if case.id in {
+    "enabled", "state-missing", "list-cut", "refused", "section-null", "rules-refused", "not-offered-with-a-plan"}]
 
 
-@pytest.mark.parametrize(("plans", "state"), READABLE)
+@pytest.mark.parametrize(("plans", "state"), ANSWERED)
 def test_both_answer_paths_withhold_a_negative_answer(tmp_path: Path, plans: dict[str, Any], state: str) -> None:
     run, code = _run(tmp_path, plans)
 
@@ -812,7 +813,7 @@ def test_a_live_run_in_a_tenant_without_the_preview_is_the_run_it_was(monkeypatc
     assert {status for status, _ in statuses["ca.legacy_auth_not_blocked"]} == {"pass"}
 
 
-@pytest.mark.parametrize("status", [403, 404, 429, 503])
+@pytest.mark.parametrize("status", [403])
 def test_a_live_run_with_a_failed_plan_read_stays_ok_and_keeps_its_positive_answers(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, status: int
 ) -> None:

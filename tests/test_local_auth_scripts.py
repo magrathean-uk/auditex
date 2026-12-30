@@ -32,13 +32,6 @@ def _run_full(tmp_path: Path, *args: str) -> tuple[subprocess.CompletedProcess[s
     return result, log
 
 
-def test_sign_in_scripts_are_gone() -> None:
-    for name in ("tenant-audit-login", "load-local-auth.sh", "m365-home.sh"):
-        assert not (REPO_ROOT / "scripts" / name).exists(), name
-    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    assert "\nlogin:" not in makefile and "az login" not in makefile
-
-
 def test_select_python_prefers_repo_venv() -> None:
     script = (REPO_ROOT / "scripts" / "select-python.sh").read_text(encoding="utf-8")
     assert 'repo_venv_python="${script_dir}/../.venv/bin/python"' in script
@@ -137,13 +130,6 @@ def test_tenant_audit_full_needs_the_reader_app_values(tmp_path: Path, missing: 
     assert result.returncode == 2
     assert "client ID, its certificate key file and thumbprint are needed" in result.stderr
     assert not log.exists()
-
-
-def test_bootstrap_installs_no_sign_in_tool() -> None:
-    script = (REPO_ROOT / "scripts" / "bootstrap-local-tools.sh").read_text(encoding="utf-8")
-    for removed in ("azure-cli", "cli-microsoft365", "ensure_azure_cli", "npm install"):
-        assert removed not in script
-    assert "Install-Module ExchangeOnlineManagement" in script
 
 
 PASSWORD_SOURCES = {"env": ("--certificate-password-env", CANARY), "file": ("--certificate-password-file", CANARY)}

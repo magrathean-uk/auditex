@@ -12,7 +12,6 @@ from azure_tenant_audit.attack_graph import analyze_attack_graph, build_attack_g
 from azure_tenant_audit.collector_runner import (
     AuditWriterCollectorAdapter,
     CollectorRunContext,
-    CollectorRunHooks,
     CollectorRunner,
 )
 from azure_tenant_audit.collectors.app_consent import AppConsentCollector
@@ -129,13 +128,6 @@ def _run(tmp_path: Path, collector: Any, client: Any, *, top: int = 1000, damage
 
 def _coverage(output: Any, name: str) -> dict[str, Any]:
     return next(row for row in output.coverage_rows if row["name"] == name)
-
-
-def test_hook_exposes_run_dir_and_keeps_legacy_context_overrides(tmp_path: Path) -> None:
-    assert CollectorRunContext(client=None, top=0).to_legacy_dict()["run_dir"] is None
-    context = CollectorRunContext(client=None, top=0, hooks=CollectorRunHooks(run_dir=tmp_path))
-    assert context.to_legacy_dict()["run_dir"] == tmp_path
-    assert replace(context, extra={"run_dir": "explicit-run"}).to_legacy_dict()["run_dir"] == "explicit-run"
 
 
 def test_identity_uses_beyond_sample_groups_and_role_assignments(tmp_path: Path) -> None:

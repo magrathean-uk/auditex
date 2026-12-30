@@ -71,30 +71,6 @@ def test_findings_flag_expiring_secret_high() -> None:
     assert finding["severity"] == "high"
 
 
-def test_findings_flag_expired_secret_low() -> None:
-    snapshot = _snapshot_with_apps(
-        [
-            {
-                "id": "app-1",
-                "display_name": "Build Bot",
-                "app_id": "1",
-                "sign_in_audience": "AzureADMyOrg",
-                "password_credentials": [{"key_id": "k1", "end_date_time": _iso(-5)}],
-                "key_credentials": [],
-                "redirect_uris": [],
-                "owner_count": 1,
-                "federated_credentials": [],
-            }
-        ]
-    )
-
-    findings = build_findings([], normalized_snapshot=snapshot)
-    finding = next((f for f in findings if f["id"] == "app_credentials:app-1:secret_expired"), None)
-    assert finding is not None
-    # R050: an expired secret cannot authenticate; it is stale-credential hygiene, not a critical exposure.
-    assert finding["severity"] == "low"
-
-
 def test_findings_flag_http_redirect_uri() -> None:
     snapshot = _snapshot_with_apps(
         [

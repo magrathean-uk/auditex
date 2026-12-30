@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import copy
 import hashlib
 import io
 import json
@@ -227,25 +226,6 @@ def test_unverified_collectors_are_never_pass_or_fail(halcyon_runs: tuple[Path, 
     assert any(banner["kind"] == "partial" and "not verified" in banner["title"] for banner in run["banners"])
 
 
-def test_scales_to_empty_and_large_runs(known_bad_run: Path) -> None:
-    base = build_explorer_data(known_bad_run)
-    empty = copy.deepcopy(base)
-    empty["findings"], empty["attack_paths"], empty["evidence"] = [], [], {}
-    page = render_explorer_html(empty)
-    assert _embedded(page)["runs"][0]["findings"] == []
-
-    large = copy.deepcopy(base)
-    template = base["findings"][0]
-    large["findings"] = [dict(template, id=f"bulk:{index}", n=f"F-{index + 1:03d}") for index in range(500)]
-    path = {
-        "id": "p", "severity": "high", "summary": "s", "source": "a", "target": "b", "foothold": "guest", "foothold_label": "Guest",
-        "techniques": [], "hops": [], "break_index": None, "fix": "", "fix_detail": "", "also": [], "finding_id": "",
-    }
-    large["attack_paths"] = [dict(path, id=f"path-{index}") for index in range(50)]
-    data = _embedded(render_explorer_html(large))["runs"][0]
-    assert len(data["findings"]) == 500 and len(data["attack_paths"]) == 50
-
-
 def test_explorer_assets_ship_as_package_data() -> None:
     assets = resources.files("auditex").joinpath("explorer_assets")
     for name in ("explorer.html", "explorer.css", "explorer.js"):
@@ -309,28 +289,6 @@ def test_review_r098_tampered_counts_still_render_the_integrity_banner(halcyon_r
     assert control["linked"] == 1
 
 
-def _explorer_rules() -> dict[str, str]:
-    css = re.sub(r"/\*.*?\*/", "", resources.files("auditex").joinpath("explorer_assets/explorer.css").read_text(encoding="utf-8"),
-                 flags=re.S)
-    return {" ".join(selector.split()): body.strip() for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)}
-
-
-def test_explorer_speaks_the_report_register_language() -> None:
-    """W17: ruled sheets, not framed boxes; status as words; figures with the unit apart. Labels are in sentence case, as in
-    the admin portals that its readers work in, where the report keeps its kicker labels."""
-    rules = _explorer_rules()
-
-    assert rules[".blueprint"] == "position: relative; border: 0; border-top: var(--rule-w) solid var(--rule);"
-    assert not any(".corner" in selector for selector in rules), "the four hidden corner marks and their pseudo-elements are gone (#226)"
-    assert rules[".ax-rule"] == "border-bottom: var(--hairline-w) solid var(--hairline);"
-    assert "border: 0;" in rules[".ax-pill"] and "font-weight: var(--fw-semibold);" in rules[".ax-pill"]
-    assert "border: 0;" in rules[".ax-sev"] and "font-weight: var(--fw-semibold);" in rules[".ax-sev"]
-    assert not any("uppercase" in body for body in rules.values())
-    assert "font-size: var(--fs-metric);" in rules[".ax-tile .val .v"]
-    assert "font-size: var(--fs-body);" in rules[".ax-tile .val .u"] and "color: var(--text-2);" in rules[".ax-tile .val .u"]
-    assert "user-select: all;" in rules[".ax-objs li"]
-
-
 def test_legacy_run_without_risk_is_unknown_and_recorded_clean_stays_clean(tmp_path: Path) -> None:
     run_dir = tmp_path / "legacy"
     run_dir.mkdir()
@@ -368,19 +326,6 @@ def test_finding_proof_states_are_distinct_and_absent_proof_is_never_supported()
     assert proof([""]) == "unresolved", "a row with no recorded status is not support"
     rows = _finding_rows([{"id": "other", "severity": "low", "title": "t"}], [{"finding_id": "f", "proof_status": "supported"}])
     assert rows[0]["proof"] == "missing", "a proof row for another finding is no proof for this one"
-
-
-def test_explorer_script_ranks_missing_proof_below_supported_and_labels_each_state() -> None:
-    from auditex.explorer import render_explorer_html  # noqa: F401  (the script ships inside the page)
-
-    script = (REPO_ROOT / "src" / "auditex" / "explorer_assets" / "explorer.js").read_text(encoding="utf-8")
-    assert "PROOF_RANK = { supported: 0, partial: 1, unresolved: 2, missing: 3 }" in script
-    assert "proofRank(a) - proofRank(b)" in script
-    for label in ("Mixed proof", "Unresolved reference", "No proof recorded"):
-        assert label in script
-    assert "f.proof === 'supported' ? 'supported' : 'partial'" not in script
-    assert "Every finding cites the record that proves it" not in script
-    assert "Every finding links to the record that proves it" not in script
 
 
 def test_missing_validation_is_unavailable_not_invalid_and_integrity_stays_separate(

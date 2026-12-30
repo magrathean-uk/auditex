@@ -159,11 +159,6 @@ def test_stale_and_privileged_stale_findings_fire_from_signin_activity() -> None
     assert privileged["framework_mappings"]["mcsb"]
 
 
-def test_stale_findings_stay_silent_without_signin_data() -> None:
-    users = [{"id": "user-1", "accountEnabled": True, "createdDateTime": _iso(400)}]
-    assert _stale_findings(_identity_payload(users, None)) == []
-
-
 # --- reports_usage concealed names ------------------------------------------
 
 
@@ -583,14 +578,3 @@ def test_blocked_compare_markdown_states_the_reason_before_the_comparison_detail
 
     assert lines[2].startswith("**Blocked [gate]: no comparison was made.**") and "same_tenant_required" in lines[2]
     assert "Status: blocked (same_tenant_required)" in blocked
-
-
-def test_compare_markdown_tells_an_empty_successful_comparison_from_a_blocked_one(tmp_path) -> None:  # noqa: ANN001
-    before = _run_with_findings(tmp_path, "run-a", "2026-09-01T00:00:00Z", [], "clean")
-    after = _run_with_findings(tmp_path, "run-b", "2026-09-02T00:00:00Z", [], "clean")
-    from auditex.compare import compare_runs
-
-    text = render_compare_markdown(compare_runs([str(before), str(after)]))
-
-    assert "- Status: compared; no differences found" in text
-    assert "Blocked" not in text

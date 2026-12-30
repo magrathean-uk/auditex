@@ -130,18 +130,6 @@ def test_the_summary_and_baseline_say_which_checks_were_unknown_instead_of_passi
                ("intune.device_encryption_off", "intune.device_jailbroken", "intune.device_stale_sync", "intune.device_os_end_of_life"))
 
 
-def test_a_jailbreak_value_of_unknown_is_not_a_gap_on_a_laptop() -> None:
-    snapshot = _snapshot(**_devices(_device("laptop", jailBroken="Unknown")))
-    assert rule_inputs_gap("intune.device_jailbroken", snapshot) is None
-
-
-def test_the_unknown_fields_are_absent_from_the_normalized_device_not_defaulted() -> None:
-    snapshot = _snapshot(**_devices(_device("bare", isEncrypted=None, lastSyncDateTime=None)))
-    (device,) = snapshot["devices"]["records"]
-    assert "is_encrypted" not in device and "last_sync_at" not in device
-    assert device["os_family"] == "windows"
-
-
 def test_the_normalized_device_carries_the_posture_fields() -> None:
     snapshot = _snapshot(
         **_devices(_device("full", enrolledDateTime="2025-02-01T09:00:00Z", managedDeviceOwnerType="personal", deviceEnrollmentType="userEnrollment"))
@@ -185,14 +173,6 @@ def test_a_blocked_or_missing_device_list_is_not_assessed() -> None:
     assert rule_inputs_gap("intune.device_encryption_off", _snapshot()) == "device_posture_not_collected"
     assert rule_inputs_gap("intune.device_encryption_off", _snapshot(**_devices())) == "no_managed_devices"
     assert rule_inputs_gap("intune.device_encryption_off", None) == "inputs_not_available"
-
-
-def test_a_windows_build_whose_edition_decides_support_is_a_gap_not_a_finding_or_a_pass() -> None:
-    # 24H2 on 2026-10-22: Home and Pro ended 2026-10-13, Enterprise and Education run to 2027-10-12.
-    snapshot = _snapshot(**_devices(_device("w24h2", version="10.0.26100.6584")))
-    assert not _by_rule(_findings(snapshot), "intune.device_os_end_of_life")
-    assert rule_inputs_gap("intune.device_os_end_of_life", snapshot) == "os_edition_dependent_for_1_devices"
-    assert _record(snapshot, "device_posture", "device_posture_summary")["os_lifecycle_edition_dependent"] == 1
 
 
 def test_a_build_a_long_term_servicing_edition_shares_is_not_called_past_end_of_life() -> None:

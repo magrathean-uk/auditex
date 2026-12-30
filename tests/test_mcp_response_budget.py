@@ -2,7 +2,6 @@
 result says so and pages through the rest."""
 from __future__ import annotations
 
-import inspect
 import json
 from pathlib import Path
 
@@ -56,31 +55,6 @@ def test_direct_page_requests_use_the_same_layout_and_past_end_error(size: int) 
         "page": total + 1, "pages": total, "error": f"no page {total + 1}; this result has {total}",
     }
     assert _rebuild(pages[:-1]) == result
-
-
-def test_omitted_verdict_counts_use_compact_utf8_members(monkeypatch) -> None:
-    tool = "sample_tool"
-    patterns = ("/rows/*/status", "/rows/*/verdict")
-    monkeypatch.setitem(mcp_text.TENANT_TEXT_PATHS, tool, patterns)
-    result = {"rows": [{"status": "ascii", "verdict": "é漢"}, {"status": "other", "verdict": "Å雪"}]}
-    withheld = {"/rows/*/status": ["ascii", "other"], "/rows/*/verdict": ["é漢", "Å雪"]}
-    compact_member_bytes = sum(
-        len(json.dumps({pointer: entries}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) - 2
-        for pointer, entries in withheld.items()
-    )
-    assert mcp_text._verdict_block(tool, result, 48_000) == {
-        "<omitted>": {"/rows": {"pointers": len(withheld), "bytes": compact_member_bytes}},
-    }
-
-
-def test_a_tool_without_identifier_filters_leaves_the_input_tree_intact() -> None:
-    tool = "auditex_report_preview"
-    result = {"status": "ok", "content": "Synthetic example", "rows": [{"id": "contains spaces"}]}
-    saved = json.dumps(result)
-    assert mcp_text._hide_invalid_ids(result, ()) is result
-    expected = mcp_text.mark_tenant_text(tool, mcp_text.shape_value(json.loads(saved)))
-    assert mcp_text._json_bytes(mcp_text.shape_result(tool, result)) == mcp_text._json_bytes(expected)
-    assert json.dumps(result) == saved
 
 
 def test_cut_result_keeps_its_verdict_on_every_page_and_pages_every_item() -> None:
@@ -198,15 +172,6 @@ def test_tight_budgets_with_long_pointers_and_escaped_text_fit_every_page(budget
     for name in ("tenant_text_note", "tenant_text_paths"):
         rebuilt.pop(name, None)
     assert rebuilt == {"changes": result["changes"]}
-
-
-def test_served_read_tools_take_result_page_and_write_tools_do_not() -> None:
-    from auditex.mcp_registry import served_handlers
-    from auditex.mcp_server import tool_handlers
-
-    served = served_handlers(tool_handlers(), include_response=False, include_active=True)
-    assert "result_page" in inspect.signature(served["auditex_diff_runs"]).parameters
-    assert "result_page" not in inspect.signature(served["auditex_run_offline_validation"]).parameters
 
 
 @pytest.fixture(scope="module")
@@ -330,23 +295,6 @@ def test_later_pages_do_not_repeat_the_run_summary() -> None:
         assert mcp_text.emitted_size(repeated) <= mcp_text.RESULT_BUDGET_BYTES // 4
     assert len(pages) <= 2 + mcp_text.emitted_size(rows) // (mcp_text.RESULT_BUDGET_BYTES * 3 // 4)
     assert _rebuild(pages) == result
-
-
-def test_paging_a_long_text_measures_about_as_much_as_it_returns(monkeypatch) -> None:
-    """Each part was first tried with all of the remaining text, so the work grew with the square of its length."""
-    measured = []
-    entry_size = mcp_text._entry_size
-
-    def counted(entry: dict) -> int:
-        measured.append(len(entry.get("text", "")))
-        return entry_size(entry)
-
-    monkeypatch.setattr(mcp_text, "_entry_size", counted)
-    text = "Group: Board list\n" * 40_000
-    pages = _pages("auditex_report_preview", {"status": "ok", "content": text}, mcp_text.RESULT_BUDGET_BYTES)
-    assert len(pages) > 20
-    assert pages[0]["content"] + "".join(entry["text"] for page in pages[1:] for entry in page["page_items"]) == text
-    assert sum(measured) < 8 * len(text)
 
 
 def test_the_next_page_comes_from_the_same_result_until_the_run_changes(

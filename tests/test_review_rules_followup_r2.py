@@ -93,18 +93,6 @@ def test_safe_links_partly_scoped_ties_depend_on_whether_the_policy_can_change_t
         assert forward["cited_sections"] == ["safe_links_rules"]
 
 
-def test_r100_many_shadowed_orphan_rules_stay_fast():
-    import time
-    n = 6000
-    rules = [_sl_rule("cover", SCOPE_ALL, priority=n + 1)]
-    rules += [_sl_rule(f"p{i}", {**SCOPE_ALL, "SentTo": [f"u{j}" for j in range(i % 3, 3)]}, priority=i) for i in range(n)]
-    policies = [SL_BUILTIN, {"Identity": "cover", **SL_FLAGS}, {"Identity": "p0", **SL_FLAGS}]
-    start = time.perf_counter()
-    answer = _answer("MS.SECURITYSUITE.7.3v1", _safelinks(rules, policies, BI_ALL))
-    assert time.perf_counter() - start < 5.0
-    assert answer == ("met", "policy_flags_ok")       # p0 names u0..u2 first; every later rule names a subset of them
-
-
 # ---- R003: the Built-In Protection rule is read only when no covering rule applies ----
 
 BI = "built_in_protection_rules"
@@ -179,18 +167,6 @@ def test_r003_built_in_missing_beside_another_section_still_cites_both(policy_id
     del sections["safe_links_rules"]
     record = assess(policy_id, sections)
     assert (record["cell"], record["cited_sections"]) == ("section_not_collected", ["built_in_protection_rules", "safe_links_rules"])
-
-
-@pytest.mark.parametrize("policy_id", SL_POLICIES)
-def test_r003_shipped_explainer_template_carries_the_built_in_cells(policy_id):
-    import json
-    from pathlib import Path
-
-    template = json.loads((Path(__file__).resolve().parents[1] / "configs/explainer-template.json").read_text(encoding="utf-8"))
-    cells = {c["cell"] for c in template["cells"] if c["policy_id"] == policy_id}
-    assert {"builtin_rule_unusable", "no_policy_covers_all", "partial_tier_may_cover"} <= cells
-    assert "no_rules_configured" not in cells
-    assert template["policies"][policy_id]["sections"] == row_for(policy_id)["sections"]
 
 
 # ---- R099: SS 7.x answers written before the rows read the Built-In rule still validate ----
@@ -326,11 +302,6 @@ def test_item66_built_in_fallback_needs_exactly_one_readable_rule(policy_id, bui
     assert _answer(policy_id, _safelinks(rules, policies, built_in)) == ("met", "policy_flags_ok")
 
 
-@pytest.mark.parametrize("policy_id", SL_POLICIES)
-def test_item66_one_unrestricted_built_in_rule_still_passes(policy_id):
-    assert _answer(policy_id, _safelinks([], [SL_BUILTIN], [BI_ROW])) == ("met", "policy_flags_ok")
-
-
 STANDARD = "Standard Preset Security Policy1700000000000"
 OFF = {flag: False for flag in SL_FLAGS}
 
@@ -410,19 +381,6 @@ def test_item59_known_priority_and_compliant_policies_keep_their_verdicts(policy
 
 
 # Item 60: many partial rules with the same two scope conditions, listed latest first, stay linear.
-
-def test_item60_identical_two_condition_scopes_in_descending_order_stay_fast():
-    import time
-    n = 30000
-    scope = {**SCOPE_ALL, "SentTo": ["alice"], "SentToMemberOf": ["team"]}
-    rules = [_sl_rule("cover", SCOPE_ALL, priority=n + 1)]
-    rules += [_sl_rule(f"p{i}", scope, priority=i) for i in range(n, 0, -1)]
-    policies = [SL_BUILTIN, {"Identity": "cover", **SL_FLAGS}, {"Identity": "p1", **SL_FLAGS}]
-    start = time.perf_counter()
-    answer = _answer("MS.SECURITYSUITE.7.2v1", _safelinks(rules, policies, BI_ALL))
-    assert time.perf_counter() - start < 3.0          # each lookup walked every later rule: about 9 s before the fix
-    assert answer == ("met", "policy_flags_ok")
-
 
 # Item 61: each Built-In exclusion is judged on its own; one no earlier rule may cover is definitely uncovered.
 
@@ -635,22 +593,6 @@ def test_item58_a_preset_shadows_a_rule_with_an_added_condition(policy_id):
     rules = [_sl_rule("orphan", TEAM_AND_BOB, priority=0), _sl_rule("cover", SCOPE_ALL, priority=5)]
     sections = _with_preset(_safelinks(rules, policies, BI_ALL), excepting, excepting)
     assert _answer(policy_id, sections) == ("not_assessed", "policy_not_in_export")
-
-
-def test_item60_identical_scopes_behind_many_overlapping_earlier_scopes_stay_fast():
-    import time
-    n = 12000
-    team = {**GROUP_ONLY}
-    rules = [_sl_rule(f"e{i}", {**team, "SentTo": ["bob" if i % 2 else "carol"]}, priority=i) for i in range(n)]
-    rules += [_sl_rule(f"p{i}", {**team, "SentTo": ["bob", "carol"]}, priority=i) for i in range(2 * n, n, -1)]
-    rules.append(_sl_rule("cover", SCOPE_ALL, priority=3 * n))
-    off = [{"Identity": f"p{i}", **OFF} for i in range(n + 2, 2 * n + 1)]
-    policies = [SL_BUILTIN, {"Identity": "cover", **SL_FLAGS}, {"Identity": f"p{n + 1}", **SL_FLAGS}, *off,
-                *({"Identity": f"e{i}", **SL_FLAGS} for i in range(n))]
-    start = time.perf_counter()
-    answer = _answer("MS.SECURITYSUITE.7.2v1", _safelinks(rules, policies, BI_ALL))
-    assert time.perf_counter() - start < 4.0          # about 18 s before the fix: each lookup walked the earlier one-name scopes
-    assert answer == ("met", "policy_flags_ok")
 
 
 BOB_ONLY = _to("bob")

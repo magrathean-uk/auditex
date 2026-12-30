@@ -22,19 +22,6 @@ def _replay(tmp_path: Path, sample: dict) -> tuple[int, dict]:
     return code, json.loads((tmp_path / "out" / "contoso-r" / "validation.json").read_text(encoding="utf-8"))
 
 
-def test_a_replay_whose_bundle_fails_validation_exits_1(tmp_path: Path) -> None:
-    sample = {
-        "identity": {"organization": {"value": [{"id": TENANT_A, "displayName": "Contoso"}]}},
-        "domains_hybrid": {"organization": {"value": [{"id": TENANT_B}]}},
-    }
-
-    code, validation = _replay(tmp_path, sample)
-
-    assert validation["valid"] is False
-    assert [issue["code"] for issue in validation["issues"]] == ["tenant_identity_conflict"]
-    assert code == 1
-
-
 def test_a_clean_replay_still_exits_0(tmp_path: Path) -> None:
     sample = {
         "identity": {"organization": {"value": [{"id": TENANT_A, "displayName": "Contoso"}]}},

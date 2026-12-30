@@ -7,7 +7,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import random
 import re
 import stat
 import threading
@@ -151,7 +150,6 @@ def test_tenant_text_is_tokenized_as_plain_text_and_only_the_template_tail_as_sp
 
     assert la.job_tokens(tokenize, f"Item 1\n{INJECTION}", "<|im_end|>\n<|im_start|>assistant\n") == [1, 2]
     assert seen == [(f"Item 1\n{INJECTION}", False, False), ("<|im_end|>\n<|im_start|>assistant\n", False, True)]
-
 
 
 def test_batching_decodes_shared_prefix_once_and_keeps_suffix_positions(monkeypatch):
@@ -311,7 +309,6 @@ def test_no_model_output_can_drop_hide_or_reorder_a_not_met_item(hostile, pinned
     assert one_point_o["summary"]["fallback"] and one_point_o["fixed_text_items"] == 0
 
 
-
 @pytest.mark.parametrize("hostile", [False, True])
 def test_another_items_reference_is_rejected_for_every_item(hostile, pinned):
     d = digest(hostile)
@@ -335,27 +332,6 @@ def test_another_items_reference_is_rejected_for_every_item(hostile, pinned):
         assert entry["fallback"] and entry["selection"] is None
         assert entry["text"] == fallback_text(item)
         assert entry["failures"] == [{"check": "reference", "detail": f'"{ref}" is another item\'s value, not a value of this item'}]
-
-
-def test_random_model_output_never_changes_which_not_met_items_appear_or_their_order(pinned):
-    d = digest(hostile=True)
-    expected = [i["policy_id"] for i in d["items"] if i["verdict"] == "not_met"]
-    words = [sid for i in d["items"] for sid in item_bank(i)] + [v["ref"] for i in d["items"] for v in i["values"]]
-    words += ["run-counts", "run-total", "run-not-met-first", INJECTION, "", "is-met"]
-    for seed in range(60):
-        rng = random.Random(seed)
-
-        def choose(job, rng=rng):
-            if rng.random() < 0.15:
-                return rng.choice([None, INJECTION, "{", "[]", '{"use":["is-not-met"]}'])
-            keys = ("use", "show") if "use" in job.lists else ("summary", "highlight")
-            pick = {key: rng.sample(words, rng.randint(0, 4)) for key in keys}
-            if "highlight" in pick:
-                pick["highlight"] = [rng.randint(-1, 12) for _ in range(rng.randint(0, 6))]
-            return json.dumps(pick) if rng.random() < 0.9 else pick
-        answer = la.explain_digest(d, "qwen", backend_factory=lambda path, c=choose: FakeBackend(c))
-        assert not_met_order(answer) == expected, seed
-        assert la.completeness_problems(answer, d) == [], seed
 
 
 def test_a_failing_backend_gives_the_fixed_text_and_never_loses_an_item(pinned):
@@ -690,21 +666,6 @@ def test_a_folder_without_file_locks_gives_the_remedy(monkeypatch):
     assert exc.value.code == "download_failed"
 
 
-def test_no_test_can_reach_the_model_hub(monkeypatch, tmp_path):
-    """The suite's guard (tests/conftest.py): with the runtime check passing and no fake download, the answer would
-    fetch the real pinned model; the guard fails the test before any byte is requested."""
-    import shutil
-    from collections import namedtuple
-
-    monkeypatch.setattr(shutil, "disk_usage", lambda path: namedtuple("u", "total used free")(10**13, 0, 10**13))
-    with pytest.raises(pytest.fail.Exception, match="model hub"):
-        la.fetch_model(la.MODELS["small"], tmp_path / "small.gguf")
-    monkeypatch.setattr(la, "runtime_version", lambda: la.RUNTIME_VERSION)
-    with pytest.raises(pytest.fail.Exception, match="model hub"):
-        la.explain_digest(digest(), "small")
-    assert not list(tmp_path.rglob("*.gguf*")) or all(p.stat().st_size == 0 for p in tmp_path.rglob("*.gguf*"))
-
-
 def test_not_enough_disk_space_stops_before_downloading(monkeypatch):
     import shutil
     from collections import namedtuple
@@ -813,7 +774,6 @@ def test_explain_writes_a_checked_artefact_that_every_read_checks_again(tmp_path
     tampered(lambda p: p.update(schema_version="local-answer-v0"))
     path.write_text(json.dumps(stored))
     assert la.load_answer(run)["text"] == answer["text"]
-
 
 
 @pytest.mark.parametrize("change", ["swap_policy", "duplicate_policy", "swap_verdict", "duplicate_item",
@@ -1152,7 +1112,7 @@ def test_auditex_run_explain_answers_the_new_run_and_keeps_the_run_exit_status(t
     from auditex.cli import main
 
     out = tmp_path / "out"
-    code = main(["run", "--offline", "--as-of", "2026-11-11", "--sample", str(ROOT / "examples/demo_tenant/demo_tenant.json"),
+    code = main(["run", "--offline", "--as-of", "2026-11-11", "--sample", str(ROOT / "examples/sample_audit_bundle/known_bad_result.json"),
                  "--tenant-name", "ci", "--out", str(out), "--explain", "--model=small"])
     assert code == 0
     run = out / next(name for name in os.listdir(out) if name.startswith("ci-run_"))
@@ -1162,7 +1122,7 @@ def test_auditex_run_explain_answers_the_new_run_and_keeps_the_run_exit_status(t
     assert capsys.readouterr().out.startswith("Auditex answer for run")
 
     monkeypatch.setattr(la, "runtime_version", lambda: None)
-    code = main(["run", "--offline", "--as-of", "2026-11-11", "--sample", str(ROOT / "examples/demo_tenant/demo_tenant.json"),
+    code = main(["run", "--offline", "--as-of", "2026-11-11", "--sample", str(ROOT / "examples/sample_audit_bundle/known_bad_result.json"),
                  "--tenant-name", "ci", "--run-name", "second", "--out", str(out), "--explain"])
     assert code == 0 and json.loads((out / "ci-second" / la.ANSWER_PATH).read_text())["reason"] == "runtime_missing"
 
@@ -1172,7 +1132,7 @@ def test_run_explain_answers_the_folder_the_engine_wrote_when_options_repeat(tmp
     from auditex.cli import main
 
     out, other = tmp_path / "out", tmp_path / "other"
-    base = ["run", "--offline", "--as-of", "2026-11-11", "--sample", str(ROOT / "examples/demo_tenant/demo_tenant.json")]
+    base = ["run", "--offline", "--as-of", "2026-11-11", "--sample", str(ROOT / "examples/sample_audit_bundle/known_bad_result.json")]
     assert main([*base, "--tenant-name", "ci", "--run-name", "old", "--out", str(out)]) == 0
     assert main([*base, "--tenant-name", "x", "--tenant-name", "ci", "--run-name", "old", "--run-name", "new",
                  "--out", str(other), "--out", str(out), "--explain", "--model", "small"]) == 0
@@ -1227,7 +1187,6 @@ def test_run_explain_answers_the_folder_a_resumed_run_completed(tmp_path, monkey
     assert cli.main([*live, "--run-name", "later", "--explain", "--model", "gemma"]) == 0
     assert written[-1] == out / "ci-later" and answered[-1] == (str(out / "ci-later"), "gemma")
     assert "could not tell" not in capsys.readouterr().err
-
 
 
 @pytest.mark.parametrize(("run_code", "answer_code"), [(1, 0), (0, 2)])

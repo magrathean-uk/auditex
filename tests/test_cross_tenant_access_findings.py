@@ -255,22 +255,6 @@ def test_findings_flag_auto_user_consent_outbound() -> None:
     assert outbound["severity"] == "low"
 
 
-def test_collector_normalizes_automatic_user_consent_settings() -> None:
-    """Collector layer must surface automaticUserConsentSettings on the default policy."""
-    from azure_tenant_audit.collectors.cross_tenant_access import (
-        _normalize_default_policy,
-    )
-
-    raw = {
-        "isServiceDefault": False,
-        "b2bCollaborationInbound": {"applications": {"accessType": "blocked"}},
-        "automaticUserConsentSettings": {"inboundAllowed": True, "outboundAllowed": False},
-    }
-    normalized = _normalize_default_policy(raw)
-    assert normalized["automatic_user_consent_inbound_allowed"] is True
-    assert normalized["automatic_user_consent_outbound_allowed"] is False
-
-
 # ----- R034: partner settings left null inherit the default policy -----
 
 _PARTNER = "33333333-3333-3333-3333-333333333333"

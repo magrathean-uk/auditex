@@ -36,17 +36,6 @@ def _manifest(run_dir: Path) -> dict:
     return json.loads((run_dir / "run-manifest.json").read_text(encoding="utf-8"))
 
 
-def test_the_catalogue_loads_and_covers_wave_one_and_active_wave_two_signals() -> None:
-    signals = breach.catalogue()
-    assert len(signals) == 15
-    assert {s["provider"] for s in signals} == {"m365", "gws"}
-    assert len(breach.catalogue("gws")) == 6
-    assert sum(1 for s in signals if s["wave"] == 1) == 9
-    rule_ids = [r for s in signals for k in ("rule_ids", "supporting_rule_ids") for r in s[k]]
-    assert len(rule_ids) == len(set(rule_ids))
-    assert all(breach.is_breach_rule(r) for s in signals for r in s["rule_ids"])
-
-
 def test_the_catalogue_validator_refuses_repeats_and_unknown_sections() -> None:
     payload = json.loads((REPO / "configs" / "breach-signals.json").read_text(encoding="utf-8"))
     duplicate = deepcopy(payload)

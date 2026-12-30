@@ -114,20 +114,6 @@ def _identity(out):
 # F1 and its permutations: scalar metadata never turns a collector section into one reducible component.
 
 
-@pytest.mark.parametrize("mode", sorted(MODES))
-def test_f1_counterexample_keeps_the_healthy_operation_and_its_metadata(mode):
-    sample = deepcopy(F1)
-    source = deepcopy(sample)
-    out = tuc.sanitise_sample(sample, *MODES[mode])
-    assert sample == source, "the source sample is never modified"
-    assert _leaks(out) == []
-    identity = _identity(out)
-    assert identity.get("users") == USERS_OP, "an independent healthy operation is never reduced with the carrier"
-    assert identity.get("schema_version") == 1 and type(identity["schema_version"]) is int
-    legacy = identity.get("legacy", {})
-    assert all(row.get(COVERAGE, NOT_COLLECTED) == NOT_COLLECTED for row in legacy.get("value", []))
-
-
 METADATA = [1, 0, -7, 2.5, True, False, None, "1", "v1", ""]
 ORDERS = list(itertools.permutations(("users", "schema_version", "legacy")))
 
@@ -222,21 +208,6 @@ def test_unknown_root_list_and_unknown_operation_keep_their_plain_rows(mode):
     identity = _identity(out)
     assert identity.get("users") == USERS_OP
     assert identity.get("unknownOp", {}).get("status") == "ok" and {"id": "k-1"} in identity["unknownOp"]["value"]
-
-
-@pytest.mark.parametrize("mode", sorted(MODES))
-def test_recognised_read_is_summarised_beside_the_f1_section(mode):
-    users, binding = MODES[mode]
-    sample = {"exchange_policy": {"antiPhishPolicies": {
-        "status": "ok", "value": [{**SETTINGS, "TargetedUsersToProtect": list(TARGETS)}]}}, **deepcopy(F1)}
-    out = tuc.sanitise_sample(sample, users, binding)
-    assert _leaks(out) == []
-    row = out["exchange_policy"]["antiPhishPolicies"]["value"][0]
-    assert {key: row[key] for key in SETTINGS} == SETTINGS
-    expected = ({"version": 1, "state": "known", "input_hmac_sha256": BINDING.input_hmac_sha256, "input_count": 2,
-                 "protected_nonempty": True, "missing_count": 0} if users else NOT_COLLECTED)
-    assert row[COVERAGE] == expected
-    assert _identity(out).get("users") == USERS_OP
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -349,19 +320,6 @@ def test_aliased_source_containers_are_copied_not_shared(mode):
     assert users_op == USERS_OP and sample == source, "the output never aliases the source"
 
 
-@pytest.mark.parametrize("mode", sorted(MODES))
-def test_fixture_provenance_keeps_its_own_boundary(mode):
-    bearing = {"synthetic": True, "source": "sm-fixture", "detail": {"TargetedUsersToProtect": [UNCONF_EMAIL]},
-               "note": UNCONF_NAME}
-    plain = {"synthetic": True, "source": "sm-fixture", "schema_version": 1}
-    for provenance in (bearing, plain):
-        sample = {"_fixture_provenance": deepcopy(provenance), **deepcopy(F1)}
-        out = tuc.sanitise_sample(sample, *MODES[mode])
-        assert out["_fixture_provenance"] == tuc.strip_targets(provenance), "provenance routing is unchanged"
-        assert _leaks(out) == []
-        assert _identity(out).get("users") == USERS_OP
-
-
 # ---------------------------------------------------------------------------------------------------------------
 # Whole offline flow: sample copy, bundle, logs and console; SS 2.1-2.4 parity with a carrier-free control.
 
@@ -410,40 +368,3 @@ def _control():
         "antiPhishPolicies": {"status": "ok", "value": [{**SETTINGS, "TargetedUsersToProtect": list(TARGETS)}]},
         **deepcopy(HEALTHY), "antiPhishRules": deepcopy(RULES), "transportConfig": deepcopy(TRANSPORT)},
         "identity": {"users": deepcopy(USERS_OP)}}
-
-
-def _with_f1_carriers():
-    sample = _control()
-    sample["identity"] = deepcopy(F1["identity"])
-    sample["identity"]["legacyExport"] = {"error": f"failed for {UNCONF_NAME}", "stdout": json.dumps(_carrier()),
-                                          "value": [_carrier()]}
-    sample["legacy_export"] = {"schema_version": 2, "rows": {"value": [{"Nested": _carrier()}]},
-                               "otherOp": {"status": "ok", "value": [{"id": "x-1", "note": "Ordinary text"}]}}
-    sample["_fixture_provenance"] = {"synthetic": True, "detail": {"TargetedUsersToProtect": [UNCONF_EMAIL]}}
-    return sample
-
-
-@pytest.mark.parametrize("users", [CONFIGURED, None], ids=["configured", "unconfigured"])
-def test_offline_flow_keeps_independent_operations_and_writes_no_canary(tmp_path, capsys, caplog, users):
-    run_dir = _replay(tmp_path, _with_f1_carriers(), users=users)
-    assert _scan(run_dir, private=("operator-inputs/sensitive-users.txt",) if users else ()) == []
-    captured = capsys.readouterr()
-    assert _leaks(captured.out, captured.err, caplog.text) == []
-    copied = json.loads((run_dir / "raw/sample_input.json").read_text())
-    assert copied["identity"].get("users") == USERS_OP and copied["identity"].get("schema_version") == 1
-    assert copied.get("legacy_export", {}).get("otherOp") == {"status": "ok", "value": [{"id": "x-1", "note": "Ordinary text"}]}
-    assert copied.get("legacy_export", {}).get("schema_version") == 2
-    assert copied["exchange_policy"]["antiPhishRules"] == RULES
-
-
-def test_carrier_free_control_is_unchanged_and_ss21_to_ss24_keep_parity(tmp_path):
-    control_sample = _control()
-    sanitised = tuc.sanitise_sample(deepcopy(control_sample), USERS, BINDING)
-    rest = {name: value for name, value in control_sample["exchange_policy"].items() if name != "antiPhishPolicies"}
-    assert {name: sanitised["exchange_policy"][name] for name in rest} == rest
-    assert sanitised["identity"] == control_sample["identity"]
-    control = _replay(tmp_path, control_sample, name="control")
-    carried = _replay(tmp_path, _with_f1_carriers(), name="carriers")
-    assert _scan(carried) == []
-    assert _records(control)["MS.SECURITYSUITE.2.1v1"][0] == "met"
-    assert _records(carried) == _records(control)

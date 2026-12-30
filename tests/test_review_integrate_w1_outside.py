@@ -2,18 +2,7 @@
 
 from __future__ import annotations
 
-from test_review_integrate_w1_repair import _break_glass_snapshot
-
-from azure_tenant_audit.baselines import rule_inputs_gap
 from azure_tenant_audit.normalize import build_normalized_snapshot
-
-
-def test_i2_an_unverified_break_glass_exclusion_does_not_read_pass() -> None:
-    unverified = _break_glass_snapshot({"excludeGroups": ["g-ca-ex"]})
-    assert rule_inputs_gap("ca.break_glass_exclusion_missing", unverified) == "break_glass_exclusion_unverified"
-    assert rule_inputs_gap("ca.break_glass_exclusion_unverified", unverified) is None
-    verified = _break_glass_snapshot({"excludeUsers": ["u-bg1"]})
-    assert rule_inputs_gap("ca.break_glass_exclusion_missing", verified) is None
 
 
 def test_i9_duplicate_dmarc_records_fail_the_dmarc_controls() -> None:

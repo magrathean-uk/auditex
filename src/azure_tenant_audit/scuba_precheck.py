@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+from functools import lru_cache
 from typing import Any
 
 from .collection_markers import NOT_COLLECTED
@@ -19,8 +20,14 @@ def optional_collection_entry() -> dict[str, Any]:
     return catalogue()["optional_collection"]
 
 
+@lru_cache(maxsize=1)
+def _parsed(text: str) -> dict[str, Any]:
+    return json.loads(text)
+
+
 def rule_catalogue() -> dict[str, Any]:
-    return json.loads(open_text_resource("configs/scuba-rule-precheck.json"))
+    """The rows as the file holds them now, parsed again only when its text changed; callers only read them."""
+    return _parsed(open_text_resource("configs/scuba-rule-precheck.json"))
 
 
 def policy_rule(policy_id: str) -> dict[str, Any] | None:

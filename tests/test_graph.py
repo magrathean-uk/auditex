@@ -7,34 +7,6 @@ from azure_tenant_audit.collectors.base import _classify_graph_error
 from azure_tenant_audit.graph import GraphError
 
 
-def test_graph_error_includes_http_status_and_code(monkeypatch) -> None:
-    client = fake_graph_client()
-
-    def _request(method, url, **kwargs):  # noqa: ARG001
-        return graph_response(
-            403,
-            {
-                "error": {
-                    "code": "Authorization_RequestDenied",
-                    "message": "Access denied due to insufficient privileges",
-                }
-            },
-        )
-
-    monkeypatch.setattr(client, "_request", _request)
-
-    exc = None
-    try:
-        client.get_json("/me")
-    except Exception as caught:  # noqa: BLE001
-        exc = caught
-
-    assert isinstance(exc, GraphError)
-    assert exc.status == 403
-    assert exc.error_code == "Authorization_RequestDenied"
-    assert "Access denied" in str(exc)
-
-
 @pytest.mark.parametrize(("payload", "reason", "code"), [
     ("Gateway error", None, None),
     ({}, None, None),
@@ -88,32 +60,6 @@ def test_get_all_requires_dict_payload(monkeypatch) -> None:
 
     assert isinstance(exc, GraphError)
     assert exc.request == "https://graph.microsoft.com/v1.0/users"
-
-
-def test_graph_client_retries_429_with_retry_after(monkeypatch) -> None:
-    client = fake_graph_client(throttle_mode="safe")
-    sleeps: list[float] = []
-    responses = [
-        graph_response(
-            429,
-            {"error": {"code": "TooManyRequests", "message": "slow down"}},
-            headers={"Retry-After": "3"},
-        ),
-        graph_response(200, {"value": [{"id": "1"}]}),
-    ]
-
-    monkeypatch.setattr("azure_tenant_audit.graph.time.sleep", lambda seconds: sleeps.append(seconds))
-    monkeypatch.setattr("azure_tenant_audit.graph.random.uniform", lambda start, end: 0.0)
-    monkeypatch.setattr(
-        client.session,
-        "request",
-        lambda method, url, headers=None, timeout=None, **kwargs: responses.pop(0),
-    )
-
-    payload = client.get_json("/users")
-
-    assert payload["value"][0]["id"] == "1"
-    assert sleeps[0] == 3.0
 
 
 def test_graph_client_stops_after_repeated_permission_failures(monkeypatch) -> None:

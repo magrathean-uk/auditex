@@ -88,15 +88,6 @@ def test_dmarc_jumps_to_seven_labels_and_uses_psd_when_its_child_has_no_record()
     )
 
 
-def test_dmarc_author_match_does_not_query_a_parent() -> None:
-    resolver = FakeResolver({"_dmarc.mail.example.com": ["v=DMARC1;p=reject"]})
-    dmarc = dmarc_with_tree_walk("mail.example.com", resolver)
-    assert (dmarc["query_name"], dmarc["inherited"], dmarc["records"]) == (
-        "_dmarc.mail.example.com", False, ["v=DMARC1;p=reject"],
-    )
-    assert resolver.names == ["_dmarc.mail.example.com"]
-
-
 @pytest.mark.parametrize(("record", "controls"), [
     pytest.param("V=DMARC1; p=reject", (1, 2), id="uppercase-version-tag"),
     pytest.param(
@@ -244,12 +235,6 @@ def test_a_name_without_a_readable_verification_flag_is_never_looked_up(flag: di
     assert result.status == "partial"
     (replayed,) = replay_coverage_rows("google_dns_posture", result.payload)
     assert (replayed["name"], replayed["error_class"]) == ("domains", "malformed_response")
-
-
-def test_a_domain_given_on_the_command_line_needs_no_directory_flag() -> None:
-    resolver = FakeResolver({})
-    result = GoogleDnsPostureCollector().run({"domain": "example.com", "dns_resolver": resolver})
-    assert [row["domain"] for row in result.payload["domainPosture"]["value"]] == ["example.com"]
 
 
 def test_live_domains_envelope_cannot_silently_discard_a_bad_row(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -160,3 +160,14 @@ def certificate_material(_isolate_auditex_secrets):
         expired_thumbprint=expired_cert.fingerprint(hashes.SHA1()).hex().upper(),
         **vars(paths),
     )
+
+
+@pytest.fixture(autouse=True)
+def _no_real_pause_between_collectors(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A live run waits between two collectors. The pause is still decided and logged; only the waiting is left out."""
+    import time
+    from types import SimpleNamespace
+
+    from azure_tenant_audit import cli
+
+    monkeypatch.setattr(cli, "time", SimpleNamespace(time=time.time, sleep=lambda _seconds: None))

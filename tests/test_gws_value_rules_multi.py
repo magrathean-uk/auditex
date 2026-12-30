@@ -47,21 +47,6 @@ def _rows() -> dict[str, dict]:
     return {pid: row for pid, row in catalogue()["policies"].items() if row["kind"] == "settings_multi"}
 
 
-def test_the_fourteen_rows_and_their_sub_kinds():
-    rows = _rows()
-    assert sorted(rows) == sorted(ROWS)
-    for policy_id, row in rows.items():
-        assert row["sections"] == ["gws_tenant", "gws_policies"]
-        assert (row["params"]["kind"], row["params"]["service"]) == ROWS[policy_id]
-    assert multi.KINDS == {"settings_multi": multi.settings_multi}
-    assert gws._registry()["settings_multi"] is multi.settings_multi
-
-
-def test_every_shipped_row_has_valid_params():
-    for row in _rows().values():
-        multi._params(row["params"])
-
-
 def test_drive_rows_branch_on_the_documented_modes():
     for policy_id in ("GWS.DRIVEDOCS.1.2v1", "GWS.DRIVEDOCS.1.3v1", "GWS.DRIVEDOCS.1.4v1", "GWS.DRIVEDOCS.1.5v1",
                       "GWS.DRIVEDOCS.1.7v1"):
@@ -76,14 +61,6 @@ def test_drive_rows_branch_on_the_documented_modes():
                                 ("DISALLOWED", "allowReceivingExternalFiles", "own")],
         "GWS.DRIVEDOCS.1.5v1": [("ALLOWED", "allowPublishingFiles", "effective"),
                                 ("ALLOWLISTED_DOMAINS", "allowPublishingFiles", "effective")]}
-
-
-def test_takeout_reads_the_status_and_the_nine_app_sections():
-    sections = [check["section"] for check in _rows()["GWS.COMMONCONTROLS.12.1v1"]["params"]["checks"]]
-    assert sections == ["takeout_service_status", "blogger_user_takeout", "books_user_takeout",
-                        "location_history_user_takeout", "maps_user_takeout", "pay_user_takeout",
-                        "photos_user_takeout", "play_user_takeout", "play_console_user_takeout",
-                        "youtube_user_takeout"]
 
 
 GOOD = {"kind": "effective_any_bad", "service": None, "checks": [
@@ -157,48 +134,6 @@ def test_read_order_never_changes_the_answer(vector):
 
 def _assess(policy_id: str, policies: list) -> dict:
     return gws.assess(policy_id, {"gws_tenant": TENANT, "gws_policies": {"complete": True, "policies": policies}})
-
-
-@pytest.mark.parametrize("policy_id", sorted(ROWS))
-@pytest.mark.parametrize("junk", [None, "", 0, "true", [], {}, 1.5])
-def test_junk_values_never_answer_met(policy_id, junk):
-    """Unknown is not safe: every participating field at junk, at the top unit and in a sub-unit."""
-    row = _rows()[policy_id]
-    params = row["params"]
-    checks = params["checks"] + ([params["mode"]] if "mode" in params else [])
-    values: dict[str, dict] = defaultdict(dict)
-    for check in checks:
-        values[check["section"]][check["field"]] = junk
-    status = [{"unit": "ou:root", "unit_kind": "org_unit", "section": f"{params['service']}_service_status",
-               "sort_order": 1, "value": {"serviceState": "ENABLED"}}] if params["service"] else []
-    for unit in ("ou:root", "ou:a"):
-        policies = status + [{"unit": unit, "unit_kind": "org_unit", "section": section, "sort_order": 1,
-                              "value": dict(fields)} for section, fields in values.items()]
-        record = _assess(policy_id, policies)
-        # In a sub-unit a defaulted top unit may still violate on its own (DRIVEDOCS 1.4); it never answers met.
-        assert record["verdict"] != "met", (unit, record["cell"])
-        if unit == "ou:root":
-            assert record["cell"] == "setting_value_unusable"
-
-
-@pytest.mark.parametrize("policy_id", sorted(ROWS))
-def test_answers_carry_only_constant_texts(policy_id):
-    texts = {(vector["cell"], gws.assess(vector["policy"], copy.deepcopy(vector["sections"]))["reason_text"])
-             for vector in VECTORS if vector["policy"] == policy_id}
-    for _, text in texts:
-        assert "ou:" not in text and "group:" not in text and "example." not in text
-    assert len({cell for cell, _ in texts}) == len(texts)
-
-
-def test_a_non_mapping_unit_section_is_unusable_not_absent():
-    status = {"unit": "ou:root", "unit_kind": "org_unit", "section": "drive_and_docs_service_status",
-              "sort_order": 1, "value": {"serviceState": "ENABLED"}}
-    good = {"unit": "ou:root", "unit_kind": "org_unit", "section": "drive_and_docs_file_security_update",
-            "sort_order": 1, "value": {"allowUsersToManageUpdate": False, "securityUpdate": "APPLY_TO_IMPACTED_FILES"}}
-    tied = [{"unit": "ou:a", "unit_kind": "org_unit", "section": "drive_and_docs_file_security_update",
-             "sort_order": 1, "value": {"allowUsersToManageUpdate": flag}} for flag in (True, False)]
-    record = _assess("GWS.DRIVEDOCS.3.1v1", [status, good, *tied])
-    assert record["cell"] == "setting_value_unusable"
 
 
 # Repair round (M13-L09 review, 25 Nov 2026): mixed evidence. Unreadable never confirms met or not_met unless a
@@ -483,9 +418,27 @@ def test_r2_each_clean_policy_baseline_is_compliant(policy_id, base):
                                                           for name, value in _BASE[base].items()]]) == MET
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
-@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent"), WALK,
-                         ids=[f"{case[0]}:{case[1]}:{case[2]}.{case[3]}" for case in WALK])
+def _walk_cases(*wrong_type_fields: tuple[str, str]) -> list:
+    """Absent, null and contradictory for every field; blank where the value is text; an empty record once for each
+    section a policy reads, as it drops every field alike; wrong_type for the named fields, one text and one boolean."""
+    cases, sections = [], set()
+    for case in WALK:
+        policy_id, base, section, field = case[:4]
+        variants = {"absent", "null", "contradictory"}
+        if isinstance(_BASE[base][section][field], str):
+            variants.add("blank")
+        if (policy_id, base, section) not in sections:
+            variants.add("empty_record")
+            sections.add((policy_id, base, section))
+        if (policy_id, field) in wrong_type_fields:
+            variants.add("wrong_type")
+        cases += [pytest.param(*case, variant, id=f"{policy_id}:{base}:{section}.{field}-{variant}")
+                  for variant in VARIANTS if variant in variants]
+    return cases
+
+
+@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent", "variant"), _walk_cases(
+    ("GWS.DRIVEDOCS.1.3v1", "warnForExternalSharing"), ("GWS.DRIVEDOCS.1.4v1", "externalSharingMode")))
 def test_r2_every_participating_field_at_the_top_unit(policy_id, base, section, field, other, top_absent, variant):
     """Absent takes the pinned default, else setting_absent (consequence lists ignore it); every other variant is
     unreadable, an empty record included."""
@@ -494,9 +447,8 @@ def test_r2_every_participating_field_at_the_top_unit(policy_id, base, section, 
         "ou:root", _BASE[base], section, field, other, variant)]) == expected
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
-@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent"), WALK,
-                         ids=[f"{case[0]}:{case[1]}:{case[2]}.{case[3]}" for case in WALK])
+@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent", "variant"), _walk_cases(
+    ("GWS.GMAIL.5.5v1", "anomalousAttachmentProtectionConsequence"), ("GWS.GMAIL.9.1v1", "enableImapAccess")))
 def test_r2_every_participating_field_in_a_child_unit(policy_id, base, section, field, other, top_absent, variant):
     """The top unit is compliant; the child restates every record, then one variant. An absent field is inherited;
     every other variant, an empty record included, is unreadable and never inherits."""

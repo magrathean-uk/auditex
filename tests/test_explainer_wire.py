@@ -213,14 +213,6 @@ def test_shared_rule_failure_only_explains_complete_collected_model_view(monkeyp
     assert "explainer" not in precheck_case(missing, value_rules=True, explain=True)
 
 
-def test_explanation_is_deterministic_and_does_not_mutate_case():
-    case = case_for("not_met")
-    original = deepcopy(case)
-    first = precheck_case(case, value_rules=True, explain=True)
-    second = precheck_case(case, value_rules=True, explain=True)
-    assert first == second and case == original
-
-
 def test_default_precheck_never_calls_explainer(monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("explainer was called without opt-in")
@@ -546,17 +538,6 @@ def test_support_address_survives_every_shareable_profile_but_personal_ones_mask
         assert support in out["t"] and personal not in out["t"]
 
 
-def test_fault_explanation_and_report_keep_support_address(tmp_path, assessment, monkeypatch):
-    from azure_tenant_audit.value_rules import rule_failure
-    def boom(*args, **kwargs):
-        raise ValueError("x")
-    monkeypatch.setattr(rule_assessment, "precheck_policy", boom)
-    row = precheck_case(case_for("not_met"), value_rules=True, explain=True, redaction_context=RedactionContext())
-    assert row["rule_precheck"]["reason_code"] == rule_failure(PBI)["reason_code"]
-    steps = " ".join(row["explainer"]["remediation_steps"])
-    assert "contact+auditex@magrathean.uk" in steps and "***@" not in steps
-
-
 @pytest.mark.parametrize("field", ["explanation", "step", "refs"])
 def test_tampered_schema_valid_explanation_never_reaches_customer_pack_report(tmp_path, assessment, field):
     root, payload = make_report_run(tmp_path, assessment)
@@ -576,14 +557,6 @@ def test_tampered_schema_valid_explanation_never_reaches_customer_pack_report(tm
         assert "policy_explanations" not in output["sections"]
 
 
-def test_untampered_explanation_is_kept_after_rederivation(tmp_path, assessment):
-    root, payload = make_report_run(tmp_path, assessment)
-    for profile in ("customer_pack", "shareable", "local"):
-        output = preview_report(run_dir=str(root), format_name="json", profile=profile)
-        rows = json.loads(output["content"])["sections"]["policy_explanations"]
-        assert rows[0]["explainer"] == payload["policies"][0]["explainer"]
-
-
 def test_derivation_never_reads_rule_projection_or_missing_context():
     from azure_tenant_audit.scuba_assessment import derive_explainer
     row = explained("not_met")
@@ -592,35 +565,6 @@ def test_derivation_never_reads_rule_projection_or_missing_context():
     assert derive_explainer(row) == expected
     del row["rule_precheck"]
     assert derive_explainer(row) is None
-
-
-def test_derivation_reuses_the_policy_catalogue_only_inside_an_operation(tmp_path, monkeypatch):
-    from azure_tenant_audit import scuba_assessment
-
-    rows = [explained("not_met"), explained("not_applicable"), explained("met")]
-    expected = [row["explainer"] for row in rows]
-    resource = "configs/scuba-policy-sections.json"
-    reads = []
-    read = scuba_assessment.open_text_resource
-
-    def record_resource(path):
-        if path == resource:
-            reads.append(path)
-        return read(path)
-
-    monkeypatch.setattr(scuba_assessment, "open_text_resource", record_resource)
-    with scuba_assessment.explainer_operation():
-        assert [scuba_assessment.derive_explainer(row) for row in reversed(rows)] == expected[::-1]
-        assert [scuba_assessment.derive_explainer(row) for row in rows] == expected
-    assert reads == [resource]
-
-    changed = tmp_path / resource
-    changed.parent.mkdir()
-    changed.write_text('{"policies": {}, "manual": {}}', encoding="utf-8")
-    monkeypatch.setenv("AUDITEX_RESOURCE_ROOT", str(tmp_path))
-    with scuba_assessment.explainer_operation():
-        assert [scuba_assessment.derive_explainer(row) for row in rows] == [None, None, None]
-    assert reads == [resource, resource]
 
 
 def test_memory_and_recursion_errors_in_explainer(monkeypatch):

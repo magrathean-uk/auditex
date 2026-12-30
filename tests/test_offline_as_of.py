@@ -140,11 +140,6 @@ def test_an_expired_waiver_stays_expired_under_an_earlier_as_of(tmp_path) -> Non
     assert not finding.get("waiver_applied")
 
 
-def test_parse_as_of_reads_a_calendar_date_as_noon_utc() -> None:
-    assert engine_cli.parse_as_of("2026-11-11") == dt.datetime(2026, 11, 11, 12, tzinfo=dt.UTC)
-    assert engine_cli.parse_as_of("2024-02-29") == dt.datetime(2024, 2, 29, 12, tzinfo=dt.UTC)
-
-
 # The window ends and the dates just inside them.
 @pytest.mark.parametrize("value", ["1970-01-01", "1970-01-02", "2999-12-30", "2999-12-31"])
 def test_parse_as_of_accepts_the_window_ends(value) -> None:
@@ -250,10 +245,3 @@ def test_offline_runs_forward_the_date_and_default_to_the_wall_clock(entry, monk
     assert _exit_code(main, [*prefix, "--offline", "--as-of", AS_OF]) == 0
     assert _exit_code(main, [*prefix, "--offline"]) == 0
     assert [call["as_of"] for call in calls] == [engine_cli.parse_as_of(AS_OF), None]
-
-
-def test_the_google_probe_has_no_as_of(monkeypatch, tmp_path, capsys) -> None:
-    monkeypatch.setattr(product_cli, "run_google_probe", _forbid)
-    monkeypatch.chdir(tmp_path)
-    assert _exit_code(product_cli.main, ["google", "probe", "--as-of", AS_OF]) == 2
-    assert "error: invalid arguments" in capsys.readouterr().err

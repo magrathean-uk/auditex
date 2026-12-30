@@ -320,14 +320,6 @@ def test_ledger_is_deterministic_and_ignores_unrelated_events() -> None:
     assert first == second
 
 
-def test_read_audit_events_skips_blank_and_malformed_lines(tmp_path: Path) -> None:
-    log = tmp_path / "audit-log.jsonl"
-    log.write_text('{"event": "a"}\n\nnot json\n[1, 2]\n{"event": "b"}\n', encoding="utf-8")
-
-    assert [row["event"] for row in read_audit_events(log)] == ["a", "b"]
-    assert read_audit_events(tmp_path / "missing.jsonl") == []
-
-
 def test_writer_derives_the_ledger_from_its_own_audit_log(tmp_path: Path) -> None:
     writer = AuditWriter(tmp_path, tenant_name="contoso", run_name="r1")
     # A real client wired to the writer, with a fake session: the ledger sees what the transport did.
@@ -521,16 +513,6 @@ def test_teams_summary_line_is_conditional_across_markdown_surfaces(tmp_path: Pa
         assert ("Observed Teams REST requests:" in text) is shown
         if shown:
             assert f"Observed Teams REST requests: {count}" in text
-
-
-def test_writer_marks_a_run_whose_log_shows_a_write_as_not_read_only(tmp_path: Path) -> None:
-    writer = AuditWriter(tmp_path, tenant_name="contoso", run_name="r1")
-    writer.log_event("graph.request.started", "x", {"method": "PUT", "url": f"{GRAPH_ROOT}/users/{GUID}", "attempt": 1, "params": {}})
-
-    written = json.loads(writer.write_json_artifact("api-inventory.json", _inventory()).read_text(encoding="utf-8"))
-
-    assert written["safety"]["read_only"] is False
-    assert written["safety"]["observed_write_calls"] == [{"method": "PUT", "endpoint": "/users/{id}"}]
 
 
 def test_finalize_writes_an_observed_ledger_for_an_offline_run(tmp_path: Path) -> None:

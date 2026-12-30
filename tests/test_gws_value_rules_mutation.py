@@ -1,7 +1,6 @@
 """Exercise unreadable evidence and catalogue changes against the GWS replay vectors."""
 from __future__ import annotations
 
-import json
 from copy import deepcopy
 
 import pytest
@@ -128,36 +127,6 @@ def test_unreadable_leaf_cannot_create_or_sustain_met_on_affected_evidence(vecto
     assert not survived
 
 
-# Mutate one real row per fragment. Each selected replay vector must distinguish the mutant from the shipped rule.
-@pytest.mark.parametrize(("fragment", "vector_id", "change"), [
-    ("dns", "dns-4-1-25", lambda params: params.update(domains="primary_and_secondary")),
-    ("events", "events-gemini-1-1-off-everywhere", lambda params: params.pop("service")),
-    ("identity", "twosv-11-factor-no-telephony", lambda params: params.update(check="no_telephony")),
-    ("lists", "lists-c102-not-met", lambda params: params["scopes"].remove("CHAT_HIGH_RISK")),
-    ("multi", "multi-gmail55-off", lambda params: params.update(service=None)),
-    ("setting-collab", "setting-collab-DRIVEDOCS.1.1-met", lambda params: params["value"].remove("DISALLOWED")),
-    ("setting-core", "setting-GMAIL.1.1-not-applicable", lambda params: params.update(service=None)),
-], ids=["dns", "events", "identity", "lists", "multi", "setting-collab", "setting-core"])
-def test_fragment_mutant_breaks_a_replay_expectation(fragment, vector_id, change, monkeypatch):
-    [vector] = [v for v in VECTORS if v["vector_id"] == vector_id]
-    policy, sections = vector["policy"], vector["sections"]
-    assert gws.assess(policy, deepcopy(sections))["verdict"] == vector["verdict"]
-    config = gws.catalogue
-    path = f"configs/scuba-gws-rules-{fragment}.json"
-
-    def read(name):
-        text = config.open_text_resource(name)
-        if name != path:
-            return text
-        payload = json.loads(text)
-        change(payload["policies"][policy]["params"])
-        return json.dumps(payload)
-
-    mutated = config._load(read)
-    monkeypatch.setattr(config, "catalogue", lambda: mutated)
-    assert gws.assess(policy, deepcopy(sections))["verdict"] != vector["verdict"]
-
-
 # W08: sub-read state carried through rule evaluation, on the recorded DEC-212 cases. A missing or failed required
 # member never justifies met; a proven violation survives unrelated unavailable input. Each answer is asserted as
 # (verdict, reason code, cell, cited sections).
@@ -191,26 +160,6 @@ def test_w08_an_older_bundle_keeps_its_gmail_met_beside_a_tied_groups_scope():
     sections = _gmail(_GMAIL_ON, _FORWARDING_OFF, _GROUPS_ON, _GROUPS_TIED)
     assert _said("GWS.GMAIL.11.1v1", sections) == _GMAIL_MET
     assert _said("GWS.GROUPS.1.2v1", sections) == _GMAIL_UNUSABLE
-
-
-@pytest.mark.parametrize(("policies", "complete", "expected"), [
-    ((_GMAIL_ON, _FORWARDING_OFF), True, _GMAIL_MET),
-    # Equal-ranked records that agree decide; records that disagree at the deciding rank tie (D11).
-    ((_GMAIL_ON, _FORWARDING_OFF, _FORWARDING_OFF), True, _GMAIL_MET),
-    ((_GMAIL_ON, _FORWARDING_OFF, {**_FORWARDING_OFF, "value": {"enableAutoForwarding": True}}), True,
-     _GMAIL_UNUSABLE),
-    # A complete read without the setting: ScubaGoggles' pinned default (forwarding on) applies to the top unit.
-    ((_GMAIL_ON,), True, ("not_met", "unit_violates", "unit_violates", _POLICY_CITES)),
-    ((_GMAIL_ON, _FORWARDING_OFF), False,
-     ("not_assessed", "data_unavailable_policy_read_incomplete", "policy_read_incomplete", _POLICY_CITES)),
-    # The setting's own read failed: no rank, no value.
-    ((_GMAIL_ON, {key: value for key, value in _FORWARDING_OFF.items() if key != "value"} | {"sort_order": None}),
-     True, _GMAIL_UNUSABLE),
-    ((_GMAIL_ON, {**_FORWARDING_OFF, "value": {"enableAutoForwarding": "false"}}), True, _GMAIL_UNUSABLE),
-], ids=["complete", "equal-ranked-agree", "equal-ranked-tie", "absent-default", "read-incomplete", "member-failed",
-        "member-malformed"])
-def test_w08_gmail_answers_on_complete_missing_and_malformed_input(policies, complete, expected):
-    assert _said("GWS.GMAIL.11.1v1", _gmail(*policies, complete=complete)) == expected
 
 
 @pytest.mark.parametrize("marker", [

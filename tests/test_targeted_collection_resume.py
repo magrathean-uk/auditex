@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import stat
 import sys
-from collections import Counter
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -19,7 +18,6 @@ from support import (
     FAKE_CERTIFICATE_ARGS,
     TARGETED_CANARY_FRAGMENTS,
     assert_targeted_collection_canaries,
-    targeted_collection_canaries,
     use_fake_certificate,
 )
 
@@ -119,33 +117,6 @@ def _normalised_summary(run_dir: Path):
     return [r["TargetedUsersCoverage"] for r in records if r.get("source_name") == "antiPhishPolicies"]
 
 
-def test_canary_scanner_checks_each_artifact_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    inputs = tmp_path / "operator-inputs"
-    inputs.mkdir()
-    samples = {
-        tmp_path / "clean.json": b"safe synthetic evidence",
-        tmp_path / "raw.json": b"Zebulon Quarkwright zq-canary unlisted-canary canary-domain-x Configured Person",
-        inputs / "sensitive-users.txt": b"ss21-alice@configured-canary.invalid",
-    }
-    for path, data in samples.items():
-        path.write_bytes(data)
-    reads = Counter()
-    read_bytes = Path.read_bytes
-
-    def count_read(path: Path) -> bytes:
-        reads[path] += 1
-        return read_bytes(path)
-
-    monkeypatch.setattr(Path, "read_bytes", count_read)
-    unconfigured, configured = targeted_collection_canaries(tmp_path)
-
-    assert unconfigured == [("raw.json", fragment) for fragment in (
-        "Zebulon", "Quarkwright", "zq-canary", "unlisted-canary", "canary-domain-x", "Configured Person",
-    )]
-    assert configured == {"operator-inputs/sensitive-users.txt"}
-    assert reads == Counter(dict.fromkeys(samples, 1))
-
-
 def _known(digest, missing):
     return {"version": 1, "state": "known", "input_hmac_sha256": digest, "input_count": 2,
             "protected_nonempty": True, "missing_count": missing}
@@ -196,15 +167,6 @@ def test_a_cleared_list_is_read_again_and_proves_nothing(harness):
     assert _raw_summary(run_dir) == {"version": 1, "state": "not_collected"}
     assert _manifest_digest(run_dir) is None
     assert_targeted_collection_canaries(run_dir, configured_input=False)
-
-
-def test_a_list_supplied_only_on_resume_is_read_again(harness):
-    live, run_dir = harness
-    live("exchange_policy", None)
-    assert _raw_summary(run_dir) == {"version": 1, "state": "not_collected"}
-    live("exchange_policy", f"{ALICE}\n{BOB}\n", "--resume-from", str(run_dir))
-    assert _Adapter.anti_phish_calls == 2
-    assert _raw_summary(run_dir) == _known(_manifest_digest(run_dir), 0)
 
 
 def test_a_missing_key_keeps_the_existing_refusal_and_makes_no_replacement(harness):

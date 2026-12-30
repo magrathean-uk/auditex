@@ -43,17 +43,3 @@ def unresolved(candidate):
     """True when the desired behaviour does not hold: no expected check fires (wrong) or any check fires (benign)."""
     expected, seen = set(candidate["expected_failure_checks"]), set(candidate["observed_failure_checks"])
     return not (expected & seen) if expected else bool(seen)
-
-
-def tallies(candidates):
-    wrong = [c for c in candidates if c["kind"] == "wrong"]
-    benign = [c for c in candidates if c["kind"] == "benign"]
-    return {"wrong": len(wrong), "benign": len(benign),
-            "wrong_let_through": sum(not c["observed_failure_checks"] for c in wrong),
-            "wrong_without_expected_check": sum(unresolved(c) for c in wrong),
-            "wrong_caught_by_expected_check": sum(not unresolved(c) for c in wrong),
-            "benign_false_alarms": sum(bool(c["observed_failure_checks"]) for c in benign),
-            "benign_false_alarm_ids": sorted(c["id"] for c in benign if c["observed_failure_checks"]),
-            "r_original": {"wrong_let_through": 31, "benign_false_alarms": 4},
-            "r_known_gap_rule": {"wrong_without_expected_check": sum(
-                not (set(c["expected_failure_checks"]) & set(c["r_observed_failure_checks"])) for c in wrong)}}

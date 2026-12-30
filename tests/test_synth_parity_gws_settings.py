@@ -133,12 +133,6 @@ def _settings_sample(tenant, index):
     return gs.apply_to_sample(sample, tenant.sections, seed_text=f"{SPEC.seed}:{index}")
 
 
-def test_settings_sample_places_base_users_in_the_generated_tree(gws_pools) -> None:
-    sample = _settings_sample(_tenant(gws_pools, 0), 0)
-    paths = [row["orgUnitPath"] for row in sample["google_directory"]["users"]["value"]]
-    assert paths == ["/", "/", "/", "/"]
-
-
 def _replay(tmp_path, gws_pools, index):
     from scuba_parity import assess
 

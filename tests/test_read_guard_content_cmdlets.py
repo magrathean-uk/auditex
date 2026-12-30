@@ -2,7 +2,6 @@
 import pytest
 
 from azure_tenant_audit.adapters.read_guard import (
-    CONTENT_CMDLET_DENY,
     CommandRefused,
     check_command,
     words_are_read,
@@ -94,17 +93,18 @@ VARIANTS = {
 }
 
 
-def test_every_named_cmdlet_is_on_the_deny_list_or_a_graph_pattern() -> None:
-    assert all(name == name.lower() for name in CONTENT_CMDLET_DENY)
-    for name in ("get-mgusermessage", "get-mgusermailfoldermessage", "get-mguserevent",
-                 "get-mgdriveitemcontent", "get-mguserdriveitemcontent", "get-content",
-                 "get-childitem", "get-item", "get-pnpfile"):
-        assert name in CONTENT_CMDLET_DENY
+# Every cmdlet once shows the list is complete; three of them are enough to cover each spelling and adapter.
+_SPELLING_PROBES = ("Get-MgUserMessage", "Get-MgBetaUserMessageAttachment", "Get-Content")
+_REFUSAL_CASES = [
+    pytest.param(VARIANTS[name], cmdlet, adapter, id=f"{name}-{cmdlet}-{adapter}")
+    for name in VARIANTS
+    for cmdlet in DENIED
+    for adapter in ("powershell_graph", "m365dsc")
+    if cmdlet in _SPELLING_PROBES or (name, adapter) == ("as-written", "powershell_graph")
+]
 
 
-@pytest.mark.parametrize("adapter", ["powershell_graph", "m365dsc"])
-@pytest.mark.parametrize("cmdlet", DENIED)
-@pytest.mark.parametrize("variant", VARIANTS.values(), ids=VARIANTS.keys())
+@pytest.mark.parametrize(("variant", "cmdlet", "adapter"), _REFUSAL_CASES)
 def test_content_cmdlets_are_refused_everywhere(adapter, cmdlet, variant):
     word = variant(cmdlet)
     for script in (

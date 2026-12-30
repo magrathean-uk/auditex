@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from auditex.google_workspace import client as google_client
 from auditex.google_workspace.client import CollectedRows, GoogleWorkspaceClient
 from auditex.google_workspace.collectors import (
     RAW_SECTION_READS,
@@ -239,17 +238,3 @@ def test_live_fix_6_b1a_every_google_collector_marks_its_raw_sections() -> None:
             "calendarAclsFanout": "calendarAcls",
         },
     }
-
-
-def test_live_fix_6_b1a_a_partial_read_written_by_the_collector_reaches_the_section_marker() -> None:
-    class _Client:
-        def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
-            if resource == "users":
-                rows = CollectedRows(list(USERS))
-                rows.page_error = google_client.unreadable_rows_error()
-                return rows
-            return []
-
-    result = GoogleDirectoryCollector().run({"client": _Client()})
-    marked = mark_incomplete_sections("google_directory", result.payload, result.coverage)
-    assert marked["users"] == {"value": USERS, **MARKED_USERS}

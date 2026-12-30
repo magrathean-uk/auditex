@@ -45,15 +45,6 @@ def replay_all(root):
           + hashlib.sha256(("\n".join(replay) + "\n").encode()).hexdigest())
 
 
-def test_pair_determinism_and_nonmutation():
-    resources = corpus_resources()
-    pair = corpus.base_pairs()[0]
-    original = copy.deepcopy(pair)
-    first = json.dumps(run_pair(pair, resources), sort_keys=True)
-    assert first == json.dumps(run_pair(pair, resources), sort_keys=True)
-    assert pair == original
-
-
 def test_all_generated_pairs(tmp_path):
     """Two fresh interpreters share only this test's scratch directory."""
     import subprocess

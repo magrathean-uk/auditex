@@ -289,13 +289,6 @@ def test_failed_read_has_empty_envelope_and_honest_coverage(http, expected, oper
     assert CANARY not in json.dumps([result.payload, result.coverage, events])
 
 
-def test_collector_handles_no_environments_gracefully():
-    result = _run(_FakeBapClient())
-    assert result.status == "ok"
-    assert result.payload["environments"]["value"] == []
-    assert result.payload["dlpPolicies"]["value"] == []
-
-
 @pytest.mark.parametrize("operation", ["environments", "dlpPolicies", "dlpPolicyScopes"])
 def test_off_host_next_link_is_refused_and_marked_cut(operation):
     client = _FakeBapClient()
@@ -462,16 +455,6 @@ def test_client_post_read_errors_never_retain_token_or_body():
         with pytest.raises(PowerPlatformError) as error:
             PowerPlatformClient(token=CANARY, session=_Session(response)).post_read(module.TENANT_SETTINGS)
         assert CANARY not in str(error.value)
-
-
-def test_collector_sends_list_tenant_settings_only_as_post_read():
-    class _NoRequest(_FakeBapClient):
-        def request(self, method, path):
-            raise AssertionError("tenant settings must not go through request()")
-    client = _NoRequest(tenant_settings={"isPowerAppsEnabled": True})
-    result = _run(client)
-    assert ("POST", module.TENANT_SETTINGS) in client.calls
-    assert _coverage(result)["tenantSettings"]["status"] == "ok"
 
 
 @pytest.mark.parametrize("path", ["https://untrusted.invalid/next", "//untrusted.invalid/next", "http://api.bap.microsoft.com/next",

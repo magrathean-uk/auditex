@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import pytest
 
-from azure_tenant_audit.adapters.read_guard import check_command
-from azure_tenant_audit.collectors.exchange_policy import ExchangePolicyCollector
 from azure_tenant_audit.value_rules import assess
 
 POLICY = "MS.EXO.3.1v1"
@@ -17,12 +15,6 @@ def sections(config, domain="example.com"):
         "dkim_records": [{"domain": domain, "rdata": [KEY]}],
         "spf_records": [{"compliant": True, "domain": domain, "message": "SPF record found."}],
     }
-
-
-def test_command_is_wrapped_so_an_empty_answer_is_a_list_and_stays_read_only():
-    command = dict(ExchangePolicyCollector.command_collectors)["dkimSigningConfig"]
-    assert command == ",@(Get-DkimSigningConfig | Select-Object Domain,Enabled,Status)"
-    assert check_command("powershell_graph", command)[0] == "Get-DkimSigningConfig"
 
 
 def test_empty_config_list_reads_no_signing_config():

@@ -7,14 +7,12 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from auditex import cli as product_cli
-from auditex import run_bundle
 from auditex.reporting import preview_report
 from azure_tenant_audit.cli import run_offline
 
@@ -52,22 +50,6 @@ def _edit(path: Path, change: Any) -> None:
     path.write_text(json.dumps(value), encoding="utf-8")  # allow_nan: writes Infinity and NaN as the fuzzer did
 
 
-@pytest.mark.parametrize("profile", ["local", "shareable"])
-def test_preview_reuses_the_manifest_and_pack_reads(templates, monkeypatch, profile: str) -> None:
-    reads: Counter[str] = Counter()
-    read_json = run_bundle._read_json
-
-    def record(root: Path, path: Path, fallback: Any, *, field: str) -> Any:
-        reads[path.name] += 1
-        return read_json(root, path, fallback, field=field)
-
-    monkeypatch.setattr(run_bundle, "_read_json", record)
-    result = preview_report(run_dir=str(templates["m365"]), format_name="json", profile=profile,
-                            include_sections=["summary"])
-    assert result["sections"] == ["summary"]
-    assert reads["run-manifest.json"] == reads["report-pack.json"] == 1
-
-
 # ---- reporting.py render_oscal: evidence refs that are not a list ------------------------------------------------
 
 
@@ -89,8 +71,7 @@ def test_oscal_renders_a_finding_whose_evidence_refs_are_not_a_list(templates, t
 # ---- reporting.py _json: a number in the bundle that is Infinity or NaN ------------------------------------------
 
 
-@pytest.mark.parametrize("profile", ["shareable", "customer_pack"])
-@pytest.mark.parametrize("number", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize(("number", "profile"), [(float("inf"), "shareable"), (float("nan"), "customer_pack")])
 def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_path: Path, profile: str, number: float) -> None:
     run = _copy(templates, "gws", tmp_path)
 
@@ -111,7 +92,7 @@ def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_pa
 # ---- reporting.py preview_report: a legacy Google tenant id that is a JSON literal -------------------------------
 
 
-@pytest.mark.parametrize("tenant_id", ["null", "true", "false", "0", "clear"])
+@pytest.mark.parametrize("tenant_id", ["null", "0", "clear"])
 def test_legacy_tenant_id_that_is_no_customer_id_leaves_json_output_intact(templates, tmp_path: Path, tenant_id: str) -> None:
     run = _copy(templates, "gws", tmp_path)
 

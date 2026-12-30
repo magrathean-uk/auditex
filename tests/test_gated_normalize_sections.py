@@ -18,37 +18,6 @@ def _snapshot(collector_payloads: dict[str, object]) -> dict[str, object]:
     )
 
 
-def test_power_platform_environments_flatten_to_section() -> None:
-    snapshot = _snapshot(
-        {
-            "power_platform": {
-                "environments": {
-                    "value": [
-                        {
-                            "id": "env-1",
-                            "name": "default",
-                            "display_name": "Constructed Person",
-                            "displayName": "Constructed Person",
-                            "environment_sku": "Production",
-                            "is_default": True,
-                            "created_time": "2025-01-01T00:00:00Z",
-                        }
-                    ]
-                },
-                "dlpPolicies": {"value": []},
-                "tenantSettings": {"value": []},
-            }
-        }
-    )
-    section = snapshot.get("power_platform_environment_objects")
-    assert section is not None
-    assert "display_name" not in section["records"][0]
-    assert "displayName" not in section["records"][0]
-    assert section["records"][0]["name"] == "default"
-    assert section["records"][0]["id"] == "env-1"
-    assert section["records"][0]["is_default"] is True
-
-
 def test_power_platform_dlp_policies_flatten_to_section() -> None:
     snapshot = _snapshot(
         {

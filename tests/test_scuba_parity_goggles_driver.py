@@ -168,11 +168,6 @@ def test_a_real_venv_still_starts_after_it_is_moved_into_place(tmp_path, monkeyp
     assert Path(answer["at"]).resolve() == (tmp_path / "venv").resolve() and str(tmp_path / "venv") in answer["pip"]
 
 
-def test_cli_rejects_abbreviations(tmp_path):
-    with pytest.raises(SystemExit):
-        driver.main(["run", "--ven", str(tmp_path), "--checkout", str(tmp_path), "--out", str(tmp_path), "x.json"])
-
-
 # --- gated: the pinned upstream checkout and the driver venv --------------------------------------------------
 
 

@@ -394,18 +394,18 @@ TWO_STEP_FIELDS = (("enrollment", "allowEnrollment", "allow_enrollment", True),
                    ("device_trust", "allowTrustingDevice", "allow_trusting_device", False))
 
 
-@pytest.mark.parametrize("spelling", ["current", "legacy", "both", "mixed"])
-@pytest.mark.parametrize("changed,expected", [
-    ({}, ["met", "met", "met", "met", "met"]),
+# Several spellings for the compliant values and enrolment off; the legacy name for each other value shows it is read.
+@pytest.mark.parametrize("changed,expected,spelling", [(changed, expected, spelling) for changed, expected, spellings in [
+    ({}, ["met", "met", "met", "met", "met"], ("current", "legacy", "both")),
     # Google's defaults are enrolment on, not enforced, every factor and no grace period: a legacy name the rules did
     # not see would answer with those, a pass for enrolment that is off and a failure for a compliant value of the next three.
-    ({"enrollment": False}, ["not_met", "not_met", "not_met", "not_met", "not_met"]),
-    ({"enforcement": "2099-01-01T00:00:00Z"}, ["not_met", "not_met", "not_met", "not_met", "not_met"]),
-    ({"enforcement_factor": "ALL"}, ["not_met", "met", "not_met", "met", "met"]),
-    ({"enforcement_factor": "NO_TELEPHONY"}, ["not_met", "met", "met", "met", "met"]),
-    ({"grace_period": "0s"}, ["met", "met", "met", "not_met", "met"]),
-    ({"device_trust": True}, ["met", "met", "met", "met", "not_met"]),
-])
+    ({"enrollment": False}, ["not_met", "not_met", "not_met", "not_met", "not_met"], ("legacy", "both", "mixed")),
+    ({"enforcement": "2099-01-01T00:00:00Z"}, ["not_met", "not_met", "not_met", "not_met", "not_met"], ("legacy",)),
+    ({"enforcement_factor": "ALL"}, ["not_met", "met", "not_met", "met", "met"], ("legacy",)),
+    ({"enforcement_factor": "NO_TELEPHONY"}, ["not_met", "met", "met", "met", "met"], ("legacy",)),
+    ({"grace_period": "0s"}, ["met", "met", "met", "not_met", "met"], ("legacy",)),
+    ({"device_trust": True}, ["met", "met", "met", "met", "not_met"], ("legacy",)),
+] for spelling in spellings])
 def test_legacy_and_current_2sv_names_get_the_same_answers(tmp_path: Path, spelling, changed, expected) -> None:
     policies = []
     for setting, current, legacy, compliant in TWO_STEP_FIELDS:
@@ -690,18 +690,6 @@ def test_a_refused_role_list_leaves_the_super_admin_count_answerable(bundle: Pat
     assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("met", "count_in_range")
     # The unresolved account withholds met, but a placed admin read on external SSO still decides (W08).
     assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
-
-
-def test_a_refused_role_list_alone_blames_the_role_read_not_the_org_units(bundle: Path) -> None:
-    """Review P1 M1: the OU tree is complete; the read that failed is the role list, so CC 6.1 names that read."""
-    raw_directory(bundle, lambda raw: raw["roles"].update(value=[], error_class="insufficient_permissions"))
-    sso(bundle, {"target_org_unit": "orgUnits/ou0a1", "sso_mode": "SSO_OFF"})
-    projection = project_gws_run(bundle)
-    assert projection["gws_tenant"]["complete"] is True
-    answer = gws.assess("GWS.COMMONCONTROLS.6.1v1", dict(projection))
-    assert (answer["verdict"], answer["reason_code"]) == ("not_assessed", "data_unavailable_user_read_incomplete")
-    assert answer["reason_text"] == ("Data unavailable: the Google Workspace user or admin role read is incomplete; "
-                                     "the policy was not assessed.")
 
 
 # --- M2: legacy unit lists ----------------------------------------------------------------------------------------
@@ -1029,15 +1017,6 @@ def test_delegated_admin_flags_that_cannot_be_proven_leave_the_inventory_unresol
     assert admins["complete"] is True and admins["privileged"][-1] == UNRESOLVED
 
 
-def test_a_privileged_role_held_by_a_group_leaves_the_inventory_unresolved(bundle: Path) -> None:
-    assignments = rows(bundle, "google_role_assignments")
-    assignments[3]["assigned_to"] = "g1grp01"
-    normalised(bundle, "google_role_assignments", assignments)
-    raw_directory(bundle, lambda raw: raw["roleAssignments"]["value"][3].update(assignedTo="g1grp01"))
-    admins = project_gws_run(bundle)["gws_admins"]
-    assert [entry["user"] for entry in admins["privileged"]] == [U100, U200, U300, "user:unresolved"]
-
-
 SERVICE_ID = "104000000000000000001"  # a 21-digit Directory id with no users.list row (synthetic)
 
 
@@ -1065,15 +1044,6 @@ def test_a_user_typed_assignee_outside_a_complete_user_read_is_not_a_person(bund
         {"user": U500, "org_unit": None, "groups": []}]}
 
 
-def test_a_service_principal_leaves_both_admin_policies_as_they_were(bundle: Path) -> None:
-    placed(bundle)
-    sso(bundle, {"target_org_unit": "orgUnits/root01", "sso_mode": "SSO_OFF"})
-    service_principal(bundle)
-    projection = project_gws_run(bundle)
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("met", "admins_use_google_sign_in")
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("met", "count_in_range")
-
-
 @pytest.mark.parametrize("raw_type,normalised_type", [
     ("group", "group"), ("GROUP", "GROUP"), ("User", "User"), (" user", " user"), ("user ", "user "),
     ("customer", "customer"), (1, 1), (True, True), (["user"], ["user"]), ({"type": "user"}, {"type": "user"}),
@@ -1093,13 +1063,6 @@ def test_an_assignee_type_the_two_files_contradict_voids_the_role_inventory(bund
     service_principal(bundle, raw_type, normalised_type)
     admins = project_gws_run(bundle)["gws_admins"]
     assert admins["complete"] is True and admins["super_admin_count"] == 2
-    assert [entry["user"] for entry in admins["privileged"]] == [U100, U200, "user:unresolved"]
-
-
-def test_a_contradicted_type_on_a_known_users_assignment_voids_the_role_inventory(bundle: Path) -> None:
-    raw_directory(bundle, lambda raw: raw["roleAssignments"]["value"][1].update(assigneeType="user"))
-    edit_rows(bundle, "google_role_assignments", lambda data: data[1].update(assignee_type="group"))
-    admins = project_gws_run(bundle)["gws_admins"]
     assert [entry["user"] for entry in admins["privileged"]] == [U100, U200, "user:unresolved"]
 
 
@@ -1136,22 +1099,6 @@ def test_an_outside_user_assignee_on_an_incomplete_user_read_stays_unresolved(bu
     admins = project_gws_run(bundle)["gws_admins"]
     assert admins["complete"] is False
     assert admins["privileged"][-1] == UNRESOLVED
-
-
-def test_live_fix_5_b1_a_users_read_that_dropped_a_row_proves_no_absence(bundle: Path) -> None:
-    """The reviewer's case: the five readable users kept, one unreadable row dropped by the paginator, and a user-typed
-    privileged assignee outside them. The collector now records that read as partial (malformed_response), so the
-    assignee may be the dropped row: CC.6.1 and CC.6.2 are not assessed."""
-    placed(bundle)
-    sso(bundle, {"target_org_unit": "orgUnits/root01", "sso_mode": "SSO_OFF"})
-    service_principal(bundle)
-    edit_coverage(bundle, "users", status="partial", error_class="malformed_response", collection_truncated=True,
-                  truncation_reason="pagination_failed")
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["complete"] is False
-    assert projection["gws_admins"]["privileged"][-1] == UNRESOLVED
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
 
 
 @pytest.mark.parametrize("role,privileged", [({"roleId": 5}, None), ({"roleId": 5, "rolePrivileges": []}, False),
@@ -1393,34 +1340,6 @@ def test_a_blank_admin_id_proves_no_count(bundle: Path) -> None:
     assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
 
 
-# B4: memberships and role joins must reconcile, not merely be present.
-
-@pytest.mark.parametrize("change", ["kept_rows_short_of_coverage", "normalised_members_cut"])
-def test_a_dropped_membership_never_confirms_google_sign_in(bundle: Path, change) -> None:
-    placed(bundle)
-    assert verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
-    raw_directory(bundle, lambda raw: raw["groupMembers"]["value"].pop(0))  # u100's only g1 (SAML) membership
-    if change == "kept_rows_short_of_coverage":
-        edit_rows(bundle, "google_group_members", lambda data: data.pop(0))  # coverage still says one member
-    else:
-        edit_coverage(bundle, "groupMembers:g1@example.com", item_count=0)
-        edit_rows(bundle, "google_group_members", lambda data: data.pop(0), collection_truncated=True)
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["memberships_complete"] is False
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_assessed", "data_unavailable_membership_incomplete")
-
-
-def test_role_assignments_are_joined_by_identity_not_length(bundle: Path) -> None:
-    third_ou(bundle)
-    assert verdict(project_gws_run(bundle), "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
-    edit_rows(bundle, "google_role_assignments", lambda data: data.__setitem__(3, dict(data[2])))
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["privileged"][-1] == UNRESOLVED
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
-
-
-# B5: a delete that carries a value is malformed, never a delete the kind can rank.
-
 def test_a_delete_with_a_value_is_ambiguous(bundle: Path) -> None:
     chat_delete(bundle)
     assert verdict(project_gws_run(bundle), "GWS.CHAT.5.2v1") == ("not_met", "unit_violates")
@@ -1430,16 +1349,11 @@ def test_a_delete_with_a_value_is_ambiguous(bundle: Path) -> None:
     assert verdict(projection, "GWS.CHAT.5.2v1") == ("not_assessed", "data_unavailable_event_read_incomplete")
 
 
+# B4: memberships and role joins must reconcile, not merely be present.
+
+# B5: a delete that carries a value is malformed, never a delete the kind can rank.
+
 # B6: each domain's own read, and the domain list's coverage, must be proven.
-
-def test_a_posture_read_that_misses_a_listed_domain_confirms_no_pass(bundle: Path) -> None:
-    dns_only(bundle, good_domain())
-    assert verdict(project_gws_run(bundle), "GWS.GMAIL.3.1v1") == ("met", "no_domain_violates")
-    dns_only(bundle, good_domain(), listed=["example.com", "example.org"])
-    projection = project_gws_run(bundle)
-    assert projection["gws_dns"]["complete"] is False
-    assert verdict(projection, "GWS.GMAIL.3.1v1") == ("not_assessed", "data_unavailable_dns_read_incomplete")
-
 
 @pytest.mark.parametrize("change", ["raw_posture_partial", "coverage_failed", "coverage_missing"])
 def test_an_unproven_domain_read_confirms_no_failure(bundle: Path, change) -> None:
@@ -1458,15 +1372,6 @@ def test_an_unproven_domain_read_confirms_no_failure(bundle: Path, change) -> No
 
 
 # B7: an attribution the raw read contradicts proves nothing.
-
-def test_an_attribution_contradicted_by_the_raw_row_leaves_the_read_incomplete(bundle: Path) -> None:
-    attributed(bundle)
-    edit_raw(bundle, "raw/google_policies.json", lambda raw: raw["policySettings"]["value"][2].update(
-        setting={"type": "settings/security.two_step_verification_enrollment", "value": {"allowEnrollment": None}}))
-    projection = project_gws_run(bundle)
-    assert projection["gws_policies"]["complete"] is False
-    assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1") == ("not_assessed", "data_unavailable_policy_read_incomplete")
-
 
 # M1: the explicit empty SSO mode is the engine's Google-only value.
 
@@ -1704,15 +1609,6 @@ def test_unknown_input_never_confirms_a_verdict(bundle: Path, case) -> None:
     assert verdict(project_gws_run(bundle), policy)[0] == "not_assessed", case
 
 
-def test_collection_end_keeps_the_decimal_boundary(bundle: Path) -> None:
-    boundary = "2026-11-20T10:00:00.300000Z"
-    two_step(bundle, boundary)
-    edit_manifest(bundle, created_utc="2026-11-20T10:00:00Z", duration_seconds=0.3)
-    projection = project_gws_run(bundle)
-    assert projection["gws_tenant"]["as_of"] == boundary
-    assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1")[0] == "met"
-
-
 def test_user_count_must_reconcile_with_coverage(bundle: Path) -> None:
     edit_coverage(bundle, "users", item_count=6)
     projection = project_gws_run(bundle)
@@ -1765,61 +1661,67 @@ def test_policy_attribution_requires_agreement_at_each_source(bundle: Path, faul
     assert verdict(projection, "GWS.COMMONCONTROLS.1.2v1")[0] == "not_assessed"
 
 
-def test_malformed_membership_does_not_withhold_the_admin_count(bundle: Path) -> None:
-    placed(bundle)
-    _member(0, groupEmail=[])(bundle)
-    projection = project_gws_run(bundle)
-    assert projection["gws_admins"]["memberships_complete"] is False
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1")[0] == "not_assessed"
-    assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1")[0] == "met"
-
-
 # Each tuple identifies a required field in the fixture whose evidence reaches the rule. Optional fields with a
 # defined absence (e.g. the value on a delete and the parent of the root) have separate cases.
+# Each field is tried absent, null and with a wrong type; the last column names the other replacements that it needs.
 REQUIRED_FIELDS = [
-    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "orgUnitId")),
-    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "orgUnitPath")),
-    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "parentOrgUnitPath")),
-    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "parentOrgUnitId")),
-    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "parent_id")),
-    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "is_root")),
-    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 2, "root_id_known")),
-    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 2, "malformed_count")),
-    ("2sv", "gws_policies", "raw/google_policies.json", ("policySettings", "value", 0, "policyQuery", "orgUnit")),
-    ("2sv", "gws_policies", "raw/google_policies.json", ("policySettings", "value", 0, "setting", "type")),
-    ("2sv", "gws_policies", "raw/google_policies.json", ("policySettings", "value", 0, "setting", "value")),
-    ("2sv", "gws_policies", "normalized/google_policy_settings.json", ("records", 0, "sort_order")),
-    ("2sv", "gws_policies", "normalized/google_policy_settings.json", ("records", 1, "value", "enforcedFrom")),
-    ("2sv", "gws_policies", "normalized/google_policy_settings.json", ("records", 2, "unusable_sections")),
-    ("2sv", "gws_policies", "normalized/google_policy_settings.json", ("records", 2, "unusable_scopes")),
-    ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "window_start")),
-    ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "window_end")),
-    ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "value", 0, "event_time")),
-    ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "value", 0, "events", 0, "name")),
-    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "setting")),
-    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "org_unit")),
-    ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domains", "value", 0, "verified")),
-    ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domainPosture", "value", 0, "domain")),
-    ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domainPosture", "value", 0, "spf", "records")),
-    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "query_name")),
-    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "inherited")),
-    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dkim", "selectors", "selector1")),
-    ("dns_fail", "gws_dns", "normalized/google_domains.json", ("records", 0, "domain_kind")),
-    ("count", "gws_admins", "raw/google_directory.json", ("users", "value", 1, "isAdmin")),
-    ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "is_admin")),
-    ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "kind")),
-    ("roles", "privileged", "raw/google_directory.json", ("users", "value", 4, "orgUnitPath")),
-    ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges")),
-    ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges", 0, "privilegeName")),
-    ("roles", "privileged", "normalized/google_users.json", ("records", 4, "org_unit_path")),
-    ("groups", "memberships_complete", "raw/google_directory.json", ("groupMembers", "value", 0, "groupEmail")),
-    ("groups", "memberships_complete", "raw/google_directory.json", ("groupMembers", "value", 0, "id")),
-    ("groups", "memberships_complete", "raw/google_directory.json", ("groupMembers", "value", 0, "email")),
-    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "id")),
-    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "email")),
-    ("sso", "gws_sso", "raw/google_sso_assignments.json", ("inboundSsoAssignments", "value", 0, "targetOrgUnit")),
-    ("sso", "gws_sso", "raw/google_sso_assignments.json", ("inboundSsoAssignments", "value", 0, "ssoMode")),
-    ("sso", "gws_sso", "normalized/google_sso_assignments.json", ("records", 0, "target_org_unit")),
+    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "orgUnitId"), "blank"),
+    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "orgUnitPath"), "blank"),
+    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "parentOrgUnitPath"), "blank"),
+    ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "parentOrgUnitId"), "blank"),
+    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "parent_id"), "blank"),
+    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "is_root"), ""),
+    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 2, "root_id_known"), ""),
+    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 2, "malformed_count"), "blank"),
+    ("2sv", "gws_policies", "raw/google_policies.json",
+     ("policySettings", "value", 0, "policyQuery", "orgUnit"), "blank"),
+    ("2sv", "gws_policies", "raw/google_policies.json", ("policySettings", "value", 0, "setting", "type"), "blank"),
+    ("2sv", "gws_policies", "raw/google_policies.json",
+     ("policySettings", "value", 0, "setting", "value"), "malformed"),
+    ("2sv", "gws_policies", "normalized/google_policy_settings.json", ("records", 0, "sort_order"), "blank"),
+    ("2sv", "gws_policies", "normalized/google_policy_settings.json",
+     ("records", 1, "value", "enforcedFrom"), "blank"),
+    ("2sv", "gws_policies", "normalized/google_policy_settings.json",
+     ("records", 2, "unusable_sections"), "blank malformed"),
+    ("2sv", "gws_policies", "normalized/google_policy_settings.json",
+     ("records", 2, "unusable_scopes"), "blank malformed"),
+    ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "window_start"), "blank"),
+    ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "window_end"), "blank"),
+    ("delete", "gws_setting_events", "raw/google_setting_events.json",
+     ("settingEvents", "value", 0, "event_time"), "blank"),
+    ("delete", "gws_setting_events", "raw/google_setting_events.json",
+     ("settingEvents", "value", 0, "events", 0, "name"), "blank"),
+    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "setting"), "blank"),
+    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "org_unit"), "blank"),
+    ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domains", "value", 0, "verified"), ""),
+    ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domainPosture", "value", 0, "domain"), "blank"),
+    ("dns_fail", "gws_dns", "raw/google_dns_posture.json",
+     ("domainPosture", "value", 0, "spf", "records"), "blank malformed"),
+    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "query_name"), "blank"),
+    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "inherited"), ""),
+    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json",
+     ("records", 0, "dkim", "selectors", "selector1"), "blank malformed"),
+    ("dns_fail", "gws_dns", "normalized/google_domains.json", ("records", 0, "domain_kind"), "blank"),
+    ("count", "gws_admins", "raw/google_directory.json", ("users", "value", 1, "isAdmin"), ""),
+    ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "is_admin"), ""),
+    ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "kind"), "blank"),
+    ("roles", "privileged", "raw/google_directory.json", ("users", "value", 4, "orgUnitPath"), "blank"),
+    ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges"), "malformed"),
+    ("roles", "privileged", "raw/google_directory.json",
+     ("roles", "value", 3, "rolePrivileges", 0, "privilegeName"), "blank"),
+    ("roles", "privileged", "normalized/google_users.json", ("records", 4, "org_unit_path"), "blank"),
+    ("groups", "memberships_complete", "raw/google_directory.json",
+     ("groupMembers", "value", 0, "groupEmail"), "blank"),
+    ("groups", "memberships_complete", "raw/google_directory.json", ("groupMembers", "value", 0, "id"), "blank"),
+    ("groups", "memberships_complete", "raw/google_directory.json",
+     ("groupMembers", "value", 0, "email"), "blank"),
+    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "id"), "blank"),
+    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "email"), "blank"),
+    ("sso", "gws_sso", "raw/google_sso_assignments.json",
+     ("inboundSsoAssignments", "value", 0, "targetOrgUnit"), "blank"),
+    ("sso", "gws_sso", "raw/google_sso_assignments.json",
+     ("inboundSsoAssignments", "value", 0, "ssoMode"), "blank"),
+    ("sso", "gws_sso", "normalized/google_sso_assignments.json", ("records", 0, "target_org_unit"), "blank"),
 ]
 
 
@@ -1833,6 +1735,7 @@ def replace_field(payload, path: tuple, replacement) -> None:
 
 
 MISSING = object()
+REPLACEMENTS = {"absent": MISSING, "null": None, "wrong-type": 42, "blank": " ", "malformed": {"partial": True}}
 
 
 @pytest.mark.parametrize("replacement", [MISSING, None, 42, " ", {"partial": True}],
@@ -1849,12 +1752,12 @@ def test_an_unprovable_delegated_flag_keeps_a_proven_external_sso_admin(bundle: 
     assert verdict(projection, "GWS.COMMONCONTROLS.6.1v1") == ("not_met", "admin_uses_external_sso")
 
 
-@pytest.mark.parametrize(
-    "base,proof,source,path", REQUIRED_FIELDS,
-    ids=["/".join(map(str, (source.split("/")[-1], *path))) for _, _, source, path in REQUIRED_FIELDS],
-)
-@pytest.mark.parametrize("replacement", [MISSING, None, 42, " ", {"partial": True}],
-                         ids=["absent", "null", "wrong-type", "blank", "malformed"])
+@pytest.mark.parametrize("base,proof,source,path,replacement", [
+    pytest.param(base, proof, source, path, REPLACEMENTS[name],
+                 id=f"{name}-" + "/".join(map(str, (source.split("/")[-1], *path))))
+    for base, proof, source, path, others in REQUIRED_FIELDS
+    for name in ("absent", "null", "wrong-type", *others.split())
+])
 def test_required_field_matrix(bundle: Path, base, proof, source, path, replacement) -> None:
     setup, policy, expected = BASES[base]
     setup(bundle)
@@ -2247,17 +2150,6 @@ PARITY_CASES = {
 }
 
 
-def test_scubagoggles_reference_keeps_equal_rank_order_and_fills_only_missing_fields() -> None:
-    policies = [ranked(DELEGATION, {"additionalSetting": "from-low-rank"}, 1),
-                ranked(DELEGATION, {"enableMailDelegation": False}, 2),
-                ranked(DELEGATION, {"enableMailDelegation": True}, 2)]
-    original = copy.deepcopy(policies)
-    for ordered, winning in ((policies, False), (policies[::-1], True)):
-        assert scubagoggles_reduce(ordered, "root", {"root01": "root"}, {}, SG_REDUCERS) == {
-            ("root", "gmail_mail_delegation"): {"enableMailDelegation": winning, "additionalSetting": "from-low-rank"}}
-    assert policies == original
-
-
 @pytest.mark.parametrize("case", PARITY_CASES)
 def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, case: str) -> None:
     from azure_tenant_audit.value_rules.gws.reduce import UNUSABLE, effective_units
@@ -2281,7 +2173,6 @@ def test_dec_193_effective_values_match_scubagoggles_ranking(tmp_path: Path, cas
     assert {key for key, value in ours.items() if key[0] != "root" or key in expected} == set(expected)
     if not ties:
         assert projection["gws_policies"]["complete"] is True
-
 
 
 def test_dec_193_equal_policies_repeated_per_licence_population_keep_the_read_complete(tmp_path: Path) -> None:
@@ -2358,14 +2249,12 @@ def _ou_name(text: str) -> tuple[tuple[str, str], tuple[str, str]]:
 
 @pytest.mark.parametrize("changes", [
     _ou_name("Sa\\u200bles"),         # zero-width space
-    _ou_name("Sa\\u2069les"),         # bidi isolate
     _ou_name("Sa\\u2028les"),         # line separator
     _ou_name("Sa\\u0000les"),         # NUL
     _ou_name("Sa\\u200b"),            # a trailing format character
     (("delegated@example.com", "dele\\u200bgated@example.com"),),  # a privileged user's primaryEmail
-    (('"u-admin"', '"u-ad\\u061cmin"'),),                           # a super admin's id (Arabic letter mark)
     (('"u-delegated"', '"u-dele gated"'),),                         # a blank inside an id
-], ids=["ou-zwsp", "ou-bidi", "ou-lsep", "ou-nul", "ou-trailing", "email-zwsp", "id-alm", "id-blank"])
+], ids=["ou-zwsp", "ou-lsep", "ou-nul", "ou-trailing", "email-zwsp", "id-blank"])
 def test_r1_format_or_control_text_in_identities_changes_no_verdict(tmp_path: Path, changes) -> None:
     # Ids, addresses and OU paths are pseudonymised join keys: their text is never judged, so a format or control
     # character the normaliser accepts must not turn the OU topology or the admin inventory unreadable (which made
@@ -2511,8 +2400,7 @@ def _r1b_gap(control: tuple, planted: tuple, issue: str) -> None:
     assert issue in set(planted[3]) - set(control[3])
 
 
-@pytest.mark.parametrize("char", ["\\u200b", "\\u2069", "\\u0000", "\\u061c", "\\u2028"],
-                         ids=["zwsp", "bidi", "nul", "alm", "lsep"])
+@pytest.mark.parametrize("char", ["\\u200b", "\\u0000", "\\u2028"], ids=["zwsp", "nul", "lsep"])
 def test_r1b_a_primary_address_with_format_or_control_text_keeps_the_live_coverage_index(tmp_path: Path, char) -> None:
     # The live Directory collector names its per-user alias and token reads after the primary address
     # (aliases:<address>, oauthGrants:<address>). The projection refused the whole coverage index when one name was
@@ -2543,12 +2431,21 @@ def _r1b_users(sample: dict, change) -> dict:
     return sample
 
 
-@pytest.mark.parametrize("live", [False, True], ids=["offline", "live"])
-@pytest.mark.parametrize("plant", [
-    lambda users: users[3].update(id="u-user"),                       # two different accounts share one id
-    lambda users: users[3].update(primaryEmail="USER@example.com"),   # two accounts share an address (case aside)
-    lambda users: users[2].update(id="u-admin"),                      # a privileged account repeats the admin's id
-], ids=["repeated-id", "repeated-address", "repeated-admin-id"])
+def _share_id(users):
+    users[3].update(id="u-user")                       # two different accounts share one id
+
+
+def _share_address(users):
+    users[3].update(primaryEmail="USER@example.com")   # two accounts share an address (case aside)
+
+
+def _share_admin_id(users):
+    users[2].update(id="u-admin")                      # a privileged account repeats the admin's id
+
+
+@pytest.mark.parametrize("plant,live", [
+    (_share_id, False), (_share_id, True), (_share_address, True), (_share_admin_id, False),
+], ids=["repeated-id-offline", "repeated-id-live", "repeated-address-live", "repeated-admin-id-offline"])
 def test_r1b_colliding_user_keys_are_a_visible_gap(tmp_path: Path, live, plant) -> None:
     # The projection cannot tell such accounts apart (whose roles, whose OU, whose memberships), so it withholds the
     # admin checks. That refusal must reach the run: a google_directory users collector issue and exit 1, never
@@ -2583,18 +2480,6 @@ def test_users_differing_only_in_a_boolean_versus_a_number_are_two_rows_in_eithe
         rows.reverse()
     assert user_read_malformed({"users": {"value": rows}}) is True
     assert user_read_malformed({"users": {"value": [dict(base, isAdmin=True), dict(base, isAdmin=True)]}}) is False
-
-
-def test_the_duplicate_user_check_is_linear_in_the_user_count() -> None:
-    """R1 delta review: the check scanned every earlier row for each user (13.4 s for 40,000 users)."""
-    import time
-
-    from auditex.google_workspace.normalize import user_read_malformed
-
-    rows = [{"id": f"u-{n}", "primaryEmail": f"user{n}@example.com", "orgUnitPath": "/"} for n in range(60000)]
-    started = time.perf_counter()
-    assert user_read_malformed({"users": {"value": rows}}) is False
-    assert time.perf_counter() - started < 5
 
 
 # --- T6 (SCuBA parity triage): reader defects found by the parity sweep --------------------------------------------

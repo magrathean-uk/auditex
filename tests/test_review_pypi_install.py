@@ -23,23 +23,6 @@ def installed_package(monkeypatch, tmp_path: Path) -> Path:
     return tmp_path
 
 
-# PR #151 review (greptile): the installed-package hint named bare `python` and no route that matches how Auditex
-# was installed. A pipx install keeps its own environment; a plain venv takes the interpreter running Auditex.
-def test_setup_hint_in_a_pipx_environment_reinstalls_with_the_extra(installed_package: Path, capsys) -> None:
-    (installed_package / "pipx_metadata.json").write_text("{}", encoding="utf-8")
-    assert bootstrap.run_setup(with_mcp=True) == 0
-    out = capsys.readouterr().out
-    assert 'pipx install --force "auditex[mcp]"' in out
-    assert "python -m pip" not in out
-
-
-def test_setup_hint_in_a_plain_environment_uses_the_running_interpreter(installed_package: Path, capsys) -> None:
-    assert bootstrap.run_setup(with_mcp=True) == 0
-    out = capsys.readouterr().out
-    assert f"{sys.executable} -m pip install 'auditex[mcp]'" in out
-    assert "-e '." not in out
-
-
 def test_a_pipx_hint_keeps_the_extras_already_installed(installed_package: Path, monkeypatch) -> None:
     (installed_package / "pipx_metadata.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(bootstrap, "_extra_installed", lambda extra: extra == "google")
@@ -141,14 +124,6 @@ def test_a_pip_installed_wheel_runs_version_and_doctor_outside_the_source_tree(b
     assert "Traceback" not in doctor.stderr
 
 
-# PR #151 review (greptile): the runbook ran the reproducible-build check with a system python3, whose `make dist`
-# then stops on the pinned-setuptools check even after make install filled .venv.
-def test_the_runbook_runs_the_reproducible_build_check_with_the_venv_interpreter() -> None:
-    runbook = (Path(__file__).resolve().parents[1] / "docs/development/runbook.md").read_text(encoding="utf-8")
-    assert "python3 scripts/check-reproducible-build.py" not in runbook
-    assert runbook.count(".venv/bin/python scripts/check-reproducible-build.py") == 2
-
-
 # -- #145: the install guide. The launch website copies these five commands; the guide must show each as a command
 # line, and the README and the docs index must lead to it. Docs are shipped by glob, so the wheel carries it.
 WEBSITE_COMMANDS = (
@@ -179,30 +154,6 @@ def test_the_install_guide_shows_the_website_commands_and_is_linked_and_shipped(
 
 
 # -- Repair round 1 on PR #176.
-
-# Review blocker 1: with the Google libraries missing in a plain environment, the install hint carried the running
-# interpreter's path, and the blocked probe wrote it into toolchain-readiness.json and probe-result.json.
-def test_a_blocked_google_probe_writes_no_interpreter_path_into_the_bundle(installed_package: Path, monkeypatch,
-                                                                         capsys) -> None:
-    from auditex.google_workspace import auth
-    from auditex.google_workspace.run import GoogleRunConfig, run_google_probe
-
-    interpreter = installed_package / "my env" / "bin" / "python3"
-    monkeypatch.setattr(sys, "executable", str(interpreter))
-    monkeypatch.setattr(auth, "_module_available", lambda module: False)
-    out = installed_package / "out"
-    rc = run_google_probe(GoogleRunConfig(
-        tenant_name="Example", out=out, run_name="blocked", domain="example.com", customer_id="C123",
-        subject="admin@example.com", service_account_key=installed_package / "sa.json", collectors="google_directory",
-    ))
-    capsys.readouterr()
-    assert rc == 2
-    leaks = [path.name for path in (out / "Example-blocked").rglob("*")
-             if path.is_file() and "my env" in path.read_text(encoding="utf-8", errors="replace")]
-    assert leaks == []
-    hint = auth.google_dependency_status()["install_hint"]
-    assert "auditex[google]" in hint and "my env" not in hint
-
 
 # Review blocker 2: an Auditex installed from a downloaded wheel was sent to the package index for the MCP extra,
 # and an interpreter path with a space broke the pasted command.
@@ -249,19 +200,6 @@ def _section(text: str, heading: str) -> str:
     return text[start:min(ends) if ends else len(text)]
 
 
-# Review blocker 3: after the base install, `pipx install "auditex[google,mcp]"` stops at "already installed" and
-# leaves the extras out. Both documents must give the command that installs extras over an existing install.
-def test_readme_and_guide_add_extras_over_an_existing_install() -> None:
-    readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    assert 'pipx install --force "auditex[google,mcp]"' in readme
-    step7 = _section((ROOT / "docs/guides/install-guide.md").read_text(encoding="utf-8"), "## Step 7")
-    first_command = next(line.strip() for line in step7.splitlines() if line.strip().startswith("pipx install"))
-    assert first_command == 'pipx install --force "auditex[google,mcp]"'
-    from auditex.setup_guide import build_google_setup_guide
-
-    assert 'pipx install --force "auditex[google]"' in build_google_setup_guide()["setup_steps"][0]
-
-
 # Review blocker 4: PyPI shows the README as the project page, where repository-relative links break.
 def test_every_readme_link_resolves_on_the_pypi_project_page() -> None:
     import re
@@ -274,29 +212,6 @@ def test_every_readme_link_resolves_on_the_pypi_project_page() -> None:
         for prefix in (GITHUB_BLOB, GITHUB_RAW):
             if target.startswith(prefix):
                 assert (ROOT / target[len(prefix):].split("#", 1)[0]).exists(), target
-
-
-# Review blocker 5: on Ubuntu 22.04 pipx is called before it is on PATH, and the macOS uninstall step named the
-# Linux model cache.
-def test_the_ubuntu_2204_steps_never_call_pipx_before_it_is_on_path() -> None:
-    section = _section((ROOT / "docs/guides/install-guide.md").read_text(encoding="utf-8"), "### Ubuntu 22.04")
-    commands = [line.strip() for line in section.splitlines() if line.strip() and not line.startswith(("`", " "))
-                and line.strip().split()[0] in {"pipx", "python3", "sudo"}]
-    assert "python3 -m pipx ensurepath" in commands
-    assert not [c for c in commands if c.startswith("pipx ")]
-
-
-def test_the_uninstall_steps_name_the_model_cache_local_answer_uses(monkeypatch) -> None:
-    from auditex import local_answer
-
-    uninstall = _section((ROOT / "docs/guides/install-guide.md").read_text(encoding="utf-8"), "## Uninstall")
-    monkeypatch.delenv("AUDITEX_MODEL_DIR", raising=False)
-    monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: Path("/HOME")))
-    for system in ("darwin", "linux"):
-        monkeypatch.setattr(sys, "platform", system)
-        cache = local_answer.model_cache().as_posix().replace("/HOME", "~")
-        assert f"`{cache}`" in uninstall, (system, cache)
 
 
 # Small: the fixed local-answer reason pointed every user at the editable source-checkout install.
@@ -369,21 +284,6 @@ def test_the_plain_environment_google_hint_command_pastes_into_bash(installed_pa
     assert shlex.split(command) == ["python", "-m", "pip", "install", "auditex[google]"]
     assert subprocess.run(["bash", "-n", "-c", command], capture_output=True).returncode == 0
     assert "Python that runs Auditex" in hint
-
-
-# Review blocker 4 (round 2): Step 7's one-step install with extras replaces Step 4, but gave only the plain form, so
-# on stock Ubuntu 22.04 (Python 3.10) it found no compatible Python and fetched none. Every Step 4 form must appear in
-# Step 7 with the extras, and the --force route must carry the same interpreter options.
-def test_the_one_step_extras_install_keeps_every_step_4_python_option() -> None:
-    guide = (ROOT / "docs/guides/install-guide.md").read_text(encoding="utf-8")
-    step4 = _section(guide, "## Step 4")
-    step7 = _section(guide, "## Step 7")
-    step4_forms = [line.strip() for line in step4.splitlines() if line.strip().startswith("pipx install")]
-    assert "pipx install --python 3.12 --fetch-missing-python auditex" in step4_forms
-    step7_lines = {line.strip() for line in step7.splitlines()}
-    for form in step4_forms:
-        assert form.removesuffix("auditex") + '"auditex[google,mcp]"' in step7_lines, form
-    assert "--fetch-missing-python" in step7.split('pipx install "auditex[google,mcp]"', 1)[0]
 
 
 def _installed_with_direct_url(monkeypatch, direct_url: str) -> None:

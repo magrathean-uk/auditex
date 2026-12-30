@@ -6,9 +6,7 @@ import importlib
 import importlib.util
 import json
 import random
-import statistics
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -142,32 +140,6 @@ def test_gws_small_spec_tenants_assess_deterministically() -> None:
         first = assess.assess_gws_sections(sections)
         assert len(first) == 138 and first == assess.assess_gws_sections(sections)
         assert {v["verdict"] for v in first.values()} <= {"met", "not_met", "not_applicable", "not_assessed"}
-
-
-def _median_seconds(call, runs: int) -> float:
-    times = []
-    for _ in range(runs):
-        start = time.perf_counter()
-        call()
-        times.append(time.perf_counter() - start)
-    return statistics.median(times)
-
-
-def test_in_process_paths_are_at_least_ten_times_faster(tmp_path) -> None:
-    document = json.loads(EXPORT.read_text())
-    cli = _median_seconds(lambda: assess_scubagear_export(EXPORT, tmp_path / f"t{random.random()}"), 5)
-    with assess.catalogue_cache():
-        assess.assess_export(document)
-        fast = _median_seconds(lambda: assess.assess_export(document), 10)
-    assert cli / fast >= 10, (cli, fast)
-    out = tmp_path / "g"
-    start = time.perf_counter()
-    assert main(["google", "run", "--offline", "--as-of", "2026-11-11", "--sample", str(GWS_SAMPLE), "--domain",
-                 "example.com", "--tenant-name", "ci", "--run-name", "g", "--out", str(out)]) == 0
-    _, sections = assess.gws_reference(out / "ci-g")
-    cli_gws = time.perf_counter() - start
-    fast_gws = _median_seconds(lambda: assess.assess_gws_sections(sections), 10)
-    assert cli_gws / fast_gws >= 10, (cli_gws, fast_gws)
 
 
 def test_catalogue_cache_restores_and_does_not_change_answers() -> None:

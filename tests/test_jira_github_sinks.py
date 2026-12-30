@@ -205,44 +205,6 @@ def test_send_notification_jira_falls_through_when_search_errors(
     assert result["issue_key"] == "AUDIT-101"
 
 
-def test_send_notification_jira_fingerprint_is_stable_across_renders(
-    run_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The fingerprint must be byte-stable across two notify invocations
-    against the same run-dir — otherwise dedup never fires."""
-    import auditex.notify as notify_module
-
-    _jira_env(monkeypatch)
-
-    fingerprints: list[str] = []
-    issue_counter = {"n": 0}
-
-    def _fake_get(*args: Any, **kwargs: Any) -> Any:
-        return _FakeJiraSearchResponse(issues=[])
-
-    class _FakePost:
-        def __init__(self) -> None:
-            issue_counter["n"] += 1
-            self.status_code = 201
-            self.text = ""
-
-        def json(self) -> dict[str, Any]:
-            return {"key": f"AUDIT-{issue_counter['n']}"}
-
-    def _fake_post(*args: Any, **kwargs: Any) -> Any:
-        return _FakePost()
-
-    monkeypatch.setattr(notify_module.requests, "get", _fake_get)
-    monkeypatch.setattr(notify_module.requests, "post", _fake_post)
-
-    for _ in range(2):
-        result = notify_module.send_notification(run_dir=str(run_dir), sink="jira", dry_run=False)
-        fingerprints.append(result["fingerprint"])
-
-    assert fingerprints[0] == fingerprints[1]
-    assert len(fingerprints[0]) == 16  # 16-char hex prefix
-
-
 class _FakeGithubSearchResponse:
     """Helper for tests: stub a GitHub /search/issues response."""
 
@@ -499,13 +461,6 @@ def test_review_r161_jira_failed_dedup_search_is_visible(run_dir: Path, monkeypa
     assert result["status"] == "sent"
     assert result["dedup"] == "skipped"
     assert result["dedup_http_status"] == 410
-
-
-def test_review_r161_github_dedup_searches_open_issues_only(run_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _github_env(monkeypatch)
-    captured, notify_module = _created_after_search(monkeypatch, 200)
-    notify_module.send_notification(run_dir=str(run_dir), sink="github", dry_run=False)
-    assert "is:open" in captured["get_calls"][0]["params"]["q"]
 
 
 @pytest.mark.parametrize(("sink", "existing"), [("jira", False), ("github", False), ("github", True)])

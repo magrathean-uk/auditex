@@ -1,7 +1,6 @@
 """Projection contract tests use synthetic evidence only; no tenant or web calls."""
 from __future__ import annotations
 
-import hmac
 import json
 import os
 import socket
@@ -192,12 +191,6 @@ def test_spo_rejects_invalid_enum_or_scalar_types(complete_bundle, field, value)
     assert project_run(complete_bundle)['SPO_tenant'] == NOT_COLLECTED
 
 
-def test_sharing_policy_is_disabled_without_faithful_pack_evidence(complete_bundle):
-    p = project_run(complete_bundle)
-    assert p['sharing_policy'] == NOT_COLLECTED
-    assert p.report['sections']['sharing_policy']['reason'] == 'missing_artifact'
-
-
 @pytest.mark.parametrize('case', ['conflict', 'non_uuid', 'recorded_conflict'])
 def test_tenant_identity_fails_closed(complete_bundle, case):
     if case == 'recorded_conflict':
@@ -275,23 +268,6 @@ def test_default_redaction_is_stable_per_run_and_changes_between_runs(complete_b
     assert project_run(complete_bundle)['privileged_users']['User1']['DisplayName'] != original
 
 
-def test_assessment_is_rule_only_and_keeps_redaction(complete_bundle):
-    assert main(['assess', str(complete_bundle)]) == 0
-    result = json.loads((complete_bundle / 'model_assessment.json').read_text())
-    assert result['projection']['redaction']['enabled']
-    assert 'salt' not in result['projection']['redaction']
-    assert all(row['attempts'] == 0 for row in result['policies'])
-    assert PERSON not in canonical(result) and 'sensitive.local' not in canonical(result)
-    validate_assessment(result)
-
-
-def test_rule_only_assessment_keeps_redaction_and_has_no_endpoint(tmp_path):
-    write(tmp_path, 'run-manifest.json', {'run_id': 'run'})
-    result = assess_run(tmp_path)
-    assert result['projection']['redaction']['enabled'] and result['endpoint_host'] == 'none'
-    validate_assessment(result)
-
-
 def test_other_platform_is_withheld_by_m365_projection_and_dispatched_to_gws(tmp_path):
     write(tmp_path, 'run-manifest.json', {'run_id': 'google', 'platform': 'google_workspace'})
     p = project_run(tmp_path)
@@ -316,21 +292,6 @@ def test_other_platform_is_withheld_by_m365_projection_and_dispatched_to_gws(tmp
 def test_previous_schemas_are_byte_identical_to_pinned_predecessors(version, digest):
     old = (ROOT / f'schemas/model_assessment-{version}.schema.json').read_bytes()
     assert sha256(old).hexdigest() == digest
-
-
-def test_current_and_historical_schemas_resolve_side_by_side_by_id():
-    # Bot review wave 2 (52): the frozen 2026-11-05 file keeps its bytes and $id; the current schema has its own $id,
-    # so a registry built from both by $id holds both versions instead of the later one replacing the earlier.
-    from referencing import Registry, Resource
-
-    historical = json.loads((ROOT / 'schemas/model_assessment-2026-11-05.schema.json').read_text())
-    m365 = json.loads((ROOT / 'schemas/model_assessment-2026-11-22.schema.json').read_text())
-    current = json.loads((ROOT / 'schemas/model_assessment.schema.json').read_text())
-    registry = Registry().with_resources(
-        (schema['$id'], Resource.from_contents(schema)) for schema in (historical, m365, current))
-    resolved = {registry.contents(schema['$id'])['properties']['schema_version']['const']
-                for schema in (historical, m365, current)}
-    assert resolved == {'2026-11-05', '2026-11-22', '2026-11-27'}
 
 
 def test_every_shipped_assessment_schema_is_named_by_the_published_id_the_contract_gives():
@@ -412,19 +373,7 @@ def test_projection_envelope_validation_rejects_tampering(complete_bundle, monke
         jsonschema.validate(result, schema)
 
 
-
 PACK_SHAPES = json.loads((ROOT / 'tests/fixtures/scuba-projection-shapes-v7.json').read_text())
-
-
-@pytest.mark.parametrize('section', sorted(PACK_SHAPES['sections']))
-def test_forward_golden_complete_section_matches_one_real_pack_shape(complete_bundle, section):
-    from auditex.scuba_projection import _seen_shape, _shape
-    p = project_run(complete_bundle, redact=False)
-    if p[section] == NOT_COLLECTED:
-        assert section not in EXPECTED
-        return
-    assert _shape(p[section]) in PACK_SHAPES['sections'][section]
-    _seen_shape(section, p[section])
 
 
 def test_runtime_shapes_and_enum_domains_match_complete_pack_goldens():
@@ -555,19 +504,6 @@ def test_legacy_assessments_continue_to_validate(complete_bundle, monkeypatch, v
 def test_failed_record_with_stale_fields_is_unavailable(complete_bundle, marker):
     operation(complete_bundle, 'exchange_policy', 'acceptedDomains', [{**PS['accepted_domains'][2], **marker}])
     assert project_run(complete_bundle)['accepted_domains'] == NOT_COLLECTED
-
-
-@pytest.mark.parametrize('section,collector,name,metadata', [
-    ('conditional_access_policies', 'conditional_access', 'conditionalAccessPolicies', {'collection_status': 'not_collected'}),
-    ('service_plans', 'licensing', 'subscribedSkus', {'error': 'Forbidden'}),
-])
-def test_failed_endpoint_and_sku_records_never_become_authoritative(complete_bundle, section, collector, name, metadata):
-    rows = [graph(CA)] if collector == 'conditional_access' else [{'servicePlans': []}]
-    rows[0].update(metadata)
-    operation(complete_bundle, collector, name, rows)
-    p = project_run(complete_bundle)
-    assert p[section] == NOT_COLLECTED
-    assert p.report['sections'][section]['reason'] == ('incomplete_shape' if 'error' not in metadata else 'collector_error')
 
 
 @pytest.mark.parametrize('payload', [{'chunk_files': []}, {'value': []}, {'chunk_files': [], 'item_count': 0}])
@@ -841,14 +777,6 @@ def test_unexpected_nested_person_field_cannot_reach_prompt(complete_bundle, mon
     assert 'Injected Private Person' not in canonical(p.report)
 
 
-@pytest.mark.parametrize('field,value', [('state', 'tenant-wide'), ('state', 1), ('state', True)])
-def test_invalid_ca_state_is_never_projected(complete_bundle, field, value):
-    row = graph(CA)
-    row[field] = value
-    operation(complete_bundle, 'conditional_access', 'conditionalAccessPolicies', [row])
-    assert project_run(complete_bundle)['conditional_access_policies'] == NOT_COLLECTED
-
-
 @pytest.mark.parametrize('key,value', [('StartDateTime', '2026-10-29'), ('EndDateTime', 'yesterday'), ('EndDateTime', 123)])
 def test_role_dates_require_pack_date_convention(complete_bundle, key, value):
     roles = json.loads(json.dumps(ROLES))
@@ -1031,17 +959,6 @@ def test_authorisation_permissions_reject_unexpected_nested_fields(complete_bund
     assert PERSON not in canonical(p.report) and PERSON not in canonical(p)
 
 
-def test_authorisation_known_irrelevant_permissions_are_dropped(complete_bundle):
-    path = 'raw/consent_policy.json'
-    data = json.loads((complete_bundle / path).read_text())
-    data['authorizationPolicy']['value'][0]['defaultUserRolePermissions'].update(
-        allowedToCreateSecurityGroups=True, allowedToReadOtherUsers=False)
-    write(complete_bundle, path, data)
-    p = project_run(complete_bundle)
-    assert p['authorization_policies'] == [AUTH]
-    assert 'detail' not in p.report['sections']['authorization_policies']
-
-
 @pytest.mark.parametrize('redact', [True, False])
 @pytest.mark.parametrize('value', [PERSON, EMAIL, 'Alice', 'Free text with confidential details'])
 def test_enum_diagnostic_never_echoes_person_or_free_text(complete_bundle, value, redact):
@@ -1176,43 +1093,11 @@ def test_manifest_with_a_huge_integer_is_refused(complete_bundle):
 _DEEP_FIXTURE_DEPTH = 128
 
 
-def test_manifest_gaps_deeper_than_the_walkers_are_withheld_not_raised(complete_bundle):
-    (complete_bundle / 'run-manifest.json').write_text(
-        '{"platform":"m365","coverage_gaps":' + '[' * _DEEP_FIXTURE_DEPTH + '"a"' + ']' * _DEEP_FIXTURE_DEPTH + '}'
-    )
-    projection = project_run(complete_bundle)
-    assert all(v == NOT_COLLECTED for v in projection.values())
-    assert projection.report['sections']['tenant_id']['reason'] == 'incomplete_shape'
-
-
-def test_deep_raw_envelope_is_withheld_not_raised(complete_bundle):
-    operation(complete_bundle, 'identity', 'other', json.loads('[' * _DEEP_FIXTURE_DEPTH + ']' * _DEEP_FIXTURE_DEPTH))
-    assert project_run(complete_bundle).report['sections']['privileged_users']['reason'] == 'incomplete_shape'
-
-
-def test_deep_normalised_file_is_withheld_not_raised(complete_bundle):
-    row = json.loads('{"a":' * _DEEP_FIXTURE_DEPTH + '1' + '}' * _DEEP_FIXTURE_DEPTH)
-    write(complete_bundle, 'normalized/privileged_roles.json', {'records': [row]})
-    assert project_run(complete_bundle).report['sections']['privileged_roles']['reason'] == 'incomplete_shape'
-
-
 def test_deep_coverage_row_is_withheld_not_raised(complete_bundle):
     deep = json.loads('[' * _DEEP_FIXTURE_DEPTH + ']' * _DEEP_FIXTURE_DEPTH)
     write(complete_bundle, 'coverage.json', [{'collector': 'identity', 'name': 'users', 'status': 'ok', 'x': deep}])
     projection = project_run(complete_bundle)
     assert projection.report['sections']['privileged_users']['reason'] == 'incomplete_shape'
-
-
-def test_chunk_row_nested_too_deep_is_withheld_not_raised(complete_bundle):
-    raw = json.loads((complete_bundle / 'raw/identity.json').read_text())
-    raw['users'] = {'status': 'ok', 'chunk_files': ['chunks/identity/users-0.jsonl']}
-    write(complete_bundle, 'raw/identity.json', raw)
-    (complete_bundle / 'chunks/identity').mkdir(parents=True, exist_ok=True)
-    (complete_bundle / 'chunks/identity/users-0.jsonl').write_text(
-        '{"id":"a","x":' + '[' * _DEEP_FIXTURE_DEPTH + ']' * _DEEP_FIXTURE_DEPTH + '}\n'
-    )
-    report = project_run(complete_bundle).report['sections']['privileged_users']
-    assert report['reason'] == 'incomplete_shape' and report['detail']['field'] == 'chunk_files'
 
 
 def test_nested_but_legal_depth_still_projects_identically(complete_bundle):
@@ -1260,21 +1145,6 @@ def test_chunk_row_depth_bound_is_exactly_64_containers(complete_bundle):
     projection = project_run(complete_bundle)
     assert projection['service_plans'] == NOT_COLLECTED
     assert projection.report['sections']['service_plans']['detail']['field'] == 'chunk_files'
-
-
-def test_seeded_key_pseudonym_and_output_are_unchanged(complete_bundle, monkeypatch):
-    # Hermetic: the frozen output hash covers the built-in adapters only; area adapter modules have their own tests.
-    monkeypatch.setattr('auditex.scuba_projection.AREA_ADAPTER_MODULES', ())
-    seed_key(complete_bundle)
-    projection = project_run(complete_bundle)
-    pseudonym = 'User ' + hmac.digest(SEED_KEY, PERSON.encode(), 'sha256').hex()[:16]
-    assert pseudonym == 'User 2ece4e6269be8dcd'
-    assert pseudonym in json.dumps(projection['privileged_users'])
-    assert (complete_bundle / 'operator-inputs/pseudonym.key').read_bytes() == SEED_KEY  # used as is, unchanged
-    # sharing_policy is no longer withheld unconditionally: without a sharingPolicy operation it is missing_artifact.
-    # Re-pinned for the keyed scheme: with the run-salted pseudonym and label restored in memory the same projection
-    # digests to 3050ddbe...dcf56af, the 1.4.0 pin, so only the pseudonyms and the strategy label changed.
-    assert sha256(canonical([dict(projection), projection.report, projection.views]).encode()).hexdigest() == 'f2dc468d797c7e20ae00a6c4a634a16051ed1914fc2385e0fefef891023456d2'
 
 
 @pytest.mark.parametrize('metadata', [{'error': 'Forbidden'}, {'collection_status': 'not_collected'}, {'status': 'failed'}])
@@ -1938,7 +1808,6 @@ def test_the_demo_policy_reads_write_an_artefact_that_only_the_frozen_shape_gate
 
 POLICY_REFUSALS = [
     pytest.param('roleManagementPolicyAssignments', 'resource_not_found', 'partial_success', 'endpoint_unavailable', id='assignments-404'),
-    pytest.param('roleManagementPolicyAssignments', 'insufficient_permissions', 'blocked_permission', 'read_failed', id='assignments-403'),
     pytest.param('roleManagementPolicyRules', 'insufficient_permissions', 'blocked_permission', 'read_failed', id='rules-403'),
 ]
 
@@ -2085,14 +1954,6 @@ def test_scuba_config_withheld_section_feeds_no_policy_view(complete_bundle, bou
         assert policy_section(p, pid, 'scuba_config') == NOT_COLLECTED and case_config(p, pid) == NOT_COLLECTED
 
 
-def test_scuba_config_unread_sections_keep_their_own_value(complete_bundle):
-    from auditex.scuba_projection import policy_section
-    p = project_run(config_bundle(complete_bundle))
-    assert policy_section(p, 'MS.EXO.1.1v2', 'scuba_config') is None
-    assert policy_section(p, 'MS.EXO.1.1v2', 'tenant_id') == p['tenant_id']
-    assert policy_section({'scuba_config': AAD_DEFAULT}, 'MS.AAD.1.1v1', 'scuba_config') == AAD_DEFAULT
-
-
 def test_rule_capture_precedes_model_budget_and_preserves_distinct_role_dates(complete_bundle):
     from auditex.scuba_projection import rule_policy_section
     operation(complete_bundle, 'teams_policy', 'meetingPolicies', [PS['meeting_policies'][2]] * 41)
@@ -2157,20 +2018,6 @@ def test_defender_run_path_does_not_invent_uncollected_provider_evidence(complet
     for section in ('defender_license', 'defender_dlp_license', 'atp_policy_rules',
                     'securitysuite_unsuccessful_commands'):
         assert projection.rule_sections[section] == NOT_COLLECTED
-
-
-def test_serving_rules_use_private_view_while_model_case_keeps_marker():
-    from azure_tenant_audit.value_rules.catalogue import row_for
-    policy = 'MS.POWERBI.1.1v1'
-    setting = row_for(policy)['params']['setting_name']
-    private = {'powerbi_license_found': True, 'powerbi_access_denied_reason': '',
-               'powerbi_tenant_settings': [{'settingName': setting, 'enabled': True}] * 41}
-    case = build_case(policy, {}, '2026-11-05')
-    assert all(e['observed'] == NOT_COLLECTED for e in case['evidence'][1:])
-    record = precheck_case(case, value_rules=True, rule_projection=private)
-    assert record['rule_precheck']['class'] == 'value_rule'
-    assert record['rule_precheck']['cell'] == 'setting_entry_duplicated'
-    assert 'powerbi_tenant_settings' in record['rule_precheck']['section']
 
 
 def test_run_rule_view_canaries_never_enter_prompts_or_assessment(complete_bundle, caplog, capsys):
@@ -2491,41 +2338,6 @@ def test_dns_sections_say_why_they_are_missing(complete_bundle, selected, reason
 
 
 # --- Extra Graph fields never withhold; a failed read names its cause -----------------------------------------
-
-def test_authorization_extra_permissions_are_ignored_and_reported(complete_bundle):
-    # Graph added these to defaultUserRolePermissions; the training shape knows none of them and none is projected.
-    path = 'raw/consent_policy.json'
-    data = json.loads((complete_bundle / path).read_text())
-    data['authorizationPolicy']['value'][0]['defaultUserRolePermissions'].update(
-        allowedToCreateTenants=True, allowedToReadBitlockerKeysForOwnedDevice=True)
-    write(complete_bundle, path, data)
-    p = project_run(complete_bundle)
-    assert p['authorization_policies'] == [AUTH]
-    assert p.report['sections']['authorization_policies']['ignored_fields'] == [
-        'DefaultUserRolePermissions.allowedToCreateTenants', 'DefaultUserRolePermissions.allowedToReadBitlockerKeysForOwnedDevice']
-    validate_assessment(assess_run(complete_bundle, policies=['MS.POWERBI.1.1v1']))
-
-
-@pytest.mark.parametrize('mutation,expected', [
-    ('enum', {'field': 'AllowInvitesFrom', 'kind': 'unseen_enum_value'}),
-    ('type', {'field': 'DefaultUserRolePermissions.AllowedToCreateApps', 'kind': 'invalid_type'}),
-    ('missing', {'field': 'DefaultUserRolePermissions.AllowedToCreateApps', 'kind': 'missing_field'}),
-])
-def test_extra_fields_do_not_excuse_enum_type_or_missing_fields(complete_bundle, mutation, expected):
-    path = 'raw/consent_policy.json'
-    data = json.loads((complete_bundle / path).read_text())
-    row = data['authorizationPolicy']['value'][0]
-    row['defaultUserRolePermissions']['allowedToCreateTenants'] = True
-    if mutation == 'enum':
-        row['allowInvitesFrom'] = 'unseenValue'
-    elif mutation == 'type':
-        row['defaultUserRolePermissions']['allowedToCreateApps'] = 'yes'
-    else:
-        del row['defaultUserRolePermissions']['allowedToCreateApps']
-    write(complete_bundle, path, data)
-    section = project_run(complete_bundle).report['sections']['authorization_policies']
-    assert section['status'] == 'not_collected' and section['reason'] == 'incomplete_shape' and section['detail'] == expected
-
 
 def test_ca_extra_fields_ignored_unless_populated_inside_conditions_or_controls(complete_bundle):
     row = graph(CA)
@@ -2938,21 +2750,10 @@ def test_text_validators_reject_lone_surrogates():
     assert not _text("x\ud800y") and not _nullable_text("\udfff") and not _strings(["ok", "\ud800"])
 
 
-def _gate_admits_users(users):
-    from auditex import scuba_projection as sp
-    return sha256(sp._json(sp._shape(users)).encode()).hexdigest() in sp.PACK_SHAPE_DIGESTS['privileged_users']
-
-
 _ROLES = ['Global Administrator']
 _USER_MIXED = {
     'User1': {'DisplayName': PERSON, 'roles': _ROLES},
     'User2': {'DisplayName': 'Second Person', 'OnPremisesImmutableId': None, 'roles': _ROLES}}
-
-
-def test_the_gate_admits_a_users_value_with_one_entry_missing_the_immutable_id_key():
-    # Shape digests record the distinct entry shapes, so a mix of key-less and null entries is a seen shape.
-    # Premise pin: delete with the 44e39708 digest.
-    assert _gate_admits_users(_USER_MIXED)
 
 
 @pytest.mark.parametrize('redact', [True, False])

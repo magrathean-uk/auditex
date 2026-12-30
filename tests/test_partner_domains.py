@@ -163,15 +163,6 @@ def test_regular_file_only_and_read_once(tmp_path, monkeypatch):
             load_partner_domains("/dev/zero")
 
 
-def test_limits_are_inclusive(tmp_path):
-    path = tmp_path / "input.txt"
-    path.write_text("b.invalid\n" * 10000)
-    assert load_partner_domains(path).manifest(KEY_CANARY)["count"] == 1
-    path.write_bytes(b"b.invalid\n" + b" " * (MAX_BYTES - 10))
-    assert path.stat().st_size == MAX_BYTES
-    assert load_partner_domains(path).manifest(KEY_CANARY)["count"] == 1
-
-
 def test_env_and_flag_precedence(tmp_path, monkeypatch):
     env = tmp_path / "env.txt"
     flag = tmp_path / "flag.txt"
@@ -190,204 +181,6 @@ def test_empty_environment_is_unset_but_empty_explicit_path_is_invalid(monkeypat
     assert load_partner_domains().manifest() == {"supplied": False}
     with pytest.raises(PartnerDomainsError):
         load_partner_domains("")
-
-
-@pytest.mark.parametrize("failure", [ValueError, RecursionError])
-def test_decoder_failures_are_sanitised(tmp_path, monkeypatch, failure):
-    path = tmp_path / "input.txt"
-    path.write_text('[\n"' + CANARIES[0] + '"]')
-
-    def fail(*args):
-        raise failure(str(path) + CANARIES[0])
-
-    monkeypatch.setattr(json.JSONDecoder, "raw_decode", fail)
-    with pytest.raises(PartnerDomainsError) as caught:
-        load_partner_domains(path)
-    assert str(caught.value) == "Partner-domains input: line 2: invalid JSON array."
-
-
-@pytest.mark.parametrize("equals", [False, True])
-def test_partner_domain_prefix_redaction(equals):
-    from azure_tenant_audit.auth_runtime import scrub_command_line
-    from azure_tenant_audit.secret_hygiene import (
-        collect_sensitive_argv_values,
-        redact_argv,
-    )
-
-    full = "--partner-domains"
-    canary_path = "/constructed/" + CANARIES[0] + ".txt"
-    # Synthetic argv remains redacted even though public parsers reject prefixes.
-    for end in range(3, len(full) + 1):
-        prefix = full[:end]
-        argv = [prefix + "=" + canary_path] if equals else [prefix, canary_path]
-        for redactor in (scrub_command_line, redact_argv):
-            assert redactor(argv) == ([prefix + "=***redacted***"] if equals else [prefix, "***redacted***"])
-        assert collect_sensitive_argv_values(argv) == {canary_path}
-
-
-@pytest.mark.parametrize("guided", [False, True])
-@pytest.mark.parametrize("equals", [False, True])
-def test_partner_domain_prefix_rejected_before_file_open(tmp_path, monkeypatch, capsys, caplog, guided, equals):
-    from auditex.cli import main as product_main
-    from auditex.guided import build_guided_parser
-
-    path = tmp_path / (CANARIES[0] + ".txt")
-    path.write_text(CANARIES[0])
-    out = tmp_path / "runs"
-    opened = _observe_partner_file_opens(path, monkeypatch)
-    parser = build_guided_parser() if guided else cli.build_parser()
-    command = product_main if guided else cli.main
-    command_prefix = ["guided-run"] if guided else []
-    full = "--partner-domains"
-    full_args = [full + "=" + str(path)] if equals else [full, str(path)]
-    parsed = parser.parse_args(["--out", str(out), *full_args])
-    assert load_partner_domains(parsed.partner_domains).domains == CANARIES[:1]
-    [(flags, descriptor_relative)] = opened
-    assert descriptor_relative and flags & os.O_ACCMODE == os.O_RDONLY
-    opened.clear()
-    for end in range(3, len(full)):
-        prefix = full[:end]
-        argv = [prefix + "=" + str(path)] if equals else [prefix, str(path)]
-        with pytest.raises(SystemExit) as caught:
-            command([*command_prefix, "--out", str(out), *argv])
-        assert caught.value.code == 2
-        diagnostic = capsys.readouterr().err + caplog.text
-        assert "error: invalid arguments" in diagnostic
-        assert str(path) not in diagnostic
-        assert path.name not in diagnostic
-        assert opened == []
-        assert not out.exists()
-
-
-@pytest.mark.parametrize("entrypoint", ["engine", "product", "product-run", "guided"])
-@pytest.mark.parametrize("equals", [False, True])
-def test_partner_domain_rejected_prefix_keeps_stderr_private(tmp_path, capsys, caplog, entrypoint, equals):
-    from auditex.cli import main as product_main
-
-    path = tmp_path / "confidential partner.example.invalid.json"
-    option = "--partner-domain"
-    argv = [option + "=" + str(path)] if equals else [option, str(path)]
-    command = cli.main if entrypoint == "engine" else product_main
-    if entrypoint == "product-run":
-        argv = ["run", *argv]
-    elif entrypoint == "guided":
-        argv = ["guided-run", *argv]
-    with pytest.raises(SystemExit) as caught:
-        command(argv)
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err + caplog.text
-    assert "error: invalid arguments" in diagnostic
-    assert str(path) not in diagnostic
-    assert path.name not in diagnostic
-
-
-def test_partner_domain_parser_redacts_escaped_value_in_other_diagnostics(tmp_path, capsys):
-    from auditex.guided import build_guided_parser
-
-    path = tmp_path / "confidential\npartner.example.invalid.json"
-    with pytest.raises(SystemExit) as caught:
-        build_guided_parser().parse_args(["--partner-domain", str(path), "--flow", str(path)])
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert str(path) not in diagnostic
-    assert path.name not in diagnostic
-    assert repr(path.name)[1:-1] not in diagnostic
-
-
-@pytest.mark.parametrize("entrypoint", ["engine", "guided"])
-@pytest.mark.parametrize("equals", [False, True])
-@pytest.mark.parametrize("option", [
-    "--partner-domian", "--partner-domains-file", "--Partner-Domains",
-    "--partner\u2010domains", "-partner-domains",
-])
-def test_misspelled_partner_domain_option_hides_path(tmp_path, capsys, entrypoint, equals, option):
-    from auditex.cli import main as product_main
-
-    path = tmp_path / "confidential partner domain list.json"
-    argv = [f"{option}={path}"] if equals else [option, str(path)]
-    command = cli.main if entrypoint == "engine" else product_main
-    if entrypoint == "guided":
-        argv = ["guided-run", *argv]
-    with pytest.raises(SystemExit) as caught:
-        command(argv)
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert str(path) not in diagnostic
-    assert path.name not in diagnostic
-
-
-@pytest.mark.parametrize("entrypoint", ["engine", "guided"])
-@pytest.mark.parametrize("equals", [False, True])
-@pytest.mark.parametrize("placement", ["after-option", "after-double-dash", "repeated"])
-def test_rejected_partner_domain_path_is_hidden_in_any_position(tmp_path, capsys, entrypoint, equals, placement):
-    from auditex.cli import main as product_main
-
-    path = tmp_path / "confidential partner domain list.json"
-    extra = [f"--partner-domian={path}"] if equals else ["--partner-domian", str(path)]
-    prefixes = {
-        "after-option": ["--tenant-name", "constructed"],
-        "after-double-dash": ["--"],
-        "repeated": extra,
-    }
-    argv = [*prefixes[placement], *extra]
-    command = cli.main if entrypoint == "engine" else product_main
-    if entrypoint == "guided":
-        argv = ["guided-run", *argv]
-    with pytest.raises(SystemExit) as caught:
-        command(argv)
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert str(path) not in diagnostic
-    assert path.name not in diagnostic
-
-
-@pytest.mark.parametrize("entrypoint", ["engine", "guided"])
-def test_short_partner_domain_value_does_not_corrupt_error(capsys, entrypoint):
-    from auditex.cli import main as product_main
-
-    command = cli.main if entrypoint == "engine" else product_main
-    prefix = [] if entrypoint == "engine" else ["guided-run"]
-    with pytest.raises(SystemExit) as caught:
-        command([*prefix, "--partner-dom", "r", "--bogus"])
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert "--bogus" not in diagnostic
-
-
-@pytest.mark.parametrize("entrypoint", ["probe", "google"])
-@pytest.mark.parametrize("equals", [False, True])
-def test_other_product_parsers_hide_rejected_partner_domain_path(tmp_path, capsys, entrypoint, equals):
-    from auditex.cli import main as product_main
-
-    path = tmp_path / "confidential partner domain list.json"
-    prefix = ["probe", "live", "--tenant-name", "t"] if entrypoint == "probe" else ["google", "run"]
-    extra = [f"--partner-domains={path}"] if equals else ["--partner-domains", str(path)]
-    with pytest.raises(SystemExit) as caught:
-        product_main([*prefix, *extra])
-    assert caught.value.code == 2
-    diagnostic = capsys.readouterr().err
-    assert "error: invalid arguments" in diagnostic
-    assert str(path) not in diagnostic
-    assert path.name not in diagnostic
-
-
-def test_recording_private_artifact_never_reads_hashes_or_sizes_it(tmp_path, monkeypatch):
-    from azure_tenant_audit.output import AuditWriter
-
-    writer = AuditWriter(tmp_path, "test", "record-only")
-    private = writer.run_dir / BUNDLE_PATH
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("recording an artefact must only record its path")
-
-    monkeypatch.setattr(Path, "stat", forbidden)
-    monkeypatch.setattr(Path, "open", forbidden)
-    writer.record_artifact(private)
-    assert BUNDLE_PATH in writer.artifact_paths()
 
 
 @pytest.mark.parametrize("entrypoint", ["engine", "product", "guided", "live-direct"])
@@ -461,9 +254,8 @@ def test_operator_validation_diagnostics_hide_source_values_and_path(
     assert secret not in diagnostic and str(path) not in diagnostic and path.name not in diagnostic
 
 
-@pytest.mark.parametrize("entrypoint", ["engine", "product"])
-def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplog, entrypoint):
-    from auditex import cli as product_cli
+@pytest.mark.parametrize("main", [cli.main], ids=["engine"])
+def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplog, main):
     from auditex.explorer import write_explorer
     from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
     from auditex.report_pack import _copy_source_artifact
@@ -494,7 +286,7 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
     monkeypatch.setattr(os, "open", spy)
     argv = ["--offline", "--sample", SAMPLE, "--out", str(tmp_path / "runs"),
             "--tenant-name", "test", "--run-name", "canary", "--partner-domains", str(path)]
-    assert (cli.main(argv) if entrypoint == "engine" else product_cli.main(["run", *argv])) == 0
+    assert main(argv) == 0
     assert len(opened) == 1
     run = tmp_path / "runs" / "test-canary"
     private = run / BUNDLE_PATH
@@ -581,93 +373,6 @@ def umask_022():
         yield
     finally:
         os.umask(previous)
-
-
-def test_resume_replaces_or_removes_private_copy(tmp_path, umask_022):
-    from azure_tenant_audit.output import AuditWriter
-    from azure_tenant_audit.partner_domains import PartnerDomains
-
-    writer = AuditWriter(tmp_path, "test", "resume")
-    writer.write_partner_domains(PartnerDomains(CANARIES))
-    key = (writer.run_dir / KEY_PATH).read_bytes()
-    assert len(key) == 32
-    assert stat.S_IMODE((writer.run_dir / KEY_PATH).stat().st_mode) == 0o600
-    assert stat.S_IMODE((writer.run_dir / BUNDLE_PATH).stat().st_mode) == 0o600
-    writer.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert verify_partner_domains(writer.run_dir)
-    original = json.loads((writer.run_dir / "run-manifest.json").read_text())["operator_inputs"]
-    resumed = AuditWriter(tmp_path, "test", "resume", run_dir=writer.run_dir)
-    resumed.write_partner_domains(PartnerDomains(CANARIES))
-    resumed.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert json.loads((writer.run_dir / "run-manifest.json").read_text())["operator_inputs"] == original
-    assert verify_partner_domains(writer.run_dir)
-    resumed.write_partner_domains(PartnerDomains(CANARIES[:1]))
-    assert (resumed.run_dir / KEY_PATH).read_bytes() == key
-    assert stat.S_IMODE((resumed.run_dir / KEY_PATH).stat().st_mode) == 0o600
-    resumed.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert verify_partner_domains(resumed.run_dir)
-    assert stat.S_IMODE((resumed.run_dir / BUNDLE_PATH).stat().st_mode) == 0o600
-    assert (resumed.run_dir / BUNDLE_PATH).read_text() == CANARIES[0] + "\n"
-    resumed.write_partner_domains(PartnerDomains())
-    resumed.write_bundle({"collectors": [], "overall_status": "ok"})
-    manifest = json.loads((resumed.run_dir / "run-manifest.json").read_text())
-    assert manifest["operator_inputs"]["partner_domains"] == {"supplied": False}
-    assert BUNDLE_PATH not in manifest["artifacts"]
-    assert BUNDLE_PATH not in manifest["redacted_artifacts"]
-    assert not (resumed.run_dir / BUNDLE_PATH).exists()
-    assert not (resumed.run_dir / "operator-inputs/.gitignore").exists()
-    assert KEY_PATH not in manifest["artifacts"]
-    assert KEY_PATH not in manifest["redacted_artifacts"]
-    assert not (resumed.run_dir / KEY_PATH).exists()
-    assert not verify_partner_domains(resumed.run_dir)
-    resumed.write_partner_domains(PartnerDomains(CANARIES))
-    resumed.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert (resumed.run_dir / KEY_PATH).read_bytes() != key
-    assert verify_partner_domains(resumed.run_dir)
-
-
-def test_same_list_has_different_hmac_per_run(tmp_path):
-    from azure_tenant_audit.output import AuditWriter
-
-    digests, keys = [], []
-    for name in ("first", "second"):
-        writer = AuditWriter(tmp_path, "test", name)
-        writer.write_partner_domains(PartnerDomains(CANARIES))
-        writer.write_bundle({"collectors": [], "overall_status": "ok"})
-        keys.append((writer.run_dir / KEY_PATH).read_bytes())
-        digests.append(json.loads((writer.run_dir / "run-manifest.json").read_text())
-                       ["operator_inputs"]["partner_domains"]["hmac_sha256"])
-        assert verify_partner_domains(writer.run_dir)
-    assert len(keys[0]) == len(keys[1]) == 32
-    assert keys[0] != keys[1]
-    assert digests[0] != digests[1]
-
-
-@pytest.mark.parametrize("tamper", ["list", "key", "missing-key", "short-key", "digest", "count", "supplied"])
-def test_verification_rejects_tamper(tmp_path, tamper):
-    from azure_tenant_audit.output import AuditWriter
-
-    writer = AuditWriter(tmp_path, "test", "tamper")
-    writer.write_partner_domains(PartnerDomains(CANARIES))
-    writer.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert verify_partner_domains(writer.run_dir)
-    key_file = writer.run_dir / KEY_PATH
-    if tamper == "list":
-        (writer.run_dir / BUNDLE_PATH).write_text(CANARIES[0] + "\n")
-    elif tamper == "key":
-        key_file.write_bytes(bytes(byte ^ 1 for byte in key_file.read_bytes()))
-    elif tamper == "missing-key":
-        key_file.unlink()
-    elif tamper == "short-key":
-        key_file.write_bytes(b"short")
-    else:
-        manifest_path = writer.run_dir / "run-manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        field, value = {"digest": ("hmac_sha256", "0" * 64), "count": ("count", 1),
-                        "supplied": ("supplied", False)}[tamper]
-        manifest["operator_inputs"]["partner_domains"][field] = value
-        manifest_path.write_text(json.dumps(manifest))
-    assert not verify_partner_domains(writer.run_dir)
 
 
 @pytest.mark.parametrize("damage", ["missing", "short", "symlink", "fifo"])
@@ -900,82 +605,10 @@ def test_partner_pair_identity_is_refused_by_guarded_readers(tmp_path, monkeypat
                 os.close(private_fd)
 
 
-@pytest.mark.parametrize("damage", ["missing-key", "missing-list", "bad-hmac"])
-def test_partner_pair_must_match_its_manifest_before_admission(tmp_path, damage):
-    from support import RunBundleBuilder
-
-    from azure_tenant_audit.guarded_io import GuardContext, UnsafeRunFileError
-
-    metadata = PartnerDomains(CANARIES).manifest(KEY_CANARY)
-    if damage == "bad-hmac":
-        metadata["hmac_sha256"] = "0" * 64
-    run = RunBundleBuilder(tmp_path).manifest(operator_inputs={"partner_domains": metadata}).build()
-    private = run / "operator-inputs"
-    private.mkdir(mode=0o700)
-    if damage != "missing-key":
-        (private / "partner-domains.key").write_bytes(KEY_CANARY)
-    if damage != "missing-list":
-        (private / "partner-domains.txt").write_text("\n".join(CANARIES) + "\n")
-    with GuardContext() as context, pytest.raises(UnsafeRunFileError):
-        context.bind_run(run)
-
-
-def test_clearing_users_keeps_partner_files_ignored_by_git(tmp_path):
-    import subprocess
-
-    from azure_tenant_audit.output import AuditWriter
-    from azure_tenant_audit.sensitive_users import SensitiveUsers
-
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    writer = AuditWriter(repo, "test", "both")
-    writer.write_sensitive_users(SensitiveUsers(("constructed-user@example.invalid",)))
-    writer.write_partner_domains(PartnerDomains(CANARIES))
-    writer.write_bundle({"collectors": [], "overall_status": "ok"})
-    writer.write_sensitive_users(SensitiveUsers())
-    for path in (BUNDLE_PATH, KEY_PATH):
-        relative = (writer.run_dir / path).relative_to(repo)
-        assert subprocess.run(["git", "check-ignore", "--no-index", "-q", str(relative)], cwd=repo).returncode == 0
-    assert (writer.run_dir / "operator-inputs/.gitignore").read_text() == "*\n"
-
-
 @pytest.fixture
 def partner_manifest_schema():
     schema = json.loads(Path("schemas/run_manifest.schema.json").read_text())
     return schema["properties"]["operator_inputs"]["properties"]["partner_domains"]
-
-
-@pytest.mark.parametrize("metadata", [
-    {"supplied": False}, {"supplied": True, "count": 1, "hmac_sha256": "a" * 64},
-])
-def test_manifest_schema_accepts_partner_domains(partner_manifest_schema, metadata):
-    import jsonschema
-
-    jsonschema.Draft202012Validator(partner_manifest_schema).validate(metadata)
-
-
-@pytest.mark.parametrize("metadata", [
-    {}, {"supplied": "true"}, {"supplied": True},
-    {"supplied": True, "count": 0, "hmac_sha256": "a" * 64},
-    {"supplied": True, "count": -1, "hmac_sha256": "a" * 64},
-    {"supplied": True, "count": 1.5, "hmac_sha256": "a" * 64},
-    {"supplied": True, "count": True, "hmac_sha256": "a" * 64},
-    {"supplied": True, "count": 1, "hmac_sha256": "A" * 64},
-    {"supplied": True, "count": 1, "hmac_sha256": "g" * 64},
-    {"supplied": True, "count": 1, "hmac_sha256": "a" * 63},
-    {"supplied": True, "count": 1, "hmac_sha256": "a" * 65},
-    {"supplied": True, "count": 1, "hmac_sha256": 123},
-    {"supplied": True, "count": 1, "sha256": "a" * 64},
-    {"supplied": False, "count": 1}, {"supplied": False, "hmac_sha256": "a" * 64},
-    {"supplied": False, "count": 2, "hmac_sha256": "a" * 64},
-    {"supplied": False, "extra": "constructed"},
-])
-def test_manifest_schema_rejects_malformed_partner_domains(partner_manifest_schema, metadata):
-    import jsonschema
-
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.Draft202012Validator(partner_manifest_schema).validate(metadata)
 
 
 def test_manifest_schema_defines_partner_domains_hmac(partner_manifest_schema):

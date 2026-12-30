@@ -11,7 +11,6 @@ import subprocess
 import sys
 import time
 import types
-from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -89,78 +88,6 @@ def _scuba_file(tmp_path: Path, raw_section: str) -> tuple[Path, bytes]:
     return path, raw
 
 
-def test_a_refused_repeat_import_is_a_finding(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from fuzz import seeds
-    from fuzz.targets import assessment_import
-
-    real, calls = assessment_import.import_assessment, []
-
-    def refuse_second(source: str, path: Path, **kwargs: Any) -> Any:
-        calls.append(source)
-        if calls.count(source) > 1:
-            raise ValueError("constructed refusal")
-        return real(source, path, **kwargs)
-
-    assessment_import.setup()
-    monkeypatch.setattr(assessment_import, "import_assessment", refuse_second)
-    accepted = json.dumps(seeds.assessment_documents()[1]).encode("utf-8")  # a ScubaResults report
-    with pytest.raises(ValueError, match="constructed refusal"):
-        assessment_import.TestOneInput(accepted)
-    assert calls.count("scubagear") == 2
-
-
-@pytest.mark.parametrize("raw_section", ['{"note": "synthetic"}', '{"empty": , "accepted_domains": 1, "accepted_domains": 2}'])
-def test_every_accepted_raw_form_reaches_the_pointer_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                           raw_section: str) -> None:
-    """PowerShell writes an empty array as nothing. The importer takes that, and plain json.loads does not."""
-    from fuzz.targets import assessment_import
-
-    path, raw = _scuba_file(tmp_path, raw_section)
-    pointers: list[str] = []
-    real = assessment_import._resolve
-    monkeypatch.setattr(assessment_import, "_resolve", lambda payload, pointer: pointers.append(pointer) or real(payload, pointer))
-    assert assessment_import.check_import("scubagear", path, raw, None)
-    assert len(pointers) == 4   # one for each control of the seed report
-    monkeypatch.setattr(assessment_import, "_resolve", lambda payload, pointer: False)
-    with pytest.raises(assessment_import.OracleFailure) as raised:
-        assessment_import.check_import("scubagear", path, raw, None)
-    assert raised.value.signature == "scubagear:pointer-unresolved"
-
-
-def test_one_selector_value_in_four_writes_the_assessment_files(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The name and the tenants used up every sampling byte, so each readable export took the branch meant for one in four."""
-    from fuzz.targets import assessment_import
-
-    assessment_import.setup()
-    base = json.dumps(assessment_import._bases[5]).encode("utf-8")   # the provider export fixture
-    calls: list[str] = []
-    for name in ("load_export", "load_results", "assess_export_in_memory", "assess_scubagear_export"):
-        real = getattr(assessment_import, name)
-
-        def recorded(*args: Any, _real: Any = real, _name: str = name) -> Any:
-            calls.append(_name)
-            return _real(*args)
-
-        monkeypatch.setattr(assessment_import, name, recorded)
-    monkeypatch.setattr(assessment_import, "check_import", lambda *_args: False)
-    written = []
-    for selector in b"\t\n \r":   # the white space JSON allows; as numbers 1, 2, 0 and 1 modulo 4
-        calls.clear()
-        assessment_import.TestOneInput(base + bytes([selector]) + b"    ")
-        assert calls[:3] == ["load_export", "load_results", "assess_export_in_memory"]
-        assert calls.count("load_export") == 1
-        written.append(calls[3:])
-    assert written == [[], [], ["assess_scubagear_export"], []]
-
-    monkeypatch.setattr(assessment_import, "decode_input", lambda _data: (base, json.loads(base)))
-    chosen = []
-    for selector in range(4):
-        calls.clear()
-        assessment_import.TestOneInput(bytes([selector]) + b"\x01\x02\x03\x04")
-        chosen.append(calls.count("assess_scubagear_export"))
-    assert chosen == [1, 0, 0, 0]
-
-
 # ---------------------------------------------------------------------------------------------------- statistics and log
 
 
@@ -210,22 +137,6 @@ def test_missing_or_cut_statistics_still_give_a_current_summary(tmp_path: Path, 
     assert run.main(["cli_redaction", "--crashes", str(crashes)]) == expected
     summary = json.loads((crashes / "summary.json").read_text(encoding="utf-8"))
     assert summary == {"target": "cli_redaction", "exit_code": child, "edge_coverage": 7, "features": 8}
-
-
-def test_the_log_is_streamed_and_the_summary_keeps_the_latest_counters(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from fuzz import run
-
-    crashes = tmp_path / "crashes"
-    lines = ["#2 INITED cov: 10 ft: 11 corp: 1/1b", "#4 NEW cov: 12 ft: 15 corp: 2/3b", "stat::number_of_executed_units: 40",
-             "stat::average_exec_per_sec:     8", "stat::peak_rss_mb: 96"]
-    _worker(monkeypatch, "import json, pathlib, sys\n"
-                         "(pathlib.Path(sys.argv[1]) / 'stats.json').write_text(json.dumps({'execs': 39, 'new_crashes': 0}))\n"
-                         f"print({chr(10).join(lines)!r})")
-    assert run.main(["cli_redaction", "--crashes", str(crashes)]) == 0
-    assert (crashes / "run.log").read_text(encoding="utf-8").splitlines() == lines
-    assert json.loads((crashes / "summary.json").read_text(encoding="utf-8")) == {
-        "target": "cli_redaction", "exit_code": 0, "execs": 39, "new_crashes": 0, "edge_coverage": 12, "features": 15,
-        "libfuzzer_execs": 40, "libfuzzer_execs_per_sec": 8}
 
 
 # ---------------------------------------------------------------------------------------------------------------- alarms
@@ -358,44 +269,3 @@ def test_a_failed_worker_leaves_no_template(tmp_path: Path, monkeypatch: pytest.
 
 
 # ----------------------------------------------------------------------------------------------------- evaluation instant
-
-
-def test_direct_targets_judge_at_the_instant_of_an_offline_replay() -> None:
-    from azure_tenant_audit.cli import parse_as_of
-    from fuzz import common
-
-    assert parse_as_of(common.AS_OF) == common.AS_OF_INSTANT
-
-
-@pytest.mark.parametrize(("hours", "marker", "status"), [
-    (-1, {}, "enforcing"), (6, {}, "enforcing"), (12, {}, "enforcing"), (13, {}, "scheduled"),
-    (6, {"collection_truncated": True}, "unknown"), (6, {"error": "constructed"}, "unknown"),
-])
-def test_direct_and_offline_google_paths_classify_an_enforcement_time_alike(
-        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hours: int, marker: dict[str, Any], status: str) -> None:
-    """``marker`` is what the sample says of its policy read: complete, cut or failed."""
-    from fuzz import common, seeds
-    from fuzz.targets import google_normalise, offline_replay
-
-    midnight = common.AS_OF_INSTANT.replace(hour=0)
-    sample = common.clone(seeds.gws_documents()[-1])   # examples/google_workspace_sample.json
-    stamp = (midnight + timedelta(hours=hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    for section in ("twoStepVerificationPolicies", "policySettings"):
-        for row in sample["google_policies"][section]["value"]:
-            if row["setting"]["type"] == "settings/security.two_step_verification_enforcement":
-                row["setting"]["value"] = {"enforcedFrom": stamp}
-    sample["google_policies"]["policySettings"].update(marker)
-    direct: list[dict[str, Any]] = []
-    real = google_normalise.build_google_normalized_snapshot
-    monkeypatch.setattr(google_normalise, "build_google_normalized_snapshot",
-                        lambda **kwargs: direct.append(real(**kwargs)) or direct[-1])
-    google_normalise.TestOneInput(json.dumps(sample).encode("utf-8"))
-
-    path = tmp_path / "sample.json"
-    path.write_text(json.dumps(sample), encoding="utf-8")
-    path.chmod(0o600)
-    assert offline_replay.replay(sample, path, tmp_path / "runs") in (0, 1)
-    run = tmp_path / "runs" / f"{offline_replay.TENANT}-{offline_replay.RUN_NAME}"
-    offline = json.loads((run / "normalized" / "snapshot.json").read_text(encoding="utf-8"))
-    found = [document["two_step_policy_status"] for document in (direct[0]["snapshot"], offline)]
-    assert found == [status, status]

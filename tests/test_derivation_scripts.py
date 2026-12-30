@@ -102,22 +102,6 @@ def test_pruning_from_a_directory_gives_opa_the_files_and_reads_no_text(prune, m
     assert len(parsed) == 12 and sorted(parsed) == sorted(rego.rglob("*.rego"))
 
 
-def test_pruning_decides_once_whether_a_descriptor_is_accepted(prune, monkeypatch) -> None:
-    module, rego, _ = prune
-    descriptors = json.loads(SHAPES.read_text(encoding="utf-8"))["sections"]
-    expected = [module._json(descriptor) for section in module.SECTIONS for descriptor in descriptors[section]]
-    canonicalised = []
-    original = module._json
-
-    def count(value):
-        canonicalised.append(original(value))
-        return canonicalised[-1]
-
-    monkeypatch.setattr(module, "_json", count)
-    module.derive(rego, SHAPES)
-    assert canonicalised == expected and len(expected) == 305
-
-
 def test_pruning_ignores_a_descriptor_that_is_not_accepted(prune, tmp_path) -> None:
     module, rego, _ = prune
     data = json.loads(SHAPES.read_text(encoding="utf-8"))

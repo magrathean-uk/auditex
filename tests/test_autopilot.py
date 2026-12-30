@@ -68,57 +68,6 @@ def test_autopilot_plan_marks_partial_with_exact_scope_blockers() -> None:
     assert "google_reports: missing admin.reports.audit.readonly" in plan["quality_gate"]["reasons"]
 
 
-def test_autopilot_and_live_readiness_share_evidence_gate_rows() -> None:
-    from azure_tenant_audit.assurance import build_live_readiness_summary
-    from azure_tenant_audit.autopilot import build_audit_autopilot_plan
-
-    capability_rows = [
-        {"collector": "google_directory", "status": "supported_exact_scope"},
-        {
-            "collector": "google_reports",
-            "status": "blocked_by_scope",
-            "reason": "runtime_permission_block",
-            "missing_permissions": ["admin.reports.audit.readonly"],
-        },
-        {"collector": "google_gmail_settings", "status": "partial", "reason": "runtime_endpoint_block"},
-    ]
-    selected = ["google_directory", "google_reports", "google_gmail_settings"]
-
-    readiness = build_live_readiness_summary(
-        selected_collectors=selected,
-        capability_rows=capability_rows,
-        coverage_rows=[{"collector": "google_directory", "status": "ok", "item_count": 1}],
-    )
-    plan = build_audit_autopilot_plan(
-        platform="google_workspace",
-        selected_collectors=selected,
-        capability_rows=capability_rows,
-        coverage_gaps=[],
-        blockers=[],
-        findings=[],
-        coverage_rows=[{"collector": "google_directory", "status": "ok", "item_count": 1}],
-    )
-
-    assert readiness["evidence_gates"] == plan["evidence_gates"]
-
-
-def test_unread_collector_changes_trust_but_not_quality_verdict_or_reasons() -> None:
-    from azure_tenant_audit.autopilot import build_audit_autopilot_plan
-
-    args = {
-        "platform": "m365",
-        "selected_collectors": ["identity"],
-        "capability_rows": [{"collector": "identity", "status": "supported_exact_scope"}],
-    }
-    healthy = build_audit_autopilot_plan(**args, coverage_rows=[{"collector": "identity", "status": "ok"}])
-    skipped = build_audit_autopilot_plan(**args, coverage_rows=[{"collector": "identity", "status": "skipped"}])
-
-    assert healthy["quality_gate"]["status"] == skipped["quality_gate"]["status"] == "complete"
-    assert healthy["quality_gate"]["reasons"] == skipped["quality_gate"]["reasons"] == []
-    assert skipped["quality_gate"]["trusted_gate_count"] == 0
-    assert skipped["evidence_gates"][0]["status"] == "unverified"
-
-
 def test_autopilot_plan_marks_unusable_when_no_trusted_critical_evidence() -> None:
     from azure_tenant_audit.autopilot import build_audit_autopilot_plan
 

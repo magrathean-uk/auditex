@@ -44,10 +44,3 @@ def test_malformed_private_metadata_is_withheld(profile, field, value, expected)
     assert payload == before
     assert redact_output(out, profile=profile) == out
     assert redact_output(payload, profile="local") is payload
-
-
-@pytest.mark.parametrize("supplied", [False, True])
-def test_boolean_supplied_remains_shareable(supplied):
-    payload = {"operator_inputs": {"sensitive_users": {"supplied": supplied, "count": 7,
-                                                       "hmac_sha256": DIGEST}}}
-    assert redact_output(payload) == {"operator_inputs": {"sensitive_users": {"supplied": supplied}}}

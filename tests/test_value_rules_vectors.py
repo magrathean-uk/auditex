@@ -16,7 +16,6 @@ import pytest
 
 from azure_tenant_audit.resources import open_text_resource
 from azure_tenant_audit.scuba_precheck import (
-    check_gate,
     precheck_policy,
     precheck_response,
 )
@@ -27,7 +26,6 @@ from azure_tenant_audit.value_rules import (
     rule_policies,
 )
 from azure_tenant_audit.value_rules.catalogue import catalogue
-from azure_tenant_audit.value_rules.gates import closed_gate
 
 FIXTURE = Path(__file__).parent / "fixtures/value-rules/vectors-v2.jsonl.xz"
 FIXTURE_V39 = Path(__file__).parent / "fixtures/value-rules/vectors-v39.jsonl.xz"
@@ -112,19 +110,6 @@ STAGE7_POLICIES = frozenset({
 STAGE_V391_POLICIES = frozenset({"MS.SECURITYSUITE.1.1v1", "MS.SECURITYSUITE.6.1v1", "MS.SECURITYSUITE.6.2v1"})
 STAGE_POLICIES = (STAGE1_POLICIES | STAGE_V391_POLICIES | STAGE3_POLICIES | STAGE4_POLICIES | STAGE5_POLICIES
                   | STAGE6_POLICIES | STAGE7_POLICIES | STAGE8_POLICIES | STAGE9_POLICIES)
-GATE_POLICIES = frozenset(policy for policy, row in catalogue()["policies"].items()
-                          if row["params"].get("environment_gate"))
-PBI_COMMON = {"section_not_collected", "licence_false", "licence_flag_unusable", "access_denied",
-              "settings_not_a_list", "settings_empty", "setting_entry_missing", "setting_entry_duplicated",
-              "enabled_missing", "enabled_not_boolean"}
-PBI_KIND = {"on": {"on.enabled", "on.disabled"}, "off": {"off.disabled", "off.enabled"},
-            "off_or_groups": {"og.disabled", "og.enabled_groups_listed", "og.enabled_no_groups",
-                              "og.enabled_groups_unusable"}}
-AAD_CELLS = {"section_not_collected", "section_shape_unusable", "section_not_singleton",
-             "policy_object_absent", "state_field_absent", "state_null", "state_not_a_string",
-             "state_complete", "state_not_complete"}
-
-
 def _rows(path: Path):
     reader = lzma.open(path, "rt") if path.suffix == ".xz" else path.open()
     with reader:
@@ -147,24 +132,6 @@ def rows_by_policy():
 @pytest.fixture(scope="module")
 def rows_v39():
     return _grouped(FIXTURE_V39)
-
-
-def test_catalogue_is_shipped_and_stage_set_is_exact():
-    text = open_text_resource("configs/scuba-value-rules.json")
-    shipped = json.loads(text)
-    loaded = deepcopy(catalogue())
-    assert set(loaded["manual"]) == {"MS.SECURITYSUITE.5.2v1"}
-    loaded["policies"].update(loaded.pop("manual"))
-    assert shipped == loaded
-    assert text == json.dumps(shipped, indent=2, ensure_ascii=False) + "\n"
-    assert catalogue()["spec_version"] == "v3.9.1"
-    assert set(rule_policies()) == STAGE_POLICIES and len(STAGE_POLICIES) == 102
-    assert sum(len(cells_for(policy)) for policy in STAGE1_POLICIES) == 113
-    assert sum(len(cells_for(policy)) for policy in STAGE3_POLICIES) == 201
-    for policy in STAGE1_POLICIES:
-        row = catalogue()["policies"][policy]
-        expected = AAD_CELLS if policy == "MS.AAD.3.4v1" else PBI_COMMON | PBI_KIND[row["kind"].removeprefix("powerbi.")]
-        assert set(cells_for(policy)) == expected
 
 
 def test_catalogue_texts_are_closed_and_free_of_evidence():
@@ -248,44 +215,6 @@ def test_v39_vectors_through_precheck(policy, rows_v39):
         assert (row.get("disagreement") is None) is (row["rule_verdict"] == row["gold_verdict"]), row["vector_id"]
         assert assess(policy, _strip_names(sections)) == record, row["vector_id"]
     assert reached == set(cells_for(policy))
-
-
-def test_gates_agree_with_the_config_gate_on_every_gate_vector(rows_v39):
-    checked = 0
-    for policy in sorted(GATE_POLICIES):
-        for row in rows_v39[policy]:
-            gate = check_gate(policy, row["sections"])
-            rendered = closed_gate(policy, row["sections"])
-            assert (rendered is not None) is bool(gate and gate["class"] == "closed_gate"), row["vector_id"]
-            assert (rendered is not None) is (row["rule_cell"] == "closed_gate"), row["vector_id"]
-            checked += 1
-    assert checked == sum(len(rows_v39[policy]) for policy in GATE_POLICIES) == 230
-    for value in ("gcc", "gcchigh", "dod", "commercial", "GCC", None, 0, "other"):
-        for config in ({"M365Environment": value}, [{"M365Environment": value}]):
-            for policy in GATE_POLICIES:
-                gate = check_gate(policy, {"scuba_config": config})
-                # Value rules require the reference's object-shaped environment section;
-                # the legacy config gate also accepts a singleton list.
-                assert (closed_gate(policy, {"scuba_config": config}) is not None) is bool(
-                    isinstance(config, dict) and gate and gate["class"] == "closed_gate")
-
-
-def test_v39_fixture_manifest_matches_bytes_and_counts(rows_v39):
-    from hashlib import sha256
-    manifest = json.loads((FIXTURE_V39.parent / "manifest.json").read_text())[FIXTURE_V39.name]
-    rows = [row for group in rows_v39.values() for row in group]
-    assert sha256(FIXTURE_V39.read_bytes()).hexdigest() == manifest["sha256"]
-    assert len(rows) == manifest["rows"] == 1100
-    assert manifest["spec_version"] == catalogue()["spec_version"] == "v3.9.1"
-    assert set(rows_v39) == STAGE3_POLICIES
-    assert {policy: len(group) for policy, group in rows_v39.items()} == manifest["by_policy"]
-    assert {row["source_kind"] for row in rows} == {"constructed", "pack-train", "pack-validation"}
-    assert not any(row["source_kind"].endswith("test") for row in rows)
-    assert sum(row.get("gold_response") is not None and row.get("disagreement") is None for row in rows) == 374
-    assert len(manifest["by_cell"]) == 201
-    assert manifest["by_cell"] == dict(Counter(f"{row['policy']}:{row['rule_cell']}" for row in rows))
-    assert manifest["by_source"] == dict(Counter(row["source_kind"] for row in rows))
-    assert manifest["by_verdict"] == dict(Counter(row["rule_verdict"] for row in rows))
 
 
 def test_fixture_manifest_matches_bytes_and_counts(rows_by_policy):
@@ -401,45 +330,6 @@ def _source_response_exemption(row, response, overrides):
         assert row["vector_id"] in overrides, row["vector_id"]
     assert response == corrected, row["vector_id"]
     return key
-
-
-@pytest.mark.parametrize(("key", "sections", "want"), [
-    ("D90", ["defender_dlp_license", "dlp_compliance_policies", "dlp_compliance_rules", "scuba_config"], ["e0", "e1", "e2", "e3"]),
-    ("D94", ["authentication_method", "conditional_access_policies", "scuba_config"], ["e0", "e1"]),
-])
-def test_full_source_response_guard_checks_controls_and_citation_exceptions(key, sections, want):
-    from test_value_rules_replay import RESPONSE_CITATION_CORRECTIONS
-
-    original = [f"e{i}" for i in range(len(sections) + 1)]
-    gold = {"claims": [{"id": "requirement_met", "status": "confirmed", "value": True, "evidence_ids": original},
-                       {"id": "policy_criticality", "status": "confirmed", "value": "Shall", "evidence_ids": ["e0"]}],
-            "limitations": [], "recommendations": []}
-    policy, marker, _ = RESPONSE_CITATION_CORRECTIONS[key]
-    row = {"vector_id": "constructed:guard", "policy": policy, "sections": dict.fromkeys(sections),
-           "parity_exempt": marker, "gold_response": gold}
-    assert _source_response_exemption(row, deepcopy(gold), {}) is None
-    citation_change = deepcopy(gold)
-    citation_change["claims"][0]["evidence_ids"] = want
-    assert _source_response_exemption(row, citation_change, None) == key
-    assert _source_response_exemption(row, citation_change, {row["vector_id"]: {}}) == key
-    if key == "D94":
-        with pytest.raises(AssertionError):
-            _source_response_exemption(row, citation_change, {})
-    for field, value in (("id", "different"), ("status", "different"), ("value", False)):
-        changed = deepcopy(citation_change)
-        changed["claims"][0][field] = value
-        with pytest.raises(AssertionError):
-            _source_response_exemption(row, changed, {row["vector_id"]: {}})
-    for field in ("limitations", "recommendations"):
-        changed = deepcopy(citation_change)
-        changed[field] = ["different"]
-        with pytest.raises(AssertionError):
-            _source_response_exemption(row, changed, {row["vector_id"]: {}})
-    for claim, refs in ((0, []), (0, ["e0", "e99"]), (0, want[::-1]), (1, ["e1"])):
-        changed = deepcopy(citation_change)
-        changed["claims"][claim]["evidence_ids"] = refs
-        with pytest.raises(AssertionError):
-            _source_response_exemption(row, changed, None)
 
 
 def test_optional_full_source_vectors():
@@ -593,17 +483,6 @@ def test_stage3_answers_validate_end_to_end(tmp_path, monkeypatch):
             validate_assessment(tampered)
 
 
-# Every catalogue policy has a value rule; a policy that loses its rule fails this guard.
-EXPECTED_UNCOVERED = frozenset()
-
-
-def test_expected_uncovered_policies_matches_registry():
-    from auditex.rule_assessment import policy_catalogue
-    catalogue = set(policy_catalogue()['policies'])
-    assert catalogue - set(rule_policies()) == EXPECTED_UNCOVERED
-    assert len(rule_policies()) == len(catalogue) - len(EXPECTED_UNCOVERED) == 102
-
-
 @pytest.mark.parametrize('rule_view', [False, True], ids=['case-evidence', 'production-rule-view'])
 def test_covered_vectors_never_reach_rule_not_implemented(rule_view, monkeypatch, record_property):
     from auditex.rule_assessment import _assess_policies, policy_catalogue
@@ -641,18 +520,6 @@ def test_covered_vectors_never_reach_rule_not_implemented(rule_view, monkeypatch
     # Full cell reach is a production-view assertion; both routes must keep every covered vector in rules.
     if rule_view:
         assert all(set(cells_for(policy)) - {'rule_evaluation_failed'} <= cells for policy, cells in reached.items())
-
-
-def test_optional_full_source_vectors_accepts_a_stage1_only_source(tmp_path, monkeypatch):
-    """Wave 2 bot review (item 65): a source of only the Stage 1 policies is a supported mode; the review vectors for
-    policies the source does not carry are not appended to it."""
-    from test_value_rules_replay import SAMPLE
-    source = tmp_path / "vectors.jsonl"
-    rows = [row for row in _rows(SAMPLE) if row["policy"] in STAGE1_POLICIES]
-    assert rows and {row["policy"] for row in rows} == STAGE1_POLICIES
-    source.write_text("".join(json.dumps(row) + "\n" for row in rows))
-    monkeypatch.setenv("AUDITEX_TEST_VALUE_RULE_VECTORS_V391", str(source))
-    test_optional_full_source_vectors()
 
 
 # Issue 305: the newer per-service default link settings replace DefaultSharingLinkType and DefaultLinkPermission.

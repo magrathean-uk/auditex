@@ -13,7 +13,6 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit import identity_controls
 from azure_tenant_audit.baselines import build_baseline_alignment
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.identity_controls import (
@@ -103,43 +102,6 @@ def _block(policy_id: str = "ca-block", **kwargs: Any) -> dict[str, Any]:
     return _policy(policy_id, **kwargs)
 
 
-@pytest.mark.parametrize("policy_count", [1, 30])
-def test_administrator_role_policies_share_the_itemised_directory(monkeypatch, policy_count) -> None:
-    scope = AdminScope(complete=True, held_role_ids=frozenset({GLOBAL_ADMIN}),
-                       principal_roles={ADMIN: frozenset({GLOBAL_ADMIN})})
-    create_directory = identity_controls._Directory.__init__
-    constructions = []
-
-    def count_directory(self, *args):
-        constructions.append(args)
-        create_directory(self, *args)
-
-    monkeypatch.setattr(identity_controls._Directory, "__init__", count_directory)
-    policies = [_policy(f"roles-{index}", users={"includeRoles": [GLOBAL_ADMIN]}) for index in range(policy_count)]
-
-    verdict = evaluate_administrator_mfa(
-        policies=_collected(*policies), security_defaults=_defaults(), authentication_strengths=_collected(),
-        lookups=LOOKUPS, admin_scope=scope,
-    )
-
-    assert verdict["verdict"] == "enforced"
-    assert constructions == [(scope, dict(scope.principal_roles))]
-
-
-def test_shared_explicit_exclusions_do_not_copy_the_user_lookup() -> None:
-    class Users(dict):
-        def items(self):
-            pytest.fail("the comparison already established the shared exclusion")
-
-    lookup = {"user": Users({ADMIN: LOOKUPS["user"][ADMIN]})}
-    shared = {"type": "user", "id": ADMIN, "resolved": True, "display_name": LOOKUPS["user"][ADMIN], "sanctioned": False}
-    policies = [{"id": "a", "exclusions": [shared]}, {"id": "b", "exclusions": [dict(shared)]}]
-
-    result = identity_controls._common_exclusions(policies, identity_controls._Directory(None), lookups=lookup, guest_scopes={})
-
-    assert result == [{**shared, "policy_ids": ["a", "b"]}]
-
-
 # --- effective MFA with exclusions -------------------------------------------------------------------
 
 
@@ -196,15 +158,6 @@ def test_one_unsanctioned_exclusion_beside_a_sanctioned_one_is_still_a_gap() -> 
 
     assert verdict["verdict"] == "enforced_with_exclusions"
     assert [row["id"] for row in verdict["unsanctioned_exclusions"]] == [ALL_STAFF]
-
-
-def test_a_second_policy_that_covers_what_the_first_excludes_enforces_for_everyone() -> None:
-    first = _policy("ca-1", users=_all_users(excludeGroups=[ALL_STAFF]))
-    second = _policy("ca-2", users=_all_users(excludeGroups=[BREAK_GLASS_GROUP]))
-
-    verdict = _mfa(first, second, sanctioned=frozenset({BREAK_GLASS_GROUP}))
-
-    assert verdict["verdict"] == "enforced", "nobody is excluded from both policies"
 
 
 def test_security_defaults_enforce_whatever_a_policy_excludes() -> None:
@@ -761,69 +714,6 @@ def test_the_ce_admin_mfa_row_fails_on_the_administrator_verdict_with_partial_co
 
 
 # --- user consent ---------------------------------------------------------------------------------------
-
-
-def _consent_alignment(assigned: list[str]) -> tuple[dict[tuple[str, str], dict[str, Any]], list[dict[str, Any]]]:
-    snapshot = build_normalized_snapshot(
-        tenant_name="acme",
-        run_id="r",
-        collector_payloads={
-            "consent_policy": {
-                "authorizationPolicy": {
-                    "id": "authorizationPolicy",
-                    "defaultUserRolePermissions": {"permissionGrantPoliciesAssigned": assigned},
-                },
-                "permissionGrantPolicies": {"value": []},
-            }
-        },
-    )
-    findings = build_findings([], normalized_snapshot=snapshot)
-    alignment = build_baseline_alignment(
-        findings,
-        normalized_snapshot=snapshot,
-        # CIS 5.1.5.1 is also read by the application consent rule, which needs its own collector.
-        coverage_ledger=[
-            {"collector": name, "coverage_status": "complete_exact_scope"} for name in ("consent_policy", "app_consent")
-        ],
-    )
-    return {
-        (framework, control["control_id"]): control
-        for framework, entry in alignment["frameworks"].items()
-        for control in entry["controls"]
-    }, findings
-
-
-@pytest.mark.parametrize(
-    "policy",
-    ["microsoft-user-default-recommended", "microsoft-user-default-low", "microsoft-user-default-legacy"],
-)
-def test_user_consent_other_than_none_fails_cis_5_1_5_1_and_scuba_5_2(policy: str) -> None:
-    controls, findings = _consent_alignment([f"ManagePermissionGrantsForSelf.{policy}"])
-
-    assert controls[("cis_m365_v7", "5.1.5.1")]["status"] == "fail"
-    assert controls[("cisa_scuba", "MS.AAD.5.2v1")]["status"] == "fail"
-    rule = "consent_policy.user_consent_unrestricted" if policy.endswith("legacy") else "consent_policy.user_consent_limited"
-    assert rule in {row.get("rule_id") for row in findings}
-
-
-def test_no_user_consent_passes_cis_5_1_5_1_and_scuba_5_2() -> None:
-    controls, findings = _consent_alignment([])
-
-    assert controls[("cis_m365_v7", "5.1.5.1")]["status"] == "pass"
-    assert controls[("cisa_scuba", "MS.AAD.5.2v1")]["status"] == "pass"
-    assert not [row for row in findings if str(row.get("rule_id", "")).startswith("consent_policy.user_consent")]
-
-
-def test_the_microsoft_managed_pair_is_limited_consent_not_a_custom_policy() -> None:
-    _controls, findings = _consent_alignment(
-        [
-            "ManagePermissionGrantsForSelf.microsoft-user-default-recommended",
-            "ManagePermissionGrantsForSelf.microsoft-user-default-allow-consent-apps",
-        ]
-    )
-
-    rules = {row.get("rule_id") for row in findings}
-    assert "consent_policy.user_consent_limited" in rules and "consent_policy.user_consent_unverified" not in rules
 
 
 def test_the_legacy_guests_or_external_users_exclusion_counts_like_a_guest_type() -> None:

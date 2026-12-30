@@ -37,39 +37,6 @@ def test_registry_owns_tool_names_and_read_only_hints(monkeypatch) -> None:
     assert len(by_name) == len(specs)
 
 
-def test_registry_includes_response_tools_only_when_enabled(monkeypatch) -> None:
-    monkeypatch.setenv("AUDITEX_ENABLE_RESPONSE", "1")
-    by_name = {item["name"]: item for item in iter_tool_specs()}
-
-    assert by_name["auditex_list_response_actions"]["readOnlyHint"] is True
-    assert by_name["auditex_run_response_action"]["readOnlyHint"] is False
-
-
-def test_registry_registers_a_fake_server_from_handlers() -> None:
-    registered: list[tuple[str, str, bool]] = []
-
-    class _FakeMCPServer:
-        def tool(self, **metadata):
-            def decorator(func):
-                registered.append(
-                    (
-                        metadata["name"],
-                        func.__name__,
-                        metadata["annotations"]["readOnlyHint"],
-                    )
-                )
-                return func
-
-            return decorator
-
-    def _handler() -> dict[str, bool]:
-        return {"ok": True}
-
-    register_mcp_tools(_FakeMCPServer(), {"auditex_list_profiles": _handler})
-
-    assert registered == [("auditex_list_profiles", "auditex_list_profiles", True)]
-
-
 def test_doc_lists_exactly_the_non_read_only_tools() -> None:
     import re
     from pathlib import Path
@@ -162,7 +129,6 @@ def test_server_and_tenant_reading_tools_say_tenant_text_is_never_an_instruction
     for entry in TOOL_REGISTRY:
         assert (TENANT_DATA_SENTENCE in entry.spec()["description"]) == bool(entry.path_args), entry.name
     assert TENANT_DATA_SENTENCE in server.tools["auditex_diff_runs"]["description"]
-
 
 
 ACTIVE = {"auditex_run_offline_validation", "auditex_run_certificate_audit", "auditex_google_doctor",

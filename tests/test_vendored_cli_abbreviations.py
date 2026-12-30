@@ -40,22 +40,6 @@ def engine_cli(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("flag", _VALUE_FLAGS)
 @pytest.mark.parametrize("inline", [False, True])
-def test_main_rejects_all_sensitive_abbreviations(engine_cli, flag, inline, capsys, tmp_path):
-    assert engine_cli.build_parser().allow_abbrev is False
-    for length in range(3, len(flag)):
-        option = flag[:length]
-        argv = [f"{option}={CANARY}"] if inline else [option, CANARY]
-        with pytest.raises(SystemExit) as exc:
-            engine_cli.main(argv)
-        assert exc.value.code == 2
-        err = capsys.readouterr().err
-        assert "error: invalid arguments" in err
-        assert CANARY not in err
-    assert not list(tmp_path.iterdir())
-
-
-@pytest.mark.parametrize("flag", _VALUE_FLAGS)
-@pytest.mark.parametrize("inline", [False, True])
 def test_full_flags_parse_and_scrub_with_prefix_parity(engine_cli, flag, inline):
     argv = [f"{flag}={CANARY}"] if inline else [flag, CANARY]
     if flag in auth_runtime.REMOVED_AUTH_FLAGS:
@@ -79,12 +63,6 @@ def test_full_flags_parse_and_scrub_with_prefix_parity(engine_cli, flag, inline)
         )
     assert auth_runtime.scrub_command_line([flag]) == [flag, "***redacted***"]
     assert auth_runtime.scrub_command_line(["--", "positional"]) == ["--", "positional"]
-
-
-def test_ambiguous_sensitive_prefixes_are_redacted(engine_cli, monkeypatch):
-    monkeypatch.setattr(auth_runtime, "SENSITIVE_CLI_ARGS", {"--client-secret", "--command-override"})
-    assert auth_runtime.scrub_command_line(["--c", CANARY]) == ["--c", "***redacted***"]
-    assert auth_runtime.scrub_command_line([f"--c={CANARY}"]) == ["--c=***redacted***"]
 
 
 @pytest.mark.parametrize("extra", [

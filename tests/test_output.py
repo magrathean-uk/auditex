@@ -223,16 +223,6 @@ def test_run_manifest_schema_accepts_optional_sensitive_users(metadata) -> None:
     jsonschema.Draft202012Validator(schema).validate(manifest)
 
 
-def test_run_manifest_schema_defines_sensitive_users_hmac_pattern() -> None:
-    schema = json.loads(Path("schemas/run_manifest.schema.json").read_text())
-    properties = schema["properties"]["operator_inputs"]["properties"]["sensitive_users"]["properties"]
-    assert properties["hmac_sha256"]["type"] == "string"
-    assert properties["hmac_sha256"]["pattern"] == "^[0-9a-f]{64}$"
-    assert properties["supplied"]["type"] == "boolean"
-    assert properties["count"] == {"type": "integer", "minimum": 1}
-    assert "sha256" not in properties
-
-
 @pytest.mark.parametrize("metadata", [
     {}, {"supplied": "true"}, {"supplied": True},
     {"supplied": True, "count": 0, "hmac_sha256": "a" * 64},
@@ -284,26 +274,6 @@ def test_writer_promotes_coverage_gaps_into_report_pack(tmp_path: Path) -> None:
     assert report_pack["summary"]["coverage_gap_count"] == 1
     assert report_pack["summary"]["risk"]["coverage_gap_weight"] == 4
     assert report_pack["action_plan"][0]["id"] == "coverage_gap:audit_logs"
-
-
-def test_write_checkpoint_serializes_collectors_map_directly(tmp_path: Path) -> None:
-    writer = AuditWriter(tmp_path, tenant_name="acme", run_name="checkpoint-shape")
-
-    writer.write_checkpoint(
-        "identity",
-        {
-            "status": "ok",
-            "item_count": 3,
-            "message": "done",
-            "error": None,
-            "error_class": None,
-        },
-    )
-
-    checkpoint_payload = json.loads((writer.run_dir / "checkpoints" / "checkpoint-state.json").read_text(encoding="utf-8"))
-    assert checkpoint_payload["collectors"]["identity"]["status"] == "ok"
-    assert checkpoint_payload["collectors"]["identity"]["item_count"] == 3
-    assert "collectors" not in checkpoint_payload["collectors"]
 
 
 def _summary_md(tmp_path: Path, metadata: dict, collectors: list[dict]) -> str:

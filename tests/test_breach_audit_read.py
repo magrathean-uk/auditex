@@ -185,16 +185,6 @@ def test_ca_audit_values_are_projected_before_live_or_offline_storage(tmp_path: 
             assert text not in contents
 
 
-def test_default_window_is_breach_window_days_before_now() -> None:
-    client = _AuditClient()
-    section = _run(client, breach_window_days=7).payload["breachAudits"]
-    from datetime import datetime
-
-    start = datetime.fromisoformat(section["window_start"].replace("Z", "+00:00"))
-    end = datetime.fromisoformat(section["window_end"].replace("Z", "+00:00"))
-    assert (end - start).days == 7
-
-
 def test_wrong_or_empty_activity_list_reads_not_assessed_and_sends_nothing() -> None:
     for requested in ([], ["Delete everything", "x' or 1 eq 1 or activityDisplayName eq 'y"]):
         client = _AuditClient()

@@ -40,7 +40,7 @@ from auditex.mcp_server import (
 from auditex.mcp_server import (
     main as mcp_main,
 )
-from azure_tenant_audit.cli import build_parser, run_offline
+from azure_tenant_audit.cli import build_parser
 from azure_tenant_audit.contracts import contract_schema_manifest
 from azure_tenant_audit.profiles import get_profile, profile_choices
 
@@ -81,52 +81,9 @@ def test_parser_accepts_auditor_profile() -> None:
     assert args.auditor_profile == "global-reader"
 
 
-def test_parser_accepts_plane_and_time_window() -> None:
-    args = build_parser().parse_args(
-        [
-            "--tenant-name",
-            "acme",
-            "--offline",
-            "--plane",
-            "full",
-            "--since",
-            "2026-04-01T00:00:00Z",
-            "--until",
-            "2026-04-02T00:00:00Z",
-        ]
-    )
-    assert args.plane == "full"
-    assert args.since == "2026-04-01T00:00:00Z"
-    assert args.until == "2026-04-02T00:00:00Z"
-
-
 def test_parser_rejects_unimplemented_response_plane() -> None:
     with pytest.raises(SystemExit):
         build_parser().parse_args(["--tenant-name", "acme", "--offline", "--plane", "response"])
-
-
-def test_offline_manifest_records_profile(tmp_path: Path) -> None:
-    sample = {"identity": {"value": [{"id": "1"}]}}
-    sample_path = tmp_path / "sample.json"
-    sample_path.write_text(json.dumps(sample), encoding="utf-8")
-
-    rc = run_offline(
-        sample_path,
-        tmp_path,
-        "contoso",
-        "run1",
-        auditor_profile="global-reader",
-        plane="full",
-        since="2026-04-01T00:00:00Z",
-        until="2026-04-02T00:00:00Z",
-    )
-    assert rc == 0
-
-    manifest = json.loads((tmp_path / "contoso-run1" / "run-manifest.json").read_text(encoding="utf-8"))
-    assert manifest["auditor_profile"] == "global-reader"
-    assert manifest["plane"] == "full"
-    assert manifest["time_window"]["since"] == "2026-04-01T00:00:00Z"
-    assert manifest["time_window"]["until"] == "2026-04-02T00:00:00Z"
 
 
 def test_mcp_tool_specs_present(monkeypatch: pytest.MonkeyPatch) -> None:

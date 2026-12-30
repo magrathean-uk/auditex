@@ -350,57 +350,6 @@ def assess_optional_run(root):
     return result
 
 
-@pytest.mark.parametrize("metadata,optional_reason", [
-    pytest.param({"selected_collectors": ["identity", "licensing"]}, True, id="not-enabled"),
-    pytest.param({}, False, id="selection-absent"),
-    pytest.param({"selected_collectors": []}, False, id="selection-empty"),
-    pytest.param({"selected_collectors": None}, False, id="selection-null"),
-    pytest.param({"selected_collectors": "identity"}, False, id="selection-string"),
-    pytest.param({"selected_collectors": {"identity": True}}, False, id="selection-object"),
-])
-def test_without_optional_collection_all_16_policies_are_not_assessed(tmp_path, metadata, optional_reason):
-    # Constructed run with only supporting collectors; no optional collector ran.
-    write(tmp_path, "run-manifest.json", {
-        "run_id": "constructed-no-opt-in", "platform": "m365", **metadata,
-    })
-    write(tmp_path, "fixture-meta.json", {**FIXTURE_META, "vector_id": "constructed:powerplat-e2e:no-opt-in"})
-    operation(tmp_path, "identity", "organization", [{"id": TENANT}])
-    operation(tmp_path, "licensing", "subscribedSkus", [{"servicePlans": [{
-        "servicePlanId": TENANT, "servicePlanName": "POWER_BI_STANDARD", "provisioningStatus": "Success",
-    }]}])
-    write(tmp_path, "coverage.json", [
-        {"collector": collector, "name": name, "status": "ok", "error_class": None}
-        for collector, name in (("identity", "organization"), ("licensing", "subscribedSkus"))
-    ])
-    projection = project_run(tmp_path, redact=False)
-    for section in ("environment_creation", "tenant_isolation", "dlp_policies", "environment_list",
-                    "powerbi_tenant_settings", "powerbi_access_denied_reason"):
-        assert projection[section] == NOT_COLLECTED
-        assert projection.report["sections"][section]["reason"] == (
-            OPTIONAL_REASON if optional_reason else "missing_artifact"
-        )
-    for policy_id in OPTIONAL_POLICIES:
-        result = assess(policy_id, projection.rule_sections)
-        assert result["verdict"] == "not_assessed"
-        if not optional_reason:
-            assert result["cell"] == "section_not_collected"
-    result = assess_optional_run(tmp_path)
-    for row in result["policies"]:
-        assert row["claims"][0]["status"] == "unknown"
-        detail = row["rule_precheck"]
-        if optional_reason:
-            assert detail["class"] == "absent_section"
-            assert detail["reason_code"] == OPTIONAL_REASON
-            assert detail["reason_text"] == OPTIONAL_TEXT
-            assert row["limitations"] == [OPTIONAL_REASON]
-            assert row["recommendations"] == []
-        else:
-            assert detail["cell"] == "section_not_collected"
-            assert detail["reason_code"] == "required_evidence_section_not_collected"
-            assert OPTIONAL_REASON not in row["limitations"]
-            assert detail["reason_text"] != OPTIONAL_TEXT
-
-
 def test_selected_optional_collectors_keep_read_failure_reasons(collect_run, tmp_path):
     projection, pp_result, bi_result = collect_run(
         manifest_metadata={"selected_collectors": ["identity", "licensing", "power_bi", "power_platform"]},

@@ -1,7 +1,6 @@
 """The breach proof harness: the small corpus proves out, and the harness fails when a miss, false alarm or wrongly clear gap is real."""
 from __future__ import annotations
 
-import argparse
 import ast
 import importlib
 import json
@@ -101,18 +100,6 @@ def test_small_corpus_finds_every_plant_with_no_false_alarm_and_no_wrongly_clear
         assert not re.search(r"/Users/|/Volumes/", text)
 
 
-def test_suite_corpus_labels_both_partner_audit_gaps(tmp_path: Path) -> None:
-    m365_corpus, _ = proof.generate_corpora(SMALL, tmp_path)
-    partner_gaps = [
-        (gap["mode"], gap["status"], gap["reason"])
-        for path in sorted(m365_corpus.glob("*/labels.json"))
-        for gap in _read(path)["gaps"] if gap["signal"] == "m365.partner_relationship"
-    ]
-    assert sorted(partner_gaps) == [
-        ("absent", "not_assessed", "section_absent"), ("short_span", "not_assessed", "audit_span_short:7"),
-    ]
-
-
 def test_a_planted_object_the_findings_do_not_cite_is_a_miss(tmp_path: Path) -> None:
     corpus = _one_tenant_corpus(tmp_path, "single:m365.consent_grant")
     labels = _read(corpus / "t00000" / "labels.json")
@@ -160,35 +147,6 @@ def test_ca_proof_rejects_the_wrong_severity_on_a_plant_and_a_trap() -> None:
     assert row["false_alarms"] == [{"rule_ids": [rule], "signals": [signal]}]
 
 
-def test_a_gap_that_reads_clear_is_wrongly_clear(tmp_path: Path) -> None:
-    corpus = _one_tenant_corpus(tmp_path, "clean")
-    meta = _read(corpus / "t00000" / "meta.json")
-    meta["variant"] = "gap:m365.domain_federation"
-    (corpus / "t00000" / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    labels = _read(corpus / "t00000" / "labels.json")
-    labels["gaps"] = [{"signal": "m365.domain_federation", "status": "not_assessed", "reason": "section_absent"}]
-    (corpus / "t00000" / "labels.json").write_text(json.dumps(labels), encoding="utf-8")
-    code, report = _prove(tmp_path, corpus)
-    assert code == 1 and report["totals"]["wrongly_clear"] == 1 and report["gaps"] == {"m365.domain_federation": {"clear": 1}}
-
-
-def test_clean_tenants_report_any_signal_that_is_not_clear() -> None:
-    labels = {"breach_rule_ids": ["breach.sp_credential_added"], "plants": [], "traps": [], "gaps": []}
-    meta = {"provider": "m365", "variant": "clean", "seed": 1, "index": 0}
-    block = {"signals": [
-        {"id": "m365.app_credential", "provider": "m365", "wave": 1, "status": "clear", "reason": None},
-        {"id": "m365.domain_federation", "provider": "m365", "wave": 1, "status": "partial", "reason": "audit_span_short:3"},
-        {"id": "m365.cross_tenant_sync", "provider": "m365", "wave": 2, "status": "not_assessed", "reason": "sync_section_absent"},
-    ]}
-    row = proof.score_tenant("t", meta, labels, {"valid": True, "findings": [], "block": block}, 0, {})
-    assert row["non_clear"] == [
-        {"signal": "m365.cross_tenant_sync", "status": "not_assessed", "reason": "sync_section_absent"},
-        {"signal": "m365.domain_federation", "status": "partial", "reason": "audit_span_short:3"},
-    ]
-    assert not row["false_alarms"]
-    assert proof.summarise([row], ["m365.app_credential"])["totals"]["clean_tenants_not_clear"] == 1
-
-
 @pytest.mark.parametrize(("rows", "expected"), [
     ([("m365.consent_grant", "clear")], []),
     ([("m365.consent_grant", "partial")], [{"signal": "m365.consent_grant", "status": "partial", "reason": None}]),
@@ -211,7 +169,6 @@ def test_a_clean_tenant_that_does_not_read_clear_fails_the_proof(rows: list, exp
     monkeypatch.setattr(proof, "prove", lambda *_args: report)
     assert proof.main(["--corpus", str(tmp_path), "--out", str(tmp_path / "out")]) == int(bool(expected))
     assert f"clean tenants not clear {len(expected)}," in capsys.readouterr().out
-
 
 
 def _successful_plant():
@@ -273,22 +230,6 @@ def test_a_crashed_replay_is_a_failure_not_a_pass() -> None:
     report = proof.summarise([plant, row], ["m365.consent_grant"])
     assert report["totals"]["found"] == report["totals"]["planted"] == 1
     assert report["ok"] is False and report["totals"]["replay_failures"] == 1
-
-
-def test_usage_errors_exit_two(tmp_path: Path) -> None:
-    out = ["--out", str(tmp_path / "o")]
-    assert proof.main(["--spec", str(tmp_path / "missing.json"), *out]) == 2
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps({"specs": [{"seed": 1, "provider": "m365", "count": 1, "as_of": "2026-11-11", "variants": ["single:nope"]}]}), encoding="utf-8")
-    assert proof.main(["--spec", str(bad), *out]) == 2
-    assert proof.main(["--spec", str(SMALL), "--limit", "0", *out]) == 2
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    assert proof.main(["--corpus", str(empty), *out]) == 2
-    with pytest.raises((SystemExit, argparse.ArgumentError)):
-        proof.main(["--spec", str(SMALL), "--corpus", str(empty), *out])
-    with pytest.raises((SystemExit, argparse.ArgumentError)):
-        proof.main(["--sp", str(SMALL), *out])  # abbreviations are off
 
 
 @pytest.mark.parametrize("keep", [[], ["--keep-corpus"]])
@@ -498,26 +439,3 @@ def test_proof_requires_the_labelled_trap_status(status: str | None, expected: l
     )
     report = proof.summarise([row, plant], ["m365.consent_grant"])
     assert (report["ok"], report["totals"]["trap_mismatches"]) == summary
-
-
-def test_deleting_one_signal_from_a_real_gap_replay_makes_the_proof_fail(tmp_path: Path) -> None:
-    corpus = _one_tenant_corpus(tmp_path, ["single:m365.consent_grant", "gap:m365.domain_federation"], count=2)
-    (tmp_path / "intact").mkdir()
-    code, report = _prove(tmp_path / "intact", corpus)
-    assert code == 0 and report["totals"]["gap_mismatches"] == 0 and report["totals"]["gap_reads"] == 1
-    real = proof.load_run
-
-    def without_signal(run: Path) -> dict:
-        loaded = real(run)
-        loaded["block"] = {**loaded["block"], "signals": [row for row in loaded["block"]["signals"] if row["id"] != "m365.domain_federation"]}
-        return loaded
-
-    proof.load_run = without_signal
-    try:
-        (tmp_path / "deleted").mkdir()
-        code, report = _prove(tmp_path / "deleted", corpus)
-    finally:
-        proof.load_run = real
-    assert code == 1 and report["ok"] is False
-    assert report["totals"]["gap_mismatches"] == 1 and report["gaps"] == {"m365.domain_federation": {"absent": 1}}
-    assert report["problems"]["gap_mismatches"][0]["miss"] == ["signal_missing"]

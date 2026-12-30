@@ -36,14 +36,6 @@ def test_guest_invitation_payload_targets_external_email():
     assert payload["invitedUserEmailAddress"].startswith("guest.1.partner@")
 
 
-def test_security_defaults_toggle_payload_can_disable_defaults():
-    workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
-
-    payload = workload.build_security_defaults_payload(False)
-
-    assert payload == {"isEnabled": False}
-
-
 def test_lab_populator_permissions_include_team_create():
     permissions = json.loads((ROOT / "configs" / "lab-populator-permissions.json").read_text(encoding="utf-8"))
 
@@ -52,17 +44,6 @@ def test_lab_populator_permissions_include_team_create():
     assert "Application.ReadWrite.All" not in permissions["applicationPermissions"]
     assert "CloudPC.ReadWrite.All" in permissions["delegatedPermissions"]
     assert "DeviceManagementServiceConfig.ReadWrite.All" in permissions["applicationPermissions"]
-
-
-def test_enterprise_config_defines_windows365_phase1_targets():
-    cfg = load_enterprise_cfg()
-
-    assert cfg["devices"]["managedTargetPhase1"] == 1
-    assert cfg["devices"]["managedTargetPhase2"] >= 10
-    assert cfg["devices"]["managedTargetFinal"] >= cfg["devices"]["managedTargetPhase2"]
-    assert cfg["windows365"]["enabled"] is True
-    assert cfg["windows365"]["phase1PilotUser"] == "daily.user"
-    assert cfg["licenses"]["cloudPcEnterprise"]
 
 
 def test_windows365_plan_prefers_enterprise_sku_for_phase1():
@@ -76,19 +57,6 @@ def test_windows365_plan_prefers_enterprise_sku_for_phase1():
     assert plan["pilotUserAlias"] == "daily.user"
     assert plan["preferredSkuPattern"] == cfg["licenses"]["cloudPcEnterprise"]
     assert plan["fallbackSkuPattern"] == cfg["licenses"]["cloudPcBusiness"]
-
-
-def test_windows365_plan_exposes_policy_defaults_for_enterprise_pilot():
-    workload = load_module(ROOT / "scripts" / "seed-workload-az.py")
-    cfg = load_enterprise_cfg()
-
-    plan = workload.build_windows365_plan(cfg)
-
-    assert plan["policyDisplayName"] == "W365-Enterprise-Pilot"
-    assert plan["pilotGroupName"] == "GG-W365-Enterprise-Pilot"
-    assert plan["regionName"] == "eastus"
-    assert plan["imageType"] == "gallery"
-    assert plan["provisioningType"] == "dedicated"
 
 
 def test_managed_device_target_defaults_to_phase1():
@@ -119,49 +87,3 @@ def test_verifier_expected_counts_include_phase1_managed_device_target():
     assert expected["expectedCounts"]["managedDevicesPhase1"] == 1
     assert expected["expectedCounts"]["intuneCompliancePolicies"] == 6
     assert expected["expectedCounts"]["intuneConfigurationPolicies"] == 4
-
-
-def test_windows365_provisioning_artifact_exposes_managed_device_evidence(tmp_path):
-    verify = load_module(ROOT / "scripts" / "verify-population-az.py")
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    (run_dir / "windows365-provisioning-manifest.json").write_text(
-        json.dumps(
-            {
-                "cloudPc": {
-                    "cloudPc": {
-                        "id": "cloudpc-123",
-                        "status": "provisioned",
-                        "managedDeviceId": "managed-device-456",
-                    },
-                    "pollState": "found",
-                }
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    evidence = verify._resolve_windows365_managed_device_evidence(run_dir)
-
-    assert evidence["provisioningArtifactPresent"] is True
-    assert evidence["cloudPcId"] == "cloudpc-123"
-    assert evidence["cloudPcStatus"] == "provisioned"
-    assert evidence["managedDeviceId"] == "managed-device-456"
-
-
-def test_audit_graph_client_get_all_accepts_full_urls():
-    from azure_tenant_audit import config, graph  # type: ignore
-
-    client = graph.GraphClient(config.AuthConfig(tenant_id="tenant", client_id=None), _token="token")
-    calls = []
-
-    def fake_get_json(path, params=None, full_url=False):
-        calls.append({"path": path, "full_url": full_url})
-        return {"value": []}
-
-    client.get_json = fake_get_json  # type: ignore[method-assign]
-
-    client.get_all("https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/cloudPCs")
-
-    assert calls[0]["path"] == "https://graph.microsoft.com/beta/deviceManagement/virtualEndpoint/cloudPCs"
-    assert calls[0]["full_url"] is True

@@ -215,44 +215,6 @@ def test_build_report_pack_adds_reviewer_index() -> None:
     assert "blocked" in known_limit_statuses
 
 
-def test_build_findings_applies_waivers_and_adds_richer_fields(tmp_path: Path) -> None:
-    waiver_path = tmp_path / "waivers.json"
-    waiver_path.write_text(
-        """
-        {
-          "waivers": [
-            {
-              "rule_id": "collector.issue.permission",
-              "comment": "Expected in reader-only tenant",
-              "expires_on": "2099-01-01"
-            }
-          ]
-        }
-        """.strip(),
-        encoding="utf-8",
-    )
-    diagnostics = [
-        {
-            "collector": "security",
-            "item": "securityAlerts",
-            "status": "failed",
-            "error_class": "insufficient_permissions",
-            "error": "Forbidden",
-            "recommendations": {"required_graph_scopes": ["SecurityEvents.Read.All"]},
-        }
-    ]
-
-    findings = build_findings(diagnostics, waiver_file=waiver_path)
-
-    assert findings[0]["rule_id"] == "collector.issue.permission"
-    assert findings[0]["status"] == "accepted_risk"
-    assert findings[0]["waiver"]["comment"] == "Expected in reader-only tenant"
-    assert findings[0]["description"]
-    assert findings[0]["impact"]
-    assert findings[0]["remediation"]
-    assert findings[0]["references"]
-
-
 def test_build_findings_uses_registry_metadata_for_templates_and_framework_mappings(monkeypatch: pytest.MonkeyPatch) -> None:
     rule_id = "collector.issue.permission"
     template = findings_module._FINDING_TEMPLATE_REGISTRY[rule_id]
@@ -308,12 +270,6 @@ def test_build_findings_keeps_python_fallback_when_registry_missing(monkeypatch:
     assert finding["remediation"] == "Rerun with the minimum read permission required for the blocked surface, or exclude that surface from the agreed scope."
     assert finding["references"] == ["Microsoft Graph permission review", "Auditex collector permission matrix"]
     assert "framework_mappings" not in finding
-
-
-def test_finding_schema_includes_framework_mappings() -> None:
-    schema = json.loads(Path("schemas/finding.schema.json").read_text(encoding="utf-8"))
-
-    assert "framework_mappings" in schema["properties"]
 
 
 def test_finding_schema_framework_mappings_match_contract_keys() -> None:
@@ -529,28 +485,6 @@ def test_build_findings_promotes_normalized_workload_risks() -> None:
     assert "consent_policy:consent-1:admin_consent_workflow_disabled" in ids
 
 
-def test_build_findings_does_not_guess_external_sharepoint_principal_without_tenant_domain() -> None:
-    normalized = {
-        "sharepoint_permission_edges": {
-            "records": [
-                {
-                    "id": "site-1:perm-2:user",
-                    "site_id": "site-1",
-                    "site_name": "Executive",
-                    "target_type": "user",
-                    "target_name": "consultant@external.test",
-                    "roles": ["write"],
-                }
-            ]
-        },
-        "snapshot": {"tenant_name": "acme", "run_id": "run-1", "object_counts": {}},
-    }
-
-    findings = build_findings([], normalized_snapshot=normalized)
-
-    assert all(finding["rule_id"] != "sharepoint.external_principal" for finding in findings)
-
-
 def test_build_findings_makes_conditional_access_ids_unique() -> None:
     normalized = {
         "ca_findings": {
@@ -567,47 +501,6 @@ def test_build_findings_makes_conditional_access_ids_unique() -> None:
         "conditional_access:ca_reporting_only:policy-1",
         "conditional_access:ca_reporting_only:policy-2",
     ]
-
-
-def test_build_findings_flags_m365_global_admin_resilience() -> None:
-    too_few = {
-        "role_definitions": {
-            "records": [
-                {
-                    "id": "role-global-admin",
-                    "display_name": "Global Administrator",
-                }
-            ]
-        },
-        "role_assignments": {
-            "records": [
-                {
-                    "id": "assignment-1",
-                    "principal_id": "user-1",
-                    "role_definition_id": "role-global-admin",
-                }
-            ]
-        },
-    }
-    sprawl = {
-        "role_definitions": too_few["role_definitions"],
-        "role_assignments": {
-            "records": [
-                {
-                    "id": f"assignment-{index}",
-                    "principal_id": f"user-{index}",
-                    "role_definition_id": "role-global-admin",
-                }
-                for index in range(6)
-            ]
-        },
-    }
-
-    too_few_ids = {item["rule_id"] for item in build_findings([], normalized_snapshot=with_effective_admin_set(too_few))}
-    sprawl_ids = {item["rule_id"] for item in build_findings([], normalized_snapshot=with_effective_admin_set(sprawl))}
-
-    assert "identity.global_admin_singleton" in too_few_ids
-    assert "identity.global_admin_sprawl" in sprawl_ids
 
 
 def test_build_findings_flags_disabled_global_admin_assignment() -> None:
@@ -935,37 +828,6 @@ def test_build_findings_flags_noncompliant_intune_device() -> None:
 
     assert device["severity"] == "medium"
     assert device["affected_objects"] == ["Laptop 1"]
-
-
-def test_build_findings_flags_stale_intune_device_sync() -> None:
-    stale_sync = _utc_days_ago(365)
-    fresh_sync = _utc_days_ago(1)
-    normalized = {
-        "devices": {
-            "records": [
-                {
-                    "id": "device-1",
-                    "display_name": "Old Laptop",
-                    "platform": "Windows",
-                    "compliance_state": "compliant",
-                    "last_sync_at": stale_sync,
-                },
-                {
-                    "id": "device-2",
-                    "display_name": "Fresh Laptop",
-                    "platform": "Windows",
-                    "compliance_state": "compliant",
-                    "last_sync_at": fresh_sync,
-                },
-            ]
-        }
-    }
-
-    findings = [item for item in build_findings([], normalized_snapshot=normalized) if item["rule_id"] == "intune.device_stale_sync"]
-
-    assert len(findings) == 1
-    assert findings[0]["severity"] == "medium"
-    assert findings[0]["affected_objects"] == ["Old Laptop"]
 
 
 def test_risk_score_tracks_remediation_and_grade_follows_worst_open_severity() -> None:

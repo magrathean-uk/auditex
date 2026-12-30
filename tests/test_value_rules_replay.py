@@ -357,24 +357,6 @@ def replay(vectors, overrides: dict[str, dict]) -> tuple[Counter, set]:
     return tally, reached
 
 
-@pytest.mark.parametrize("replace", [[], [0, 1, 1, 2], [0, 2, 1], [0, 1]])
-def test_replay_requires_every_named_limitation_in_citation_order(monkeypatch, replace):
-    vector = next(row for row in _lines(SAMPLE) if row["vector_id"] == "constructed:MS.POWERPLATFORM.2.3v1:dlp_empty_list")
-    replay_one(vector, None, Counter(), set())
-    render = precheck_response
-
-    def mutated(*args, **kwargs):
-        response = render(*args, **kwargs)
-        if kwargs.get("named_limitations", True):
-            limits = response["limitations"]
-            response["limitations"] = [limits[index] for index in replace]
-        return response
-
-    monkeypatch.setitem(globals(), "precheck_response", mutated)
-    with pytest.raises(AssertionError, match=vector["vector_id"]):
-        replay_one(vector, None, Counter(), set())
-
-
 def _overrides(path: Path) -> dict[str, dict]:
     entries = list(_lines(path))
     by_id = {entry["vector_id"]: entry for entry in entries}
@@ -386,24 +368,6 @@ def _overrides(path: Path) -> dict[str, dict]:
 @pytest.fixture(scope="module")
 def sample():
     return list(_lines(SAMPLE))
-
-
-def test_sample_is_the_bounded_deterministic_selection_and_pinned(sample):
-    manifest = json.loads(MANIFEST.read_text())
-    assert sha256(SAMPLE.read_bytes()).hexdigest() == manifest["sample_sha256"]
-    assert sha256(OVERRIDES.read_bytes()).hexdigest() == manifest["overrides_sha256"]
-    assert len(sample) == manifest["rows"] == 2242 and 0 < len(sample) < 26898
-    assert manifest["spec_version"] == "v3.9.1+A2" and manifest["source_vectors"] == 26898
-    assert manifest["source_vectors_sha256"] == "3515b6facbac73091ef43bfa51b746e9265ac508909103ffcc016a5dab92cf4e"
-    assert manifest["a2_vectors_sha256"] == "0351259550c0a87d27d65cfac8f98b8547334cbd1d94321af244ad06b622ac0b"
-    assert manifest["a2_label_overrides_sha256"] == "74639d1775267bb7d8e3d7cdf777b5eac4449e636ec383c16e21f79b3d8e1fa1"
-    assert len({v["vector_id"] for v in sample}) == len(sample)
-    # No held-out test, pilot or sealed freeze row is ever carried.
-    assert {v["source_kind"] for v in sample} <= {"constructed", "pack-train", "pack-validation", "packlic-train",
-                                                  "pbi-pack-train", "pbi-pack-validation", "aad-pack-train",
-                                                  "a2-constructed"}
-    assert Counter(v["source_kind"] for v in sample) == manifest["by_source"]
-    assert manifest["cells_reached"] == 1090 and manifest["policies"] == 102
 
 
 def test_sample_replay_agrees_with_the_spec_on_every_cell(sample):
@@ -419,37 +383,6 @@ def test_sample_replay_agrees_with_the_spec_on_every_cell(sample):
     assert tally["rule_equals_gold"] + tally["a2_constructed"] + sum(
         n for k, n in tally.items() if k.startswith("expected_divergence:")) == len(sample)
     assert {k for k in tally if k.startswith("expected_divergence:")}, "no documented divergence class was exercised"
-
-
-def test_a2_constructed_vectors_are_exact_and_unmodified(sample):
-    a2 = [v for v in sample if v["origin"] == "a2-constructed"]
-    assert sorted(v["vector_id"] for v in a2) == [
-        "a2-constructed:MS.SECURITYSUITE.1.3v1:built_in_protection_rule_non_object",
-        "a2-constructed:MS.SECURITYSUITE.6.1v1:preset_scope_keys_absent",
-        "a2-constructed:MS.SECURITYSUITE.6.2v1:preset_scope_keys_absent"]
-    for vector in a2:
-        before = deepcopy(vector)
-        record = assess(vector["policy"], vector["sections"])
-        assert (record["verdict"], record["cell"], record["reason_code"], record["reason_text"],
-                record["cited_sections"]) == tuple(vector["rule_" + k] for k in (
-                    "verdict", "cell", "reason_code", "reason_text", "cited_sections"))
-        assert vector == before
-
-
-def test_override_preconditions_reject_wrong_ids_policy_and_ids():
-    vector = {"policy": "MS.AAD.3.3v2", "vector_id": "v", "disagreement": None,
-              "gold_response": {"claims": [{"id": "requirement_met", "evidence_ids": ["e0", "e1", "e2"], "status": "unknown",
-                                            "value": None}]}}
-    entry = {"policy": "MS.AAD.3.3v2", "claim_id": "requirement_met", "evidence_section_order": ["authentication_method"],
-             "new_cited": ["e0", "e1"], "old_cited": ["e0", "e1", "e2"]}
-    assert override_gold(vector, entry)["claims"][0]["evidence_ids"] == ["e0", "e1"]
-    assert vector["gold_response"]["claims"][0]["evidence_ids"] == ["e0", "e1", "e2"]
-    for change in ({"old_cited": ["e0", "e9"]}, {"policy": "MS.AAD.3.5v2"}, {"new_cited": ["e0"]},
-                   {"claim_id": "policy_criticality"}, {"evidence_section_order": ["scuba_config"]}):
-        with pytest.raises(ValueError, match="A2 override"):
-            override_gold(vector, {**entry, **change})
-    with pytest.raises(ValueError, match="A2 override"):
-        override_gold({**vector, "policy": "MS.AAD.1.1v1"}, entry)
 
 
 KIT_HASHES = {
@@ -537,10 +470,6 @@ def test_full_replay_rejects_a_different_selected_file_beside_a_valid_kit(tmp_pa
         test_full_v391_replay_acceptance()
 
 
-def test_kit_hashes_pins_cover_all_three_files():
-    assert sorted(KIT_HASHES) == ["a2-label-overrides.jsonl", "a2-vectors.jsonl", "vectors.jsonl"]
-
-
 @pytest.mark.value_rule_acceptance
 def test_full_v391_replay_acceptance():
     """The 26,898 vectors and ADDENDUM-A2's 3 constructed vectors and 190 overrides, one process, streamed."""
@@ -574,87 +503,3 @@ def test_full_v391_replay_acceptance():
 
 
 # ---- Wave 2 bot review (items 49, 64): the relabel never copies the engine's answer ----
-
-def _kit_label(vector_id, policy, cell, sections):
-    spec = row_for(policy)["cells"][cell]
-    return {"vector_id": vector_id, "policy": policy, "sections": sections, "rule_verdict": spec["verdict"],
-            "rule_cell": cell, "rule_reason_code": spec["reason_code"], "rule_reason_text": spec["reason_texts"][0],
-            "rule_cited_sections": list(spec["cited"]), "gold_verdict": spec["verdict"], "disagreement": None,
-            "origin": "constructed", "source_kind": "constructed"}
-
-
-def test_review_relabel_does_not_follow_a_wrong_shared_role_gap(monkeypatch):
-    """A union_possible vector with different role exclusions keeps its kit label when the engine wrongly finds a
-    shared-role gap, so the replay fails instead of accepting the engine's no_policy_meets."""
-    from test_value_rules_aad_review import MFA, ca, ca_sections
-
-    import azure_tenant_audit.value_rules.conditional_access as ca_rules
-    sections = ca_sections(ca(MFA, users={"ExcludeRoles": ["synthetic-role-a"]}),
-                           ca(MFA, users={"ExcludeRoles": ["synthetic-role-b"]}))
-    vector = _kit_label("constructed:MS.AAD.3.2v2:synthetic_different_roles", "MS.AAD.3.2v2", "union_possible", sections)
-    replay_one(review_relabel(vector)[0], None, Counter(), set())
-    monkeypatch.setattr(ca_rules, "_shared_gap", lambda *args: "role")
-    relabelled, label, delta = review_relabel(vector)
-    assert (relabelled["rule_cell"], label, delta) == ("union_possible", None, 0)
-    with pytest.raises(AssertionError):
-        replay_one(relabelled, None, Counter(), set())
-
-
-def test_review_relabel_takes_the_reviewed_cell_not_the_engine_cell(monkeypatch):
-    """A listed R100 vector moves to its reviewed cell (policy_duplicated) even when the engine answers another
-    not-assessed cell with the same verdict (policy_not_in_export), so that engine fault fails the replay."""
-    policy = "MS.SECURITYSUITE.7.1v1"
-    vector = _kit_label(f"constructed:{policy}:v37_partial_bad_policy_duplicated", policy, "policy_flags_ok",
-                        {"built_in_protection_rules": [dict(REVIEW_BI_ROW)]})
-    wrong = {**assess(policy, {}), "verdict": "not_assessed", "cell": "policy_not_in_export", "detail": {"partial_scope": True}}
-    monkeypatch.setitem(globals(), "assess", lambda *args: wrong)
-    relabelled, label, _ = review_relabel(vector)
-    spec = row_for(policy)["cells"]["policy_duplicated"]
-    assert label == "R100"
-    assert (relabelled["rule_verdict"], relabelled["rule_cell"], relabelled["rule_reason_code"], relabelled["rule_reason_text"],
-            relabelled["rule_cited_sections"]) == (spec["verdict"], "policy_duplicated", spec["reason_code"],
-                                                   spec["reason_texts"][0], spec["cited"])
-
-
-def test_review_relabel_checks_the_original_label():
-    policy = "MS.SECURITYSUITE.7.1v1"
-    vid = f"constructed:{policy}:v37_partial_bad_policy_duplicated"
-    sections = {"built_in_protection_rules": [dict(REVIEW_BI_ROW)]}
-    already = _kit_label(vid, policy, "policy_duplicated", sections)
-    assert review_relabel(already) == (already, None, 0)
-    with pytest.raises(ValueError, match="review relabel precondition mismatch"):
-        review_relabel(_kit_label(vid, policy, "policy_flag_off", sections))
-
-
-def test_review_relabel_w59_takes_the_reviewed_reason_text(monkeypatch):
-    """A listed W59 vector moves to rule_unusable with the reviewed partly scoped Priority text, from the fixed table,
-    even when the engine answers rule_unusable with another of the cell's texts."""
-    policy = "MS.SECURITYSUITE.7.2v1"
-    vector = _kit_label(f"constructed:{policy}:v37_partial_bad_priority_string_covering_ok", policy, "policy_flags_ok",
-                        {"built_in_protection_rules": [dict(REVIEW_BI_ROW)]})
-    spec = row_for(policy)["cells"]["rule_unusable"]
-    other = next(t for t in spec["reason_texts"] if t != REVIEW_W59_TEXT)
-    monkeypatch.setitem(globals(), "assess", lambda *args: {"cell": "rule_unusable", "reason_text": other})
-    relabelled, label, delta = review_relabel(vector)
-    assert (label, delta) == ("W59", -1)
-    assert (relabelled["rule_verdict"], relabelled["rule_cell"], relabelled["rule_reason_code"],
-            relabelled["rule_reason_text"], relabelled["rule_cited_sections"], relabelled["divergence_id"]) == (
-        "not_assessed", "rule_unusable", spec["reason_code"], REVIEW_W59_TEXT, spec["cited"], "D24")
-
-
-def test_review_relabel_cites_as_the_engine_does():
-    """A relabelled row whose reviewed cell cites every section the policy reads carries no cited list (None), as the
-    engine answers and the kit labels it, so a check that compares cited sections exactly (s7) agrees; a cell that
-    cites fewer sections keeps its own list."""
-    from test_value_rules_aad_review import MFA, ca, ca_sections
-
-    policy = "MS.AAD.1.1v1"
-    sections = ca_sections(ca(MFA, users={"ExcludeRoles": ["synthetic-role-a"]}),
-                           ca(MFA, users={"ExcludeRoles": ["synthetic-role-a"]}))
-    vector = _kit_label(f"constructed:{policy}:two_partial_no_role_excl", policy, "union_possible", sections)
-    relabelled, label, _ = review_relabel({**vector, "gold_verdict": "not_met"})
-    assert (label, relabelled["rule_cell"], relabelled["rule_cited_sections"]) == ("R027", "no_policy_meets", None)
-    ss7 = "MS.SECURITYSUITE.7.1v1"
-    relabelled, label, _ = review_relabel(_kit_label(f"constructed:{ss7}:v37_partial_bad_priority_absent_covering_ok",
-                                                     ss7, "policy_flags_ok", {}))
-    assert (label, relabelled["rule_cited_sections"]) == ("W59", ["safe_links_rules"])

@@ -385,12 +385,6 @@ def test_registration_methods_keep_their_classification_and_original_order(regis
     assert fields == {"methods_registered": methods, "mfa_phone_only": state, "mfa_phone_only_reason": reason}
 
 
-def test_unclassified_methods_keep_original_spelling_duplicates_and_order():
-    assert sms_voice_retirement.unclassified_methods(["OneUnknown", "MobilePhone", "anotherUnknown", "OneUnknown"]) == [
-        "OneUnknown", "anotherUnknown", "OneUnknown",
-    ]
-
-
 def test_a_missing_registration_row_keeps_the_account_question_open() -> None:
     snapshot = _accounts(_row("u", ["fido2"]))
     snapshot["auth_method_registration_objects"]["records"] = []

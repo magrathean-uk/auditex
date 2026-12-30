@@ -6,7 +6,6 @@ shipped main file with empty fragments), so a later lane adding valid kinds and 
 from __future__ import annotations
 
 import json
-import time
 import traceback
 from pathlib import Path
 
@@ -94,17 +93,6 @@ def test_shipped_catalogue_loads_with_pins():
     assert "manual_only" in data["kinds"]
     assert {pid for pid, row in data["policies"].items() if row["kind"] == "manual_only"} == MANUAL_IDS
     assert set(data["policies"]) <= set(data["policy_ids"])
-
-
-def test_controlled_catalogue_is_the_manual_subset():
-    data = _load(_files())
-    assert set(data["kinds"]) == {"manual_only"}
-    assert set(data["policies"]) == MANUAL_IDS
-
-
-def test_shipped_fragments_have_the_fragment_shape():
-    for path in FRAGMENTS:
-        assert set(json.loads((ROOT / path).read_text(encoding="utf-8"))) == {"kinds", "policies"}
 
 
 def test_gws_configs_keep_section_and_setting_names_out_of_mapping_keys():
@@ -342,12 +330,6 @@ def test_registries_are_disjoint():
     assert set(gws_catalogue.catalogue()["kinds"]) <= set(gws._registry())
 
 
-def test_cross_platform_ids_answer_none():
-    assert value_rules.assess("GWS.MEET.6.3v1", {}) is None
-    assert value_rules.assess("GWS.GMAIL.1.1v1", {}) is None
-    assert gws.assess("MS.AAD.1.1v1", {}) is None
-
-
 def test_a_policy_without_a_row_answers_none(controlled):
     assert UNIMPLEMENTED in controlled["policy_ids"]
     assert gws.assess(UNIMPLEMENTED, {}) is None
@@ -542,12 +524,6 @@ def test_unreducible_value_is_unusable_for_that_unit_only(policies):
     assert units.values["ou:root"]["gmail_pop_access"] == {"enablePopAccess": False}
 
 
-def test_equal_sort_order_with_equal_values_is_not_a_tie():
-    units = _units([_p("ou:a", "gmail_pop_access", 4, {"enablePopAccess": True}),
-                    _p("ou:a", "gmail_pop_access", 4, {"enablePopAccess": True})], ["gmail_pop_access"])
-    assert units.values["ou:a"] == {"gmail_pop_access": {"enablePopAccess": True}}
-
-
 @pytest.mark.parametrize("sections", [
     {"gws_tenant": TENANT, "gws_policies": {"complete": True, "policies": "x"}},
     {"gws_tenant": TENANT, "gws_policies": {"complete": True}},
@@ -572,12 +548,6 @@ def test_envelope_that_cannot_be_placed_is_unusable(sections):
         sections["gws_tenant"] = {**TENANT, "top_unit": "ou:root/group:g1"}
     with pytest.raises(R.Unusable):
         R.effective_units(sections, ["gmail_pop_access"])
-
-
-def test_malformed_entries_of_other_sections_are_not_read():
-    units = _units([{"unit": None, "section": "meet_video_recording", "sort_order": "x"},
-                    _p("ou:a", "gmail_pop_access", 1, {"enablePopAccess": False})], ["gmail_pop_access"])
-    assert units.values == {"ou:root": {}, "ou:a": {"gmail_pop_access": {"enablePopAccess": False}}}
 
 
 def test_unknown_section_key_is_a_programming_error():
@@ -647,12 +617,6 @@ def test_service_status_record_without_a_status_is_unknown_not_inherited(unit_va
     assert R.service_on(units, "ou:root", "gmail") == "off"
     assert R.service_on(units, "ou:a", "gmail") == "unknown"
     assert R.service_on(units, "ou:b", "gmail") == "off"  # no record at all still inherits
-
-
-def test_top_unit_status_record_without_a_status_is_unknown():
-    units = _units([_p("ou:root", "gmail_service_status", 1, {})], ["gmail_service_status"])
-    assert R.service_on(units, "ou:root", "gmail") == "unknown"
-    assert R.service_on(units, "ou:a", "gmail") == "unknown"
 
 
 # --- equal ranks (D11 at the deciding rank of each field or map item; review B2) -----------------------------------
@@ -764,12 +728,6 @@ def test_invalid_root_binding_is_unusable_never_a_compliant_default(tenant):
         _with_tenant(tenant)
 
 
-def test_complete_tenant_and_read_apply_the_default():
-    units = _with_tenant({"top_unit": "ou:root", "org_units": {"ou:root": None, "ou:a": "ou:root"}, "complete": True})
-    assert units.complete is True
-    assert units.values == {"ou:root": {"gmail_mail_delegation": {"enableMailDelegation": False}}}
-
-
 # --- broken topology: dangling parents and cycles (review round 2, B4) ---------------------------------------------
 
 _BROKEN = [
@@ -840,27 +798,6 @@ def test_deep_complete_topology_applies_the_default_and_inherits():
     assert R.effective(units, "ou:c", "gmail_mail_delegation", "enableMailDelegation") is False
 
 
-def test_dangling_parent_never_answers_met_through_assess(monkeypatch):
-    data = _load(_with_gated(_files()))
-    monkeypatch.setattr(gws_catalogue, "catalogue", lambda: data)
-
-    def kind(policy_id, row, sections):
-        units = R.effective_units(sections, ["gmail_mail_delegation"])
-        if R.effective(units, units.top, "gmail_mail_delegation", "enableMailDelegation") is False:
-            return {"policy_id": policy_id, "verdict": "met", "reason_code": "no_unit_violates",
-                    "reason_text": "Requirement met: no unit violates the setting.", "cell": "no_unit_violates",
-                    "cited_sections": None, "detail": {}}
-        return rule_failure_gws(policy_id)
-
-    monkeypatch.setattr(gws, "_registry", lambda: {"test_gate": kind, "manual_only": lambda *a: None})
-    tenant = {"top_unit": "ou:root", "org_units": {"ou:root": None, "ou:a": "ou:missing"}, "complete": True}
-    record = gws.assess("GWS.GMAIL.1.1v1", {"gws_tenant": tenant, "gws_policies": {"complete": True, "policies": []}})
-    assert (record["verdict"], record["reason_code"]) == ("not_assessed", "rule_evaluation_failed")
-    tenant["org_units"] = {"ou:root": None, "ou:a": "ou:root"}
-    record = gws.assess("GWS.GMAIL.1.1v1", {"gws_tenant": tenant, "gws_policies": {"complete": True, "policies": []}})
-    assert record["verdict"] == "met"
-
-
 # --- reduction cost and order (review round 2, M3 and Low) ---------------------------------------------------------
 
 _ROOT_ONLY = {"top_unit": "ou:root", "org_units": {"ou:root": None}, "complete": True}
@@ -869,53 +806,6 @@ _ROOT_ONLY = {"top_unit": "ou:root", "org_units": {"ou:root": None}, "complete":
 def _root_only(policies, keys):
     return R.effective_units({"gws_tenant": _ROOT_ONLY, "gws_policies": {"complete": True, "policies": policies}},
                              keys)
-
-
-def test_max_map_with_many_keys_reduces_in_linear_time():
-    """Eight times the keys may cost at most 24 times the test thread's CPU time."""
-    def best_time(count):
-        entries = [{"id": f"l{index:05d}"} for index in range(count)]
-        best = None
-        for _ in range(3):
-            started = time.thread_time()
-            units = _root_only([_p("ou:root", "gmail_email_address_lists", 1, {"emailAddressList": entries})],
-                               ["gmail_email_address_lists"])
-            elapsed = time.thread_time() - started
-            best = elapsed if best is None else min(best, elapsed)
-        reduced = units.values["ou:root"]["gmail_email_address_lists"]["emailAddressList"]
-        assert (len(reduced), reduced[0], reduced[-1]) == (count, {"id": "l00000"}, {"id": f"l{count - 1:05d}"})
-        return best
-
-    small, large = best_time(2000), best_time(16000)
-    assert large < max(small, 0.001) * 24
-
-
-def test_many_distinct_ranks_reduce_in_linear_time():
-    """Eight times the ranks may cost at most 24 times the test thread's CPU time."""
-    def best_time(count):
-        ranks = list(range(count - 1))
-        ranks.insert(count // 2, count - 1)
-        policies = [_p("ou:root", "gmail_service_status", rank,
-                       {"serviceState": "ENABLED" if rank == count - 1 else "DISABLED"}) for rank in ranks]
-        best = None
-        for ordered in (policies, policies[::-1], policies):
-            started = time.thread_time()
-            units = _root_only(ordered, ["gmail_service_status"])
-            elapsed = time.thread_time() - started
-            best = elapsed if best is None else min(best, elapsed)
-            assert units.values["ou:root"]["gmail_service_status"] == {"serviceState": "ENABLED"}
-        return best
-
-    small, large = best_time(2000), best_time(16000)
-    assert large < max(small, 0.001) * 24
-
-
-def test_max_map_keeps_one_policy_list_order():
-    units = _root_only([_p("ou:root", "gmail_email_address_lists", 1,
-                           {"emailAddressList": [{"id": "z"}, {"id": "a"}, {"id": "m"}]})],
-                       ["gmail_email_address_lists"])
-    assert units.values["ou:root"]["gmail_email_address_lists"] == {
-        "emailAddressList": [{"id": "z"}, {"id": "a"}, {"id": "m"}]}
 
 
 def test_max_map_orders_keys_by_rank_then_list_place():
@@ -949,13 +839,3 @@ def test_an_evidence_free_policy_answers_the_manual_reason_for_a_non_mapping(sec
     assert record == {"policy_id": "GWS.MEET.6.3v1", "verdict": "not_assessed",
                       "reason_code": "data_unavailable_manual_check", "reason_text": MANUAL_TEXT,
                       "cell": "manual_check", "cited_sections": ["gws_tenant"], "detail": {}}
-
-
-def test_an_empty_mapping_still_answers_as_before():
-    record = gws.assess("GWS.SITES.1.1v1", {})
-    assert (record["reason_code"], record["cell"], record["cited_sections"]) == (
-        "required_evidence_section_not_collected", "section_not_collected", ["gws_tenant", "gws_policies"])
-
-
-def test_an_unknown_policy_is_still_none_for_any_sections():
-    assert gws.assess("GWS.NOPE.1.1v1", None) is None

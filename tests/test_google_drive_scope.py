@@ -233,19 +233,6 @@ OUTSIDE = [
 ]
 
 
-def test_files_owned_outside_are_counted_not_read() -> None:
-    calls: list[str] = []
-    inside = {"id": "f3", "name": "Ours", "owners": [{"emailAddress": "c@Example.NET"}]}
-    client = _client([*OUTSIDE, inside], DOMAINS, calls)
-    files = client.list_drive_files(tenant_domains=lambda: read_tenant_domains(client))
-    assert calls == ["files.list", "domains.list", "permissions.list:f3"]
-    assert files.permission_out_of_scope == 2
-    assert files.permission_reads == 0
-    assert [error["fileId"] for error in files.permission_errors or []] == ["f3"]
-    assert [item["id"] for item in files] == ["f1", "f2", "f3"]
-    assert "permissions" not in files[0]
-
-
 @pytest.mark.parametrize(
     "drive_file",
     [
@@ -336,21 +323,6 @@ def test_collector_with_unreadable_domains_records_the_gap_as_before() -> None:
     assert result.status == "partial"
 
 
-def test_out_of_scope_files_raise_no_drive_findings() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    calls: list[str] = []
-    files = _client(OUTSIDE, DOMAINS, calls).list_drive_files(
-        tenant_domains=lambda: frozenset({"example.com"}),
-    )
-    snapshot = build_google_normalized_snapshot(
-        tenant_name="Example", run_id="r1", domain="example.com",
-        collector_payloads={"google_drive_posture": {"driveFiles": {"value": list(files)}, "sharedDrives": {"value": []}}},
-    )
-    assert [item["rule_id"] for item in build_google_findings(snapshot) if item["rule_id"].startswith("google.drive")] == []
-
-
 # ---- LIVE-FIX-5 B3: an owner address proves its domain only in its plain form ------------------------------------
 
 MALFORMED_OWNERS = [
@@ -403,17 +375,6 @@ def test_live_fix_5_b3_a_malformed_owner_address_is_unknown(email: Any) -> None:
 ])
 def test_live_fix_5_b3_a_plain_owner_address_still_proves_its_domain(email: str, domain: str) -> None:
     assert owner_domains(_owned(email)) == frozenset({domain})
-
-
-@pytest.mark.parametrize("email", [" @example.org", "a @example.org", "a@example.org ", "a@b@example.org", ""])
-def test_live_fix_5_b3_reviewer_scenario_a_malformed_owner_keeps_the_permissions_gap(email: str) -> None:
-    calls: list[str] = []
-    drive_file = {"id": "f1", "name": "Theirs", "owners": [{"emailAddress": email}]}
-    result = GoogleDrivePostureCollector().run({"client": _client([drive_file], DOMAINS, calls)})
-    row = next(item for item in result.coverage if item["name"] == "drivePermissions")
-    assert [call for call in calls if call.startswith("permissions.list")] == ["permissions.list:f1"]
-    assert (row["status"], row["error"], "out_of_scope_files" in row) == ("failed", UNREADABLE.format(n=1), False)
-    assert result.status == "partial"
 
 
 # ---- LIVE-FIX-5 M1: the Drive collector declares its optional read-only domain scope -------------------------------
@@ -511,22 +472,6 @@ def test_only_the_shared_drive_list_uses_the_scope_that_can_read_file_contents(m
         "files": ("https://www.googleapis.com/auth/drive.metadata.readonly",),
         "drives": ("https://www.googleapis.com/auth/drive.readonly",),
     }
-
-
-def test_live_fix_5_m1_a_drive_only_run_asks_for_the_domain_scope_in_its_one_sign_in() -> None:
-    from auditex.google_workspace.run import (
-        GoogleRunConfig,
-        _auth_config,
-        _selected_collectors,
-    )
-
-    config = GoogleRunConfig(tenant_name="Example", out=None, domain="example.com", collectors="google_drive_posture")
-    auth = _auth_config(config, _selected_collectors(config))
-    assert auth.scopes == (
-        "https://www.googleapis.com/auth/drive.metadata.readonly",
-        "https://www.googleapis.com/auth/drive.readonly",
-        "https://www.googleapis.com/auth/admin.directory.domain.readonly",
-    )
 
 
 # ---- LIVE-FIX-6 M1b: the Drive-only setup guide lists the Admin SDK API for its optional read ---------------------

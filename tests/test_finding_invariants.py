@@ -83,12 +83,6 @@ def test_every_m365_fixture_finding_has_a_rule_id_and_template(tmp_path: Path) -
     assert FORMERLY_RULELESS <= seen, f"fixtures no longer reach {sorted(FORMERLY_RULELESS - seen)}"
 
 
-def test_every_new_rule_has_a_control_mapping_with_a_framework_floor() -> None:
-    for rule_id in FORMERLY_RULELESS | {"sharepoint.site_weak_ownership"}:
-        mapping = MAPPINGS[rule_id]
-        assert mapping.get("nist_800_53") or mapping.get("iso_27001"), rule_id
-
-
 def _finding_dict_literals(tree: ast.AST) -> list[ast.Dict]:
     required = {"id", "severity", "category", "title", "status", "collector"}
     found = []

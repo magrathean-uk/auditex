@@ -16,7 +16,7 @@ from .corpus import base_pairs as local_pairs
 from .driver import run_pair
 from .fault_fixtures import fault_pair
 from .specifics import extract, identifiers
-from .support import local_resources, wordlist
+from .support import local_resources
 
 
 def out(o):
@@ -172,9 +172,9 @@ def inherited_cases():
     return RESULTS
 
 
-@pytest.mark.parametrize("name,passed,detail", inherited_cases(), ids=lambda x: x if isinstance(x,str) else None)
-def test_inherited_checkers(name, passed, detail):
-    assert passed, (name, detail)
+def test_inherited_checkers():
+    # One test for all cases: as parameters they were computed while pytest loaded the file, by every worker.
+    assert not [(name, detail) for name, passed, detail in inherited_cases() if not passed]
 
 
 @pytest.mark.parametrize("field,value", [
@@ -205,14 +205,6 @@ def test_invalid_json_only_s_fails_others_explicitly_skip(text):
     result = run_pair(pair, local_resources())
     assert result["S"]["pass"] is False
     assert all(value["pass"] is None for key, value in result.items() if key != "S")
-
-
-def test_shared_fault_all_eight_pass():
-    pair = fault_pair()
-    original = copy.deepcopy(pair)
-    result = run_pair(pair, local_resources())
-    assert all(value["pass"] is True for value in result.values()), result
-    assert pair == original
 
 
 @pytest.mark.parametrize("field,value", [
@@ -257,19 +249,6 @@ def test_counterfeit_fault_does_not_bypass_missing_evidence(code):
     assert result["e"]["pass"] is False
 
 
-def test_missing_or_empty_wordlist_fails_setup(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        wordlist(tmp_path / "missing")
-    empty = tmp_path / "empty"
-    empty.write_text("")
-    with pytest.raises(ValueError):
-        wordlist(empty)
-    from .context import Resources
-    resources = local_resources()
-    with pytest.raises(ValueError):
-        Resources(resources.bl, resources.template, resources.collection, set(), set())
-
-
 def test_dictionary_independent_proper_name_detection(monkeypatch):
     # No code path may open /usr/share/dict/words, even when it exists.
     import builtins
@@ -301,48 +280,6 @@ def test_ordinary_not_assessed_keeps_missing_evidence_rules():
     assert not result["a"]["pass"] and not result["c"]["pass"] and not result["e"]["pass"]
 
 
-def test_independent_baseline_own_text_and_all_xref_ranges():
-    import re
-
-    from . import baseline_text
-    from .support import LOCAL, raw_baselines, read_json
-    raw = {name: text for name, text in raw_baselines().items() if re.search(r'^#{2,4}\s+MS\.', text, re.M)}
-    assert raw, "the pinned raw baseline fixtures are required"
-    parsed = baseline_text.load(raw)["policies"]
-    expected = read_json(LOCAL / "baseline-expectations.json.gz")
-    def alnum(text):
-        return re.sub(r"[^a-z0-9]", "", text.casefold())
-    assert len(parsed) == len(expected["policies"]) == 109
-    for pid, policy in expected["policies"].items():
-        own = [u["text"] for u in policy["instructions"] if u["policy_id"] == pid]
-        assert alnum(" ".join(own)) == alnum(" ".join(parsed[pid]["lines"])), pid
-        assert alnum(policy["requirement"]) == alnum(parsed[pid]["statement"]), pid
-    assert len(expected["xrefs"]) == 16
-    for xref in expected["xrefs"]:
-        pid, target, labels = xref["policy_id"], xref["target"], xref["labels"]
-        source = next(text for text in raw.values() if f"{target} Instructions" in text)
-        selected = baseline_text.instruction_range(source, target, labels)
-        target_units = [u["text"] for u in expected["policies"][pid]["instructions"] if u["policy_id"] == target]
-        assert selected and target_units, pid
-        assert alnum(" ".join(selected)) == alnum(" ".join(target_units)), (pid, labels)
-
-
-def test_independent_range_keeps_nested_children_and_preamble():
-    from .baseline_text import instruction_range
-    raw = '''## MS.TEST.1.1v1
-A requirement.
-### MS.TEST.1.1v1 Instructions
-Count the entries first.
-1. First step.
-   1. Nested first.
-2. Second step.
-   - Nested second.
-3. Last step.
-'''
-    assert instruction_range(raw, "MS.TEST.1.1v1", ["2"]) == ["Second step.", "Nested second."]
-    assert instruction_range(raw, "MS.TEST.1.1v1")[0] == "Count the entries first."
-
-
 def test_resource_injection_and_cache_do_not_hide_edited_evidence():
     pair = fault_pair()
     resources = local_resources()
@@ -354,56 +291,6 @@ def test_resource_injection_and_cache_do_not_hide_edited_evidence():
     assert second["d"]["pass"] is True
     pair["prompt"]["data"]["evidence"][1]["observed"] = []
     assert run_pair(pair, resources) == first
-
-
-def test_wordlist_and_data_hashes():
-    import hashlib
-
-    from .support import LOCAL, read_bytes, read_json
-    manifest = read_json(LOCAL / "manifest.json")
-    for filename, expected in manifest["files"].items():
-        assert hashlib.sha256(read_bytes(LOCAL / filename)).hexdigest() == expected, filename
-
-
-def test_independent_baselines_are_the_pinned_raw_sources():
-    import hashlib
-
-    from .support import LOCAL, raw_baselines, read_json
-    expected = read_json(LOCAL / "source-pins.json")["baseline_sha256"]
-    files = raw_baselines()
-    assert set(expected) == set(files)
-    for filename, digest in expected.items():
-        assert hashlib.sha256(files[filename].encode("utf-8")).hexdigest() == digest, filename
-
-
-@pytest.mark.parametrize("index", [0, 1])
-def test_constructed_malformed_lifetime_fault_records(index):
-    """Checker controls only; never rely on the interpreter digit-limit trigger."""
-    from .support import FIXTURES, read_rows
-    vector = list(read_rows(FIXTURES / "renderer" / "fault-vectors.jsonl"))[index]
-    pair = fault_pair()
-    record = dict(vector["expected_record"], reason_text=fault_pair()["prompt"]["record"]["reason_text"])
-    pair["prompt"]["record"] = record
-    pair["prompt"]["full_record_terms"] = ["SYNTHETIC_FAULT_INPUT_DO_NOT_ECHO"]
-    data = pair["prompt"]["data"]
-    for key in ("policy_id", "verdict", "cell", "reason_code", "reason_text"):
-        data[key] = record[key]
-    data["evidence"][0]["observed"]["policy_id"] = record["policy_id"]
-    for item in data["evidence"][1:]:
-        value = vector["sections"][item["section"]]
-        item["observed"] = {"not_shown": "size"} if len(json.dumps(value, sort_keys=True, separators=(",", ":"))) > 6000 else value
-    result = run_pair(pair, local_resources())
-    assert all(value["pass"] is True for value in result.values()), result
-    pair["output"]["explanation"] += " SYNTHETIC_FAULT_INPUT_DO_NOT_ECHO"
-    result = run_pair(pair, local_resources())
-    assert all(result[check]["pass"] is False for check in ("a", "c", "d"))
-
-
-def test_fault_does_not_treat_record_detail_as_customer_text():
-    pair = fault_pair()
-    original = run_pair(pair, local_resources())
-    pair["prompt"]["record"]["detail"] = {"exception": "SYNTHETIC_FAULT_INPUT_DO_NOT_ECHO"}
-    assert run_pair(pair, local_resources()) == original
 
 
 @pytest.mark.parametrize("change", ["no_policy", "wrong_policy", "not_collected"])

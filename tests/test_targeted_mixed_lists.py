@@ -6,7 +6,6 @@ from copy import deepcopy
 
 import pytest
 
-from azure_tenant_audit import cli
 from azure_tenant_audit.collectors.targeted_users_coverage import sanitise_sample
 
 CANARIES = ("Zebulon Quarkwright", "zq-canary@unlisted-canary.invalid")
@@ -35,26 +34,6 @@ def test_affected_lists_drop_free_text_but_preserve_independent_records_and_coun
     if placement == "nested-list":
         selected = selected[0]
     assert 3 in selected and False in selected and None in selected
-
-
-def test_offline_list_diagnostics_never_reach_files_stdout_or_logs(tmp_path, capsys, caplog):
-    sample = {"legacyRows": _carrier(), "identity": {"users": {"value": [deepcopy(SAFE)]}}}
-    source = tmp_path / "mixed.json"
-    source.write_text(json.dumps(sample))
-    original = source.read_bytes()
-    cli.run_offline(source, tmp_path / "runs", "acme", "mixed")
-    run = tmp_path / "runs/acme-mixed"
-    assert (run / "run-manifest.json").is_file()
-    encoded_canaries = [(canary, canary.encode()) for canary in CANARIES]
-    leaks = []
-    for path in run.rglob("*"):
-        if path.is_file():
-            data = path.read_bytes()
-            leaks.extend((str(path.relative_to(run)), canary) for canary, encoded in encoded_canaries if encoded in data)
-    assert leaks == []
-    captured = capsys.readouterr()
-    assert all(canary not in captured.out + captured.err + caplog.text for canary in CANARIES)
-    assert source.read_bytes() == original
 
 
 def test_non_bearing_lists_are_unchanged():

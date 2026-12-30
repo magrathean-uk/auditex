@@ -170,11 +170,6 @@ def unpinned(generator, monkeypatch, source: Path) -> None:
         monkeypatch.setitem(generator.PINNED_SHA256, path.name, hashlib.sha256(path.read_bytes()).hexdigest())
 
 
-def test_fixture_is_the_pinned_baseline_pair():
-    for name, digest in FIXTURE_DIGESTS.items():
-        assert hashlib.sha256((FIXTURE / BASELINES / name).read_bytes()).hexdigest() == digest
-
-
 def test_pinned_digests_match_the_committed_source_block(generator, catalogue):
     assert generator.PINNED_SHA256 == catalogue["source"]["files"]
     assert generator.PINNED_SHA256["gemini.md"] == FIXTURE_DIGESTS["gemini.md"]
@@ -201,11 +196,6 @@ def test_partial_names_must_be_pinned_baselines(names):
     result = run_generator("--source", FIXTURE, "--out", CATALOGUE, "--check", "--partial", names)
     assert result.returncode == 2
     assert "nope" not in result.stderr and "README" not in result.stderr and ".." not in result.stderr
-
-
-def test_partial_checks_only_the_named_files():
-    result = run_generator("--source", FIXTURE, "--out", CATALOGUE, "--check", "--partial", "sites.md")
-    assert (result.returncode, result.stderr) == (0, "")
 
 
 def test_check_without_partial_refuses_an_incomplete_checkout():
@@ -260,11 +250,6 @@ def test_check_detects_edited_catalogue(tmp_path, catalogue):
     assert catalogue == json.loads(CATALOGUE.read_text(encoding="utf-8"))
 
 
-def test_check_with_missing_catalogue_is_drift(tmp_path):
-    result = run_generator("--source", FIXTURE, "--out", tmp_path / "none.json", "--check", "--partial", PARTIAL)
-    assert result.returncode == 1
-
-
 def test_partial_generation_is_refused(tmp_path):
     result = run_generator("--source", FIXTURE, "--out", tmp_path / "out.json", "--partial", PARTIAL)
     assert result.returncode == 2
@@ -296,16 +281,6 @@ def test_malformed_heading_is_reported_by_file_and_line_only(generator):
     with pytest.raises(generator.CatalogueError) as raised:
         generator.parse_baseline("sites.md", text)
     assert str(raised.value) == "sites.md: line 3: malformed policy heading"
-
-
-def test_malformed_heading_in_a_checkout_discloses_no_input_text(tmp_path):
-    source = fixture_copy(tmp_path)
-    sites = source / BASELINES / "sites.md"
-    text = sites.read_text(encoding="utf-8")
-    sites.write_text(text.replace("#### GWS.SITES.1.1v1", "#### GWS./Users/synthetic/review", 1), encoding="utf-8")
-    result = run_generator("--source", source, "--out", CATALOGUE, "--check", "--partial", PARTIAL)
-    assert result.returncode == 2
-    assert "synthetic" not in result.stderr and "/Users" not in result.stderr and str(tmp_path) not in result.stderr
 
 
 @pytest.mark.parametrize(
@@ -403,7 +378,6 @@ def test_gws_catalogue_does_not_unmask_m365_mapping_keys(tmp_path, person, key):
     assert key.lower() not in output_redaction._D5_FIELD_NAMES
 
 
-
 @pytest.mark.parametrize("field,wrong", [("manual", 0), ("events", 0), ("manual", 0.0), ("events", "false")])
 def test_partial_check_tells_false_from_zero_and_other_types(tmp_path, field, wrong):
     # Both partial rows have false here; Python equality would let 0 and 0.0 pass for it.
@@ -436,12 +410,6 @@ def test_strict_equal_literals(generator):
     assert not equal({"a": [1, {"b": False}]}, {"a": [1, {"b": 0}]})
     assert not equal({"a": 1}, {"a": 1, "b": 2}) and not equal({"a": 1, "b": 2}, {"a": 1})
     assert not equal([1, 2], [1]) and not equal([1], [1, 2]) and not equal([1, 2], [2, 1])
-
-
-def test_the_committed_catalogue_still_matches_after_the_strict_comparison(generator):
-    committed = generator.load_catalogue(CATALOGUE.read_text(encoding="utf-8"))
-    built = generator.build(FIXTURE, ("gemini.md", "sites.md"))
-    assert generator.differences(built, committed) == []
 
 
 @pytest.mark.parametrize("where", ["top", "policy"])

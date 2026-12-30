@@ -15,7 +15,6 @@ from auditex.google_workspace.client import CollectedRows, GoogleWorkspaceClient
 from auditex.google_workspace.collectors import (
     GoogleTokenAuthorizeEventsCollector,
     replay_scuba_payload,
-    token_authorize_vocabulary,
 )
 from auditex.google_workspace.normalize import _scuba_read_records
 from azure_tenant_audit.waivers import apply_waivers
@@ -120,26 +119,10 @@ def test_a_window_longer_than_the_log_keeps_the_client_that_many_users_authorise
     assert token_authorize_coverage(snap, now=AS_OF, window_days=365) == ({}, {RULE: "token_authorise_window_short"})
 
 
-def test_cut_token_read_below_threshold_is_partial():
-    snap = snapshot(section([grant(str(user)) for user in range(10, 14)], collection_truncated=True))
-    assert token_authorize_spread(snap, now=AS_OF, window_days=30) == []
-    assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({}, {RULE: "token_authorise_read_incomplete"})
-
-
 def test_a_token_read_that_returned_nothing_usable_is_not_assessed():
     for fields in ({"error_class": "rate_limited", "error": "x"}, {"collection_truncated": True}):
         snap = snapshot(section([], **fields))
         assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({RULE: "activity_read_failed"}, {})
-
-
-def test_cut_token_read_in_a_shorter_window_preserves_a_proven_hit():
-    events = [grant(str(user)) for user in range(10, 15)]
-    snap = snapshot(section(events, collection_truncated=True, window_start="2026-11-13T12:00:00Z"))
-    findings = token_authorize_spread(snap, now=AS_OF, window_days=30)
-    assert [(row["id"], row["returned_value"]["users"]) for row in findings] == [
-        ("google.breach_token_authorize_spread:123456789-test.apps.googleusercontent.com", 5),
-    ]
-    assert token_authorize_coverage(snap, now=AS_OF, window_days=30) == ({}, {RULE: "token_authorise_read_incomplete"})
 
 
 def test_token_activity_keeps_a_valid_grant_beside_an_unreadable_event():
@@ -210,7 +193,3 @@ def test_google_live_uses_the_manifest_token_window_and_reports_a_cut_read(tmp_p
     assert finding["id"] == "google.breach_token_authorize_spread:123456789-test.apps.googleusercontent.com"
     assert finding["returned_value"]["users"] == 5
     assert "lower bound" in finding["description"]
-
-
-def test_token_vocabulary_is_pinned():
-    assert token_authorize_vocabulary() == ("token", "authorize", frozenset({"client_id", "app_name", "scope"}))

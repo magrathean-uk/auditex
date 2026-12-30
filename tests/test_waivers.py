@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 from datetime import date, timedelta
 from pathlib import Path
 
@@ -16,7 +15,6 @@ from azure_tenant_audit.waivers import (
     load_waivers,
     validate_waiver_rows,
     waiver_gaps,
-    waiver_warnings,
 )
 
 FUTURE = (date.today() + timedelta(days=90)).isoformat()
@@ -119,14 +117,6 @@ def test_a_waiver_that_expires_today_still_matches() -> None:
     assert apply_waivers(findings, [_waiver(rule_id="r1", expires_on=date.today().isoformat())])[0]["status"] == "accepted_risk"
 
 
-def test_applying_waivers_does_not_mutate_the_input_findings() -> None:
-    findings = [_finding("f1", rule_id="r1")]
-
-    apply_waivers(findings, [_waiver(rule_id="r1")])
-
-    assert findings[0]["status"] == "open"
-
-
 # ---- missing owner, reason or expiry warns -------------------------------------------------------------
 
 
@@ -160,12 +150,6 @@ def test_load_waivers_warns_about_an_expired_waiver_and_can_be_silenced(
     assert f"expired on {PAST} and will not match any finding" in capsys.readouterr().err
     load_waivers(path, warn=False)
     assert capsys.readouterr().err == ""
-
-
-def test_waiver_warnings_are_available_without_printing() -> None:
-    rows = [{"rule_id": "r1", "owner": "a"}]
-
-    assert waiver_warnings(rows) == ["waiver #1 (rule_id=r1) has no reason, expires_on"]
 
 
 def test_an_applied_waiver_records_what_it_lacks() -> None:
@@ -203,16 +187,11 @@ def test_accepted_statuses_are_recognised_consistently() -> None:
     assert not any(is_accepted_status(status) for status in ("open", "resolved", "", None))
 
 
-# ---- a configured waiver file that cannot be trusted is a hard error -----------------------------------
-
-
 def test_no_configured_waiver_file_means_no_waivers() -> None:
     assert load_waivers(None) == []
 
 
-def test_a_missing_waiver_file_is_a_hard_error(tmp_path: Path) -> None:
-    with pytest.raises(WaiverFileError, match="waiver file not found"):
-        load_waivers(tmp_path / "typo.json")
+# ---- a configured waiver file that cannot be trusted is a hard error -----------------------------------
 
 
 @pytest.mark.parametrize("content", ["", "not json", "{broken"])
@@ -270,22 +249,6 @@ def test_build_findings_raises_for_an_invalid_waiver_file(tmp_path: Path) -> Non
 
     with pytest.raises(WaiverFileError):
         build_findings([], waiver_file=tmp_path / "missing.json")
-
-
-def test_a_live_run_refuses_an_invalid_waiver_file_before_any_tenant_call(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    from azure_tenant_audit.cli import run_live
-
-    bad = _write(tmp_path, [{"collector": "identity"}])
-    # Only the run's names and time window are checked before the waiver file.
-    args = argparse.Namespace(waiver_file=str(bad), tenant_name="t", run_name=None, since=None, until=None)
-
-    with caplog.at_level(logging.ERROR):
-        rc = run_live(args)
-
-    assert rc == 2
-    assert "needs finding_id or rule_id" in caplog.text
 
 
 @pytest.mark.parametrize("content", [

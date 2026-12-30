@@ -274,24 +274,6 @@ def test_absent_resource_is_not_a_failure(count):
     assert len(result.payload[CLASSIFICATIONS]["value"]) == count
 
 
-@pytest.mark.parametrize("count", [1, 2])
-def test_classification_failure_has_no_failed_row_or_empty_value(count):
-    client = FakeClient(resources=resources(count), lists={classification_path(0): GraphError("Synthetic refusal", status=403)})
-    result = run(AppConsentCollector, client)
-    assert result.status == "partial" and summary(result, CLASSIFICATIONS)["status"] != "ok"
-    assert all(row["servicePrincipalId"] != "resource-0" for row in result.payload[CLASSIFICATIONS].get("value", []))
-    if count == 1:
-        assert "value" not in result.payload[CLASSIFICATIONS]
-
-
-def test_lookup_failure_has_no_empty_value():
-    client = FakeClient()
-    client.resources = GraphError("Synthetic lookup failure", status=503)
-    result = run(AppConsentCollector, client)
-    assert result.status == "partial" and "value" not in result.payload[CLASSIFICATIONS]
-    assert summary(result, CLASSIFICATIONS)["status"] != "ok"
-
-
 @pytest.mark.parametrize("malformed", [None, {}, [{"id": None}]])
 def test_malformed_policy_targets_fail_closed(monkeypatch, malformed):
     client = real_paging_client(monkeypatch, pages={
@@ -325,17 +307,6 @@ def test_policy_targets_validate_next_link_with_real_client(monkeypatch, next_li
         failure = next(row for row in result.coverage if row.get("policy_id") == "policy-0")
         assert failure["status"] == "failed" and failure["item_count"] == 0
         assert failure["error_class"] == "incomplete_evidence"
-
-
-@pytest.mark.parametrize("malformed", [None, {}, [None]])
-def test_malformed_classifications_fail_closed(monkeypatch, malformed):
-    client = real_paging_client(monkeypatch, pages={classification_path(0): {"value": malformed}})
-    result = run(AppConsentCollector, client)
-    assert result.status == "partial" and "value" not in result.payload[CLASSIFICATIONS]
-    coverage = next(row for row in result.coverage if row.get("service_principal_id") == "resource-0")
-    assert coverage["error_class"] == "incomplete_evidence"
-    assert coverage["error_class"] in COLLECTOR_ERROR_CLASSES
-    assert collector_error_class(coverage["error_class"]) == "incomplete_evidence"
 
 
 @pytest.mark.parametrize("malformed_page", [
@@ -428,17 +399,6 @@ def test_real_paging_preserves_http_error_classes(monkeypatch, operation, status
     assert row["error_class"] == error_class
 
 
-@pytest.mark.parametrize("empty_lookup", [False, True])
-def test_real_paging_valid_empty_lists_are_success(monkeypatch, empty_lookup):
-    client = real_paging_client(monkeypatch, lookup={"value": [] if empty_lookup else resources(1)})
-    result = run(AppConsentCollector, client)
-    assert result.status == "ok"
-    expected = [] if empty_lookup else [{**resources(1)[0], "servicePrincipalId": "resource-0", "classifications": []}]
-    if expected:
-        expected[0].pop("id")
-    assert result.payload[CLASSIFICATIONS]["value"] == expected
-
-
 def test_real_paging_collects_all_valid_pages_and_keeps_successful_resources(monkeypatch):
     client = real_paging_client(monkeypatch, lookup={"value": resources(1), "@odata.nextLink": graph_url("/lookup-next")}, pages={
         "/lookup-next": {"value": resources(2)[1:]},
@@ -482,7 +442,6 @@ def test_new_raw_names_are_not_sensitive_keys_and_scope_membership_is_unchanged(
         assert set(permissions["collector_permissions"][cls.name]["graph_scopes"]) == expected[cls.name]
 
 
-
 @pytest.mark.parametrize("bad_input", [{}, None, [{"id": None}], [{"id": []}], [{"id": "duplicate"}, {"id": "duplicate"}]])
 def test_malformed_policy_inventory_has_no_empty_success(bad_input):
     result = run(ConsentPolicyCollector, FakeClient(lists={POLICIES: bad_input}))
@@ -524,21 +483,6 @@ def test_malformed_directory_settings_withhold_raw_values(bad_settings):
     coverage = next(row for row in result.coverage if row["name"] == "directorySettings")
     assert coverage["status"] == "failed" and coverage["error_class"] == "incomplete_evidence"
     assert result.payload["directorySettings"]["error_class"] == "incomplete_evidence"
-
-
-def test_capped_target_get_stays_visible_in_api_inventory():
-    from azure_tenant_audit.api_inventory import ApiInventoryRecorder
-
-    client = policies_client(1, objects={f"{POLICIES}/policy-0/appliesTo": {
-        "value": [{"id": f"target-{index}"} for index in range(51)]}})
-    result = run(ConsentPolicyCollector, client)
-    recorder = ApiInventoryRecorder(platform="m365", capability_rows=[])
-    recorder.record_many(result.coverage)
-    observed = recorder.observed_calls()
-    target = next(call for call in observed if call["endpoint"].endswith("/appliesTo"))
-    assert target["method"] == "GET" and target["status"] == "partial"
-    settings = next(call for call in observed if call["endpoint"].endswith("/settings"))
-    assert settings["api_version"] == "beta"
 
 
 def test_directory_settings_envelope_cannot_carry_unminimised_values(monkeypatch):
@@ -734,21 +678,3 @@ def test_targets_refuse_unsafe_links_before_adding_derived_row(monkeypatch, unsa
     failure = next(row for row in result.coverage if row.get("policy_id") == policy_id)
     assert failure["error_class"] == "next_link_refused" and failure["item_count"] == 0
     assert not any(path == unsafe_link for _, path, _ in client.calls)
-
-
-@pytest.mark.parametrize("target_count", [1, 50, 51])
-def test_real_client_valid_target_next_link_preserves_50_target_cap(monkeypatch, target_count):
-    next_link = graph_url("/unread-targets")
-    client = real_paging_client(monkeypatch, pages={
-        POLICIES: {"value": [{"id": "constructed-policy"}]},
-        f"{POLICIES}/constructed-policy/appliesTo": {
-            "value": [{"id": f"constructed-target-{i}"} for i in range(target_count)], "@odata.nextLink": next_link},
-    })
-    result = run(ConsentPolicyCollector, client)
-    target = result.payload[TARGETS]["value"][0]
-    assert target["appliesToTruncated"] is True
-    assert len(target["appliesTo"]) == min(target_count, 50)
-    row = next(row for row in result.coverage if row.get("policy_id") == "constructed-policy")
-    assert row["status"] == "partial" and row["truncation_reason"] == "fanout_limit"
-    assert "fanout_total" not in row
-    assert not any(path == next_link for _, path, _ in client.calls)

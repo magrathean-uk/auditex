@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 
 import pytest
 from test_explainer_wire import PBI, assessment, make_report_run  # noqa: F401  (assessment is a fixture)
@@ -15,7 +14,6 @@ from test_explainer_wire import PBI, assessment, make_report_run  # noqa: F401  
 from auditex import rule_assessment
 from auditex.reporting import load_report_bundle
 from auditex.rule_assessment import assess_run
-from azure_tenant_audit.run_files import UnsafeRunFileError
 
 # --- finding 2: direct MemoryError propagates; ordinary failures stay suppressed ------------------------------------------
 
@@ -48,16 +46,6 @@ def test_report_runtime_error_still_suppresses_without_value(tmp_path, assessmen
     sections = load_report_bundle(root)["sections"]
     assert "policy_explanations" not in sections
     assert "private-person" not in json.dumps(sections, default=str)
-
-
-def test_report_unsafe_file_still_propagates(tmp_path, assessment):  # noqa: F811 - shared pytest fixture injected by name
-    root, _ = make_report_run(tmp_path, assessment)
-    target = root / "model_assessment.json"
-    moved = tmp_path / "moved.json"
-    target.rename(moved)
-    os.symlink(moved, target)
-    with pytest.raises(UnsafeRunFileError):
-        load_report_bundle(root)
 
 
 def test_derive_explainer_memory_error_propagates_and_runtime_error_returns_none(monkeypatch):

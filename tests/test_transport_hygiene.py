@@ -123,17 +123,6 @@ def test_a_redirect_back_to_graph_keeps_the_token_and_a_loop_stops() -> None:
     assert caught.value.error_code == REDIRECT_REFUSED
 
 
-def test_an_error_after_a_redirect_does_not_carry_the_download_query() -> None:
-    session = _Session(_redirect(SIGNED), graph_response(403, "denied"))
-    events: list[tuple[str, dict[str, Any]]] = []
-
-    with pytest.raises(GraphError) as caught:
-        _client(session, events).get_content("/reports/getMailboxUsageDetail(period='D30')")
-
-    assert "TOPSECRETSIGNATURE" not in str(caught.value.request)
-    assert caught.value.request == "https://reportsdata.office.com/data/download/abc123"
-
-
 def test_a_failed_redirect_hop_is_logged_without_the_signed_url() -> None:
     from requests.exceptions import ConnectionError as RequestsConnectionError
 

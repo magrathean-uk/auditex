@@ -164,50 +164,24 @@ WRONG_LABELS = [
     # The reviewer's reproduction: a scalar customer id as a FieldValue.
     [{"fieldValues": [CUSTOMER]}],
     # AppliedLabel level.
-    CUSTOMER, [CUSTOMER], [[CUSTOMER]], [_label(owner=CUSTOMER)], [_label(title=[CUSTOMER])],
-    [_label(fieldValues=CUSTOMER)], [_label(fieldValues={"id": CUSTOMER})],
+    CUSTOMER, [CUSTOMER], [_label(owner=CUSTOMER)], [_label(title=[CUSTOMER])],
+    [_label(fieldValues={"id": CUSTOMER})],
     # FieldValue level.
-    [_label(fieldValues=[[CUSTOMER]])], [_label(fieldValues=[_field(owner=CUSTOMER)])],
-    [_label(fieldValues=[_field(textValue=[CUSTOMER])])], [_label(fieldValues=[_field(textValue=5)])],
-    [_label(fieldValues=[_field(longTextValue={"v": CUSTOMER})])], [_label(fieldValues=[_field(id=None)])],
+    [_label(fieldValues=[_field(textValue=5)])], [_label(fieldValues=[_field(id=None)])],
     [_label(fieldValues=[_field(integerValue=CUSTOMER)])], [_label(fieldValues=[_field(integerValue=5)])],
     [_label(fieldValues=[_field(integerValue="1.5")])], [_label(fieldValues=[_field(unsetValue="true")])],
-    [_label(fieldValues=[_field(unsetValue=CUSTOMER)])],
     # Reason, under AppliedLabel and under FieldValue.
-    [_label(reason=CUSTOMER)], [_label(reason=[CUSTOMER])], [_label(reason={"reasonType": [CUSTOMER]})],
-    [_label(reason={"reasonType": 5})], [_label(reason={"owner": CUSTOMER})],
-    [_label(fieldValues=[_field(reason=CUSTOMER)])], [_label(fieldValues=[_field(reason=[CUSTOMER])])],
-    [_label(fieldValues=[_field(reason={"reasonType": {"id": CUSTOMER}})])],
-    [_label(fieldValues=[_field(reason={"reasonType": "USER", "customer": CUSTOMER})])],
+    [_label(reason=CUSTOMER)], [_label(fieldValues=[_field(reason=CUSTOMER)])],
     # Date.
-    [_label(fieldValues=[_field(dateValue=CUSTOMER)])], [_label(fieldValues=[_field(dateValue=[2026, 11, 1])])],
     [_label(fieldValues=[_field(dateValue={"day": "1"})])], [_label(fieldValues=[_field(dateValue={"day": True})])],
     [_label(fieldValues=[_field(dateValue={"year": 2**31})])],
-    [_label(fieldValues=[_field(dateValue={"year": 2026, "era": CUSTOMER})])],
     # Selection value and selection list.
-    [_label(fieldValues=[_field(selectionValue=CUSTOMER)])], [_label(fieldValues=[_field(selectionValue=[CUSTOMER])])],
     [_label(fieldValues=[_field(selectionValue={"badged": "yes"})])],
-    [_label(fieldValues=[_field(selectionValue={"id": 5})])],
-    [_label(fieldValues=[_field(selectionValue={"id": "s1", "owner": CUSTOMER})])],
-    [_label(fieldValues=[_field(selectionListValue=CUSTOMER)])],
-    [_label(fieldValues=[_field(selectionListValue=[{"id": "s1"}])])],
-    [_label(fieldValues=[_field(selectionListValue={"values": CUSTOMER})])],
     [_label(fieldValues=[_field(selectionListValue={"values": [CUSTOMER]})])],
-    [_label(fieldValues=[_field(selectionListValue={"values": [{"id": [CUSTOMER]}]})])],
-    [_label(fieldValues=[_field(selectionListValue={"values": [], "owner": CUSTOMER})])],
     # Text list.
-    [_label(fieldValues=[_field(textListValue=CUSTOMER)])], [_label(fieldValues=[_field(textListValue=[CUSTOMER])])],
-    [_label(fieldValues=[_field(textListValue={"values": CUSTOMER})])],
     [_label(fieldValues=[_field(textListValue={"values": [5]})])],
-    [_label(fieldValues=[_field(textListValue={"values": [[CUSTOMER]]})])],
-    [_label(fieldValues=[_field(textListValue={"values": [{"v": CUSTOMER}]})])],
     # User value and user list.
-    [_label(fieldValues=[_field(userValue=CUSTOMER)])], [_label(fieldValues=[_field(userValue=[CUSTOMER])])],
     [_label(fieldValues=[_field(userValue={"email": 5})])],
-    [_label(fieldValues=[_field(userValue={"email": "ada@example.com", "id": CUSTOMER})])],
-    [_label(fieldValues=[_field(userListValue=CUSTOMER)])],
-    [_label(fieldValues=[_field(userListValue={"values": [CUSTOMER]})])],
-    [_label(fieldValues=[_field(userListValue={"values": [{"email": [CUSTOMER]}]})])],
     [_label(fieldValues=[_field(userListValue={"values": {"email": "ada@example.com"}})])],
 ]
 

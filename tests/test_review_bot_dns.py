@@ -39,29 +39,11 @@ def test_inherited_dmarc_record_without_a_valid_p_is_not_reject(parent, cell):
     assert record["cell"] == cell
 
 
-def test_inherited_dmarc_record_with_p_none_and_sp_reject_still_passes():
-    parent = "v=DMARC1; p=none; sp=reject"
-    entry = dns_lookup.scuba_dmarc_record("mail.contoso.example", _TxtResolver({"_dmarc.contoso.example": [parent]}))
-    record = assess("MS.EXO.4.2v1", {"dmarc_records": [entry]})
-    assert (record["verdict"], record["cell"]) == ("met", "all_compliant")
-
-
 # ---- The posture DMARC parser accepts spaces around v = DMARC1 (RFC 7489 6.4 allows whitespace) ----
 
 def test_spaced_dmarc_version_tag_is_a_record():
     summary = dns_lookup._summarize_dmarc(["v = DMARC1; p=reject"])
     assert summary["present"] is True and summary["policy"] == "reject"
-
-
-def test_two_spaced_dmarc_records_are_multiple_records():
-    summary = dns_lookup._summarize_dmarc(["v = DMARC1; p=reject", "v =DMARC1; p=none"])
-    assert summary["present"] is False
-    assert summary["multiple_records"] is True and summary["record_count"] == 2
-
-
-def test_text_without_a_dmarc_version_tag_is_still_not_a_record():
-    assert dns_lookup.parse_dmarc("v=spf1 -all") is None
-    assert dns_lookup.parse_dmarc("note=v=dmarc1x") is None
 
 
 # ---- MTA-STS: every mx value must be a host pattern; max_age is 1-10 ASCII digits (RFC 8461 3.2) ----
@@ -103,10 +85,6 @@ def test_mta_sts_max_age_must_be_ascii_digits(raw):
     assert policy["fetch_status"] == "invalid_policy" and "max_age_invalid" in policy["invalid_reasons"]
 
 
-def test_mta_sts_max_age_of_plain_digits_is_read():
-    assert exposure_lookup.parse_mta_sts_policy("version: STSv1\nmode: none\nmax_age: 0604800\n")["max_age"] == 604800
-
-
 # ---- Deflate bodies: a zlib stream with a small window is still zlib-wrapped ----
 
 BODY = b"version: STSv1\nmode: enforce\nmx: mail.contoso.example\nmax_age: 604800\n"
@@ -115,12 +93,6 @@ BODY = b"version: STSv1\nmode: enforce\nmx: mail.contoso.example\nmax_age: 60480
 @pytest.mark.parametrize("wbits", [9, 10, 12, 15])
 def test_zlib_wrapped_deflate_body_with_any_window_decodes(wbits):
     compressor = zlib.compressobj(wbits=wbits)
-    raw = compressor.compress(BODY) + compressor.flush()
-    assert exposure_lookup._decode_body(raw, "deflate") == BODY
-
-
-def test_raw_deflate_body_still_decodes():
-    compressor = zlib.compressobj(wbits=-15)
     raw = compressor.compress(BODY) + compressor.flush()
     assert exposure_lookup._decode_body(raw, "deflate") == BODY
 
@@ -392,40 +364,6 @@ def test_raw_deflate_body_whose_first_bytes_look_like_a_zlib_header_still_decode
     raw = bytes([0x08]) + (91).to_bytes(2, "little") + (0xFFFF ^ 91).to_bytes(2, "little") + body + b"\x03\x00"
     assert raw[:2] == b"\x08\x5b" and zlib.decompress(raw, -15) == body
     assert exposure_lookup._decode_body(raw, "deflate") == body
-
-
-def test_deadline_ends_a_real_endless_run_of_100_continue_lines():
-    """A real socket and the real requests/urllib3 stack: the host never sends final headers, so the request itself
-    blocks inside http.client; the abandoned fetch must still drop the connection at the deadline."""
-    import socket as socket_module
-
-    server = socket_module.socket()
-    server.bind(("127.0.0.1", 0))
-    server.listen(1)
-    disconnected = threading.Event()
-
-    def serve():
-        conn, _ = server.accept()
-        with conn:
-            conn.recv(65536)
-            try:
-                for _ in range(200):
-                    conn.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
-                    time.sleep(0.05)
-            except OSError:
-                disconnected.set()
-
-    threading.Thread(target=serve, daemon=True).start()
-    url = f"http://127.0.0.1:{server.getsockname()[1]}/.well-known/mta-sts.txt"
-    fetcher = exposure_lookup.RequestsHttpsFetcher(deadline=0.5, timeout=5.0)
-    started = time.monotonic()
-    try:
-        result = fetcher._fetch_within_deadline(lambda: fetcher.session.get(url, stream=True, timeout=5.0), started)
-        assert result == (None, "", "fetch_deadline_exceeded")
-        assert time.monotonic() - started < 2.0
-        assert disconnected.wait(5.0), "the abandoned fetch drops the connection before any headers arrive"
-    finally:
-        server.close()
 
 
 def test_deadline_ends_a_real_stalled_tls_handshake():

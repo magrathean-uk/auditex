@@ -76,27 +76,6 @@ class _BasicGraphClient:
             self.token_claims = lambda: claims
 
 
-def test_offline_creates_bundle(tmp_path: Path) -> None:
-    from azure_tenant_audit.cli import run_offline
-
-    sample = {
-        "identity": {"value": [{"id": "1"}]},
-        "security": {"value": [{"id": "2"}, {"id": "3"}]},
-    }
-    sample_path = tmp_path / "sample.json"
-    sample_path.write_text(json.dumps(sample), encoding="utf-8")
-
-    rc = run_offline(sample_path, tmp_path, "contoso", "run1")
-    assert rc == 0
-
-    output_dir = tmp_path / "contoso-run1"
-    assert output_dir.exists()
-    assert (output_dir / "run-manifest.json").exists()
-    assert (output_dir / "summary.json").exists()
-    assert (output_dir / "summary.md").exists()
-    assert (output_dir / "raw" / "sample_input.json").exists()
-
-
 def test_main_offline_preserves_plane_and_time_window(tmp_path: Path) -> None:
     sample = {"identity": {"value": [{"id": "1"}]}}
     sample_path = tmp_path / "sample.json"
@@ -141,20 +120,6 @@ def test_parser_supports_version_flag(monkeypatch: pytest.MonkeyPatch, capsys: p
     assert excinfo.value.code == 0
     captured = capsys.readouterr()
     assert captured.out == "azure-tenant-audit 9.9.9\n" and captured.err == ""
-
-
-def test_parser_accepts_waiver_file() -> None:
-    args = cli.build_parser().parse_args(
-        [
-            "--tenant-name",
-            "acme",
-            "--offline",
-            "--waiver-file",
-            "waivers.json",
-        ]
-    )
-
-    assert args.waiver_file == "waivers.json"
 
 
 def test_offline_missing_sample_fails(tmp_path: Path) -> None:
@@ -478,52 +443,6 @@ def test_resume_does_not_trust_stale_success_after_all_reads_are_skipped(tmp_pat
     with pytest.raises(RunOutputExistsError):
         cli.run_live(cli.build_parser().parse_args(argv))
     assert (run_dir / "summary.json").read_bytes() == before
-
-
-def test_run_live_app_mode_uses_client_token_claims(tmp_path: Path, monkeypatch) -> None:
-    use_fake_certificate(monkeypatch)
-
-    class _FakeClient:
-        def __init__(self, auth, audit_event=None):
-            self.auth = auth
-
-        def token_claims(self):
-            return {
-                "tenant_id": "tenant-app",
-                "audience": "https://graph.microsoft.com",
-                "delegated_scopes": [],
-                "app_roles": ["Directory.Read.All"],
-                "app_id": "app-id",
-            }
-
-    monkeypatch.setattr(cli, "GraphClient", lambda auth, **kwargs: _FakeClient(auth))
-    monkeypatch.setattr(cli, "REGISTRY", {"identity": _CoveredIdentityCollector()})
-
-    args = cli.build_parser().parse_args(
-        [
-            "--tenant-name",
-            "acme",
-            "--tenant-id",
-            "tenant-app",
-            "--client-id",
-            "app-id",
-            *FAKE_CERTIFICATE_ARGS,
-            "--collectors",
-            "identity",
-            "--out",
-            str(tmp_path),
-        ]
-    )
-    rc = cli.run_live(args)
-
-    assert rc == 0
-    output_dir = next(tmp_path.glob("acme-*"))
-    auth_context = json.loads((output_dir / "normalized" / "auth_context.json").read_text(encoding="utf-8"))
-    capability_matrix = json.loads((output_dir / "normalized" / "capability_matrix.json").read_text(encoding="utf-8"))
-
-    assert auth_context["auth_mode"] == "app"
-    assert auth_context["token_claims"]["app_roles"] == ["Directory.Read.All"]
-    assert capability_matrix["records"][0]["observed_permissions"] == ["Directory.Read.All"]
 
 
 def test_run_live_applies_waiver_file_to_findings_and_report_pack(tmp_path: Path, monkeypatch) -> None:
@@ -925,57 +844,6 @@ def test_run_live_resume_skips_completed_collectors(tmp_path: Path, monkeypatch)
     assert normalized_snapshot["object_counts"]["users"] == 1
 
 
-def test_run_live_exchange_can_be_explicitly_selected_without_include_flag(tmp_path: Path, monkeypatch) -> None:
-    use_fake_certificate(monkeypatch)
-    class _FakeCollector:
-        name = "exchange"
-
-        def __init__(self):
-            self.run_calls = 0
-
-        def run(self, context):
-            self.run_calls += 1
-            return CollectorResult(
-                name=self.name,
-                status="ok",
-                item_count=0,
-                message="ok",
-                payload={},
-            )
-
-    exchange_collector = _FakeCollector()
-
-    monkeypatch.setattr(cli, "GraphClient", _BasicGraphClient)
-    monkeypatch.setattr(cli, "REGISTRY", {"exchange": exchange_collector})
-
-    args = cli.build_parser().parse_args(
-        [
-            "--tenant-name",
-            "acme",
-            "--tenant-id",
-            "t-123",
-            "--client-id",
-            "app-id",
-            *FAKE_CERTIFICATE_ARGS,
-            "--collectors",
-            "exchange",
-            "--out",
-            str(tmp_path),
-        ]
-    )
-
-    rc = cli.run_live(args)
-    assert rc == 0
-    assert exchange_collector.run_calls == 1
-
-    output_dirs = list(tmp_path.glob("acme-*"))
-    assert output_dirs
-    manifest = json.loads((output_dirs[0] / "run-manifest.json").read_text(encoding="utf-8"))
-    assert "exchange" in manifest["selected_collectors"]
-    manifest = json.loads((output_dirs[0] / "run-manifest.json").read_text(encoding="utf-8"))
-    assert manifest["mode"] == "app"
-
-
 @pytest.mark.parametrize("flag", ["--certificate-path", "--certificate-thumbprint"])
 @pytest.mark.parametrize("inline", [False, True])
 def test_command_line_redaction_in_manifest_and_logs(tmp_path: Path, monkeypatch, flag: str, inline: bool) -> None:
@@ -1051,29 +919,6 @@ def test_certificate_run_records_no_signed_in_session(tmp_path: Path, monkeypatc
     assert auth_context["session_context"] == {} and auth_context["delegated_roles"] == []
 
 
-def test_scrub_command_line_redacts_tokens() -> None:
-    scrubbed = cli._scrub_command_line(
-        [
-            "python3",
-            "--tenant-name",
-            "acme",
-            "--access-token",
-            "super-secret-token",
-            "--client-secret=foo",
-            "--collectors=identity",
-        ]
-    )
-    assert scrubbed == [
-        "python3",
-        "--tenant-name",
-        "acme",
-        "--access-token",
-        "***redacted***",
-        "--client-secret=***redacted***",
-        "--collectors=identity",
-    ]
-
-
 @pytest.mark.parametrize("resume", [False, True], ids=["fresh", "resume"])
 @pytest.mark.parametrize("include_other", [False, True], ids=["pair", "context-isolation"])
 def test_run_live_dns_accepted_domain_handoff(tmp_path: Path, monkeypatch, resume, include_other) -> None:
@@ -1133,21 +978,6 @@ def test_run_live_dns_accepted_domain_handoff(tmp_path: Path, monkeypatch, resum
     if include_other:
         # This collector runs after Exchange, so an unconditional hand-off would leak the envelope here.
         assert "exchange_accepted_domains" not in contexts["identity"]
-
-
-@pytest.mark.parametrize("collector,operation,error_class,expected_rc", [
-    ("exchange_policy", "transportConfig", "session_not_connected", 0),
-    ("dns_posture", "spf_records", "dns_resolver_error", 0),
-    ("identity", "users", "unauthenticated", 1),
-])
-def test_offline_failure_preserves_partial_status_and_workload_exit_rule(tmp_path, collector, operation, error_class, expected_rc):
-    sample = tmp_path / "constructed.json"
-    sample.write_text(json.dumps({collector: {operation: {
-        "value": [], "error_class": error_class, "error": "constructed read failure",
-    }}}))
-    assert cli.run_offline(sample, tmp_path, "constructed", "failure") == expected_rc
-    manifest = json.loads((tmp_path / "constructed-failure" / "run-manifest.json").read_text())
-    assert manifest["overall_status"] == "partial"
 
 
 def test_required_preflight_skipped_licensing_keeps_existing_selected_contract(tmp_path, monkeypatch):

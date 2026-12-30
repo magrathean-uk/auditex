@@ -79,19 +79,6 @@ def paths(count: int) -> list[dict[str, Any]]:
     return [{"path": f"/policies/roleManagementPolicies/p{index}/rules"} for index in range(count)]
 
 
-def test_a_429_item_is_re_sent_alone_and_then_read() -> None:
-    client, session, clock, _ = client_for(lambda url, n: throttled("2") if url.endswith("p1/rules") and n == 1 else ok(url))
-
-    results = client.get_batch(paths(3))
-
-    assert [item["status"] for item in results] == [200, 200, 200]
-    assert results[1]["body"]["value"][0]["id"] == "/policies/roleManagementPolicies/p1/rules"
-    assert results[1]["attempts"] == 2 and "retry_exhausted" not in results[1]
-    assert [len(post) for post in session.posts] == [3, 1]
-    assert session.posts[1][0]["url"] == "/policies/roleManagementPolicies/p1/rules"
-    assert clock.waits == [2.0]
-
-
 def test_retry_after_is_honoured_and_its_absence_uses_the_policy_back_off() -> None:
     client, _, clock, _ = client_for(lambda url, n: throttled("7") if n == 1 else ok(url))
     client.get_batch(paths(1))

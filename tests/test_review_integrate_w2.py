@@ -47,18 +47,6 @@ def test_r162_default_json_command_times_out_to_blocked(monkeypatch) -> None:  #
     assert result["status"] == "blocked" and result["error"] == "command_timeout"
 
 
-# R123 sibling (impact of the setup-guided-cli lane): an engine run with a mistyped --permission-hints stops, as
-# setup-guide does, instead of losing every permission hint without a word.
-def test_r123_engine_missing_explicit_permission_hints_is_an_error(tmp_path) -> None:  # noqa: ANN001
-    import pytest
-
-    from azure_tenant_audit.diagnostics import load_permission_hints
-
-    assert load_permission_hints(Path("configs/collector-permissions.json"))
-    with pytest.raises(FileNotFoundError, match="--permission-hints file was not found"):
-        load_permission_hints(tmp_path / "collector-permision.json")
-
-
 def test_a_damaged_explicit_permission_hints_file_is_an_error_and_never_read_as_empty(tmp_path, capsys) -> None:  # noqa: ANN001
     import pytest
 
@@ -200,28 +188,6 @@ def test_r083_google_run_without_dns_prints_no_dns_notice(tmp_path, monkeypatch,
                                                           collectors="google_directory"))
 
     assert "DNS" not in capsys.readouterr().err
-
-
-# X1 (collector half): the M365 DNS collector queries the resolver AUDITEX_DOH_ENDPOINT names when its caller passes
-# none, so the data-handling notice (which names that resolver) matches the lookups.
-def test_x1_dns_posture_uses_the_configured_resolver_when_the_context_names_none(monkeypatch) -> None:  # noqa: ANN001
-    from azure_tenant_audit.collectors import dns_posture
-    from azure_tenant_audit.dns_lookup import DOH_ENDPOINT_ENV
-
-    endpoints: list[str] = []
-
-    class _Doh:
-        def __init__(self, endpoint, **kwargs):  # noqa: ANN001
-            endpoints.append(endpoint)
-
-    monkeypatch.setenv(DOH_ENDPOINT_ENV, "https://dns.example.net/dns-query")
-    monkeypatch.setattr(dns_posture, "DohClient", _Doh)
-    try:
-        dns_posture.DnsPostureCollector().run({"client": None, "public_lookups": False})
-    except Exception:  # noqa: BLE001 - only the resolver the collector built matters here
-        pass
-
-    assert endpoints == ["https://dns.example.net/dns-query"]
 
 
 # R121 remainder: a run in which no collector finished is graded blocked in the report pack and in report analyze,

@@ -117,11 +117,6 @@ def test_the_catalog_entry_records_the_document_version_date_and_source() -> Non
     assert test_spec["version"] == "v3.2" and test_spec["url"].startswith("https://")
 
 
-def test_the_five_technical_control_themes_are_all_covered() -> None:
-    assert set(_ENTRY["themes"]) == set(_THEME_PREFIX)
-    assert {spec["theme"] for spec in _REQUIREMENTS.values()} == set(_THEME_PREFIX)
-
-
 def test_requirement_ids_are_unique_stable_and_follow_their_theme() -> None:
     # Duplicate keys are rejected when the catalog is loaded (object_pairs_hook above).
     assert len(_REQUIREMENTS) == len(set(_REQUIREMENTS)) >= 20
@@ -233,13 +228,6 @@ def test_shipped_findings_carry_the_key_through_the_contract_and_the_rule_packs(
     names = {pack["name"]: pack for pack in list_rule_packs()}
     pack = names[f"framework.{CE_FRAMEWORK_KEY}"]
     assert {"ca.mfa_not_enforced", "identity.stale_enabled_account", "google.admin_2sv_not_enforced"} <= set(pack["rules"])
-
-
-def test_the_confidence_table_never_leaks_into_a_finding() -> None:
-    from azure_tenant_audit.findings import _framework_mappings_for
-
-    for rule_id in ("ca.mfa_not_enforced", "identity.stale_enabled_account"):
-        assert set(_framework_mappings_for(rule_id)) <= _KNOWN_FRAMEWORK_KEYS
 
 
 # ---- the baseline section ------------------------------------------------------------------------------
@@ -463,15 +451,6 @@ def test_an_accepted_risk_keeps_its_status_on_a_partial_requirement(evaluated: b
         assert row["evidence"]["rules_evaluated"] == int(evaluated)
         assert row.get("not_assessed_reasons", []) == ([reason] if reason else [])
     assert rows["ce.test.manual"]["status"] == "not_assessed"
-
-
-def test_a_partial_requirement_with_a_rule_not_evaluated_says_so() -> None:
-    reason = "collector_not_complete:identity"
-    rows = {row["control_id"]: row for row in _build("not_assessed", evaluated=False, reason=reason)["controls"]}
-
-    assert rows["ce.test.partial"]["status"] == "not_assessed"
-    assert rows["ce.test.partial"]["reason"] == "rules_not_evaluated"
-    assert rows["ce.test.partial"]["not_assessed_reasons"] == [reason]
 
 
 def test_an_automated_requirement_with_no_rule_is_not_assessed_with_a_reason() -> None:

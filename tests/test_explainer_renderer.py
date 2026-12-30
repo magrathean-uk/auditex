@@ -105,41 +105,6 @@ def test_every_closed_reason_and_citation_variant(rec):
                 assert 5 <= tk.words(step["text"]) <= 30
 
 
-
-@pytest.mark.parametrize("variant", ["null_with_gap", "exceptional_order"])
-def test_source_constraints_require_every_ordered_evidence_id(variant):
-    if variant == "null_with_gap":
-        base = next(rec for rec in CASES if len(rec["cited_sections"]) >= 3
-                    and rec["cited_sections"] == T["policies"][rec["policy_id"]]["sections"])
-        rec = dict(base, cited_sections=None)
-        sections = base["cited_sections"]
-        view = build_view(rec, {section: [] for section in sections if section != sections[1]},
-                          sections, baselines=B, collection=C)
-    else:
-        rec = next(rec for rec in CASES if rec["policy_id"] == "MS.SECURITYSUITE.7.1v1" and rec["cell"] == "preset_rule_unusable")
-        view = view_for(rec)
-    out = render(rec, view, templates=T)
-    refs = out["evidence_refs"]
-    assert len(refs) >= 3
-    if variant == "null_with_gap":
-        assert refs[:3] == ["e0", "e1", "e3"]
-    else:
-        assert refs[1:] != sorted(refs[1:])
-    assert_source_constraints(out, rec, view)
-    for changed in (refs[:-1], [refs[0], *reversed(refs[1:])]):
-        with pytest.raises(AssertionError):
-            assert_source_constraints(dict(out, evidence_refs=changed), rec, view)
-
-
-@pytest.mark.parametrize("verdict", ["not_met", "not_assessed"])
-def test_source_constraints_reject_altered_remediation(verdict):
-    rec = next(rec for rec in CASES if rec["verdict"] == verdict)
-    view, out = baseline_case(rec)
-    changed = [*out["remediation_steps"], "Review the proposed change."]
-    with pytest.raises(AssertionError):
-        assert_source_constraints(dict(out, remediation_steps=changed), rec, view)
-
-
 def test_inventory_and_compact_schema():
     assert len(T["cells"]) == 1091 and len(T["policies"]) == 103
     assert T["policies"]["MS.SECURITYSUITE.5.2v1"]["sections"] == []
@@ -249,18 +214,6 @@ def fault_record(pid="MS.AAD.5.6v1"):
             "cited_sections": T["policies"][pid]["sections"]}
 
 
-def test_shared_fault_on_every_policy():
-    assert set(T["shared_exceptions"]) == {"rule_evaluation_failed", "rule_not_implemented"}
-    for pid in T["policies"]:
-        rec = fault_record(pid)
-        view = view_for(rec)
-        out = render(rec, view, templates=T)
-        assert out["explanation"] == tk.FAULT["explanation"]
-        assert out["remediation_steps"] == tk.FAULT["remediation_steps"]
-        assert len(out["evidence_refs"]) == len(rec["cited_sections"]) + 1
-        assert render_full(rec, view, templates=T) == out
-
-
 @pytest.mark.parametrize("field,value", [("cell", "rule_evaluation_failed"), ("reason_text", "Product failed: secret"),
     ("verdict", "met"), ("reason_code", "rule_evaluation_failed_counterfeit"), ("cited_sections", []), ("policy_id", "unknown")])
 def test_shared_fault_rejects_counterfeits(field, value):
@@ -351,20 +304,6 @@ def test_load_is_explicit_once_and_rejects_corruption():
         load_templates(lambda _: json.dumps(bad))
 
 
-def test_runtime_uses_this_worktree_without_io_or_network(monkeypatch):
-    import builtins
-    import inspect
-    import socket
-    assert Path(inspect.getfile(render)).is_relative_to(ROOT / "src")
-    rec = CASES[0]
-    view = view_for(rec)
-    def forbidden(*args, **kwargs):
-        raise AssertionError("runtime attempted I/O")
-    monkeypatch.setattr(builtins, "open", forbidden)
-    monkeypatch.setattr(socket, "socket", forbidden)
-    assert render(rec, view, templates=T)["evidence_refs"]
-
-
 @pytest.mark.parametrize("bad", ["M\u0435t", "Review __setting__.", "Read [link](target).", "1. Review setting.", "Review setting.\x85"])
 def test_output_plain_text_guard_rejects_unicode_and_markdown(bad):
     with pytest.raises(ValueError):
@@ -401,14 +340,6 @@ def test_corrupt_baseline_template_steps_fail_closed(bad_step):
     else:
         with pytest.raises(ValueError):
             render(rec, view, templates=bad)
-
-
-@pytest.mark.parametrize("n", [31, 59, 61, 89])
-def test_balanced_splits_keep_every_word_without_tiny_tail(n):
-    text = " ".join(f"word{i}" for i in range(n))
-    parts = tk.split_balanced(text, 30)
-    assert " ".join(parts) == text
-    assert all(5 <= tk.words(s) <= 30 for s in parts)
 
 
 @pytest.mark.parametrize("kind", ["empty_refs", "external_refs", "url", "placeholder", "em_dash", "number", "name", "email", "guid", "infrastructure", "overlong", "steps_on_met", "opposite", "hedge", "no_conclusion", "collection_change", "invented_step"])

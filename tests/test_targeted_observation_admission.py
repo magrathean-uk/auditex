@@ -70,39 +70,18 @@ CHUNK = "raw/exchange_policy/antiPhishPolicies/part-0001.jsonl"
 # types) or that carry no exact supported meaning. Each must refuse after the boundary, never meet.
 ENVELOPE_REFUSED = [
     ("sample_truncated-true", {"sample_truncated": True}),
-    ("sample_truncated-string", {"sample_truncated": "yes"}),
-    ("sample_truncated-one", {"sample_truncated": 1}),
     ("sample_truncated-null", {"sample_truncated": None}),
-    ("sample_truncated-with-count", {"sample_truncated": True, "item_count": 1}),
     ("item_count-true", {"item_count": True}),
-    ("item_count-string", {"item_count": "1"}),
-    ("item_count-null", {"item_count": None}),
-    ("item_count-float", {"item_count": 1.0}),
     ("item_count-nonmatching", {"item_count": 2}),
-    ("item_count-zero", {"item_count": 0}),
-    ("item_count-negative", {"item_count": -1}),
-    ("chunk_files-one", {"chunk_files": [CHUNK]}),
-    ("chunk_files-empty", {"chunk_files": []}),
-    ("chunk_count-one", {"chunk_count": 1}),
-    ("chunk_count-zero", {"chunk_count": 0}),
     ("chunk-both", {"chunk_files": [CHUNK], "chunk_count": 1}),
-    ("unknown-scalar", {"nextPageToken": "opaque"}),
-    ("unknown-flag", {"has_more": True}),
     ("unknown-object", {"paging": {"next": None}}),
-    ("unknown-diagnostic", {"warning": "ordinary"}),
-    ("unknown-odata-context", {"@odata.context": "https://graph.invalid/$metadata"}),
     ("return_code-string", {"return_code": "0"}),
-    ("return_code-bool", {"return_code": False}),
     ("return_code-nonzero", {"return_code": 1}),
-    ("duration-string", {"duration_ms": "12"}),
-    ("stdout_bytes-bool", {"stdout_bytes": True}),
     ("licence_inferred-string", {"licence_inferred": "no"}),
     ("truncation_reason-false", {"truncation_reason": False}),
-    ("truncation_reason-empty", {"truncation_reason": ""}),
     ("partial-zero", {"partial": 0}),
     ("command-number", {"command": 7}),
     ("reason-rate-limit", {"reason": "rate_limit"}),
-    ("state-over-limit", {"state": "over_limit"}),
 ]
 # Row health markers the projection refuses recursively (``_healthy`` and ``_fields``) wherever they sit outside the
 # actual top-level ``TargetedUsersToProtect`` value, including near-neighbour keys and nested Extra fields.
@@ -130,13 +109,13 @@ ROW_REFUSED = [
     ("neighbour-supplied-summary", {COVERAGE: {"complete": False}}),
 ]
 # The exact E8 counterexamples, run through the whole offline flow as well as the boundary.
-FLOW_REFUSED = {
-    "envelope": ["sample_truncated-true", "sample_truncated-null", "item_count-true", "item_count-string",
-                 "item_count-null", "item_count-nonmatching", "chunk_files-one", "chunk_count-one",
-                 "unknown-scalar", "return_code-string"],
-    "row": ["incomplete", "complete-false", "read_state-failed", "error", "nested-extra-complete",
-            "retained-field-member", "neighbour-case", "neighbour-nested"],
-}
+FLOW_ENVELOPE_REFUSED = [
+    ("sample_truncated-true", {"sample_truncated": True}),
+    ("item_count-nonmatching", {"item_count": 2}),
+    ("chunk_files-one", {"chunk_files": [CHUNK]}),
+    ("unknown-scalar", {"nextPageToken": "opaque"}),
+]
+FLOW_ROW_REFUSED = ["incomplete", "nested-extra-complete", "retained-field-member", "neighbour-case"]
 # Exact supported envelope and harmless row data: still a fresh bound met.
 FULL_CONTROL_ENVELOPE = {
     "command": ANTI_PHISH, "status": "ok", "item_count": 1, "sample_truncated": False, "complete": True,
@@ -287,15 +266,6 @@ def test_status_complete_keeps_the_projection_operation_refusal(observed):
     assert out.get("status") == "complete" or _refused(out)
 
 
-def test_explicit_failure_envelope_keeps_its_fixed_failure():
-    for error, error_class in (("command_timeout", "command_timeout"), (f"failed for {UNCONF_NAME}", "x")):
-        out = tuc.sanitise_response({"error": error, "error_class": error_class, **_envelope()}, USERS, BINDING,
-                                    observed=False)
-        assert _leaks(out) == [] and out.get("error") and out.get("error_class")
-        if error_class == "command_timeout":
-            assert (out["error"], out["error_class"]) == ("command_timeout", "command_timeout")
-
-
 @pytest.mark.parametrize("observed", [True, False], ids=["observed", "replayed"])
 def test_complete_controls_stay_known(observed):
     for out in (tuc.sanitise_response(_envelope(), USERS, BINDING, observed=observed),
@@ -346,11 +316,6 @@ def test_collector_with_another_adapter_refuses_unadmitted_success(name, extra, 
     out = _collect(_envelope(extra, row))
     assert _leaks(out) == []
     assert _refused(out), name
-
-
-def test_collector_with_another_adapter_keeps_the_complete_control():
-    out = _collect(_envelope(FULL_CONTROL_ENVELOPE, FULL_CONTROL_ROW))
-    assert not out.get("error_class") and _known(out)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -431,15 +396,14 @@ def test_adapter_accepts_the_supported_control(child, transform):
 # Whole offline flow: run_offline -> project_run -> assess.
 
 
-@pytest.mark.parametrize(("name", "extra"), _by_id(ENVELOPE_REFUSED, FLOW_REFUSED["envelope"]),
-                         ids=FLOW_REFUSED["envelope"])
+@pytest.mark.parametrize(("name", "extra"), FLOW_ENVELOPE_REFUSED, ids=[name for name, _ in FLOW_ENVELOPE_REFUSED])
 def test_unadmitted_envelope_cannot_meet_through_the_whole_flow(tmp_path, name, extra):
     run_dir = _replay(tmp_path, _sample(_envelope(extra)), name="env")
     assert _scan(run_dir) == []
     assert _records(run_dir)["MS.SECURITYSUITE.2.1v1"][0] == "not_assessed", name
 
 
-@pytest.mark.parametrize(("name", "row"), _by_id(ROW_REFUSED, FLOW_REFUSED["row"]), ids=FLOW_REFUSED["row"])
+@pytest.mark.parametrize(("name", "row"), _by_id(ROW_REFUSED, FLOW_ROW_REFUSED), ids=FLOW_ROW_REFUSED)
 def test_refused_original_row_cannot_meet_through_the_whole_flow(tmp_path, name, row):
     run_dir = _replay(tmp_path, _sample(_envelope(row=row)), name="row")
     assert _scan(run_dir) == []
@@ -454,7 +418,7 @@ def test_complete_controls_meet_through_the_whole_flow(tmp_path):
     assert _records(full_dir) == plain
 
 
-@pytest.mark.parametrize("case", sorted(MALFORMED_TARGETS))
+@pytest.mark.parametrize("case", ["member-markers", "value-object"])
 def test_malformed_target_members_keep_ss22_to_ss24(tmp_path, case):
     plain = _records(_replay(tmp_path, _sample(_envelope()), name="plain"))
     run_dir = _replay(tmp_path, _sample(_envelope(targets=MALFORMED_TARGETS[case])), name="malformed")

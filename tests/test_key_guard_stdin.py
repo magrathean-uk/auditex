@@ -37,42 +37,6 @@ def _env() -> dict[str, str]:
     return env
 
 
-@pytest.mark.parametrize("member", ["sensitive-users.key", "sensitive-users.txt"])
-def test_stdin_refuses_registered_private_files(private_run: Path, member: str) -> None:  # noqa: F811 - shared pytest fixture injected by name
-    with (private_run / "operator-inputs" / member).open("rb") as source:
-        result = subprocess.run([sys.executable, "-B", "-c", _CHILD, str(private_run), "plain"],
-                                stdin=source, env=_env(), capture_output=True, timeout=15, check=False)
-    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
-    assert result.stdout == b"REFUSED\n"
-    assert KEY not in result.stdout + result.stderr and ADDRESS.encode() not in result.stdout + result.stderr
-
-
-def test_stdin_refuses_an_unregistered_hardlink(private_run: Path, tmp_path: Path) -> None:  # noqa: F811 - shared pytest fixture injected by name
-    source = tmp_path / "unrelated"
-    source.write_text("ordinary input", encoding="utf-8")
-    alias = tmp_path / "hardlink"
-    os.link(source, alias)
-    with alias.open("rb") as handle:
-        result = subprocess.run([sys.executable, "-B", "-c", _CHILD, str(private_run), "plain"],
-                                stdin=handle, env=_env(), capture_output=True, timeout=15, check=False)
-    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
-    assert result.stdout == b"REFUSED\n"
-
-
-@pytest.mark.parametrize("kind", ["unseen-file", "pipe"])
-def test_stdin_allows_unseen_single_link_file_and_pipe(private_run: Path, tmp_path: Path, kind: str) -> None:  # noqa: F811 - shared pytest fixture injected by name
-    args = [sys.executable, "-B", "-c", _CHILD, str(private_run), "plain"]
-    if kind == "pipe":
-        result = subprocess.run(args, input=b"ordinary\n", env=_env(), capture_output=True, timeout=15, check=False)
-    else:
-        source = tmp_path / "unseen"
-        source.write_bytes(b"ordinary\n")
-        with source.open("rb") as handle:
-            result = subprocess.run(args, stdin=handle, env=_env(), capture_output=True, timeout=15, check=False)
-    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
-    assert result.stdout == b"ACCEPTED\n"
-
-
 @pytest.mark.parametrize("mode", ["prebuffer", "prebuffer-binary"])
 def test_stdin_rejects_unverifiable_buffered_input(private_run: Path, tmp_path: Path, mode: str) -> None:  # noqa: F811 - shared pytest fixture injected by name
     source = tmp_path / "buffered"

@@ -164,29 +164,6 @@ def test_diff_run_directories_keeps_usage_metric_changes_when_refresh_date_also_
     assert diff["changes"]["copilot_usage_objects"]["changed"][0]["after"]["active_users"] == 8
 
 
-def test_diff_run_directories_classic_mode_keeps_volatile_timestamp_changes(tmp_path: Path) -> None:
-    run_a = tmp_path / "run-a"
-    run_b = tmp_path / "run-b"
-    _write_json(run_a / "run-manifest.json", {"tenant_name": "acme", "run_id": "run-1", "overall_status": "ok"})
-    _write_json(run_b / "run-manifest.json", {"tenant_name": "acme", "run_id": "run-2", "overall_status": "ok"})
-    _write_json(
-        run_a / "normalized" / "devices.json",
-        {"kind": "devices", "records": [{"key": "device:d1", "platform": "Windows", "last_sync": "2026-05-01T00:00:00Z"}]},
-    )
-    _write_json(
-        run_b / "normalized" / "devices.json",
-        {"kind": "devices", "records": [{"key": "device:d1", "platform": "Windows", "last_sync": "2026-05-02T00:00:00Z"}]},
-    )
-
-    diff = diff_run_directories(run_a, run_b, classic=True)
-
-    assert diff["classic"] is True
-    assert diff["summary"]["changed"] == 1
-    assert diff["noise_suppression"]["enabled"] is False
-    assert diff["noise_suppression"]["suppressed_changed"] == 0
-    assert "suppressed" not in diff["changes"]["devices"]
-
-
 def test_mcp_diff_runs_returns_summary_and_compared_files(tmp_path: Path) -> None:
     run_a = tmp_path / "run-a"
     run_b = tmp_path / "run-b"

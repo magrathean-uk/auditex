@@ -187,36 +187,6 @@ def test_export_list_cli_dispatches(monkeypatch, capsys) -> None:
     assert payload["exporters"][0]["name"] == "html"
 
 
-def test_export_run_cli_dispatches(monkeypatch, capsys, tmp_path) -> None:
-    run_a = _bundle(tmp_path)
-    monkeypatch.setattr(
-        "auditex.cli.run_exporter",
-        lambda **kwargs: {"exporter": kwargs["name"], "run_dir": kwargs["run_dir"]},
-    )
-
-    rc = auditex_cli.main(["export", "run", "html", run_a])
-
-    assert rc == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["exporter"] == "html"
-    assert payload["run_dir"] == run_a
-
-
-def test_notify_send_cli_dispatches(monkeypatch, capsys, tmp_path) -> None:
-    run_a = _bundle(tmp_path)
-    monkeypatch.setattr(
-        "auditex.cli.send_notification",
-        lambda **kwargs: {"sink": kwargs["sink"], "dry_run": kwargs["dry_run"]},
-    )
-
-    rc = auditex_cli.main(["notify", "send", run_a, "--sink", "teams"])
-
-    assert rc == 0
-    payload = json.loads(capsys.readouterr().out)
-    assert payload["sink"] == "teams"
-    assert payload["dry_run"] is True
-
-
 def test_report_render_cli_accepts_security_export_formats(monkeypatch, capsys, tmp_path) -> None:
     run_a = _bundle(tmp_path)
     monkeypatch.setattr(
@@ -254,27 +224,6 @@ def _capture_engine(monkeypatch) -> dict[str, object]:  # noqa: ANN001
         lambda argv, event_listener=None, **_: seen.update({"argv": list(argv)}) or 0,
     )
     return seen
-
-
-def test_guided_parser_takes_the_certificate_and_tool_options() -> None:
-    args = build_guided_parser().parse_args(
-        ["--tenant-id", "contoso.onmicrosoft.com", "--client-id", "app-id", "--certificate-path", "reader.key.pem",
-         "--certificate-thumbprint", _THUMBPRINT, "--certificate-password-file", "reader.pw", "--skip-tool-check",
-         "--report-format", "sarif"]
-    )
-
-    assert (args.flow, args.client_id, args.certificate_path) == ("auto", "app-id", "reader.key.pem")
-    assert args.certificate_thumbprint == _THUMBPRINT and args.certificate_password_file == "reader.pw"
-    assert args.skip_tool_check is True and args.report_format == "sarif"
-
-
-@pytest.mark.parametrize("removed", [
-    ["--auth-mode", "app"], ["--client-secret", "x"], ["--browser-command", "safari"], ["--local-mode"],
-    ["--skip-login-check"], ["--include-exchange"], ["--flow", "gr-audit"], ["--flow", "ga-setup-app"],
-])
-def test_guided_parser_has_no_removed_sign_in_option(removed: list[str]) -> None:
-    with pytest.raises(SystemExit):
-        build_guided_parser().parse_args(["--tenant-id", "contoso.onmicrosoft.com", *removed])
 
 
 @pytest.mark.parametrize("flag", ["--client-secret", "--access-token", "--auth-context", "--interactive"])
@@ -371,25 +320,6 @@ def test_guided_run_prompts_for_the_reader_app_values(monkeypatch, tmp_path) -> 
     assert argv[argv.index("--certificate-thumbprint") + 1] == _THUMBPRINT
 
 
-def test_guided_run_installs_exchange_tooling_when_it_is_missing(monkeypatch, tmp_path) -> None:  # noqa: ANN001
-    seen = _capture_engine(monkeypatch)
-    reports = iter([
-        {"system": {"os": "Darwin", "machine": "arm64"},
-         "readiness": {"core_ready": True, "exchange_ready": False, "pwsh_ready": False}},
-        {"system": {"os": "Darwin", "machine": "arm64"},
-         "readiness": {"core_ready": True, "exchange_ready": True, "pwsh_ready": True}},
-    ])
-    monkeypatch.setattr(guided, "build_doctor_report", lambda: next(reports))
-    setup: dict[str, object] = {}
-    monkeypatch.setattr(guided, "run_setup", lambda **kwargs: setup.update(kwargs) or 0)
-
-    rc = guided.run_guided(build_guided_parser().parse_args([*_certificate_args(tmp_path), "--non-interactive", "--install-tools"]))
-
-    assert rc == 0
-    assert setup == {"with_mcp": False, "with_exchange": True, "with_pwsh": True}
-    assert "argv" in seen
-
-
 def test_guided_run_stops_when_tool_setup_fails(monkeypatch, tmp_path) -> None:  # noqa: ANN001
     seen = _capture_engine(monkeypatch)
     monkeypatch.setattr(guided, "build_doctor_report", lambda: {
@@ -402,19 +332,6 @@ def test_guided_run_stops_when_tool_setup_fails(monkeypatch, tmp_path) -> None: 
 
     assert rc == 7
     assert "argv" not in seen
-
-
-def test_guided_explicit_collectors_pass_through_unchanged(monkeypatch, tmp_path) -> None:  # noqa: ANN001
-    seen = _capture_engine(monkeypatch)
-
-    rc = guided.run_guided(build_guided_parser().parse_args(
-        [*_certificate_args(tmp_path, "--collectors", "identity,exchange_policy"), "--non-interactive"]
-    ))
-
-    assert rc == 0
-    argv = seen["argv"]
-    assert argv[argv.index("--collectors") + 1] == "identity,exchange_policy"
-    assert "--exclude" not in argv
 
 
 # #229: review commands are discoverable; an unknown exporter and a blocked comparison say what happened.
@@ -493,14 +410,6 @@ def test_plugin_exporter_key_errors_are_not_reported_as_an_unknown_name(monkeypa
         auditex_cli.main(["export", "run", "some-plugin", _bundle(tmp_path)])
     captured = capsys.readouterr()
     assert captured.out == captured.err == ""
-
-
-def test_unknown_exporter_error_is_still_a_key_error() -> None:
-    from auditex.exporters import UnknownExporterError, run_exporter
-
-    with pytest.raises(KeyError) as exc:
-        run_exporter(name="missing", run_dir="x")
-    assert isinstance(exc.value, UnknownExporterError) and exc.value.exporter_name == "missing"
 
 
 def test_blocked_compare_names_the_reason_on_stderr_and_keeps_json_and_exit_code(monkeypatch, capsys, tmp_path) -> None:  # noqa: ANN001

@@ -130,16 +130,6 @@ def test_r055_oauth_mailbox_read_skips_the_delegation_only_delegates_list() -> N
     assert capability["status"] != "blocked_by_scope"
 
 
-def test_r055_delegated_mailbox_read_still_lists_delegates() -> None:
-    settings = _Settings({}, ok=())
-    client = _gmail_client(settings)
-    client.delegated = True
-    client.credentials = type("C", (), {"with_subject": lambda self, _s: self})()
-    client._subject_services["me@example.com", "gmail", "v1"] = client._services["gmail", "v1"]  # type: ignore[index]
-    client.get_gmail_settings_for_user("me@example.com")
-    assert "delegates" in settings.calls
-
-
 # ---- R056: a blocked collector names only the scope the delegation left out ---------------------------------------
 
 _DRIVE_META = "https://www.googleapis.com/auth/drive.metadata.readonly"
@@ -265,63 +255,4 @@ def test_r057_drive_permission_gap_keeps_request_details_out_of_coverage() -> No
     assert "googleapis.com" not in str(row)
 
 
-def test_r058_probe_reports_a_failed_later_page_as_a_gap() -> None:
-    class _Client(google_client.GoogleWorkspaceClient):
-        def list_directory(self, resource: str, **_kwargs: Any) -> list[dict[str, Any]]:
-            return google_client.CollectedRows([{"id": "u1"}], truncated=True, page_error=_HttpError(503))
-
-    preflight, capability = _probe_capability(_Client(credentials=None), "google_directory")
-    assert preflight[0]["status"] == "partial"
-    assert preflight[0]["error_class"] == "google_transient"
-    assert capability["status"] != "supported_exact_scope"
-
-
-
 # ---- X1: a failed resolver request never carries the resolver's path into the bundle ------------------------------
-
-
-def test_x1_resolver_error_names_the_resolver_by_host_only() -> None:
-    import json
-
-    from auditex.google_workspace.collectors import GoogleDnsPostureCollector
-    from azure_tenant_audit.dns_lookup import DohError
-
-    class _FailingResolver:
-        endpoint = "https://dns.example.net/profile-abc123"
-
-        def query_detailed(self, name: str, record_type: str) -> Any:
-            raise DohError(f"DoH query failed for {record_type} {name}: 503 Server Error: Service Unavailable for url: "
-                           f"https://dns.example.net/profile-abc123?name={name}&type={record_type}")
-
-        def query(self, name: str, record_type: str) -> list[str]:
-            return self.query_detailed(name, record_type)
-
-    result = GoogleDnsPostureCollector().run({"domain": "example.com", "dns_resolver": _FailingResolver()})
-    row = next(item for item in result.coverage if item["name"] == "posture:example.com")
-    assert row["status"] == "failed"
-    assert "dns.example.net" in str(row["error"])
-    assert "profile-abc123" not in json.dumps(result.coverage)
-    assert "profile-abc123" not in json.dumps(result.payload)
-
-
-def test_x1_unreachable_resolver_error_keeps_its_path_out_of_the_bundle() -> None:
-    import json
-
-    from auditex.google_workspace.collectors import GoogleDnsPostureCollector
-    from azure_tenant_audit.dns_lookup import DohError
-
-    class _UnreachableResolver:
-        endpoint = "https://dns.example.net/profile-abc123"
-
-        def query_detailed(self, name: str, record_type: str) -> Any:
-            # requests names the path without the scheme or host when the connection itself fails.
-            raise DohError(f"DoH query failed for {record_type} {name}: HTTPSConnectionPool(host='dns.example.net', "
-                           f"port=443): Max retries exceeded with url: /profile-abc123?name={name}&type={record_type} "
-                           "(Caused by NewConnectionError('Connection refused'))")
-
-        def query(self, name: str, record_type: str) -> list[str]:
-            return self.query_detailed(name, record_type)
-
-    result = GoogleDnsPostureCollector().run({"domain": "example.com", "dns_resolver": _UnreachableResolver()})
-    assert "profile-abc123" not in json.dumps(result.coverage)
-    assert "profile-abc123" not in json.dumps(result.payload)

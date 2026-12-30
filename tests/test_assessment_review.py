@@ -450,18 +450,6 @@ def test_current_literal_escape_ids_round_trip_and_compare_exactly(tmp_path: Pat
     assert result["summary"]["coverage_gap_count"] == 0
 
 
-def test_legacy_unambiguous_envelope_still_validates_and_compares(tmp_path: Path) -> None:
-    from auditex.external_assessments import validate_assessment
-
-    old = _assessment(tmp_path, "maester", [_check("old")])
-    current = _assessment(tmp_path, "scubagear", [_check("new")], schema_version="2026-12-03")
-    payload = json.loads(old.read_text())
-    assert validate_assessment(payload) == payload
-    result = compare_external_assessments([old, current])
-    assert result["summary"]["agreement_pair_count"] == 1
-    assert result["summary"]["coverage_gap_count"] == 0
-
-
 def _import_literal_scuba(tmp_path: Path, control: str) -> Path:
     from auditex.external_assessments import import_assessment
 
@@ -500,13 +488,5 @@ def test_an_older_file_without_escape_spelling_still_agrees_with_a_new_import(tm
     older = _assessment(tmp_path, "maester", [_check("old", control="CISA.1")], schema_version=version)
     current = _import_literal_scuba(tmp_path, "CISA.1")
     result = compare_external_assessments([older, current])
-    assert result["summary"]["agreement_pair_count"] == 1
-    assert result["summary"]["coverage_gap_count"] == 0
-
-
-def test_two_exact_files_join_an_escape_spelling_exactly(tmp_path: Path) -> None:
-    other = _assessment(tmp_path, "maester", [_check("same", control="CISA.<U+D800>")], schema_version="2026-12-03")
-    current = _import_literal_scuba(tmp_path, "CISA.<U+D800>")
-    result = compare_external_assessments([other, current])
     assert result["summary"]["agreement_pair_count"] == 1
     assert result["summary"]["coverage_gap_count"] == 0

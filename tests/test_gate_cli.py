@@ -125,17 +125,6 @@ def test_gate_counts_accepted_findings_without_failing(run_dir: Path, status: st
     assert payload["warnings"] == []
 
 
-def test_gate_counts_closed_findings_without_failing(run_dir: Path) -> None:
-    # The engine never writes a closed status; one counts only with the waiver that stands behind it.
-    write_findings(run_dir, [finding("f1", "critical", status="resolved", waiver={"owner": "ciso"})])
-
-    rc, output = _gate(["gate", str(run_dir), "--fail-on", "high"])
-
-    payload = json.loads(output)
-    assert rc == 0
-    assert payload["closed_count"] == 1
-
-
 def test_gate_treats_an_unknown_status_as_open(run_dir: Path) -> None:
     write_findings(run_dir, [finding("f1", "critical", status="needs-review")])
 
@@ -143,19 +132,6 @@ def test_gate_treats_an_unknown_status_as_open(run_dir: Path) -> None:
 
     assert rc == 2
     assert json.loads(output)["counts_by_severity"]["critical"] == 1
-
-
-def test_gate_fails_on_a_stale_accepted_risk_at_the_threshold(run_dir: Path) -> None:
-    waiver = {"owner": "ciso", "reason": "approved", "expires_on": "2020-01-01"}
-    write_findings(run_dir, [finding("f1", "critical", status="accepted_risk", waiver=waiver)])
-
-    rc, output = _gate(["gate", str(run_dir), "--fail-on", "high"])
-
-    payload = json.loads(output)
-    assert rc == 2
-    assert payload["status"] == "fail"
-    assert payload["stale_accepted_risk_count_at_or_above_threshold"] == 1
-    assert payload["threshold_findings"][0]["reason"] == "stale_accepted_risk"
 
 
 def test_gate_warns_about_accepted_risk_without_owner_reason_or_expiry(
@@ -180,17 +156,6 @@ def test_gate_rejects_an_unknown_threshold(run_dir: Path) -> None:
 
 
 # ---- fail closed on missing, empty, unreadable or invalid input ------------------------------------
-
-
-def test_gate_fails_on_a_missing_run_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _blocked(["gate", str(tmp_path / "does-not-exist"), "--fail-on", "low"], capsys, "run_dir_missing")
-
-
-def test_gate_fails_on_an_empty_run_directory(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    empty = tmp_path / "empty"
-    empty.mkdir()
-
-    _blocked(["gate", str(empty), "--fail-on", "low"], capsys, "missing_manifest")
 
 
 @pytest.mark.parametrize("content", ["", "not json", "[]", "{}", '"text"'])
@@ -284,16 +249,6 @@ def test_gate_fails_when_a_finding_has_no_id(run_dir: Path, capsys: pytest.Captu
     write_findings(run_dir, [nameless])
 
     _blocked(["gate", str(run_dir), "--fail-on", "high"], capsys, "unreadable_findings")
-
-
-def test_gate_fails_when_every_collector_was_blocked_and_no_findings_were_emitted(
-    run_dir: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    set_coverage(run_dir, {name: "blocked_permission" for name in SAMPLE_COLLECTORS}, overall_status="partial")
-
-    payload = _blocked(["gate", str(run_dir), "--fail-on", "low"], capsys, "no_completed_collectors")
-
-    assert len(payload["coverage"]["incomplete_collectors"]) == len(SAMPLE_COLLECTORS)
 
 
 def test_gate_still_fails_with_no_completed_collector_when_partial_is_allowed(

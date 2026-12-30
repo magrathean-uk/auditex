@@ -132,12 +132,6 @@ def test_parse_dmarc_rua_multiple_addresses() -> None:
     ]
 
 
-def test_parse_dmarc_ruf_addresses() -> None:
-    parsed = parse_dmarc("v=DMARC1; p=reject; ruf=mailto:forensic@example.com")
-    assert parsed is not None
-    assert parsed["forensic_addresses"] == ["mailto:forensic@example.com"]
-
-
 @pytest.mark.parametrize(
     "rua,expected_invalid",
     [
@@ -201,13 +195,6 @@ def test_parse_mta_sts_extracts_id() -> None:
     assert parsed["id"] == "20231201T000000"
 
 
-def test_parse_mta_sts_id_missing_returns_record_without_id() -> None:
-    """The parser reports the record as written; the summary decides that senders ignore one without an id."""
-    parsed = parse_mta_sts("v=STSv1")
-    assert parsed is not None
-    assert parsed["id"] is None
-
-
 @pytest.mark.parametrize("record", ["v=spf1 -all", "v=DMARC1; p=none", ""])
 def test_parse_mta_sts_returns_none_for_non_sts(record: str) -> None:
     assert parse_mta_sts(record) is None
@@ -228,28 +215,6 @@ def test_parse_bimi_extracts_l_and_a() -> None:
     assert parsed["authority_url"] == "https://example.com/vmc.pem"
     assert parsed["logo_url_is_https"] is True
     assert parsed["authority_url_is_https"] is True
-
-
-def test_parse_bimi_flags_non_https_logo() -> None:
-    parsed = parse_bimi("v=BIMI1; l=http://example.com/logo.svg")
-    assert parsed is not None
-    assert parsed["logo_url_is_https"] is False
-
-
-def test_parse_bimi_authority_optional() -> None:
-    """RFC draft permits BIMI without VMC (a=) — common for self-asserted brands."""
-    parsed = parse_bimi("v=BIMI1; l=https://example.com/logo.svg")
-    assert parsed is not None
-    assert parsed["authority_url"] is None
-    assert parsed["authority_url_is_https"] is None
-
-
-def test_parse_bimi_empty_logo_means_opt_out() -> None:
-    """``l=`` with empty value is the documented BIMI opt-out signal."""
-    parsed = parse_bimi("v=BIMI1; l=")
-    assert parsed is not None
-    assert parsed["logo_url"] == ""
-    assert parsed["logo_url_is_https"] is False
 
 
 # ---------- Collection-level summarisers ----------

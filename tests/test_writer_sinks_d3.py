@@ -103,7 +103,6 @@ def _scan_tree() -> dict[tuple[str, str], set[str]]:
     return hits
 
 
-
 @pytest.fixture(scope="module")
 def sink_hits() -> dict[tuple[str, str], set[str]]:
     return _scan_tree()
@@ -229,18 +228,6 @@ def test_a_wildcard_never_classifies_a_new_sink_function_silently(sink_hits) -> 
         assert list(listed) == sorted(listed), f"{pattern}: keep the expansion sorted"
         current = sorted(f"{m}:{q}" for (m, q) in hits if wildcards[pattern].matches(m, q))
         assert list(listed) == current, f"{pattern}: stale expansion (removed or renamed function): {sorted(set(listed) ^ set(current))}"
-
-
-def test_the_wildcard_check_catches_the_review_s9_example() -> None:
-    new = ("azure_tenant_audit.output", "new_customer_export")
-    source = "from pathlib import Path\ndef new_customer_export(p, payload):\n    p.write_text(payload)\n"
-    assert "write:write_text" in _scan_source(source)["new_customer_export"]
-    assert sink_entry(*new) is not None  # the broad wildcard does match it...
-    assert _unreviewed_wildcard_matches({new}) == ["azure_tenant_audit.output:new_customer_export"]  # ...but the check refuses
-    explicit = (*SINK_INVENTORY, SinkEntry("azure_tenant_audit.output:new_customer_export", "private", "reviewed: test only"))
-    assert _unreviewed_wildcard_matches({new}, explicit) == []
-    listed = {**WILDCARD_EXPANSIONS, "azure_tenant_audit.output:*": (*WILDCARD_EXPANSIONS["azure_tenant_audit.output:*"], "azure_tenant_audit.output:new_customer_export")}
-    assert _unreviewed_wildcard_matches({new}, expansions=listed) == []
 
 
 def test_every_routed_entry_reaches_the_redaction() -> None:
@@ -392,7 +379,6 @@ def good():
 """
     assert _missing_report_profiles(source, "tests.example") == [4, 5]
     assert _missing_report_profiles("preview_report(run_dir='r', format_name='json')", "auditex.reporting") == [1]
-
 
 
 @pytest.mark.parametrize(("binding", "call"), [

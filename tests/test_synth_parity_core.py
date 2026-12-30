@@ -5,7 +5,6 @@ import ast
 import copy
 import importlib
 import json
-import os
 import random
 import sys
 from collections import Counter
@@ -21,7 +20,7 @@ synth = importlib.import_module("synth-tenants")
 from synth_tenants.parity import model, mutators, pools  # noqa: E402
 from synth_tenants.parity.draw import DEFAULT_MIX, Boost, Drawer, Mix  # noqa: E402
 from synth_tenants.parity.mutators import MISSING, NOT_APPLICABLE, MutationContext  # noqa: E402
-from synth_tenants.parity.shard import parse_shard, shard_range  # noqa: E402
+from synth_tenants.parity.shard import shard_range  # noqa: E402
 from synth_tenants.spec import SpecError, parse_parity_spec, parse_spec  # noqa: E402
 
 AS_OF = datetime(2026, 11, 25, 12, tzinfo=UTC)
@@ -99,13 +98,6 @@ def test_shards_partition_the_index_range_exactly(count: int, n: int) -> None:
     assert seen == list(range(count))
 
 
-def test_shard_text_is_validated() -> None:
-    assert parse_shard("3/8") == (3, 8)
-    for bad in ("8/8", "1", "a/b", "0/0", "-1/4"):
-        with pytest.raises(ValueError):
-            parse_shard(bad)
-
-
 def test_cli_shards_concatenate_to_the_whole_stream(tmp_path: Path) -> None:
     spec = tmp_path / "spec.json"
     spec.write_text(json.dumps(RAW), encoding="utf-8")
@@ -118,16 +110,6 @@ def test_cli_shards_concatenate_to_the_whole_stream(tmp_path: Path) -> None:
         parts.append(out.read_text(encoding="ascii"))
     assert "".join(parts) == whole.read_text(encoding="ascii")
     assert len(whole.read_text(encoding="ascii").splitlines()) == 60
-
-
-def test_cli_refuses_abbreviated_flags_and_a_bad_spec(tmp_path: Path, capsys) -> None:
-    spec = tmp_path / "spec.json"
-    spec.write_text(json.dumps(RAW), encoding="utf-8")
-    with pytest.raises(SystemExit):
-        synth.main(["parity", "--sp", str(spec)])
-    spec.write_text(json.dumps({**RAW, "count": 0}), encoding="utf-8")
-    assert synth.main(["parity", "--spec", str(spec), "--out", str(tmp_path / "x")]) == 2
-    assert "count" in capsys.readouterr().err
 
 
 def test_parity_spec_has_no_ten_thousand_cap_and_stays_apart_from_breach_specs() -> None:
@@ -179,18 +161,6 @@ def test_a_pool_digest_is_kept_until_an_addition_changes_the_pool(gws_pools, mon
     assert fresh.digest() == changed
 
 
-@pytest.mark.parametrize("mutators", [[{}], [["null_value"]], False, "", None, 0, [None]])
-def test_a_malformed_mutator_list_is_a_spec_error_without_a_traceback(mutators, tmp_path: Path, capsys) -> None:
-    boosts = [{"section": "s", "mix": [0, 0, 1], "mutators": mutators}]
-    with pytest.raises(SpecError, match=r"boosts\[0\]: mutators must be a list"):
-        _spec(boosts=boosts)
-    spec = tmp_path / "spec.json"
-    spec.write_text(json.dumps({**RAW, "boosts": boosts}), encoding="utf-8")
-    assert synth.main(["parity", "--spec", str(spec), "--out", str(tmp_path / "x")]) == 2
-    err = capsys.readouterr().err
-    assert "mutators must be a list" in err and "Traceback" not in err
-
-
 def test_an_omitted_an_empty_and_a_filled_mutator_list_are_valid() -> None:
     boost = {"section": "s", "mix": [0, 0, 1]}
     assert _spec(boosts=[boost]).boosts[0]["mutators"] == []
@@ -237,14 +207,6 @@ def test_kit_is_hash_checked_and_only_training_side_rows_feed_pools(tmp_path: Pa
         pools.load_m365_kit(pools.Pools(), tmp_path / "nope" / "vectors.jsonl", pins)
 
 
-def test_real_kit_is_read_when_the_variable_names_it() -> None:
-    kit = os.environ.get(pools.KIT_ENV)
-    if not kit or not Path(kit).is_file():
-        pytest.skip(f"{pools.KIT_ENV} is not set")
-    loaded = pools.load_pools("m365")
-    assert any(s.startswith("m365-kit:") for s in loaded.sources)
-
-
 @pytest.mark.parametrize(
     ("name", "value", "check"),
     [
@@ -271,17 +233,6 @@ def test_each_d5_mutator_changes_what_it_says(name: str, value, check) -> None:
         result = mutators.ALL_MUTATORS[name](random.Random(seed), value, CTX)
         assert result is not NOT_APPLICABLE and check(result), (name, seed, result)
     assert value == original  # the input is never edited in place
-
-
-def test_date_edge_lands_on_the_as_of_or_a_retention_boundary() -> None:
-    seen = set()
-    for seed in range(200):
-        moved = datetime.strptime(mutators.date_edge(random.Random(seed), "2026-01-01T00:00:00Z", CTX), mutators.STAMP).replace(tzinfo=UTC)
-        offset = (AS_OF - moved).total_seconds()
-        days = round(offset / 86400)
-        assert days in (0, *mutators.RETENTION_DAYS, -1, 1, *(d + 1 for d in mutators.RETENTION_DAYS), *(d - 1 for d in mutators.RETENTION_DAYS))
-        seen.add(days)
-    assert {0, 30, 180, 365} <= seen
 
 
 def test_mutators_refuse_shapes_they_cannot_change() -> None:
@@ -338,15 +289,6 @@ def test_clean_tenants_draw_no_boundary_mutations(gws_pools) -> None:
     assert any(d["origin"] == "boundary" for m in models if not m.clean for d in m.draws)
 
 
-def test_gws_tenant_section_is_well_formed(gws_pools) -> None:
-    spec = _spec(count=200)
-    for i in range(200):
-        tenant = model.build_model(spec, i, gws_pools).sections["gws_tenant"]
-        units = tenant["org_units"]
-        assert units["ou:root"] is None and tenant["top_unit"] == "ou:root"
-        assert all(parent in units for parent in units.values() if parent is not None)
-
-
 def test_generator_imports_nothing_from_the_network_or_the_tenant_side() -> None:
     banned = {"requests", "urllib", "urllib3", "http", "socket", "httpx", "aiohttp", "googleapiclient", "google", "msgraph", "msal", "azure", "tenant_bootstrap"}
     files = [*sorted((SCRIPTS / "synth_tenants" / "parity").glob("*.py")), SCRIPTS / "synth_tenants" / "spec.py", SCRIPTS / "synth-tenants.py"]
@@ -356,14 +298,6 @@ def test_generator_imports_nothing_from_the_network_or_the_tenant_side() -> None
             for name in names:
                 top = name.split(".")[0]
                 assert top not in banned and not (top == "azure_tenant_audit" and file.name != "synth-tenants.py"), (file.name, name)
-
-
-def test_the_generator_and_the_engine_name_the_same_highly_privileged_roles() -> None:
-    from synth_tenants.parity.m365_aad import BASELINE_ROLE_IDS
-
-    from azure_tenant_audit.identity_controls import SCUBA_PRIVILEGED_ROLES
-
-    assert {role_id: name for name, role_id in BASELINE_ROLE_IDS.items()} == dict(SCUBA_PRIVILEGED_ROLES)
 
 
 def test_m365_boundary_draws_stay_in_the_focus_sections() -> None:

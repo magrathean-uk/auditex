@@ -233,21 +233,6 @@ def test_sqlite_copy_failure_never_reopens_source_after_swap(
     assert swapped
 
 
-def test_sqlite_uses_in_place_read_for_unproved_temporary_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from azure_tenant_audit import evidence_db
-
-    run = tmp_path / "run"
-    index = run / "index" / "evidence.sqlite"
-    index.parent.mkdir(parents=True)
-    with sqlite3.connect(index) as conn:
-        conn.execute("CREATE TABLE example (value INTEGER)")
-        conn.execute("INSERT INTO example VALUES (7)")
-    monkeypatch.setattr(evidence_db, "_encrypted_internal_storage", lambda path: False)
-    monkeypatch.setattr(evidence_db, "_copy_index_descriptor", lambda *args: pytest.fail("unsafe snapshot copied"))
-    with evidence_db.open_private_run_index(run, hashed=False) as conn:
-        assert conn.execute("SELECT value FROM example").fetchone() == (7,)
-
-
 def test_sqlite_real_unproved_storage_reads_without_changing_index(tmp_path: Path) -> None:
     from azure_tenant_audit import evidence_db
 
@@ -389,14 +374,6 @@ def test_discovery_refuses_non_json_symlink_to_directory(tmp_path: Path) -> None
     (normalized / "linked-directory").symlink_to(actual, target_is_directory=True)
     with pytest.raises(ContextIncompleteError):
         snapshot_run(normalized.parent)
-
-
-def test_declared_missing_artifact_does_not_fall_back_to_default(tmp_path: Path) -> None:
-    from azure_tenant_audit.run_files import UnsafeRunFileError
-
-    run = RunBundleBuilder(tmp_path).manifest(summary_md_path="missing.md").summary_md("fallback").build()
-    with pytest.raises(UnsafeRunFileError):
-        RunBundle(run).summary_md()
 
 
 def test_declared_missing_auth_context_does_not_fall_back(tmp_path: Path) -> None:

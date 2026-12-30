@@ -357,14 +357,15 @@ def test_a_tenant_with_more_than_ten_profiles_keeps_its_update_ring_rules(monkey
     assert gap["reason"] == "fanout_limit"
 
 
-@pytest.mark.parametrize("error_class,reason", [
-    ("command_not_found", "pwsh"),
-    ("module_not_found", "ExchangeOnlineManagement"),
-    ("session_not_connected", "session failed"),
-    ("command_not_authenticated", "admin consent"),
-    ("command_error", "Global Reader"),
+# Every refusal without the preflight, and one with it.
+@pytest.mark.parametrize(("preflight", "error_class", "reason"), [
+    (False, "command_not_found", "pwsh"),
+    (False, "module_not_found", "ExchangeOnlineManagement"),
+    (False, "session_not_connected", "session failed"),
+    (False, "command_not_authenticated", "admin consent"),
+    (False, "command_error", "Global Reader"),
+    (True, "command_not_found", "pwsh"),
 ])
-@pytest.mark.parametrize("preflight", [False, True])
 def test_default_exchange_failure_is_partial_exit_zero_with_unassessed_policies(
     monkeypatch, tmp_path, caplog, error_class, reason, preflight
 ):

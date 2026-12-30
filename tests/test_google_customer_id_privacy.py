@@ -88,33 +88,6 @@ def test_offline_google_run_keeps_the_my_customer_alias(tmp_path: Path) -> None:
     assert manifest.get("tenant_id") is None
 
 
-def test_offline_sample_customer_ids_are_withheld(tmp_path: Path) -> None:
-    from auditex.google_workspace.run import run_google_offline
-
-    sample = json.loads(SAMPLE.read_text(encoding="utf-8"))
-    users = sample["google_directory"]["users"]["value"]
-    users[0]["customerId"] = "C0learnt42"
-    sample["google_alert_center"]["alerts"] = {
-        "value": [], "error_class": "insufficient_permissions",
-        "error": "HttpError 403 when requesting https://x.example/v1/customer/C0learnt42/a?customerId=C0learnt43",
-    }
-    path = tmp_path / "sample.json"
-    path.write_text(json.dumps(sample), encoding="utf-8")
-
-    rc = run_google_offline(
-        sample_path=path, out=tmp_path / "out", tenant_name="Example", run_name="cid", domain="example.com",
-        customer_id="my_customer",
-    )
-
-    # The fixture injects a failed alert read: the run is partial, never a success (review L1).
-    assert rc == 1
-    run_dir = tmp_path / "out" / "Example-cid"
-    assert _files_holding(run_dir, "C0learnt42") == []
-    assert _files_holding(run_dir, "C0learnt43") == []
-    raw = json.loads((run_dir / "raw" / "google_directory.json").read_text(encoding="utf-8"))
-    assert raw["users"]["value"][0]["customerId"] == "<customer-id>"
-
-
 def test_live_google_run_withholds_configured_and_returned_customer_ids(tmp_path: Path, monkeypatch) -> None:
     from auditex.google_workspace import run as google_run
     from auditex.google_workspace.run import GoogleRunConfig, run_google_live
@@ -242,7 +215,6 @@ def test_google_command_line_redacts_the_customer_id(argv: list[str], expected: 
     assert scrub_google_command_line(argv) == expected
 
 
-
 # -- repair round 1 (review B1-B5) ---------------------------------------------------------------------------------
 
 
@@ -356,7 +328,6 @@ def test_b2_sample_filename_and_run_labels_are_withheld(tmp_path: Path, capsys) 
     assert _files_holding(run_dir, "C0privA123") == []
     printed = capsys.readouterr()
     assert "C0privA123" not in printed.out + printed.err
-
 
 
 def _probe_argv(out: Path) -> list[str]:

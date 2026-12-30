@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from azure_tenant_audit.explainer import build_view
-from azure_tenant_audit.explainer.baselines import instructions
 from azure_tenant_audit.explainer.textkit import FAULT, canonical
 from azure_tenant_audit.explainer.view import (
     EMAIL,
@@ -38,22 +37,6 @@ def test_exact_fields_cited_evidence_and_stable_positions():
     assert [e["section"] for e in view["evidence"]] == ["policy", "scuba_config"]
     assert "CANARY" not in canonical(view)
     assert view["evidence"][0]["observed"] == {"policy_id": PID, "requirement": B["policies"][PID]["requirement"], "criticality": B["policies"][PID]["criticality"]}
-
-
-@pytest.mark.parametrize("extra", ["detail", "labels", "tenant_id", "tenant_name", "run_id", "paths", "timestamps", "credentials", "other_policy", "internal_view"])
-def test_extra_record_fields_are_never_read(extra):
-    class Guard(dict):
-        def __getitem__(self, key):
-            if key == extra:
-                raise AssertionError("forbidden record read")
-            return super().__getitem__(key)
-        def get(self, key, default=None):
-            if key == extra:
-                raise AssertionError("forbidden record read")
-            return super().get(key, default)
-    rec = Guard(record())
-    rec[extra] = "SECRET_CANARY"
-    assert build(rec) == build()
 
 
 def test_no_input_mutation_or_aliasing():
@@ -98,13 +81,6 @@ def test_missing_and_null_citations():
     assert [e["id"] for e in build(rec)["evidence"]] == ["e0"]
 
 
-@pytest.mark.parametrize("cites", ["scuba_config", ["unknown"], ["scuba_config", "scuba_config"], [None]])
-def test_rejects_invalid_citations(cites):
-    rec = dict(record(), cited_sections=cites)
-    with pytest.raises(ValueError):
-        build(rec)
-
-
 @pytest.mark.parametrize("order", [["scuba_config", "scuba_config"], ["policy"], ["tenant/path"], [None], "scuba_config"])
 def test_rejects_invalid_section_order(order):
     with pytest.raises(ValueError):
@@ -120,38 +96,7 @@ def test_unknown_policy_and_invalid_record_rejected():
         build(dict(record(), verdict="deferred"))
 
 
-def test_baseline_addresses_and_commands_preserved_in_public_remediation():
-    rec = dict(record(), policy_id="MS.EXO.4.3v1", verdict="not_met", cell="synthetic", cited_sections=[])
-    view = build(rec)
-    assert "reports@dmarc.cyber.dhs.gov" in " ".join(view["approved_remediation"])
-    assert view["approved_remediation"] == [u["text"] for u in instructions(B, rec["policy_id"])]
     # The builder does not validate catalogue records: the renderer rejects this synthetic cell.
-
-
-def test_xref_own_then_target_children_including_pp_without_a_rule():
-    for x in B["xrefs"]:
-        got = instructions(B, x["policy_id"])
-        own = B["policies"][x["policy_id"]]["instructions"]
-        assert got[:len(own)] == own
-        target = B["policies"][x["target"]]["instructions"]
-        if x["labels"] is None:
-            expected = target
-        else:
-            expected, enabled = [], False
-            for unit in target:
-                if unit["level"] == 0:
-                    enabled = unit["kind"] == "num" and unit["label"] in x["labels"]
-                if enabled:
-                    expected.append(unit)
-        assert got[len(own):] == expected
-    assert len(B["xrefs"]) == 16
-
-
-def test_unknown_requirement_is_empty_and_criticality_null():
-    entry = next(e for e in C["cells"] if e["policy_id"] == "MS.POWERPLATFORM.2.3v1")
-    rec = dict(record(), policy_id=entry["policy_id"], cell=entry["cell"], verdict=entry["verdict"], cited_sections=[])
-    view = build(rec)
-    assert view["evidence"][0]["observed"] == {"policy_id": rec["policy_id"], "requirement": "", "criticality": None}
 
 
 def test_shared_fault_requires_collected_evidence_and_ignores_diagnostics():

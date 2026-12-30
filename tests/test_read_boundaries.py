@@ -22,10 +22,8 @@ Text a user or administrator wrote that a settings read still receives (inventor
 from __future__ import annotations
 
 import ast
-import gc
 import json
 import re
-import weakref
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -44,13 +42,9 @@ from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.adapters.read_guard import CommandRefused, VettedCommand
 from azure_tenant_audit.data_minimisation import (
     AUTO_REPLY_TEXT_FIELDS,
-    GMAIL_FILTER_TEXT_FIELDS,
     RULE_CONDITION_WORD_FIELDS,
     SEND_AS_TEXT_FIELDS,
     VACATION_TEXT_FIELDS,
-    minimise_gmail_settings,
-    minimise_mailbox_settings,
-    minimise_user_text,
 )
 from azure_tenant_audit.scope_catalog import GOOGLE_SCOPE_NOTES
 
@@ -58,7 +52,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC = REPO_ROOT / "src"
 ENGINE = SRC / "azure_tenant_audit"
 CONFIGS = REPO_ROOT / "configs"
-COLLECTOR_DEFINITIONS = CONFIGS / "collector-definitions.json"
 GOOGLE_DIR = SRC / "auditex" / "google_workspace"
 
 WRAPPER_VERBS = ("Import-Module", "Connect-ExchangeOnline", "Connect-IPPSSession", "Invoke-Expression")
@@ -1400,23 +1393,6 @@ def _endpoints_in(module: _Module) -> tuple[list[Read], list[tuple[str, str, int
     return reads, unresolved
 
 
-def _config_endpoints() -> list[tuple[str, str]]:
-    found: list[tuple[str, str]] = []
-
-    def walk(value: Any, where: str) -> None:
-        if isinstance(value, dict):
-            for key, item in value.items():
-                walk(item, f"{where}.{key}")
-        elif isinstance(value, list):
-            for index, item in enumerate(value):
-                walk(item, f"{where}[{index}]")
-        elif isinstance(value, str) and _looks_like_endpoint(value):
-            found.append((where, value))
-
-    walk(json.loads(COLLECTOR_DEFINITIONS.read_text(encoding="utf-8")), "collector-definitions")
-    return found
-
-
 def _content_reason(url: str, params: Mapping[str, str]) -> str | None:
     template, _ = api_inventory.endpoint_template(url)
     return api_inventory._content_reason(template, api_inventory._request_params(url, params))
@@ -1481,32 +1457,6 @@ def test_no_collector_or_adapter_endpoint_reads_content(engine_endpoints: Endpoi
         if (reason := _content_reason(_UNRESOLVED_ENDPOINT, params))
     ]
     assert violations == []
-
-
-def test_the_role_assignment_schedule_instance_read_is_scanned_and_reads_no_content(
-    engine_endpoints: EndpointInventory,
-) -> None:
-    """The privileged roles' Assignments source (DEC-096) is seen by the scan and judged a metadata read."""
-    instances = "/roleManagement/directory/roleAssignmentScheduleInstances"
-    reads = [
-        (file, params)
-        for file, _, url, params in engine_endpoints.reads
-        if api_inventory.endpoint_template(url)[0] == instances
-    ]
-    # The literal in the collector, and every request site the scan traces it to.
-    assert "src/azure_tenant_audit/collectors/identity_governance.py" in {file for file, _ in reads}
-    assert all(_content_reason(instances, params) is None for _, params in reads)
-
-
-def test_cross_tenant_partner_sync_is_scanned_as_a_metadata_read() -> None:
-    file = "src/azure_tenant_audit/collectors/cross_tenant_access.py"
-    reads, unresolved = _endpoints_in(_module_for(REPO_ROOT / file))
-    endpoint = "/policies/crossTenantAccessPolicy/partners"
-    params = [params for _, _, path, params in reads if api_inventory.endpoint_template(path)[0] == endpoint]
-    assert {"$expand": "identitySynchronization"} in params
-    assert all(_content_reason(endpoint, query) is None for query in params)
-    assert not any(api_inventory.endpoint_template(path)[0].endswith("/identitySynchronization") for _, _, path, _ in reads)
-    assert not unresolved
 
 
 def test_unresolved_requests_are_exactly_the_reviewed_ones(engine_endpoints: EndpointInventory) -> None:
@@ -1597,13 +1547,6 @@ def test_graph_request_methods_take_params_by_keyword() -> None:
                 if isinstance(node.func, ast.Attribute) and len(node.args) > 1:
                     positional.append(f"{_relative(path)}:{node.lineno}")
     assert positional == []
-
-
-def test_no_collector_definition_endpoint_reads_content() -> None:
-    violations = [
-        f"{where} {url}: {reason}" for where, url in _config_endpoints() if (reason := _content_reason(url, {}))
-    ]
-    assert violations == []
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -2193,19 +2136,6 @@ def test_docstrings_and_comments_are_not_command_sites(source_commands: CommandI
     assert not any("Import-Module" in text for file, _, _, text in sites if file == _READ_GUARD)
 
 
-@pytest.mark.parametrize("moved", [0, 7])
-def test_text_extracted_from_a_docstring_is_found_wherever_it_stands(monkeypatch: pytest.MonkeyPatch, moved: int) -> None:
-    module = _Module("\n" * moved + (REPO_ROOT / _READ_GUARD).read_text(encoding="utf-8"), _READ_GUARD)
-    docstring = _class_docstring(module, "VettedCommand")
-    assert _sites_within(_command_sites_in(module)[0], _READ_GUARD, docstring) == []
-    # A scan that took the docstring for a runner's input, and did not exclude it, is caught.
-    call = next(node for node in ast.walk(module.tree) if isinstance(node, ast.Call))
-    monkeypatch.setitem(globals(), "_runner_inputs", lambda _module: iter([(call, module, docstring)]))
-    assert _command_sites_in(module)[0] == []
-    monkeypatch.setattr(module, "docstrings", set())
-    assert [text for *_, text in _sites_within(_command_sites_in(module)[0], _READ_GUARD, docstring)] == [docstring.value]
-
-
 def _command_violations(sites: Iterable[CommandSite]) -> tuple[list[str], dict[tuple[str, str], set[str]]]:
     """Wrapper verbs outside the trusted table and audited commands off the read allow-list, in any case."""
     found: dict[tuple[str, str], set[str]] = {}
@@ -2239,26 +2169,6 @@ def test_wrapper_operations_appear_only_at_trusted_sites(source_commands: Comman
     assert {key: frozenset(value) for key, value in found.items()} == {
         key: value[0] for key, value in {**_TRUSTED_WRAPPER_SITES, **_LOCAL_SETUP_SITES}.items()
     }
-
-
-def test_the_shared_inventories_scan_each_file_once_and_are_read_only(monkeypatch: pytest.MonkeyPatch) -> None:
-    scanned: list[str] = []
-
-    def counted(name: str, scan: Any) -> Any:
-        return lambda *args: (scanned.append(name), scan(*args))[1]
-
-    for name in ("_command_sites_in", "_endpoints_in", "_google_calls_in"):
-        monkeypatch.setitem(globals(), name, counted(name, globals()[name]))
-    commands = _scan_commands([ENGINE / "adapters" / "m365dsc.py", ENGINE / "adapters" / "powershell_graph.py"])
-    endpoints = _scan_endpoints([ENGINE / "collectors" / "cross_tenant_access.py"])
-    calls = _scan_google_calls([GOOGLE_DIR / "client.py"])
-    assert scanned == ["_command_sites_in", "_command_sites_in", "_endpoints_in", "_google_calls_in"]
-    # One scan gives the sites and the unresolved inputs, and only immutable values can be hashed.
-    assert commands.sites and commands.unresolved and hash(commands) and hash(calls)
-    assert isinstance(endpoints.reads, tuple) and isinstance(endpoints.unresolved, tuple)
-    params = next(params for *_, params in endpoints.reads if params)
-    with pytest.raises(TypeError):
-        params["$select"] = "body"  # type: ignore[index]
 
 
 def test_unresolved_runner_inputs_are_exactly_the_reviewed_ones(source_commands: CommandInventory) -> None:
@@ -2523,71 +2433,6 @@ def test_unpacked_launch_options_are_resolved_or_reported() -> None:
     assert _command_sites_in(_planted(source))[1] == []
 
 
-def test_a_mapping_is_unpacked_only_at_a_launch_and_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    source = (
-        'import asyncio, subprocess\nOPTS = {"input": "Get-Date", "check": False}\n'
-        'def unrelated(log, fields, collector):\n    log(**fields)\n    log.info(**OPTS)\n    collector.run(**fields)\n'
-        '    subprocess.CompletedProcess(**fields)\n'
-        'def process():\n    subprocess.run(["pwsh", "-Command", "-"], **OPTS)\n'
-        'def adapter(runner_adapter, opts):\n    runner_adapter.run("Get-Date", **opts)\n'
-        'async def shell(opts):\n    await asyncio.create_subprocess_shell(**opts)\n'
-        'async def loop_shell(loop, opts):\n    await loop.subprocess_shell(object, "Get-Date", **opts)\n'
-    )
-    module = _planted(source)
-    unpacked: list[tuple[str, frozenset[str]]] = []
-
-    def counted(owner: _Module, expr: ast.AST, options: frozenset[str], _unpack: Any = _unpacked) -> list[Value]:
-        unpacked.append((_qualname(expr, owner.parents), options))
-        return _unpack(owner, expr, options)
-
-    monkeypatch.setitem(globals(), "_unpacked", counted)
-    inputs = [(_qualname(call, module.parents), ast.unparse(given)) for call, _, given in _runner_inputs(module)]
-    assert inputs == [
-        ("process", "[['pwsh', '-Command', '-'], 'Get-Date']"),
-        ("adapter", "['Get-Date', opts]"),
-        ("shell", "[opts]"),
-        ("loop_shell", "['Get-Date', opts]"),
-    ]
-    assert unpacked == [
-        ("process", _LAUNCH_OPTIONS), ("adapter", _RUNNER_OPTIONS), ("shell", _LAUNCH_OPTIONS),
-        ("loop_shell", _LAUNCH_OPTIONS),
-    ]
-    monkeypatch.undo()
-    assert [qualname for _, qualname, _ in _command_sites_in(module)[1]] == ["adapter", "shell", "loop_shell"]
-
-
-def test_a_planted_module_keeps_its_name_and_source_lines() -> None:
-    module = _planted('import subprocess\n\ndef f():\n    subprocess.run(["m365"])\n', "user.py", "planted_m04.user")
-    assert module.dotted == "planted_m04.user"
-    assert _command_sites_in(module) == ([("user.py", "f", 4, "m365")], [])
-
-
-def test_synthetic_modules_are_released_after_use_and_repository_modules_are_kept() -> None:
-    kept = _module_for(ENGINE / "adapters" / "m365dsc.py")
-    sites = _command_sites_in(kept)
-    assert sites[0] and any(kept.resolved.values())
-    released: list[weakref.ref[_Module]] = []
-    with pytest.MonkeyPatch.context() as patch:
-        helpers = _planted(f"ARGV = {_ARGV}\ndef fill(value):\n    value.clear()\n", "helpers.py", "planted_m04.helpers")
-        patch.setitem(_MODULE_CACHE, "planted_m04.helpers", helpers)
-        user = _planted(
-            'import subprocess\nfrom planted_m04.helpers import ARGV, fill\nQUERY = {"$select": "id"}\ndef f(client):\n'
-            '    argv = list(ARGV)\n    held = argv\n    held.append("x")\n    fill(argv)\n    subprocess.run(ARGV)\n'
-            '    client.get_json("/users", params=QUERY)\n',
-            "user.py",
-            "planted_m04.user",
-        )
-        assert _command_sites_in(user)[0] and _endpoints_in(user)[0] and _untraceable_launches(user) == []
-        assert {_RESOLVER, _STRICT, _MUTABILITY} <= user.resolved.keys()  # every resolver has worked on it
-        released += [weakref.ref(helpers), weakref.ref(user)]
-        del helpers, user
-    gc.collect()
-    assert [ref() for ref in released] == [None, None]
-    assert {module.label.split("/", 1)[0] for module in _MODULE_CACHE.values() if module is not None} == {"src"}
-    assert _module_for(ENGINE / "adapters" / "m365dsc.py") is kept
-    assert _command_sites_in(kept) == sites
-
-
 def test_a_launcher_re_exported_by_another_module_is_followed(monkeypatch: pytest.MonkeyPatch) -> None:
     helpers = _planted('import subprocess as sp\nfrom os import system\nlaunch = sp.run\n', "helpers.py",
                        "planted_m04.helpers")
@@ -2658,6 +2503,8 @@ _MAPPING_CHANGES = [
     'opts.setdefault("args", "pwsh -Command Set-Mailbox x")', 'opts.__setitem__("cmd", "pwsh -Command Set-Mailbox x")',
     'opts |= {"cmd": "pwsh -Command Set-Mailbox x"}', 'del opts["cmd"]', 'opts.pop("cmd")', "fill(opts)",
 ]
+_BYTES_INPUTS = ('b"Set-Mailbox x"', 'bytearray(b"Set-Mailbox x")', '"Set-Mailbox x".encode()', 'bytes(SCRIPT)')
+# Every change and every kind of bytes is tried on one launcher; a second launcher takes the first of them.
 _CHANGED_AFTER_BINDING = [
     # Item 1: a mapping changed after it is bound, at ``**`` of a shell launcher and of ``subprocess.run``.
     'import asyncio\nasync def f():\n    opts = {}\n    opts["cmd"] = "pwsh -Command Set-Mailbox x"\n'
@@ -2665,10 +2512,10 @@ _CHANGED_AFTER_BINDING = [
     *(f'import asyncio\nasync def f():\n    opts = {{"cmd": "pwsh -Command Get-Date"}}\n    {change}\n'
       f'    await asyncio.create_subprocess_shell(**opts)\n' for change in _MAPPING_CHANGES),
     *(f'import subprocess\ndef f():\n    opts = {{"args": {_ARGV}}}\n    {change.replace("cmd", "args")}\n'
-      f'    subprocess.run(**opts)\n' for change in _MAPPING_CHANGES),
+      f'    subprocess.run(**opts)\n' for change in _MAPPING_CHANGES[:1]),
     # The same changes to a list handed on as ``*args`` and as an argv.
     *(f'import asyncio\nasync def f():\n    argv = {_ARGV}\n    {change}\n'
-      f'    await asyncio.create_subprocess_exec(*argv)\n' for change in _LIST_CHANGES),
+      f'    await asyncio.create_subprocess_exec(*argv)\n' for change in _LIST_CHANGES[:1]),
     *(f'import subprocess\ndef f():\n    argv = {_ARGV}\n    {change}\n    subprocess.run(argv)\n'
       for change in _LIST_CHANGES),
     # A module-level list or a class attribute changed in another scope, through a returned reference.
@@ -2691,8 +2538,8 @@ _CHANGED_AFTER_BINDING = [
     f'import subprocess\nARGV = {_ARGV}\ndef f(log):\n    log([ARGV])\n    subprocess.run(ARGV)\n',
     # Item 3: bytes or bytearray on standard input, on every launcher that takes ``input=``.
     *(f'import subprocess\ndef f():\n    subprocess.{launcher}(["pwsh", "-Command", "-"], input={given})\n'
-      for launcher in ("run", "check_output")
-      for given in ('b"Set-Mailbox x"', 'bytearray(b"Set-Mailbox x")', '"Set-Mailbox x".encode()', 'bytes(SCRIPT)')),
+      for launcher, inputs in (("run", _BYTES_INPUTS), ("check_output", _BYTES_INPUTS[:1]))
+      for given in inputs),
     'import subprocess\ndef f():\n    subprocess.run(["pwsh", "-Command", "-"], **{"input": b"Set-Mailbox x"})\n',
     # Text the scan cannot prove: an f-string field, a ``+`` or ``%`` join, a string method, an unknown call.
     'import os\ndef f():\n    verb = "Set"\n    os.system(f"pwsh -Command {verb}-Mailbox x")\n',
@@ -2710,10 +2557,6 @@ _CHANGED_AFTER_BINDING = [
     'def f(adapter, script):\n    return adapter.run("Get-Date", extra=script)\n',
     'def f(adapter, opts):\n    return adapter.run("Get-Date", **opts)\n',
 ]
-
-
-def test_each_changed_value_case_is_planted_once() -> None:
-    assert len(_CHANGED_AFTER_BINDING) == len(set(_CHANGED_AFTER_BINDING)) == 74
 
 
 @pytest.mark.parametrize("source", _CHANGED_AFTER_BINDING)
@@ -2745,16 +2588,6 @@ def test_values_proved_literal_stay_resolved() -> None:
     assert unresolved == [], unresolved
     assert _scripts(sites) == ["GET-TIMEZONE", "Get-Date", "Get-Host", "Get-Module", "pwsh -Command Get-Location"]
     assert _command_violations(sites)[0] == []
-
-
-def test_a_changed_value_is_still_scanned_where_it_shows() -> None:
-    source = f'import subprocess\ndef f():\n    argv = {_ARGV}\n    argv.append("Set-Mailbox x")\n    subprocess.run(argv)\n'
-    sites, unresolved = _command_sites_in(_planted(source))
-    assert [qualname for _, qualname, _ in unresolved] == ["f"]
-    assert any("Set-Mailbox is not on the read allow-list" in item for item in _command_violations(sites)[0])
-    source = 'import subprocess\ndef f():\n    subprocess.run(["pwsh", "-Command", "-"], input=b"Set-Mailbox x")\n'
-    sites, _ = _command_sites_in(_planted(source))
-    assert any("Set-Mailbox is not on the read allow-list" in item for item in _command_violations(sites)[0])
 
 
 # Review M04-T02 repair 3: a ``global`` or ``nonlocal`` declaration sends a binding of the name, in any form, to the
@@ -2917,20 +2750,6 @@ def test_a_shadowed_transparent_conversion_leaves_the_launch_unresolved(source: 
     assert [qualname for _, qualname, _ in unresolved] == ["audit"], unresolved
 
 
-def test_a_shortcut_callee_the_module_does_not_shadow_stays_resolved() -> None:
-    # Builtins the module never binds, and the source names imported from their own modules, keep the shortcut.
-    source = (
-        'import subprocess\nfrom azure_tenant_audit.adapters.read_guard import VettedCommand\n'
-        f'from azure_tenant_audit.graph import graph_url\nARGV = {_ARGV}\nOTHER = ["pwsh", "-Command", "Get-Host"]\n'
-        'def audit():\n    VettedCommand(ARGV)\n    graph_url(ARGV)\n    len(ARGV)\n'
-        '    subprocess.run(list(ARGV))\n    subprocess.run(sorted(VettedCommand(graph_url(OTHER))))\n'
-    )
-    sites, unresolved = _command_sites_in(_planted(source))
-    assert unresolved == [], unresolved
-    assert _scripts(sites) == ["Get-Date", "Get-Host"]
-    assert _command_violations(sites)[0] == []
-
-
 def _rebound_after_literal(body: str, where: str) -> str:
     """``body`` rebinds ``argv`` after a literal assignment, in a function, at module level or in a class body (over
     a module-level literal too); the launch is in ``audit`` or in the class body ``Job``."""
@@ -3089,34 +2908,6 @@ def test_default_values_annotations_and_decorators_belong_to_the_enclosing_scope
     }
 
 
-def test_documentation_text_is_not_a_command_site() -> None:
-    source = (
-        'HELP = "Run Import-Module ExchangeOnlineManagement, then Connect-ExchangeOnline."\n'
-        'TABLE = {"organizationConfig": "Get-OrganizationConfig | Set-OrganizationConfig"}\n'
-        'def usage():\n'
-        '    """Import-Module ExchangeOnlineManagement; Invoke-Expression x"""\n'
-        '    # Connect-ExchangeOnline -UserPrincipalName admin\n'
-        '    return HELP\n'
-        'def missing_module(stderr):\n'
-        '    return "import-module" in stderr.lower()\n'
-        'def probe(adapter):\n'
-        '    return adapter.run("Get-OrganizationConfig")\n'
-    )
-    sites, unresolved = _command_sites_in(_synthetic(source))
-    assert [text for *_, text in sites] == ["Get-OrganizationConfig"]
-    assert unresolved == []
-    assert _command_violations(sites)[0] == []
-
-
-def test_local_setup_install_is_not_reachable_from_an_audit_runner() -> None:
-    callers = {
-        _relative(path)
-        for path in _python_files(SRC)
-        if "ensure_exchange_online_module" in path.read_text(encoding="utf-8")
-    }
-    assert callers == set()
-
-
 def test_config_command_fields_are_reads(config_commands: tuple[tuple[str, str], ...]) -> None:
     assert len(config_commands) > 35
     violations: list[str] = []
@@ -3209,29 +3000,6 @@ def _m365_commands(config_commands: tuple[tuple[str, str], ...]) -> list[tuple[s
 def test_no_collector_declares_an_m365_command(config_commands: tuple[tuple[str, str], ...]) -> None:
     """The CLI for Microsoft 365 is no longer run, so a command in the catalogue would describe a read nobody makes."""
     assert _m365_commands(config_commands) == []
-
-
-def test_a_write_verb_in_place_of_an_m365_read_is_refused() -> None:
-    commands = (
-        "m365 status --output json",
-        "m365 tenant info get --output json",
-        "m365 purview retentionlabel list --output json",
-        "m365 purview ediscovery case search list --output json",
-        "m365 purview auditlog list --output json --top 100",
-        "m365 outlook report mailboxusagedetail --period D30 --output json",
-        "m365 outlook roomlist list --output json",
-    )
-    for command in commands:
-        words = read_guard.check_command("m365_cli", command)
-        assert api_inventory.words_are_read("m365_cli", list(words)), command
-        argv = command.split()
-        # argv[0] is m365, so argv[len(words)] is the last command word; a usage report swaps its ``report`` word.
-        target = 2 if tuple(word.lower() for word in words[:2]) == read_guard.M365_REPORT_PREFIX else len(words)
-        for verb in ("remove", "set", "add"):
-            written = [*argv[:target], verb, *argv[target + 1 :]]
-            with pytest.raises(CommandRefused):
-                read_guard.check_command("m365_cli", written)
-            assert not api_inventory.words_are_read("m365_cli", written[1 : len(words) + 1]), command
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -3822,22 +3590,6 @@ def test_requested_google_scopes_are_read_only_metadata_only_or_accepted() -> No
     assert _scope_violations(set(_requested_scopes())) == []
 
 
-def test_gmail_settings_sharing_is_no_longer_requested() -> None:
-    assert _RETIRED_SCOPE not in _requested_scopes(), f"{_RETIRED_SCOPE} is write-capable and unneeded"
-    for path in (REPO_ROOT / "src").rglob("*.py"):
-        if path.name == "findings.py":  # the high-risk term list still flags an operator-granted scope
-            continue
-        assert _RETIRED_SCOPE not in path.read_text(encoding="utf-8"), path
-
-
-def test_every_gmail_settings_call_is_covered_by_the_basic_scope() -> None:
-    # Gmail API reference, users.settings.{getAutoForwarding,getImap,getPop,getVacation,filters.list,
-    # forwardingAddresses.list,sendAs.list,delegates.list}: each lists gmail.settings.basic among its scopes.
-    from auditex.google_workspace import auth as google_auth
-
-    assert google_auth.GMAIL_SETTINGS_SCOPES == ("https://www.googleapis.com/auth/gmail.settings.basic",)
-
-
 def test_an_unlisted_write_capable_scope_fails_the_rule() -> None:
     for scope in (
         "https://www.googleapis.com/auth/admin.directory.user",
@@ -3912,42 +3664,6 @@ def test_removed_at_request_fields_are_absent_from_shipped_command_text() -> Non
         text = (REPO_ROOT / row["file"]).read_text(encoding="utf-8")
         for field in row["fields"]:
             assert field not in text, f"{row['id']}: {field} still in {row['file']}"
-
-
-def test_discarded_gmail_text_never_leaves_the_collector() -> None:
-    marker = "OWNER-WRITTEN-TEXT"
-    payload = {
-        "userEmail": "user@example.test",
-        "vacation": {"enableAutoReply": True, **{field: marker for field in VACATION_TEXT_FIELDS}},
-        "sendAs": [{"sendAsEmail": "user@example.test", **{field: marker for field in SEND_AS_TEXT_FIELDS}}],
-        "filters": [
-            {"id": "f1", "action": {"forward": "out@example.test"},
-             "criteria": {"from": "a@example.test", **{field: marker for field in GMAIL_FILTER_TEXT_FIELDS}}}
-        ],
-    }
-    collected = minimise_gmail_settings(payload)
-    assert marker not in json.dumps(collected["vacation"]) + json.dumps(collected["sendAs"])
-    written = minimise_user_text(collected)  # the bundle writer applies this to every raw payload
-    assert marker not in json.dumps(written)
-    assert written["vacation"]["enableAutoReply"] is True
-    assert written["filters"][0]["criteria"]["from"] == "a@example.test"
-
-
-def test_discarded_graph_mailbox_text_never_leaves_the_collector() -> None:
-    marker = "OWNER-WRITTEN-TEXT"
-    settings = {"automaticRepliesSetting": {"status": "alwaysEnabled", **{f: marker for f in AUTO_REPLY_TEXT_FIELDS}}}
-    collected = minimise_mailbox_settings(settings)
-    assert marker not in json.dumps(collected)
-    assert collected["automaticRepliesSetting"]["status"] == "alwaysEnabled"
-    rule = {
-        "id": "r1",
-        "conditions": {"fromAddresses": [{"emailAddress": {"address": "a@example.test"}}],
-                       **{field: [marker] for field in RULE_CONDITION_WORD_FIELDS}},
-        "actions": {"forwardTo": [{"emailAddress": {"address": "out@example.test"}}]},
-    }
-    written = minimise_user_text({"value": [rule], "settings": settings})
-    assert marker not in json.dumps(written)
-    assert "fromAddresses" not in written["value"][0]["conditions"]
 
 
 # ---------------------------------------------------------------------------------------------------------

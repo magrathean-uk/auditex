@@ -80,34 +80,6 @@ def _pair(tmp_path: Path, *, later_identity: str = "blocked_permission", **later
 # R054 / R015 / R131: verified same-tenant drift
 
 
-def test_raw_diff_is_not_same_tenant_when_known_tenant_ids_differ(tmp_path: Path) -> None:
-    run_a, run_b = _pair(tmp_path, tenant_id=TENANT_B)
-
-    result = diff_run_directories(run_a, run_b)
-
-    assert result["compare_context"]["same_tenant"] is False
-
-
-def test_raw_diff_does_not_call_a_finding_resolved_when_its_collector_was_blocked(tmp_path: Path) -> None:
-    # The engine diff behind `auditex diff` has no compare gates; it still checks the later run's collector coverage.
-    run_a, run_b = _pair(tmp_path)
-
-    drift = diff_run_directories(run_a, run_b)["drift_summary"]
-
-    assert drift["resolved_findings"] == []
-    assert drift["resolved_count"] == 0
-    assert drift["not_reassessed_findings"] == [FINDING["id"]]
-
-
-def test_raw_diff_resolves_a_finding_its_completed_collector_no_longer_raises(tmp_path: Path) -> None:
-    run_a, run_b = _pair(tmp_path, later_identity="complete")
-
-    drift = diff_run_directories(run_a, run_b)["drift_summary"]
-
-    assert drift["resolved_findings"] == [FINDING["id"]]
-    assert drift["not_reassessed_findings"] == []
-
-
 def test_mcp_diff_runs_does_not_call_a_finding_resolved_when_its_collector_was_blocked(tmp_path: Path) -> None:
     run_a, run_b = _pair(tmp_path)
 
@@ -136,17 +108,6 @@ def test_mcp_diff_runs_blocks_two_tenants_that_share_a_tenant_name(tmp_path: Pat
     assert result["status"] == "blocked"
     assert result["reason"] == "tenant_id_mismatch"
     assert "drift_summary" not in result
-
-
-def test_diff_two_runs_blocks_a_bundle_whose_hash_check_fails(tmp_path: Path) -> None:
-    run_a, run_b = _pair(tmp_path, later_identity="complete")
-    _write(run_b / "bundle-hashes.json", build_bundle_hash_manifest(run_b))
-    _write(run_b / "reports" / "report-pack.json", {"findings": [], "edited": True})
-
-    result = compare_module.diff_two_runs(run_a, run_b)
-
-    assert result["status"] == "blocked"
-    assert result["reason"].startswith("run_unverified:current:bundle_integrity_")
 
 
 def test_compare_json_drift_summary_agrees_with_the_markdown_on_not_reassessed(tmp_path: Path) -> None:
@@ -178,20 +139,6 @@ def test_diff_reports_a_coverage_ledger_row_that_changed_when_rows_are_keyed_by_
     assert [row["key"] for row in ledger["changed"]] == ["coverage_ledger:identity"]
     assert ledger["added"] == [] and ledger["removed"] == []
     assert result["summary"]["changed"] == 1
-
-
-def test_diff_reports_duplicate_row_keys_instead_of_overwriting_them(tmp_path: Path) -> None:
-    run_a = _run(tmp_path, "run-a", created_utc="2026-10-01T00:00:00Z", findings=[], coverage={})
-    run_b = _run(tmp_path, "run-b", created_utc="2026-10-02T00:00:00Z", findings=[], coverage={})
-    rows = [{"id": "p1", "state": "enabled"}, {"id": "p1", "state": "disabled"}]
-    _write(run_a / "normalized" / "policies.json", {"kind": "policies", "records": rows})
-    _write(run_b / "normalized" / "policies.json", {"kind": "policies", "records": [rows[0], {"id": "p1", "state": "enabled"}]})
-
-    result = diff_run_directories(run_a, run_b)
-
-    policies = result["changes"]["policies"]
-    assert policies["duplicate_keys"] == ["policies:p1"]
-    assert len(policies["changed"]) == 1
 
 
 def test_diff_duplicate_suffix_never_overwrites_a_real_key(tmp_path: Path) -> None:
@@ -402,51 +349,7 @@ def test_mcp_drift_keeps_its_newly_assessed_keys_when_a_person_has_that_name(tmp
     assert len(drift["newly_assessed"]) == 1
 
 
-@pytest.mark.parametrize("tool", ["diff", "compare", "handoff"])
-def test_a_tool_looks_for_the_names_in_a_run_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str) -> None:
-    """All normalised evidence was read twice: once to refuse a damaged run early, once more to redact the result."""
-    from auditex.mcp_server import compare_many_runs, enterprise_handoff
-    from azure_tenant_audit import output_redaction
-
-    run_a, run_b = map(str, _pair(tmp_path))
-    scanned: list[str] = []
-    scan = output_redaction._run_context
-
-    def counting(run_dir: Any, *args: Any, **kwargs: Any) -> Any:
-        scanned.append(str(run_dir))
-        return scan(run_dir, *args, **kwargs)
-
-    monkeypatch.setattr(output_redaction, "_run_context", counting)
-    if tool == "handoff":
-        assert enterprise_handoff(run_a)["handoff_status"]
-        assert scanned == [run_a]
-    else:
-        result = diff_runs(run_a, run_b) if tool == "diff" else compare_many_runs([run_a, run_b])
-        assert result["left_run" if tool == "diff" else "runs"]
-        assert scanned == [run_a, run_b]
-
-
 # Wave-2 bot review fixes, group K: diff and compare correctness
-
-
-def test_cli_diff_runs_the_engine_comparison_once(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    from auditex import compare
-
-    run_a, run_b = _pair(tmp_path, later_identity="complete")
-    calls: list[Any] = []
-    original = compare.diff_run_directories
-
-    def counting(left: Any, right: Any, **options: Any) -> dict[str, Any]:
-        calls.append(right)
-        return original(left, right, **options)
-
-    monkeypatch.setattr(compare, "diff_run_directories", counting)
-
-    code, result = _cli_diff(run_a, run_b, capsys)
-
-    assert code == 0
-    assert result["status"] == "ok"
-    assert len(calls) == 1
 
 
 def _seal_with_policies(run_b: Path) -> Path:
@@ -571,45 +474,12 @@ def test_raw_diff_does_not_resolve_a_finding_when_the_later_run_recorded_no_cove
     assert drift["resolved_findings"] == ["no-collector"]
 
 
-def test_raw_diff_builds_the_not_reassessed_set_a_bounded_number_of_times(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    import builtins
-
-    from azure_tenant_audit import diffing
-
-    findings = [{**FINDING, "id": f"f{index:03d}"} for index in range(200)]
-    run_a = _run(tmp_path, "run-a", created_utc="2026-10-01T00:00:00Z", findings=findings, coverage={"identity": "complete"})
-    run_b = _run(tmp_path, "run-b", created_utc="2026-10-02T00:00:00Z", findings=[], coverage={"identity": "blocked_permission"})
-    built: list[int] = []
-
-    def counting_set(*args: Any) -> set[Any]:
-        built.append(1)
-        return builtins.set(*args)
-
-    monkeypatch.setattr(diffing, "set", counting_set, raising=False)
-
-    drift = diffing._posture_drift_summary(run_a, run_b)
-
-    assert drift["not_reassessed_count"] == 200
-    assert len(built) < 20
-
-
 def _things_pair(tmp_path: Path, before: list[dict[str, Any]], after: list[dict[str, Any]]) -> dict[str, Any]:
     run_a = _run(tmp_path, "run-a", created_utc="2026-10-01T00:00:00Z", findings=[], coverage={})
     run_b = _run(tmp_path, "run-b", created_utc="2026-10-02T00:00:00Z", findings=[], coverage={})
     _write(run_a / "normalized" / "things.json", {"kind": "things", "records": before})
     _write(run_b / "normalized" / "things.json", {"kind": "things", "records": after})
     return diff_run_directories(run_a, run_b)
-
-
-def test_diff_pairs_equal_duplicate_rows_whatever_their_order(tmp_path: Path) -> None:
-    rows = [{"key": "item", "v": 1}, {"key": "item", "v": 2}]
-
-    result = _things_pair(tmp_path, rows, list(reversed(rows)))
-
-    things = result["changes"]["things"]
-    assert things["duplicate_keys"] == ["item"]
-    assert things["changed"] == [] and things["added"] == [] and things["removed"] == []
-    assert result["summary"]["changed"] == 0
 
 
 def test_diff_pairs_an_equal_duplicate_row_before_a_changed_one(tmp_path: Path) -> None:

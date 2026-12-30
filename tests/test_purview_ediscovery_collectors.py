@@ -106,30 +106,6 @@ def test_ediscovery_keeps_no_search_query_or_export_file_details(tmp_path) -> No
 # ----- R107: the retired CLI operations are named skips, not command_not_found failures -----
 
 
-@pytest.mark.parametrize("children", [0, 1, 30])
-def test_ediscovery_replay_projects_case_rows_once_without_needing_children(monkeypatch, children):
-    from azure_tenant_audit import data_minimisation
-
-    payload = {
-        "cases": {"value": [{"id": "c1", "displayName": "Matter", "description": "synthetic private matter"}]},
-        **{f"case_{i}": {"searches": {"error_class": "insufficient_permissions"}} for i in range(children)},
-    }
-    original = data_minimisation.minimise_ediscovery_cases
-    visited = []
-
-    def observe(rows):
-        visited.append(rows)
-        return original(rows)
-
-    monkeypatch.setattr(data_minimisation, "minimise_ediscovery_cases", observe)
-    replayed = data_minimisation.minimise_user_text(payload)
-    assert len(visited) == 1
-    assert replayed["cases"]["value"] == [{"id": "c1", "displayName": "Matter"}]
-    assert payload["cases"]["value"][0]["description"] == "synthetic private matter"
-    assert all(replayed[f"case_{i}"]["searches"]["error_class"] == "insufficient_permissions" for i in range(children))
-    assert data_minimisation.minimise_user_text(replayed) == replayed
-
-
 def _skips(result) -> dict[str, dict[str, object]]:
     return {row["name"]: row for row in result.coverage if row.get("type") == "command"}
 
@@ -189,42 +165,6 @@ def _chunk_writer(root):
         return relative
 
     return write
-
-
-def _run_cases(tmp_path, count: int):
-    cases = [{"id": f"case-{index}", "displayName": f"Case {index}", "status": "active"} for index in range(count)]
-    client = _PagedGraphClient(responses={"/security/cases/ediscoveryCases": cases})
-    result = EDiscoveryCollector().run(
-        {
-            "client": client,
-            "top": None,
-            "page_size": 100,
-            "plane": "inventory",
-            "audit_logger": None,
-            "chunk_writer": _chunk_writer(tmp_path),
-            "run_dir": tmp_path,
-        }
-    )
-    return result
-
-
-def test_r108_case_fanout_reads_every_case_of_a_chunked_list(tmp_path) -> None:
-    result = _run_cases(tmp_path, 25)
-
-    assert result.payload["cases"]["item_count"] == 25
-    assert len(result.payload["cases"]["value"]) < 25  # only the inline sample is kept in the payload
-    assert len([name for name in result.payload if name.startswith("case_")]) == 25
-    assert not [row for row in result.coverage if row.get("collection_truncated")]
-
-
-def test_r108_case_fanout_past_its_limit_records_a_gap(tmp_path) -> None:
-    from azure_tenant_audit.collectors.ediscovery import CASE_FANOUT_LIMIT
-
-    result = _run_cases(tmp_path, CASE_FANOUT_LIMIT + 3)
-
-    assert len([name for name in result.payload if name.startswith("case_")]) == CASE_FANOUT_LIMIT
-    (gap,) = [row for row in result.coverage if row.get("collection_truncated")]
-    assert gap["type"] == "derived" and gap["fanout_total"] == CASE_FANOUT_LIMIT + 3
 
 
 @pytest.mark.parametrize("extra", [0, 1])

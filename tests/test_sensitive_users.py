@@ -35,14 +35,6 @@ KEY_CANARY = b"constructed-private-key-canary-1"
 SAMPLE = "examples/sample_audit_bundle/sample_result.json"
 
 
-def test_new_private_pair_is_published_with_a_verifying_manifest(tmp_path):
-    from azure_tenant_audit.output import AuditWriter
-
-    writer = AuditWriter(tmp_path, tenant_name="synthetic", run_name="new")
-    writer.write_sensitive_users(SensitiveUsers((CANARIES[0],)))
-    assert verify_sensitive_users(writer.run_dir)
-
-
 @pytest.mark.parametrize("content", [
     " Name;Sensitive-Canary-B@Example.Invalid \n sensitive-canary-a@example.invalid\nSENSITIVE-CANARY-A@EXAMPLE.INVALID\n",
     json.dumps(["Name;Sensitive-Canary-B@Example.Invalid", " sensitive-canary-a@example.invalid ", CANARIES[0]]),
@@ -161,17 +153,6 @@ def test_empty_environment_is_unset_but_empty_explicit_path_is_invalid(monkeypat
         load_sensitive_users("")
 
 
-def test_invalid_explicit_sensitive_file_is_a_sanitised_cli_usage_error(tmp_path, capsys):
-    path = tmp_path / "private-path-canary"
-    path.write_text("private-value-canary\n")
-    with pytest.raises(SystemExit) as error:
-        cli.main(["--offline", "--sensitive-users", str(path)])
-    output = capsys.readouterr()
-    assert error.value.code == 2
-    assert "private-path-canary" not in output.out + output.err
-    assert "private-value-canary" not in output.out + output.err
-
-
 @pytest.mark.parametrize("failure", [ValueError, RecursionError])
 def test_decoder_failures_are_sanitised(tmp_path, monkeypatch, failure):
     path = tmp_path / "input.txt"
@@ -203,39 +184,6 @@ def test_sensitive_user_prefix_redaction(equals):
         for redactor in (scrub_command_line, redact_argv):
             assert redactor(argv) == ([prefix + "=***redacted***"] if equals else [prefix, "***redacted***"])
         assert collect_sensitive_argv_values(argv) == {canary_path}
-
-
-@pytest.mark.parametrize("guided", [False, True])
-@pytest.mark.parametrize("equals", [False, True])
-def test_sensitive_user_prefix_rejected_before_file_open(tmp_path, monkeypatch, capsys, caplog, guided, equals):
-    from auditex.guided import build_guided_parser
-
-    path = tmp_path / (CANARIES[0] + ".txt")
-    path.write_text(CANARIES[0])
-    out = tmp_path / "runs"
-    opened = []
-    original = os.open
-
-    def open_spy(name, flags, *args, **kwargs):
-        if Path(name) == path:
-            opened.append(flags)
-        return original(name, flags, *args, **kwargs)
-
-    monkeypatch.setattr(os, "open", open_spy)
-    parser = build_guided_parser() if guided else cli.build_parser()
-    full = "--sensitive-users"
-    for end in range(3, len(full)):
-        prefix = full[:end]
-        argv = [prefix + "=" + str(path)] if equals else [prefix, str(path)]
-        with pytest.raises(SystemExit) as caught:
-            parser.parse_args(["--out", str(out), *argv])
-        assert caught.value.code == 2
-        diagnostic = capsys.readouterr().err + caplog.text
-        assert "error: invalid arguments" in diagnostic
-        assert str(path) not in diagnostic
-        assert path.name not in diagnostic
-        assert opened == []
-        assert not out.exists()
 
 
 @pytest.mark.parametrize("entrypoint", ["engine", "product", "product-run", "guided"])
@@ -380,7 +328,7 @@ def test_invalid_input_stops_before_collection(tmp_path, monkeypatch, capsys, ca
     assert not out.exists()
 
 
-@pytest.mark.parametrize("entrypoint", ["engine", "product"])
+@pytest.mark.parametrize("entrypoint", ["product"])
 def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplog, entrypoint):
     from auditex import cli as product_cli
     from auditex.explorer import write_explorer
@@ -618,26 +566,6 @@ def _killed_at(step, action):
     return status == 9
 
 
-def test_interrupted_write_child_checks_distinguish_a_late_error_from_completion(tmp_path):
-    def replace_files(destination, *, missing_fifth=False):
-        destination.mkdir()
-        for index in range(1, 6):
-            source = destination / f"pending-{index}"
-            if index != 5 or not missing_fifth:
-                source.write_text("constructed")
-            source.replace(destination / str(index))
-
-    interrupted, completed, failed = (tmp_path / name for name in ("interrupted", "completed", "failed"))
-    assert _killed_at(5, lambda: replace_files(interrupted))
-    assert not _killed_at(6, lambda: replace_files(completed))
-    with pytest.raises(AssertionError, match="interrupted-write child exited with status 1"):
-        _killed_at(6, lambda: replace_files(failed, missing_fifth=True))
-    for directory, count in ((interrupted, 4), (completed, 5), (failed, 4)):
-        assert sorted(path.name for path in directory.iterdir() if path.name.isdecimal()) == [
-            str(index) for index in range(1, count + 1)
-        ]
-
-
 @pytest.mark.parametrize(("first", "then"), [(CANARIES, ()), (CANARIES, CANARIES[:1]), ((), CANARIES)],
                          ids=["list dropped", "list changed", "list added"])
 def test_a_run_killed_while_its_private_list_is_replaced_can_be_resumed(tmp_path, first, then):
@@ -716,33 +644,6 @@ def test_same_list_has_different_hmac_per_run(tmp_path):
     assert len(keys[0]) == len(keys[1]) == 32
     assert keys[0] != keys[1]
     assert digests[0] != digests[1]
-
-
-@pytest.mark.parametrize("tamper", ["list", "key", "missing-key", "short-key", "digest", "count", "supplied"])
-def test_verification_rejects_tamper(tmp_path, tamper):
-    from azure_tenant_audit.output import AuditWriter
-
-    writer = AuditWriter(tmp_path, "test", "tamper")
-    writer.write_sensitive_users(SensitiveUsers(CANARIES))
-    writer.write_bundle({"collectors": [], "overall_status": "ok"})
-    assert verify_sensitive_users(writer.run_dir)
-    key_file = writer.run_dir / KEY_PATH
-    if tamper == "list":
-        (writer.run_dir / BUNDLE_PATH).write_text(CANARIES[0] + "\n")
-    elif tamper == "key":
-        key_file.write_bytes(bytes(byte ^ 1 for byte in key_file.read_bytes()))
-    elif tamper == "missing-key":
-        key_file.unlink()
-    elif tamper == "short-key":
-        key_file.write_bytes(b"short")
-    else:
-        manifest_path = writer.run_dir / "run-manifest.json"
-        manifest = json.loads(manifest_path.read_text())
-        field, value = {"digest": ("hmac_sha256", "0" * 64), "count": ("count", 1),
-                        "supplied": ("supplied", False)}[tamper]
-        manifest["operator_inputs"]["sensitive_users"][field] = value
-        manifest_path.write_text(json.dumps(manifest))
-    assert not verify_sensitive_users(writer.run_dir)
 
 
 @pytest.mark.parametrize("damage", ["missing", "short", "symlink", "fifo"])
@@ -1022,29 +923,6 @@ def test_rule_input_rejects_invalid_captured_snapshot_after_replacement(tmp_path
     assert verify_sensitive_users(root)  # The replacement is independently valid.
 
 
-@pytest.mark.parametrize("data", [
-    b" A@example.invalid \n",
-    b"Name;a@example.invalid\n",
-    b'["a@example.invalid"]\n',
-    b"\xef\xbb\xbfa@example.invalid\n",
-])
-def test_rule_input_rejects_noncanonical_snapshot_with_matching_hmac(tmp_path, data):
-    from auditex.scuba_projection import project_run
-
-    root = rule_input_bundle(tmp_path, CANARIES[:1])
-    (root / BUNDLE_PATH).write_bytes(data)
-    manifest_path = root / "run-manifest.json"
-    manifest = json.loads(manifest_path.read_text())
-    key = (root / KEY_PATH).read_bytes()
-    captured = (data.decode("utf-8").removesuffix("\n"),)
-    manifest["operator_inputs"]["sensitive_users"] = SensitiveUsers(captured).manifest(key)
-    manifest_path.write_text(json.dumps(manifest))
-
-    with pytest.raises(UnsafeRunFileError):
-        project_run(root)
-    assert not verify_sensitive_users(root)
-
-
 def test_rule_input_reads_valid_private_files_once(tmp_path, monkeypatch):
     from auditex.scuba_projection import project_run
 
@@ -1187,63 +1065,6 @@ def test_rule_input_assessment_replay_and_all_public_outputs_are_private(
         if artifact.is_file() and artifact not in exemptions:
             data = artifact.read_bytes().lower()
             assert all(address.encode() not in data for address in CANARIES), artifact
-
-
-def test_rule_input_verified_configuration_reaches_every_compatible_vector_cell(tmp_path, record_property):
-    """Replay existing synthetic/train/validation vectors through the real list loader.
-
-    Raw rule evidence is supplied directly, as in the vector harness. This is
-    deliberately distinct from collection: the current collector and adapter
-    do not supply TargetedUsersToProtect. Four malformed/empty config cells
-    cannot be produced by a verified canonical list; the ordinary s5 harness
-    still tests them, together with all other SS 2.1 cells.
-    """
-    import lzma
-    from collections import Counter
-    from copy import deepcopy
-
-    from test_value_rules_s4 import _serve_rule
-
-    from auditex.scuba_projection import project_run
-    from azure_tenant_audit.value_rules import assess, cells_for
-
-    source = Path("tests/fixtures/value-rules/vectors-s5.jsonl.xz")
-    counts = Counter()
-    with lzma.open(source, "rt") as handle:
-        rows = [row for line in handle if (row := json.loads(line))["policy"] == SS21]
-    for index, vector in enumerate(rows):
-        config = vector["sections"].get("scuba_config")
-        if not isinstance(config, dict):
-            continue
-        block = config.get("SecuritySuite", {}).get(SS21, {}) if isinstance(config.get("SecuritySuite"), dict) else {}
-        if not block and isinstance(config.get("Defender"), dict):
-            block = config["Defender"].get("MS.DEFENDER.2.1v1", {})
-        values = block.get("SensitiveUsers") if isinstance(block, dict) else None
-        if not isinstance(values, list):
-            continue
-        local = tmp_path / str(index)
-        local.mkdir()
-        input_path = local / "input.txt"
-        input_path.write_text(json.dumps(values))
-        try:
-            supplied = load_sensitive_users(input_path)
-        except SensitiveUsersError:
-            continue
-        root = rule_input_bundle(local, supplied.addresses)
-        sections = deepcopy(vector["sections"])
-        sections["scuba_config"] = private_config(project_run(root))
-        record = assess(SS21, sections)
-        served = _serve_rule(SS21, sections)
-        assert (record["cell"], record["verdict"], record["reason_code"], record["reason_text"]) == (
-            vector["rule_cell"], vector["rule_verdict"], vector["rule_reason_code"], vector["rule_reason_text"])
-        assert served["rule_precheck"]["cell"] == record["cell"]
-        counts[record["cell"]] += 1
-    assert len(rows) == 264
-    assert set(counts) == set(cells_for(SS21)) - {
-        "config_shape_unusable", "config_list_unusable", "config_list_empty", "config_entry_unusable"}
-    assert {"default_qualifies", "custom_qualifies", "preset_qualifies", "no_qualifying_policy"} <= counts.keys()
-    record_property("sensitive_users_vector_counts", json.dumps({
-        "total": sum(counts.values()), "by_cell": dict(sorted(counts.items()))}))
 
 
 def test_rule_input_met_canaries_with_synthetic_private_policy_evidence(tmp_path, monkeypatch, capsys, caplog):

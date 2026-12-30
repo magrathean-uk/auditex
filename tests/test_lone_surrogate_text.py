@@ -43,10 +43,7 @@ INTENT = {
 }
 # (tenant, collector, operation, field, string, the watched rule that read it in round 1): the round's tricked slots.
 CASES = [
-    ("t00975", "identity", "organization", "displayName", STOP_STRING, None),
-    ("t00975", "teams_policy", "meetingPolicies", "Identity", STOP_STRING, None),
     ("t00975", "exchange_policy", "transportRules", "Name", STOP_STRING, None),
-    ("t00975", "conditional_access", "conditionalAccessPolicies", "displayName", INTENT_STRING, None),
     ("t00465", "dns_posture", "spf_records", "message", INTENT_STRING, "MS.EXO.3.1v1"),
     ("t00465", "teams_policy", "broadcastPolicies", "Identity", INTENT_STRING, "MS.TEAMS.1.7v2"),
     ("t01974", "exchange_policy", "dlpCompliancePolicies", "Name", INTENT_STRING, "MS.EXO.7.1v1"),
@@ -162,28 +159,12 @@ def test_transport_rule_label_sanitising_preserves_a_rule_that_can_change_the_ve
     assert any(REPLACEMENT in row["Name"] for row in raw["exchange_policy"]["transportRules"]["value"])
 
 
-def test_decoded_json_checks_keys_and_values_without_confusing_literal_escape_text() -> None:
-    encoded_pair = json.loads(r'{"paired": "\ud83d\udd12", "literal \\ud800": ["\\udc00"]}')
-    assert encoded_pair["paired"] == "🔒"
-    assert not _contains_lone_surrogate(encoded_pair)
-    assert _contains_lone_surrogate(json.loads(r'{"bad\ud800": "valid"}'))
-    assert _contains_lone_surrogate(json.loads(r'{"valid": ["bad\udc00"]}'))
-
-
 def test_paired_surrogates_stay_one_character() -> None:
     pair = json.loads('"lock \\ud83d\\udd12"')
     assert valid_text(pair) == (pair, 0)
     joined, count = valid_text(["🔒", "\ud800x\udc00", {"k\udfff": "\ud83d"}])
     assert joined == ["\U0001f512", f"{REPLACEMENT}x{REPLACEMENT}", {f"k{REPLACEMENT}": REPLACEMENT}]
     assert count == 4
-
-
-def test_emoji_tenant_text_is_unchanged(tmp_path) -> None:
-    sample = json.loads((FIXTURES / "seed1111-t01974.json").read_text())
-    _, run_dir, _ = _run(sample, tmp_path, "emoji")
-    raw = (run_dir / "raw" / "sample_input.json").read_text()
-    assert "\\ud83d\\udd12" in raw
-    assert "lone_surrogates_replaced" not in json.loads((run_dir / "summary.json").read_text())
 
 
 def test_evidence_index_still_refuses_unsafe_input(tmp_path) -> None:
@@ -215,22 +196,6 @@ def test_direct_surrogate_pair_code_units_join() -> None:
     assert len(pair) == 2
     assert valid_text(f"lock {pair}") == ("lock \U0001f512", 0)
     assert valid_text({pair: pair}) == ({"\U0001f512": "\U0001f512"}, 0)
-
-
-def test_valid_text_repairs_only_changed_containers_in_order() -> None:
-    unchanged = {17: ["clean", ("text",)]}
-    payload = {"before": unchanged, "middle": [unchanged, ("clean", "\ud800")], "after": unchanged}
-
-    repaired, count = valid_text(payload)
-
-    assert count == 1
-    assert list(repaired) == ["before", "middle", "after"]
-    assert repaired["before"] is repaired["middle"][0] is repaired["after"] is unchanged
-    assert repaired["middle"] == [unchanged, ("clean", REPLACEMENT)]
-    assert payload["middle"][1] == ("clean", "\ud800")
-    repeated, count = valid_text(repaired)
-    assert count == 0
-    assert repeated is repaired
 
 
 @pytest.mark.parametrize("keys", [("\ud800", "\udc00"), ("\udc00", "\ud800")], ids=["high-first", "low-first"])

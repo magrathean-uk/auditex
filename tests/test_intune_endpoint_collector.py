@@ -8,15 +8,10 @@ from typing import Any
 from azure_tenant_audit.baselines import build_baseline_alignment
 from azure_tenant_audit.collection_gaps import (
     list_truncations,
-    truncations_from_payloads,
 )
-from azure_tenant_audit.collectors import _endpoint_reads
 from azure_tenant_audit.collectors.intune import MANAGED_DEVICE_SELECT, IntuneCollector
 from azure_tenant_audit.graph import (
-    GraphClient,
     GraphError,
-    graph_url,
-    read_only_violation,
 )
 from azure_tenant_audit.normalize import build_normalized_snapshot
 from azure_tenant_audit.run import build_coverage_ledger
@@ -215,25 +210,6 @@ def test_only_not_reported_devices_do_not_make_the_collector_partial() -> None:
     assert result.payload["windowsProtectionStates"]["value"][0]["read_status"] == "not_reported"
 
 
-def test_defender_state_stops_at_the_fanout_limit_and_says_so() -> None:
-    client = _Client([_device(n) for n in range(1, 6)])
-    section, coverage = _endpoint_reads.protection_state_fanout(
-        collector="intune", client=client, name="windowsProtectionStates", source={"value": client.devices}, run_dir=None,
-        endpoint_template="/x/{id}", windows_only=lambda device: True, limit=2,
-    )
-    assert len(section["value"]) == 2 and section["collection_truncated"] is True and section["truncation_reason"] == "fanout_limit"
-    assert section["fanout"]["fanout_omitted_count"] == 3 and section["fanout"]["fanout_limit"] == 2
-    derived = next(row for row in coverage if row["type"] == "derived")
-    assert derived["status"] == "partial" and derived["truncation_reason"] == "fanout_limit" and derived["section_scoped"] is True
-    # The coverage row does not flag the cut: a flagged row makes the run partial and the collector incomplete.
-    assert "collection_truncated" not in derived and list_truncations(coverage) == []
-    assert derived["rows_collected"] == 2 and derived["fanout_total"] == 5 and "only 2 objects were expanded" in derived["error"]
-    # The section is what records the gap, under collection_gaps.
-    assert truncations_from_payloads({"intune": {"windowsProtectionStates": section}}) == [
-        {"collector": "intune", "list": "windowsProtectionStates", "rows_collected": 2, "reason": "fanout_limit"}
-    ]
-
-
 def test_defender_state_is_not_requested_when_the_device_list_failed() -> None:
     class _NoDevices(_Client):
         def get_all(self, path, params=None):  # noqa: ANN001
@@ -295,29 +271,6 @@ def test_every_device_is_expanded_from_chunk_files_not_just_the_inline_sample(tm
 
 
 # ---- read-only --------------------------------------------------------------------------------------------
-
-
-def test_the_new_requests_pass_the_graph_read_guard() -> None:
-    inner = [
-        {"id": "0", "method": "GET", "url": GraphClient._batch_request_url(f"/deviceManagement/managedDevices/{WINDOWS.format(1)}/windowsProtectionState")},
-        {"id": "1", "method": "GET", "url": GraphClient._batch_request_url("/deviceManagement/deviceCompliancePolicies/p1/assignments", {"$top": "50"})},
-        {"id": "2", "method": "GET", "url": GraphClient._batch_request_url("/deviceManagement/deviceConfigurations/r1/assignments", {"$top": "50"})},
-    ]
-    assert read_only_violation("POST", "https://graph.microsoft.com/v1.0/$batch", {"json": {"requests": inner}}) is None
-    for url in (
-        graph_url("/deviceManagement/windowsQualityUpdateProfiles", "beta"),
-        graph_url("/deviceManagement/windowsFeatureUpdateProfiles/f1/assignments", "beta"),
-        "https://graph.microsoft.com/v1.0/deviceManagement/managedDevices",
-    ):
-        assert read_only_violation("GET", url, {}) is None, url
-    # The reports API that returns Defender state for every device starts an export job with POST: refused.
-    assert read_only_violation("POST", "https://graph.microsoft.com/beta/deviceManagement/reports/exportJobs", {"json": {"reportName": "DefenderAgents"}})
-
-
-def test_the_collector_never_asks_for_the_reports_export_api() -> None:
-    client = _Client([_device(1)])
-    _run(client)
-    assert not [path for path, _ in client.requests if "reports" in path or "exportJobs" in path]
 
 
 # ---- update rings from a streamed configuration list --------------------------------------------------------

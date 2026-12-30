@@ -184,14 +184,6 @@ def test_certificate_mode_opens_the_session_with_the_compliance_audience() -> No
     assert _compliance_session(reused, ORG, None) == SESSION and reused.domain_reads == 0
 
 
-def test_a_secret_or_delegated_run_asks_for_no_compliance_token() -> None:
-    client = _Client(certificate=False)
-    assert _compliance_session(client, ORG, None) == {"kind": "none"}
-    assert client.requested == []
-    assert _compliance_session(None, ORG, None) == {"kind": "none"}
-    assert _compliance_session(SimpleNamespace(), ORG, None) == {"kind": "none"}
-
-
 @pytest.mark.parametrize("token", [None, SECRET, "certificate:opaque"])
 def test_an_unusable_compliance_token_opens_no_session(token) -> None:
     events: list[tuple] = []

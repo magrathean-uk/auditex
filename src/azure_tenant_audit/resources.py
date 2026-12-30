@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import sysconfig
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -78,29 +79,27 @@ def _unique_paths(paths: list[Path]) -> list[Path]:
     return unique
 
 
-def _resource_adapters() -> list[ResourceAdapter]:
-    adapters: list[ResourceAdapter] = []
+def _resource_adapters() -> Iterator[ResourceAdapter]:
+    """The roots that can hold a resource, best first. Each is looked for only when the ones before it did not serve:
+    the first one nearly always does, and a look at the others costs more than reading the file."""
     configured = os.environ.get(RESOURCE_ROOT_ENV)
     if configured:
-        adapters.append(ResourceAdapter("env", Path(configured).expanduser()))
+        yield ResourceAdapter("env", Path(configured).expanduser())
 
     # The working directory never supplies resources: a foreign or older checkout above it would
     # silently replace shipped configs and rule catalogues. Overrides go through the env root.
     repo_root = _repo_root()
     if _looks_like_dev_root(repo_root):
-        adapters.append(ResourceAdapter("dev", repo_root))
+        yield ResourceAdapter("dev", repo_root)
 
     installed_candidates: list[Path] = []
     data_path = sysconfig.get_paths().get("data")
     if data_path:
         installed_candidates.append(Path(data_path) / "auditex")
     installed_candidates.extend([Path(sys.prefix) / "auditex", Path(sys.base_prefix) / "auditex"])
-    adapters.extend(
-        ResourceAdapter("installed", root)
-        for root in _unique_paths(installed_candidates)
-        if _looks_like_installed_root(root)
-    )
-    return adapters
+    for root in _unique_paths(installed_candidates):
+        if _looks_like_installed_root(root):
+            yield ResourceAdapter("installed", root)
 
 
 def resolve_resource_path(path: str | Path) -> Path:

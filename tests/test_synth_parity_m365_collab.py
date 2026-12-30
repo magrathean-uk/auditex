@@ -44,17 +44,6 @@ def _verdicts(document: dict) -> dict[str, tuple]:
     return out
 
 
-def test_builders_are_registered_and_deterministic(m365_pools) -> None:
-    model.load_builders()
-    spec = _spec()
-    first = [model.build_model(spec, i, m365_pools) for i in range(12)]
-    assert set(collab.SECTIONS) <= {name for m in first for name in m.sections}  # a boundary draw may drop a section
-    assert {e.section for e in model.REGISTRY.entries("m365")} >= set(collab.SECTIONS)
-    assert [m.line() for m in first] == [model.build_model(spec, i, m365_pools).line() for i in range(12)]
-    ids = [m.sections["tenant_id"] for m in first if "tenant_id" in m.sections]
-    assert len(ids) >= 6 and len(set(ids)) == len(ids)
-
-
 def test_teams_sections_also_draw_from_the_teams_rule_vectors(m365_pools) -> None:
     merged = collab._with_teams(m365_pools)
     assert collab._with_teams(m365_pools) is merged

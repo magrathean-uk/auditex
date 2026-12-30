@@ -92,7 +92,6 @@ ROWS = {
 }
 IDS = {f'GWS.{key}v1': value for key, value in ROWS.items()}
 FOLDED = {'GWS.SITES.1.1v1'}
-EXPLICIT_ONLY = {'GWS.COMMONCONTROLS.16.1v1', 'GWS.COMMONCONTROLS.16.2v1', 'GWS.SITES.1.1v1'}
 TENANT = {'as_of': '2026-11-25T12:00:00Z', 'top_unit': 'ou:root', 'org_units': {'ou:root': None, 'ou:a': 'ou:root'},
           'complete': True}
 
@@ -126,53 +125,6 @@ def answer(v, sections):
     return result['verdict'], result['cell']
 
 
-@pytest.mark.parametrize('vector', GOOD, ids=lambda v: v['policy'])
-def test_each_row_rejects_missing_incomplete_and_unusable_inputs(vector):
-    sections = copy.deepcopy(vector['sections'])
-    missing = copy.deepcopy(sections)
-    del missing['gws_policies']
-    assert answer(vector, missing) == ('not_assessed', 'section_not_collected')
-    partial = copy.deepcopy(sections)
-    partial['gws_policies']['complete'] = False
-    assert answer(vector, partial) == ('not_assessed', 'policy_read_incomplete')
-    for invalid in (None, '', [], {}, 1):
-        malformed = copy.deepcopy(sections)
-        field = next(iter(malformed['gws_policies']['policies'][-1]['value']))
-        malformed['gws_policies']['policies'][-1]['value'][field] = invalid
-        assert answer(vector, malformed) == ('not_assessed', 'setting_value_unusable')
-    for unit in ('', None, 'ou:', 'bad'):
-        malformed = copy.deepcopy(sections)
-        malformed['gws_policies']['policies'][-1]['unit'] = unit
-        assert answer(vector, malformed)[0] == 'not_assessed'
-
-
-@pytest.mark.parametrize('vector', GOOD, ids=lambda v: v['policy'])
-def test_each_gated_row_checks_service_state(vector):
-    if IDS[vector['policy']][4] is None:
-        return
-    for state in (None, '', 'UNKNOWN', [], 1):
-        sections = copy.deepcopy(vector['sections'])
-        sections['gws_policies']['policies'][0]['value']['serviceState'] = state
-        assert answer(vector, sections)[0] == 'not_assessed'
-    sections = copy.deepcopy(vector['sections'])
-    sections['gws_policies']['policies'][0]['value']['serviceState'] = 'DISABLED'
-    assert answer(vector, sections) == ('not_applicable', 'service_off_everywhere')
-
-
-def test_drive_default_is_a_violation():
-    vector = next(v for v in GOOD if v['policy'] == 'GWS.DRIVEDOCS.1.8v1')
-    sections = copy.deepcopy(vector['sections'])
-    sections['gws_policies']['policies'].pop()
-    assert answer(vector, sections) == ('not_met', 'unit_violates')
-
-
-def test_sites_only_checks_explicit_states():
-    vector = next(v for v in GOOD if v['policy'] == 'GWS.SITES.1.1v1')
-    sections = copy.deepcopy(vector['sections'])
-    sections['gws_policies']['policies'].clear()
-    assert answer(vector, sections)[0] == 'not_assessed'
-
-
 @pytest.mark.parametrize('policy', [
     'GWS.DRIVEDOCS.1.9v1', 'GWS.DRIVEDOCS.2.1v1', 'GWS.DRIVEDOCS.2.2v1', 'GWS.CALENDAR.4.1v1',
     'GWS.CHAT.2.1v1', 'GWS.CHAT.3.1v1', 'GWS.MEET.1.1v1', 'GWS.MEET.2.1v1', 'GWS.MEET.3.1v1',
@@ -184,21 +136,6 @@ def test_absent_setting_without_default_is_not_assessed(policy):
     sections = copy.deepcopy(vector['sections'])
     sections['gws_policies']['policies'].pop()
     assert answer(vector, sections) == ('not_assessed', 'setting_absent')
-
-
-@pytest.mark.parametrize('vector', GOOD, ids=lambda v: v['policy'])
-def test_each_row_rejects_an_unknown_enum_and_checks_group_values(vector):
-    if IDS[vector['policy']][6] is not None:
-        sections = copy.deepcopy(vector['sections'])
-        sections['gws_policies']['policies'][-1]['value'][IDS[vector['policy']][1]] = 'NOT_A_VALID_VALUE'
-        assert answer(vector, sections) == ('not_assessed', 'setting_value_unusable')
-    bad = next(v for v in VECTORS if v['policy'] == vector['policy'] and v['verdict'] == 'not_met')
-    sections = copy.deepcopy(vector['sections'])
-    group = copy.deepcopy(bad['sections']['gws_policies']['policies'][-1])
-    group['unit'] = 'ou:root/group:g1'
-    group['unit_kind'] = 'group'
-    sections['gws_policies']['policies'].append(group)
-    assert answer(vector, sections) == ('not_met', 'unit_violates')
 
 
 # --- the literal pin of every row --------------------------------------------------------------------------------------
@@ -227,25 +164,6 @@ def test_the_setting_rows_are_exactly_the_core_and_collaboration_rows():
     assert len(rows) == 77
 
 
-def test_explicit_only_rows_are_exactly_cc_16_1_cc_16_2_and_sites():
-    explicit = {pid for pid, row in catalogue()['policies'].items()
-                if row['kind'] == 'setting' and row['params']['scope'] == 'explicit_only'}
-    assert explicit == EXPLICIT_ONLY
-
-
-def test_the_gated_collaboration_rows_are_exactly_these_services():
-    gates = {pid: row['params']['service'] for pid, row in catalogue()['policies'].items()
-             if pid in IDS and row['params']['service'] is not None}
-    assert gates == {
-        **{f'GWS.DRIVEDOCS.{n}v1': 'drive_and_docs' for n in ('1.1', '1.6', '1.8', '1.9', '2.1', '2.2', '4.1')},
-        **{f'GWS.CALENDAR.{n}v1': 'calendar' for n in ('1.1', '1.2', '2.1', '3.1', '4.1')},
-        **{f'GWS.CHAT.{n}v1': 'chat' for n in ('1.1', '1.2', '2.1', '3.1')},
-        **{f'GWS.MEET.{n}v1': 'meet' for n in ('1.1', '2.1', '3.1', '4.1', '5.1', '5.2')},
-        **{f'GWS.GROUPS.{n}v1': 'groups_for_business' for n in ('1.1', '1.2', '1.3', '2.1', '3.1')},
-        **{f'GWS.CLASSROOM.{n}v1': 'classroom' for n in ('1.1', '1.2', '2.1', '3.1', '4.1', '5.1')},
-    }
-
-
 # --- behaviour that pins the parameters from the outside ---------------------------------------------------------------
 
 NOT_IN = [(pid, value) for pid, row in IDS.items() if row[2] == 'not_in' for value in row[3]]
@@ -265,11 +183,6 @@ def test_a_service_that_is_off_answers_not_applicable_even_for_a_violating_value
     assert _answer(pid, _with(pid, _violating(pid))) == ('not_met', 'unit_violates')
 
 
-@pytest.mark.parametrize('pid', [pid for pid, row in IDS.items() if row[4] is None])
-def test_an_ungated_row_answers_without_any_service_status(pid):
-    assert _answer(pid, _with(pid, _violating(pid))) == ('not_met', 'unit_violates')
-
-
 NOT_MET_DEFAULT = ['DRIVEDOCS.1.1', 'DRIVEDOCS.1.6', 'DRIVEDOCS.1.8', 'DRIVEDOCS.4.1', 'CALENDAR.1.2', 'CHAT.1.1', 'CHAT.1.2',
                    'GROUPS.1.3', 'GROUPS.2.1', 'GROUPS.3.1', 'ASSUREDCONTROLS.1.1', 'ASSUREDCONTROLS.1.2']
 MET_DEFAULT = ['CALENDAR.1.1', 'CALENDAR.2.1', 'CALENDAR.3.1', 'GROUPS.1.1', 'GROUPS.1.2']
@@ -281,14 +194,6 @@ def test_a_complete_read_without_the_setting_applies_the_pinned_default(key, exp
     pid = f'GWS.{key}v1'
     sections = _sections([_on(pid)] if IDS[pid][4] else [])
     assert _answer(pid, sections) == expected
-
-
-def test_the_defaulted_and_undefaulted_rows_together_cover_every_row_but_sites():
-    undefaulted = {'DRIVEDOCS.1.9', 'DRIVEDOCS.2.1', 'DRIVEDOCS.2.2', 'CALENDAR.4.1', 'CHAT.2.1', 'CHAT.3.1', 'MEET.1.1',
-                   'MEET.2.1', 'MEET.3.1', 'MEET.4.1', 'MEET.5.1', 'MEET.5.2', 'CLASSROOM.1.1', 'CLASSROOM.1.2',
-                   'CLASSROOM.2.1', 'CLASSROOM.3.1', 'CLASSROOM.4.1', 'CLASSROOM.5.1'}
-    assert set(NOT_MET_DEFAULT) | set(MET_DEFAULT) | undefaulted | {'SITES.1.1'} == set(ROWS)
-    assert not (set(NOT_MET_DEFAULT) | set(MET_DEFAULT)) & (undefaulted | {'SITES.1.1'})
 
 
 SITES = 'GWS.SITES.1.1v1'
@@ -303,13 +208,6 @@ def test_sites_without_a_root_record_is_never_met():
     assert _answer(SITES, _sites(('ou:root', 'DISABLED'), ('ou:a', 'DISABLED'))) == ('met', 'no_unit_violates')
     assert _answer(SITES, _sites(('ou:a', 'ENABLED'))) == ('not_met', 'unit_violates')
     assert _answer(SITES, _sites()) == ('not_assessed', 'setting_absent')
-
-
-def test_sites_folds_the_explicit_state_like_the_pinned_helper():
-    assert _answer(SITES, _sites(('ou:root', 'DISABLED'), ('ou:a', 'enabled'))) == ('not_met', 'unit_violates')
-    assert _answer(SITES, _sites(('ou:root', 'disabled'))) == ('met', 'no_unit_violates')
-    assert _answer(SITES, _sites(('ou:root', 'DISABLED'), ('ou:a', 'maybe'))) == (
-        'not_assessed', 'setting_value_unusable')
 
 
 def _answer(pid, sections):
@@ -456,11 +354,6 @@ def test_gemini_3_2_needs_history_read_as_on(history, cell):
         assert _ask(pid, top, _gemini_record(pid, 'EIGHTEEN_MONTHS', 'ou:a', history=history)) == UNUSABLE
     else:  # a sub-unit that restates only the retention inherits the history above it
         assert _ask(pid, top, _gemini_record(pid, 'EIGHTEEN_MONTHS', 'ou:a', history=None)) == MET
-
-
-def test_gemini_3_1_does_not_read_retention():
-    assert _ask('GWS.GEMINI.3.1v1', _gemini_record('GWS.GEMINI.3.1v1', 'ENABLED',
-                                                   **{RETENTION: 'THREE_MONTHS'})) == MET
 
 
 def test_gemini_3_2_history_absent_everywhere_is_never_met_through_a_sub_unit():

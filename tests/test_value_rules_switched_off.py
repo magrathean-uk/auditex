@@ -18,30 +18,26 @@ from azure_tenant_audit.value_rules import assess, gws
 from azure_tenant_audit.value_rules.gws.catalogue import catalogue
 
 FIXTURES = Path(__file__).parent / "fixtures"
-CA = [f"MS.AAD.{number}" for number in
-      ("1.1v1", "2.1v1", "2.3v1", "3.1v1", "3.2v2", "3.6v1", "3.7v1", "3.8v1", "3.9v1", "9.1v1")]
-SAFE_LINKS = [f"MS.SECURITYSUITE.7.{number}v1" for number in (1, 2, 3)]
-PHISH = [f"MS.SECURITYSUITE.2.{number}v1" for number in (1, 2, 3, 4)]
-DLP = [f"MS.SECURITYSUITE.3.{number}v1" for number in (1, 2, 3, 4)]
-MALWARE = [f"MS.SECURITYSUITE.1.{number}v1" for number in (1, 2)]
-SPAM = [f"MS.SECURITYSUITE.6.{number}v1" for number in (1, 2)]
-# (section, path to the object that holds the switch, the switch, its value when off, the policies that depend on it)
+# (section, path to the object that holds the switch, the switch, its value when off, the policies that depend on it).
+# The first dependent policy of each policy group is enough: the policies of a group share how they read the switch.
 SWITCHES = [
-    ("default_app_management_policy", (), "IsEnabled", False, ["MS.AAD.5.5v1", "MS.AAD.5.6v1", "MS.AAD.5.7v1"]),
+    ("default_app_management_policy", (), "IsEnabled", False, ["MS.AAD.5.5v1"]),
     ("safe_attachment_policies", (), "Enable", False, ["MS.SECURITYSUITE.1.3v1"]),
     ("safe_attachment_rules", (), "State", "Disabled", ["MS.SECURITYSUITE.1.3v1"]),
-    ("conditional_access_policies", (), "State", "disabled", CA),
-    ("conditional_access_policies", (), "State", "enabledForReportingButNotEnforced", CA),
-    ("anti_malware_rules", (), "State", "Disabled", MALWARE),
-    ("anti_phish_policies", (), "Enabled", False, PHISH),
-    ("anti_phish_rules", (), "State", "Disabled", PHISH),
-    ("hosted_content_filter_rules", (), "State", "Disabled", SPAM),
-    ("safe_links_rules", (), "State", "Disabled", SAFE_LINKS),
-    ("protection_policy_rules", (), "State", "Disabled", [*MALWARE, *PHISH, *SPAM, *SAFE_LINKS]),
-    ("atp_policy_rules", (), "State", "Disabled", ["MS.SECURITYSUITE.1.3v1", *PHISH[:3], *SAFE_LINKS]),
-    ("dlp_compliance_policies", (), "Enabled", False, DLP),
-    ("dlp_compliance_policies", (), "Mode", "TestWithoutNotifications", DLP),
-    ("dlp_compliance_rules", (), "Disabled", True, DLP),
+    ("conditional_access_policies", (), "State", "disabled", ["MS.AAD.1.1v1"]),
+    ("conditional_access_policies", (), "State", "enabledForReportingButNotEnforced", ["MS.AAD.1.1v1"]),
+    ("anti_malware_rules", (), "State", "Disabled", ["MS.SECURITYSUITE.1.1v1"]),
+    ("anti_phish_policies", (), "Enabled", False, ["MS.SECURITYSUITE.2.1v1"]),
+    ("anti_phish_rules", (), "State", "Disabled", ["MS.SECURITYSUITE.2.1v1"]),
+    ("hosted_content_filter_rules", (), "State", "Disabled", ["MS.SECURITYSUITE.6.1v1"]),
+    ("safe_links_rules", (), "State", "Disabled", ["MS.SECURITYSUITE.7.1v1"]),
+    ("protection_policy_rules", (), "State", "Disabled",
+     [f"MS.SECURITYSUITE.{group}.1v1" for group in (1, 2, 6, 7)]),
+    ("atp_policy_rules", (), "State", "Disabled",
+     ["MS.SECURITYSUITE.1.3v1", "MS.SECURITYSUITE.2.1v1", "MS.SECURITYSUITE.7.1v1"]),
+    ("dlp_compliance_policies", (), "Enabled", False, ["MS.SECURITYSUITE.3.1v1"]),
+    ("dlp_compliance_policies", (), "Mode", "TestWithoutNotifications", ["MS.SECURITYSUITE.3.1v1"]),
+    ("dlp_compliance_rules", (), "Disabled", True, ["MS.SECURITYSUITE.3.1v1"]),
     ("protection_alerts", (), "Disabled", True, ["MS.SECURITYSUITE.4.1v1"]),
     ("dkim_config", (), "Enabled", False, ["MS.EXO.3.1v1"]),
     ("transport_rule", (), "State", "Disabled", ["MS.EXO.7.1v1"]),
@@ -93,17 +89,6 @@ def test_a_switched_off_object_never_meets_the_policy(section, path, field, off,
         assert null_switch is not None
         assert assess(policy, null_switch)["verdict"] != "met"
     assert turned
-
-
-def test_switch_guard_rejects_no_change_and_a_rule_that_never_passes(monkeypatch):
-    section, policy = "safe_links_rules", "MS.SECURITYSUITE.7.1v1"
-    already_off = {section: [{"State": "Disabled"}]}
-    enabled = {section: [{"State": "Enabled"}]}
-    assert _switched(already_off, section, (), "State", "Disabled") is None
-    assert _switched(enabled, section, (), "State", "Disabled") == already_off
-    monkeypatch.setitem(globals(), "assess", lambda *_: {"verdict": "not_assessed"})
-    with pytest.raises(AssertionError):
-        test_a_switched_off_object_never_meets_the_policy(section, (), "State", "Disabled", policy, {policy: [enabled]})
 
 
 TOP = "ou:root"

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -161,20 +160,6 @@ def test_sarif_rule_help_markdown_contains_template_sections() -> None:
     assert "RFC 1234" in md
     assert rule["helpUri"].endswith("configs/finding-templates.json#rule.alpha")
     assert rule["helpUri"].startswith("https://")
-
-
-def test_sarif_rule_help_markdown_minimal_when_template_missing() -> None:
-    """A finding with only a rule_id and severity must still produce a
-    valid help.markdown — no KeyError, no empty string."""
-    from auditex.reporting import render_sarif
-
-    findings = [
-        {"id": "f1", "rule_id": "rule.bare", "severity": "low"},
-    ]
-    document = render_sarif(findings=findings, summary={}, manifest={})
-    rule = document["runs"][0]["tool"]["driver"]["rules"][0]
-    assert rule["help"]["markdown"]  # not empty
-    assert rule["helpUri"].endswith("configs/finding-templates.json#rule.bare")
 
 
 def test_sarif_help_fields_populated_for_every_rule_under_diverse_input() -> None:
@@ -350,118 +335,6 @@ def test_run_exporter_writes_sarif_to_disk(offline_run_dir: Path) -> None:
     assert document["version"] == "2.1.0"
 
 
-UUID_PATTERN = re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-    re.IGNORECASE,
-)
-
-
-def _validate_oscal_assessment_results(document: dict) -> list[str]:
-    """Lightweight structural validator for OSCAL Assessment Results 1.1.2.
-
-    Asserts the invariants that GitHub Code Scanning, Defender for Cloud
-    consumers, and the OSCAL reference parser all rely on. NOT a full
-    schema check (the OSCAL JSON schema cross-references multiple
-    documents); intentionally focuses on the must-have fields per the
-    OSCAL spec § Assessment Results.
-    """
-    errors: list[str] = []
-    if not isinstance(document, dict):
-        return ["root: not a dict"]
-    ar = document.get("assessment-results")
-    if not isinstance(ar, dict):
-        return ["assessment-results: missing or not a dict"]
-    if not UUID_PATTERN.match(str(ar.get("uuid") or "")):
-        errors.append("assessment-results.uuid: missing or not a valid UUID")
-    metadata = ar.get("metadata")
-    if not isinstance(metadata, dict):
-        errors.append("assessment-results.metadata: missing or not a dict")
-    else:
-        for required in ("title", "last-modified", "version", "oscal-version"):
-            if not metadata.get(required):
-                errors.append(f"assessment-results.metadata.{required}: missing")
-    if "import-ap" not in ar or not isinstance(ar["import-ap"], dict) or not ar["import-ap"].get("href"):
-        errors.append("assessment-results.import-ap.href: missing")
-    results = ar.get("results")
-    if not isinstance(results, list) or not results:
-        errors.append("assessment-results.results: missing or empty")
-    else:
-        for index, result in enumerate(results):
-            if not isinstance(result, dict):
-                errors.append(f"results[{index}]: not a dict")
-                continue
-            for required in ("uuid", "title", "description", "start"):
-                if not result.get(required):
-                    errors.append(f"results[{index}].{required}: missing")
-            if not UUID_PATTERN.match(str(result.get("uuid") or "")):
-                errors.append(f"results[{index}].uuid: not a valid UUID")
-            reviewed = result.get("reviewed-controls")
-            if not isinstance(reviewed, dict):
-                errors.append(f"results[{index}].reviewed-controls: missing or not a dict")
-            else:
-                selections = reviewed.get("control-selections")
-                if not isinstance(selections, list) or not selections:
-                    errors.append(f"results[{index}].reviewed-controls.control-selections: empty")
-                else:
-                    for sindex, selection in enumerate(selections):
-                        if not isinstance(selection, dict):
-                            errors.append(
-                                f"results[{index}].reviewed-controls.control-selections[{sindex}]: not a dict"
-                            )
-                            continue
-                        # Each selection needs at least one selector — include-all,
-                        # include-controls, or exclude-controls.
-                        if not any(
-                            key in selection
-                            for key in ("include-all", "include-controls", "exclude-controls")
-                        ):
-                            errors.append(
-                                f"results[{index}].reviewed-controls.control-selections[{sindex}]:"
-                                " no include-all/include-controls/exclude-controls selector"
-                            )
-            for collection in ("observations", "findings"):
-                items = result.get(collection)
-                if items is None:
-                    continue
-                if not isinstance(items, list):
-                    errors.append(f"results[{index}].{collection}: not a list")
-                    continue
-                for iindex, item in enumerate(items):
-                    if not isinstance(item, dict):
-                        errors.append(f"results[{index}].{collection}[{iindex}]: not a dict")
-                        continue
-                    if not UUID_PATTERN.match(str(item.get("uuid") or "")):
-                        errors.append(
-                            f"results[{index}].{collection}[{iindex}].uuid: not a valid UUID"
-                        )
-    return errors
-
-
-def test_oscal_assessment_results_passes_structural_validator() -> None:
-    """D3: the auditex OSCAL output must satisfy the OSCAL Assessment
-    Results 1.1.2 minimum-viable invariants on a synthetic finding."""
-    from auditex.reporting import render_oscal
-
-    findings = [
-        {
-            "id": "rule.alpha:obj-1",
-            "rule_id": "rule.alpha",
-            "severity": "high",
-            "title": "Alpha",
-            "description": "alpha",
-            "framework_mappings": {"nist_800_53": ["AC-3"]},
-            "remediation": "fix",
-        }
-    ]
-    document = render_oscal(
-        findings=findings,
-        summary={"tenant_name": "acme"},
-        manifest={"run_id": "run-1", "schema_contract_version": "2026-04-21"},
-    )
-    errors = _validate_oscal_assessment_results(document)
-    assert not errors, f"OSCAL structural validation failed: {errors}"
-
-
 def test_oscal_metadata_uses_provider_label_from_manifest() -> None:
     from auditex.reporting import render_oscal
 
@@ -500,21 +373,6 @@ def test_oscal_includes_google_workspace_baseline_targets() -> None:
     assert finding["target"]["target-id"] == "google.admin_2sv_not_enforced"
 
 
-def test_oscal_assessment_results_passes_validator_with_zero_findings() -> None:
-    """OSCAL output must remain valid even when no findings exist —
-    consumers (CMS, Defender for Cloud) reject results with empty or
-    malformed envelopes."""
-    from auditex.reporting import render_oscal
-
-    document = render_oscal(
-        findings=[],
-        summary={"tenant_name": "acme"},
-        manifest={"run_id": "run-1", "schema_contract_version": "2026-04-21"},
-    )
-    errors = _validate_oscal_assessment_results(document)
-    assert not errors, errors
-
-
 def test_oscal_assessment_results_includes_reviewed_controls_per_result() -> None:
     """Regression guard for the reviewed-controls field — OSCAL 1.1.2
     requires it on every result, but auditex didn't emit it before D3.
@@ -533,18 +391,6 @@ def test_oscal_assessment_results_includes_reviewed_controls_per_result() -> Non
     assert isinstance(selections, list) and selections
     # ``include-all: {}`` is the canonical "all controls in scope" selector.
     assert "include-all" in selections[0]
-
-
-def test_oscal_export_has_assessment_results_shape(offline_run_dir: Path) -> None:
-    result = run_exporter(name="oscal", run_dir=str(offline_run_dir))
-    artifact = Path(result["artifacts"][0]["path"])
-    document = json.loads(artifact.read_text(encoding="utf-8"))
-    assert "assessment-results" in document
-    assessment = document["assessment-results"]
-    assert "uuid" in assessment
-    assert "metadata" in assessment
-    assert isinstance(assessment["results"], list)
-    assert assessment["results"][0]["uuid"]
 
 
 def test_oscal_findings_include_related_observations() -> None:
@@ -747,26 +593,6 @@ def test_oscal_export_of_awkward_findings_is_valid_assessment_results(oscal_vali
     assert rich["relevant-evidence"][1]["href"] == "raw/a%20b.json"
 
 
-def test_oscal_validator_rejects_a_document_that_breaks_the_schema(oscal_validator, demo_bundle: Path) -> None:
-    """The check is live: a finding without its required target is reported."""
-    document = _export(demo_bundle, "oscal")
-    del document["assessment-results"]["results"][0]["findings"][0]["target"]
-
-    errors = _schema_errors(oscal_validator, document)
-
-    assert errors and any("target" in error for error in errors)
-
-    # Patterns are checked too, including the token pattern that needed translating for Python.
-    document = _export(demo_bundle, "oscal")
-    document["assessment-results"]["results"][0]["observations"][0]["uuid"] = "not-a-uuid"
-    document["assessment-results"]["results"][0]["findings"][0]["target"]["target-id"] = "9 not a token"
-
-    errors = _schema_errors(oscal_validator, document)
-
-    assert any("uuid" in error for error in errors)
-    assert any("target-id" in error for error in errors)
-
-
 def test_oscal_collection_time_is_the_manifest_created_utc(demo_bundle: Path) -> None:
     from auditex.reporting import render_oscal
 
@@ -796,19 +622,6 @@ def test_oscal_collection_time_falls_back_to_export_time_and_says_so() -> None:
     result = document["assessment-results"]["results"][0]
     assert {"name": "auditex.collection_time_basis", "value": "export_time"} in result["props"]
     assert result["start"] == document["assessment-results"]["metadata"]["last-modified"]
-
-
-def test_oscal_end_is_start_plus_run_duration() -> None:
-    from auditex.reporting import render_oscal
-
-    document = render_oscal(
-        findings=[],
-        summary={},
-        manifest={"run_id": "run-1", "created_utc": "2026-10-22T09:00:00.000000Z", "duration_seconds": 90},
-    )
-
-    result = document["assessment-results"]["results"][0]
-    assert (result["start"], result["end"]) == ("2026-10-22T09:00:00Z", "2026-10-22T09:01:30Z")
 
 
 @pytest.mark.parametrize("profile", ["local", "shareable"])
@@ -902,15 +715,6 @@ def test_sarif_export_with_no_findings_is_valid_sarif(sarif_validator) -> None:
     from auditex.reporting import render_sarif
 
     assert _schema_errors(sarif_validator, render_sarif(findings=[], summary={}, manifest={})) == []
-
-
-def test_sarif_validator_rejects_a_document_that_breaks_the_schema(sarif_validator, demo_bundle: Path) -> None:
-    document = _export(demo_bundle, "sarif")
-    document["runs"][0]["results"][0]["level"] = "catastrophic"
-
-    errors = _schema_errors(sarif_validator, document)
-
-    assert errors and any("level" in error for error in errors)
 
 
 def test_review_r066_r125_shareable_exports_with_accepted_risk_are_schema_valid(

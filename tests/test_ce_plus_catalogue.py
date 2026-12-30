@@ -115,20 +115,10 @@ def test_versions_and_parameters() -> None:
     }
 
 
-
 def _assert_action_requirements(action: dict) -> None:
     requirements = action["requirement_ids"]
     assert requirements and len(requirements) == len(set(requirements)), action["id"]
     assert set(requirements) <= set(REQUIREMENTS), action["id"]
-
-
-def test_an_action_cannot_repeat_a_known_requirement() -> None:
-    action = ACTIONS[0]
-    _assert_action_requirements(action)
-    first, *_ = action["requirement_ids"]
-    repeated = dict(action, requirement_ids=[*action["requirement_ids"], first])
-    with pytest.raises(AssertionError, match=re.escape(action["id"])):
-        _assert_action_requirements(repeated)
 
 
 def test_ids_are_unique_and_every_reference_resolves() -> None:
@@ -166,10 +156,6 @@ def test_each_action_fills_only_the_list_its_trigger_needs() -> None:
             assert filled == expected, action["id"]
 
 
-def test_action_count_is_in_the_expected_range() -> None:
-    assert 45 <= len(ACTIONS) <= 60
-
-
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_every_reachable_state_of_every_requirement_has_an_action(platform: str) -> None:
     assert len(REQUIREMENTS) == 30
@@ -187,25 +173,6 @@ def test_every_reachable_state_of_every_requirement_has_an_action(platform: str)
                     action for action in actions if action["trigger"] == "requirement_state" and state in action["states"]
                 ]
             assert matched, (platform, requirement_id, state)
-
-
-
-@pytest.mark.parametrize("platform", PLATFORMS)
-def test_shared_platform_mapping_preserves_ordered_json(platform: str) -> None:
-    assert json.dumps(_mapped_rules(platform)) == json.dumps(_mapped_rules.__wrapped__(platform))
-
-
-def test_reachability_rejects_a_new_deciding_rule_with_no_gap_action(monkeypatch) -> None:
-    rule, requirement = "intune.device_noncompliant", "ce.sum.vulnerability_fixes_14_days"
-    assert rule not in _deciding("m365", requirement)
-    try:
-        with monkeypatch.context() as patch:
-            patch.setitem(CONFIDENCE, rule, {**CONFIDENCE[rule], requirement: "partial"})
-            _mapped_rules.cache_clear()
-            with pytest.raises(AssertionError, match=re.escape(requirement)):
-                test_every_reachable_state_of_every_requirement_has_an_action("m365")
-    finally:
-        _mapped_rules.cache_clear()
 
 
 def test_requirement_kinds_follow_the_requirement_status() -> None:

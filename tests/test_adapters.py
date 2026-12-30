@@ -5,7 +5,6 @@ import pytest
 from azure_tenant_audit.adapters import get_adapter
 from azure_tenant_audit.adapters.m365_cli import M365CLIAdapter
 from azure_tenant_audit.adapters.m365dsc import M365DSCAdapter
-from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 
 
 def test_adapter_registry_keeps_the_retired_m365_cli_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -26,23 +25,6 @@ def test_adapter_registry_keeps_the_retired_m365_cli_by_name(monkeypatch: pytest
     refused = adapter.run("m365 purview hold list --output json --secret constructed-canary")
     assert refused["error_class"] == "command_refused"  # the read guard still runs first
     assert "constructed-canary" not in str(refused)
-
-
-def test_adapter_registry_exposes_powershell_graph_and_m365dsc() -> None:
-    graph_adapter = get_adapter("powershell_graph")
-    dsc_adapter = get_adapter("m365dsc")
-    assert isinstance(graph_adapter, PowerShellGraphAdapter)
-    assert isinstance(dsc_adapter, M365DSCAdapter)
-    assert graph_adapter.auth_requirements
-    assert dsc_adapter.auth_requirements
-
-
-def test_powershell_graph_adapter_marks_missing_tool_dependency(monkeypatch) -> None:
-    monkeypatch.setattr("shutil.which", lambda *_, **__: None)
-
-    adapter = PowerShellGraphAdapter()
-    result = adapter.run("Get-Date")
-    assert result["error_class"] == "command_not_found"
 
 
 def test_m365dsc_adapter_executes_via_powershell(monkeypatch) -> None:

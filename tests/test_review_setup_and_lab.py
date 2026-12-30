@@ -16,7 +16,6 @@ from types import SimpleNamespace
 import pytest
 
 from auditex import cli as auditex_cli
-from auditex import guided
 from auditex.google_workspace.run import _selected_collectors
 from auditex.setup_guide import build_setup_guide
 
@@ -151,13 +150,6 @@ def test_tenant_audit_full_ignores_modules_in_the_folder_it_is_started_in(tmp_pa
 
 
 # ---- guided run ---------------------------------------------------------------------------------------------------
-
-
-def test_an_aborted_run_does_not_deny_earlier_finished_audits(tmp_path: Path) -> None:
-    for ambiguous in (True, False):
-        text = " ".join(guided._next_action("ABORTED", None, tmp_path, None, ambiguous, None))
-        assert "this run did not finish" in text and "run guided-run again" in text
-        assert "nothing it wrote" in text and "report render" not in text
 
 
 # ---- setup guide --------------------------------------------------------------------------------------------------

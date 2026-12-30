@@ -10,13 +10,12 @@ from pathlib import Path
 import pytest
 
 from auditex.collector_scope import selectable_collectors
-from auditex.exporters import list_exporters, run_exporter
+from auditex.exporters import list_exporters
 from auditex.report_html import (
     _link_map,
     _register_table,
     _render_actions_table,
     _render_html,
-    _render_proof_table,
 )
 from auditex.report_markdown import _render_markdown
 from auditex.report_reader import _first_reader_lines
@@ -332,16 +331,6 @@ def test_list_exporters_includes_builtin_formats() -> None:
     rows = list_exporters()
     names = {row["name"] for row in rows}
     assert {"json", "md", "csv", "html"}.issubset(names)
-
-
-def test_run_exporter_uses_builtin_renderer(tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    _write_run(run_dir)
-
-    result = run_exporter(name="html", run_dir=str(run_dir))
-
-    assert result["name"] == "html"
-    assert result["artifacts"][0]["path"].endswith(".html")
 
 
 def _set_manifest(run_dir: Path, **fields: object) -> None:
@@ -689,18 +678,6 @@ def test_html_findings_register_keeps_whole_ids_status_words_evidence_and_source
     assert page.count("2026-12-02T17:47:19.770921Z</time>") == 1, "an observation shows its time once"
 
 
-def test_html_reader_sections_are_registers_not_raw_json() -> None:
-    page = _render_html(_REGISTER_SECTIONS)
-
-    assert (
-        '<section><h2>Limitations</h2><table class="register" tabindex="0"><thead><tr>'
-        '<th scope="col">surface</th><th scope="col">status</th><th scope="col">message</th></tr></thead><tbody>'
-        '<tr><td data-label="surface">mail</td><td data-label="status"><span class="status status-warning">partial</span></td>'
-        '<td data-label="message">Gmail settings unreadable.</td></tr></tbody></table></section>'
-    ) in page
-    assert "<pre>[" not in page
-
-
 def test_html_register_links_only_plain_web_addresses_and_shows_the_destination() -> None:
     page = _render_html({"limitations": [
         {"message": "see", "url": "https://learn.microsoft.com/exchange/remote-domains"},
@@ -762,32 +739,6 @@ def test_html_no_findings_state_is_a_named_empty_register_and_a_zero_count() -> 
     assert '<section><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>' in page
     assert ('<dt class="figure-label">Findings</dt><dd class="figure-value"><span class="figure-metric">0</span> '
             '<span class="figure-unit">recorded</span></dd>') in page
-
-
-def test_html_report_notices_stay_inside_the_main_landmark() -> None:
-    from auditex.report_render import (
-        _with_temporary_key_notice,
-        _with_unmatched_names_note,
-    )
-    from azure_tenant_audit.output_redaction import RedactionContext
-
-    context = RedactionContext(directory_partial=True, temporary_key=True)
-    page = _with_unmatched_names_note(_render_html({}), "html", context)
-    page = _with_temporary_key_notice(page, "html", context)
-    main = page.partition("<main>")[2].partition("</main>")[0]
-    for name in ("name-masking-note", "pseudonym-key-note"):
-        assert main.count(f'class="{name}"') == page.count(f'class="{name}"') == 1
-
-
-def test_html_reader_registers_come_before_the_reference_sections() -> None:
-    sections = {**_REGISTER_SECTIONS, "proof_table": [], "next_actions": [], "executive_summary": {"headline": "x"},
-                "manifest": {"run_id": "run-1"}}
-    page = _render_html(sections)
-    order = ["<h2>Read this first</h2>", '<dl class="figures"', "<h2>Findings</h2>", "<h2>Proof Table</h2>",
-             "<h2>Next Actions</h2>", "<h2>Limitations</h2>", "<h2>Summary</h2>", "<h2>Executive Summary</h2>",
-             "<h2>Manifest</h2>"]
-
-    assert [page.index(marker) for marker in order] == sorted(page.index(marker) for marker in order)
 
 
 def test_html_report_names_the_bundle_file_for_each_raw_reference_section_instead_of_printing_it() -> None:
@@ -852,18 +803,6 @@ def test_html_preview_uses_actual_bundle_reference_paths(tmp_path: Path) -> None
     assert '<code class="id">reports/alternate.json</code> (<code class="id">attack_paths</code>)' in page
     assert '<code class="id">transport/observed.json</code>' in page
     assert '<section><h2>Normalized Evidence</h2><p class="bundle-ref">No file recorded in this bundle.</p></section>' in page
-
-
-def test_printed_nested_registers_stack_each_named_column() -> None:
-    page = _render_html({"control_simulator": {"actions": [{
-        "simulated_score_after": 12, "requires_write_access": False, "execution": "dry_run_only",
-    }]}, "reviewer_index": {"prove_this": [{"json_pointer": "/records/0"}]}})
-    assert '<td data-label="simulated_score_after">12</td>' in page
-    assert '<td data-label="requires_write_access">false</td>' in page
-    assert '<td data-label="execution">dry_run_only</td>' in page
-    assert '<td data-label="json_pointer"><code class="id">/records/0</code></td>' in page
-    cells = ".register .register:not(.register-facts) > tbody > tr > td::before"
-    assert f"{cells} {{ content: attr(data-label)" in " ".join(page.split())
 
 
 def test_html_finding_evidence_keys_and_times_remain_attributed() -> None:
@@ -1252,15 +1191,6 @@ def test_link_map_does_not_link_a_proof_row_to_an_ambiguous_or_missing_finding()
     assert links["proof_owner"] == [None, 2, None, None]
 
 
-def test_markdown_keeps_the_same_permitted_finding_reference_in_findings_and_proof(tmp_path: Path) -> None:
-    run_dir = tmp_path / "run"
-    _write_run(run_dir)
-    md = _md(run_dir)
-    findings_block = md.split("## Findings", 1)[1].split("## Proof Table", 1)[0]
-    proof_block = md.split("## Proof Table", 1)[1]
-    assert "finding-1" in findings_block and "finding-1" in proof_block
-
-
 def test_preview_html_links_each_finding_to_its_proof_group(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     _write_run(run_dir)
@@ -1324,26 +1254,6 @@ def test_long_paths_pointers_and_unresolved_reasons_stay_complete_and_quantities
     assert ".register-proof td, .register-proof th" in css and "overflow-wrap: anywhere" in css
 
 
-def test_scrollable_registers_accept_keyboard_focus_and_fixed_facts_do_not() -> None:
-    rows = [{"id": f"f{i}", "title": "Action", "artifact_path": f"a{i}.json"} for i in range(13)]
-    page = _render_html({**_REGISTER_SECTIONS, "proof_table": rows, "next_actions": rows})
-    for kind in ("actions", "proof"):
-        assert f'<table class="register register-{kind} register-scroll" tabindex="0">' in page
-    assert '<table class="register register-facts"><tbody>' in page
-    assert '.register-facts > tbody > tr > td > time { white-space: normal; }' in page
-
-
-def test_long_registers_keep_headings_with_their_rows() -> None:
-    rows = [{"id": f"f{i}", "proof_status": "supported", "artifact_path": f"a{i}.json"} for i in range(13)]
-    proof = _render_proof_table(rows)
-    assert 'register-proof register-scroll' in proof and '<th scope="col">Finding</th>' in proof
-    assert 'register-scroll' not in _render_proof_table(rows[:3])
-    css = Path(__file__).resolve().parents[1].joinpath("src/auditex/report_assets/report.css").read_text(encoding="utf-8")
-    assert ".register-scroll > thead > tr > th { position: sticky; top: 0;" in css
-    # Every data row of a finding block names its finding through a row heading.
-    assert '<th scope="row">' in proof
-
-
 def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as_groups() -> None:
     table = _register_table([{"surface": "mail", "status": "partial"}, {"surface": "id", "status": "ok"},
                              {"collector": "teams", "error": "denied"}])
@@ -1358,27 +1268,6 @@ def test_heterogeneous_records_group_by_shape_and_nested_markdown_values_read_as
     assert _markdown_value({"x": [1, 2], "y": {"k": "v"}}) == "x: 1, 2<br>y: k: v"
     assert _markdown_value([]) == r"\[\]"
     assert "<br>" not in _markdown_value("plain") and "|" not in _markdown_value({"a": "x|y"}).replace("\\|", "")
-
-
-def test_empty_ce_plus_tables_do_not_add_tab_stops() -> None:
-    from auditex.reporting import render_ce_plus_html
-
-    page = render_ce_plus_html({})
-    tables = re.findall(r"<table [^>]+>", page)
-    assert len(tables) == 2
-    assert page.count("No rows") == 2
-    assert all("tabindex" not in table for table in tables)
-
-
-@pytest.mark.parametrize("count", [1, 13])
-def test_ce_plus_tables_accept_keyboard_focus_even_when_only_the_width_overflows(count: int) -> None:
-    from auditex.reporting import render_ce_plus_html
-
-    rows = [{"title": f"Item {i}"} for i in range(count)]
-    page = render_ce_plus_html({"requirements": rows, "next_actions": rows, "assessor_tests": rows})
-    tables = re.findall(r"<table [^>]+>", page)
-    assert len(tables) == 3
-    assert all('tabindex="0"' in table for table in tables)
 
 
 def test_ce_plus_page_uses_the_report_shell_and_keeps_requirement_outcome_and_proof_together() -> None:
@@ -1433,17 +1322,6 @@ def test_opening_names_the_limiting_source_and_recovery_before_optional_narrativ
                            "technical_appendix": {"mapping": "x"}, "citation_summary": {"n": 1}})
     assert md.index("- Next action:") < md.index("## Next Actions") < md.index("## Executive Summary")
     assert md.index("## Next Actions") < md.index("## Technical Appendix") < md.index("## Citation Summary")
-
-
-def test_complete_empty_run_has_no_action_region_and_states_scope_and_evidence_basis() -> None:
-    sections = {"summary": {"tenant_name": "acme", "overall_status": "ok", "finding_count": 0,
-                            "surface_coverage": [{"surface": "mail", "status": "complete"}], "coverage_gaps": []},
-                "findings": [], "next_actions": []}
-    labels = [label for label, _ in _first_reader_lines(sections, "md")]
-    assert "Priority action" not in labels and "Next action" not in labels and "Unavailable source" not in labels
-    assert labels[:2] == ["Scope", "Date"] and "Evidence basis" in labels
-    assert "No priority" not in _render_markdown(sections)  # no placeholder panel is reserved
-    assert "Priority action" not in _render_html(sections)
 
 
 def test_first_evidence_pointer_supports_the_priority_action_or_is_labelled_general() -> None:

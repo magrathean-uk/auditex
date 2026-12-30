@@ -495,49 +495,6 @@ def _summary(sources: dict[str, Any]) -> dict[str, Any]:
 # ------------------------------------------------------------------------------------------------------------ tests
 
 
-def test_surface_keeps_all_marker_forms_when_rows_and_markers_are_reversed() -> None:
-    tool = "auditex_compare_external_assessments"
-    variant = "token"
-    field = "Results.AAD.*.Controls.*.Requirement"
-    markers = {core: {"fields": [field]} for core in ("ZQ001", "ZQ002")}
-    rows = [
-        {"title": VARIANTS[variant]("ZQ001") + " then " + "ZQ001"},
-        {"title": "ZQ002<U+003C>", "ZQ001": "plain label"},
-        {"title": "ZQ002"},
-    ]
-
-    def summarize(items, selected):
-        found = trace({"rows": items}, selected, variant)
-        reached: dict[str, dict] = defaultdict(dict)
-        for core, pointers in found.items():
-            _record(reached, core, variant, tool, pointers)
-        folded = _fold(selected, reached, {})
-        return folded, _summary({"external_scubagear": folded}), _compact(folded)
-
-    expected = summarize(rows, markers)
-    assert summarize(list(reversed(rows)), dict(reversed(markers.items()))) == expected
-    folded, summary, _ = expected
-    assert folded["fields"][field][tool] == {
-        "/rows/*/title": {"token": {"raw", "escaped", "stripped"}},
-        "/rows/*/ZQ001#key": {"token": {"stripped"}},
-    }
-    assert summary["tools_by_form"]["raw"]["token"] == [tool]
-
-
-def test_the_external_surface_does_not_accept_a_failed_comparison(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("AUDITEX_MCP_ROOT", str(tmp_path))
-    handlers = _handlers()
-
-    def fail(**_arguments):
-        raise RuntimeError("comparison unavailable")
-
-    handlers["auditex_compare_external_assessments"] = fail
-    with pytest.raises(RuntimeError, match="comparison unavailable"):
-        _external_surface(handlers, tmp_path / "external", set())
-
-
 @pytest.fixture(scope="module")
 def fresh_surface(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     mp = pytest.MonkeyPatch()

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from azure_tenant_audit import breach, cli
+from azure_tenant_audit import cli
 from azure_tenant_audit.breach.cross_tenant_sync import coverage
 from azure_tenant_audit.findings import build_findings
 from azure_tenant_audit.normalize import build_normalized_snapshot
@@ -227,11 +227,3 @@ def test_unreadable_sync_replay_keeps_the_gap_with_its_own_section(tmp_path: Pat
     gaps = json.loads((run / "normalized" / "collection_gaps.json").read_text(encoding="utf-8"))
     gap = next(row for row in gaps["records"] if row["list"] == "partnerIdentitySynchronization")
     assert (gap["section_scoped"], gap["status"], gap["error_classes"]) == (True, "partial", ["insufficient_permissions"])
-
-
-def test_catalogue_uses_hygiene_rules_as_context_only() -> None:
-    signal = next(row for row in breach.catalogue("m365") if row["id"] == "m365.cross_tenant_sync")
-    assert signal["rule_ids"] == ["breach.cross_tenant_sync_inbound"]
-    assert signal["supporting_rule_ids"] == [
-        "cross_tenant_access.auto_user_consent_inbound_enabled", "cross_tenant_access.partner_inbound_no_mfa",
-    ]

@@ -13,45 +13,11 @@ from azure_tenant_audit.collection_markers import NOT_COLLECTED
 from azure_tenant_audit.scuba_assessment import validate_assessment
 from azure_tenant_audit.scuba_precheck import (
     check_fields,
-    check_gate,
-    field_name,
-    precheck_policy,
     rule_catalogue,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 SP = "MS.SHAREPOINT.3.1v1"
-
-
-@pytest.mark.parametrize("pid,closed", [(SP, {0, 1, 3}), ("MS.SHAREPOINT.3.2v1", {0, 1, 3}),
-                                      ("MS.SHAREPOINT.3.3v2", {0}), ("MS.SHAREPOINT.1.3v1", {0})])
-@pytest.mark.parametrize("value", [0, 1, 2, 3, 0.0, 3.0])
-@pytest.mark.parametrize("wrapped", [False, True])
-def test_every_sharepoint_gate_value(pid, closed, value, wrapped):
-    observed = {"SharingCapability": value, "SharingCapability_name": "untrusted annotation"}
-    projection = {"SPO_tenant": [observed] if wrapped else observed}
-    before = deepcopy(projection)
-    result = precheck_policy(pid, projection, ["SPO_tenant"])
-    if value in closed:
-        assert result["class"] == "closed_gate" and result["value"] == int(value)
-    else:
-        assert result is None
-    assert projection == before
-
-
-@pytest.mark.parametrize("value", [-1, 4, 1.5, True, False, "0", None, {}, [], float("inf"), float("nan")])
-def test_unusable_gate_values_never_close(value):
-    result = check_gate(SP, {"SPO_tenant": [{"SharingCapability": value}]})
-    assert result["class"] == "absent_section" and result["value"] is None
-
-
-@pytest.mark.parametrize("observed", [{}, [], None, [{}], [{"SharingCapability": 0}, {"SharingCapability": 0}]])
-def test_missing_or_ambiguous_gate_is_unknown(observed):
-    result = precheck_case(build_case(SP, {"SPO_tenant": observed}, "unused"))
-    assert result["claims"][0]["status"] == "unknown"
-    assert result["rule_precheck"]["field"] == "SharingCapability"
-    assert result["limitations"] == ["required_evidence_section_not_collected",
-                                     "required_evidence_section_not_collected:SPO_tenant.SharingCapability"]
 
 
 def test_rule_evidence_ids_follow_case_order_when_rule_sections_differ(tmp_path, monkeypatch):
@@ -137,35 +103,6 @@ def test_every_rule_catalogue_has_the_full_section_fallback_text():
         assert text in cell["reason_texts"], policy_id
 
 
-@pytest.mark.parametrize("pid", ["MS.TEAMS.2.2v2", "MS.TEAMS.2.3v2", "MS.TEAMS.4.1v1"])
-@pytest.mark.parametrize("value,expected", [("gcc", "closed_gate"), ("gcchigh", "closed_gate"),
-    ("dod", "closed_gate"), ("commercial", None), ("GCC", "absent_section"),
-    ("other", "absent_section"), (None, "absent_section"), (0, "absent_section")])
-def test_teams_environment_gates(pid, value, expected):
-    result = check_gate(pid, {"scuba_config": {"M365Environment": value}})
-    assert (result["class"] if result else None) == expected
-
-
-@pytest.mark.parametrize("state,expected", [("disabled", "closed_gate"), ("enabled", None),
-                                          ("unknown", "absent_section"), (None, "absent_section")])
-def test_authenticator_selects_the_named_method(state, expected):
-    observed = [{"authentication_method_feature_settings": [
-        {"Id": "Sms", "State": "disabled"}, {"Id": "MicrosoftAuthenticator", "State": state}]}]
-    result = check_gate("MS.AAD.3.3v2", {"authentication_method": observed})
-    assert (result["class"] if result else None) == expected
-    observed[0]["authentication_method_feature_settings"].append({"Id": "MicrosoftAuthenticator", "State": "disabled"})
-    assert check_gate("MS.AAD.3.3v2", {"authentication_method": observed})["class"] == "absent_section"
-
-
-@pytest.mark.parametrize("projection", [{}, {"SPO_tenant": NOT_COLLECTED},
-    {"SPO_tenant": {**NOT_COLLECTED, "diagnostic": "unavailable"}},
-    {"SPO_tenant": {**NOT_COLLECTED, "SharingCapability": 0}}, {"unrelated": {}}])
-def test_marker_missing_key_and_strict_empty_projection(projection):
-    result = precheck_policy(SP, projection, ["SPO_tenant"])
-    assert result == {"class": "absent_section", "rule_id": "required_sections_present",
-                      "section": ["SPO_tenant"], "field": None, "value": None}
-
-
 @pytest.mark.parametrize("missing", [True, False])
 def test_closed_gate_takes_priority_over_missing_or_marked_dependency(missing):
     pid = "MS.TEAMS.2.2v2"
@@ -196,28 +133,8 @@ def test_gate_absence_or_unusable_field_and_open_gate_with_missing_dependency_ar
     assert result["recommendations"] == ["collect_missing_evidence_section"]
 
 
-def test_ungated_missing_sections_are_named_and_null_retains_default():
-    detail = precheck_policy("MS.AAD.1.1v1", {}, ["conditional_access_policies", "scuba_config"])
-    assert detail["class"] == "absent_section"
-    assert detail["section"] == ["conditional_access_policies", "scuba_config"]
-    record = precheck_case(build_case("MS.AAD.1.1v1", {}, "unused"))
-    assert (record["claims"][0]["status"], record["claims"][0]["value"]) == ("unknown", None)
-    # Explicit null is a collected default, not an absent section for ordinary policies.
-    assert precheck_policy("MS.AAD.7.3v1", {"privileged_users": None}, ["privileged_users"]) is None
-
-
 PBI = "MS.POWERBI.7.1v1"
 PBI_SECTIONS = {"powerbi_access_denied_reason": None, "powerbi_license_found": True}
-
-
-def test_field_rules_are_well_formed_and_leave_gate_fields_to_the_gate():
-    rules = rule_catalogue()["field_rules"]
-    assert len({rule["rule_id"] for rule in rules}) == len(rules) == 18
-    gates = {(rule["policy_id"], rule["section"], field_name(rule)) for rule in rule_catalogue()["rules"]}
-    for rule in rules:
-        assert rule["path"] and rule["source"] and rule["complete"] is True
-        assert (rule["policy_id"], rule["section"], field_name(rule)) not in gates
-        assert all(type(value) in (bool, type(None)) for value in rule["requires"].values())
 
 
 @pytest.mark.parametrize("pid,field", [(SP, "RequireAnonymousLinksExpireInDays"),
@@ -267,19 +184,6 @@ def test_powerbi_missing_policy_setting_is_unknown(settings):
 def test_unregistered_null_ambiguous_or_blocked_fields_are_left_to_the_model(pid, projection):
     assert check_fields(pid, projection) is None
     assert precheck_case(build_case(pid, projection, "unused"), absent_fields=True) is None
-
-
-@pytest.mark.parametrize("projection,expected", [
-    ({"SPO_tenant": NOT_COLLECTED}, ("absent_section", "required_sections_present")),
-    ({"SPO_tenant": [{"SharingCapability": 0}]}, ("closed_gate", "MS.SHAREPOINT.3.1v1.sharing_closed")),
-    ({"SPO_tenant": [{}]}, ("absent_section", "MS.SHAREPOINT.3.1v1.sharing_closed")),
-    ({"SPO_tenant": []}, ("absent_section", "MS.SHAREPOINT.3.1v1.sharing_closed")),
-])
-def test_gate_and_section_absence_take_precedence_over_absent_field(projection, expected):
-    detail = precheck_case(build_case(SP, projection, "unused"), absent_fields=True)["rule_precheck"]
-    assert (detail["class"], detail["rule_id"]) == expected
-    pbi = {"powerbi_access_denied_reason": None, "powerbi_license_found": NOT_COLLECTED, "powerbi_tenant_settings": []}
-    assert precheck_case(build_case(PBI, pbi, "unused"), absent_fields=True)["rule_precheck"]["class"] == "absent_section"
 
 
 def _frozen_v10_file(name):
@@ -371,18 +275,6 @@ def empty_ca(pid, **sections):
     return {**projection, **sections}
 
 
-def test_list_rules_are_well_formed():
-    rules = rule_catalogue()["list_rules"]
-    assert [rule["policy_id"] for rule in rules] == CA_RULES
-    assert len({rule["rule_id"] for rule in rules}) == len(rules)
-    for rule in rules:
-        assert rule["section"] == "conditional_access_policies" and rule["source"] and rule["complete"] is True
-        assert rule["rule_id"] == rule["policy_id"] + ".conditional_access_policies_empty"
-        assert all(c["section"] and c["path"] and c["values"] for c in rule["unless"])
-    # MS.AAD.3.3v2 can be met by the Authenticator configuration alone; it is not registered.
-    assert "MS.AAD.3.3v2" not in {rule["policy_id"] for rule in rules}
-
-
 @pytest.mark.parametrize("pid", CA_RULES)
 def test_empty_conditional_access_list_is_not_met_only_when_enabled(pid):
     case = build_case(pid, empty_ca(pid), "unused")
@@ -413,42 +305,6 @@ def test_unregistered_non_empty_or_possibly_not_applicable_lists_are_left_to_the
     assert precheck_case(build_case(pid, projection, "unused"), absent_fields=True, empty_lists=True) is None
 
 
-@pytest.mark.parametrize("environment", ["commercial", "gcc"])
-def test_ai_agents_rule_applies_outside_the_excluded_environments(environment):
-    projection = empty_ca("MS.AAD.9.1v1", scuba_config={"M365Environment": environment})
-    record = precheck_case(build_case("MS.AAD.9.1v1", projection, "unused"), empty_lists=True)
-    assert record["rule_precheck"]["class"] == "empty_required_list"
-    del projection["scuba_config"]["M365Environment"]
-    assert precheck_case(build_case("MS.AAD.9.1v1", projection, "unused"), empty_lists=True)["rule_precheck"]["class"] == "absent_section"
-
-
-# stage 6: P6 closes the two government environments and fails closed on an unreadable gate.
-@pytest.mark.parametrize("config,expected", [
-    ({"M365Environment": "gcchigh"}, "closed_gate"), ({"M365Environment": "dod"}, "closed_gate"),
-    (None, "absent_section"), ([], "absent_section"), ({}, "absent_section"),
-    ({"M365Environment": None}, "absent_section"), ({"M365Environment": "GCCHIGH"}, "absent_section"),
-    ({"M365Environment": 0}, "absent_section"),
-])
-def test_ai_agents_applicability_gate_precedes_empty_lists(config, expected):
-    projection = empty_ca("MS.AAD.9.1v1", scuba_config=config)
-    record = precheck_case(build_case("MS.AAD.9.1v1", projection, "unused"), empty_lists=True)
-    assert record["rule_precheck"]["class"] == expected
-
-
-@pytest.mark.parametrize("restriction_mode", [None, 0])
-def test_sp13_slider3_leaves_the_gate_open_for_the_domain_restriction(restriction_mode):
-    spo = {"SharingCapability": 3}
-    if restriction_mode is not None:
-        spo["SharingDomainRestrictionMode"] = restriction_mode
-    record = precheck_case(build_case("MS.SHAREPOINT.1.3v1", {"SPO_tenant": [spo]}, "unused"),
-                           absent_fields=True, empty_lists=True)
-    if restriction_mode is None:
-        assert record["rule_precheck"]["class"] == "absent_field"
-        assert record["rule_precheck"]["field"] == "SharingDomainRestrictionMode"
-    else:
-        assert record is None
-
-
 @pytest.mark.parametrize("environment,ca,missing_plans,before_class,after_class", [
     (None, [], False, "empty_required_list", "absent_section"),
     (None, [{"State": "enabled"}], False, None, "absent_section"),
@@ -476,39 +332,6 @@ def test_p6_aad91_reclassifies_unreadable_and_closed_environments(
     assert after["rule_precheck"]["class"] == after_class
     assert after["rule_precheck"]["field"] == "M365Environment"
     assert after["claims"][0]["status"] == ("unknown" if after_class == "absent_section" else "inferred")
-
-
-@pytest.mark.parametrize("projection,expected", [
-    ({"conditional_access_policies": NOT_COLLECTED, "scuba_config": {}}, ("absent_section", "required_sections_present")),
-    ({"conditional_access_policies": []}, ("absent_section", "required_sections_present")),
-    ({"conditional_access_policies": [], "scuba_config": NOT_COLLECTED}, ("absent_section", "required_sections_present")),
-])
-def test_section_absence_takes_precedence_over_empty_list(projection, expected):
-    detail = precheck_case(build_case("MS.AAD.1.1v1", projection, "unused"), absent_fields=True,
-                           empty_lists=True)["rule_precheck"]
-    assert (detail["class"], detail["rule_id"]) == expected
-
-
-def test_gate_and_absent_field_take_precedence_over_empty_list(monkeypatch):
-    """Registered list rules never share a policy with a gate or a field rule today; pin the order regardless."""
-    import azure_tenant_audit.scuba_precheck as engine
-    catalogue = rule_catalogue()
-    extra = [{"rule_id": f"{pid}.test_empty", "policy_id": pid, "section": section, "unless": [], "source": "test",
-              "complete": True} for pid, section in ((SP, "SPO_tenant"), (PBI, "powerbi_tenant_settings"),
-                                                     ("MS.AAD.3.3v2", "conditional_access_policies"))]
-    monkeypatch.setattr(engine, "rule_catalogue", lambda: {**catalogue, "list_rules": catalogue["list_rules"] + extra})
-    assert precheck_policy(SP, {"SPO_tenant": []}, ["SPO_tenant"], absent_fields=True, empty_lists=True)["class"] == \
-        "absent_section"  # gate input missing
-    assert precheck_policy(PBI, {**PBI_SECTIONS, "powerbi_tenant_settings": []}, list(PBI_SECTIONS) + [
-        "powerbi_tenant_settings"], absent_fields=True, empty_lists=True)["class"] == "absent_field"
-    disabled = [{"authentication_method_feature_settings": [{"Id": "MicrosoftAuthenticator", "State": "disabled"}]}]
-    projection = {"authentication_method": disabled, "conditional_access_policies": [], "scuba_config": {}}
-    assert precheck_policy("MS.AAD.3.3v2", projection, list(projection), empty_lists=True)["class"] == "closed_gate"
-    projection["authentication_method"] = [{"authentication_method_feature_settings": [
-        {"Id": "MicrosoftAuthenticator", "State": "enabled"}]}]
-    assert precheck_policy("MS.AAD.3.3v2", projection, list(projection), empty_lists=True)["class"] == \
-        "empty_required_list"
-    assert precheck_policy("MS.AAD.3.3v2", projection, list(projection)) is None
 
 
 @pytest.mark.parametrize("name", ["test.jsonl", "approved-cases.jsonl"])

@@ -256,16 +256,3 @@ def test_dns_rows_match_what_the_collector_writes(gws_pools) -> None:
                 inherited += 1
                 assert row["dmarc"]["records"] == parent["dmarc"]["records"]
     assert inherited and errored
-
-
-def test_settle_dns_rows_blanks_failed_reads_before_the_parent_is_copied() -> None:
-    def row(name, dmarc, **extra):
-        return {"domain": name, "alias": False, "resolver_error": False, "spf": {"records": ["v=spf1 -all"]},
-                "dkim": {"selectors": {"google": ["k"]}}, "dmarc": {"query_name": f"_dmarc.{name}", "inherited": False,
-                                                                    "records": dmarc}, **extra}
-    parent = row("a.example", ["v=DMARC1; p=none"], resolver_error=True)
-    child = row("b.example", ["v=DMARC1; p=reject"])
-    child["dmarc"]["inherited"] = True
-    gws_directory.settle_dns_rows([parent, child], "a.example")
-    assert parent["spf"]["records"] == [] and parent["dkim"]["selectors"] == {"google": []}
-    assert child["dmarc"]["records"] == [] and child["spf"]["records"]

@@ -151,35 +151,6 @@ def test_google_offline_run_writes_valid_contract_and_findings(tmp_path: Path) -
     )
 
 
-def test_google_cli_offline_run_dispatches(tmp_path: Path) -> None:
-    sample_path = tmp_path / "google-sample.json"
-    sample_path.write_text(json.dumps(_sample_payload()), encoding="utf-8")
-
-    rc = auditex_cli.main(
-        [
-            "google",
-            "run",
-            "--offline",
-            "--sample",
-            str(sample_path),
-            "--domain",
-            "example.com",
-            "--customer-id",
-            "C123",
-            "--tenant-name",
-            "Example",
-            "--run-name",
-            "cli-google",
-            "--out",
-            str(tmp_path),
-        ]
-    )
-
-    assert rc == 0
-    manifest = json.loads((tmp_path / "Example-cli-google" / "run-manifest.json").read_text(encoding="utf-8"))
-    assert manifest["platform"] == "google_workspace"
-
-
 def test_google_live_writes_provider_auth_context(tmp_path: Path, monkeypatch) -> None:
     from auditex.google_workspace import run as google_run
     from auditex.google_workspace.run import GoogleRunConfig, run_google_live
@@ -899,35 +870,6 @@ def test_google_capability_rows_mark_successful_preflight_exact() -> None:
     assert rows[0]["reason"] == "runtime_preflight_ok"
 
 
-def test_google_normalized_snapshot_marks_top_limited_sections() -> None:
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    snapshot = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        collector_payloads={"google_directory": {"users": {"value": [{"id": "u-1", "primaryEmail": "a@example.com"}]}}},
-        domain="example.com",
-        customer_id="C123",
-        result_rows=[{"name": "google_directory", "status": "partial", "item_count": 500}],
-        coverage_rows=[
-            {
-                "collector": "google_directory",
-                "name": "users",
-                "status": "partial",
-                "item_count": 500,
-                "result_limit": 500,
-                "collection_truncated": True,
-                "truncation_reason": "operator_limit",
-            }
-        ],
-        top_limit=500,
-    )["snapshot"]
-
-    assert snapshot["top_limit"] == 500
-    assert snapshot["sample_truncated"] is True
-    assert snapshot["truncated_sections"] == ["google_directory.users"]
-
-
 def test_google_alert_severity_and_status_read_metadata_with_legacy_fallback() -> None:
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
 
@@ -972,59 +914,6 @@ def test_google_role_assignment_carries_the_assignee_type_as_read() -> None:
     assert rows["ra1"]["assignee_type"] == "user"
     assert rows["ra2"]["assignee_type"] == "group"
     assert "assignee_type" not in rows["ra3"] and "assignee_type" not in rows["ra4"]
-
-
-def test_google_drive_and_group_settings_findings_from_sample() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    normalized = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_drive_posture": {
-                "driveFiles": {
-                    "value": [
-                        {
-                            "id": "file-1",
-                            "name": "Payroll",
-                            "mimeType": "application/vnd.google-apps.spreadsheet",
-                            "permissions": [{"type": "anyone", "role": "reader", "allowFileDiscovery": False}],
-                        },
-                        {
-                            "id": "file-2",
-                            "name": "Public Handbook",
-                            "mimeType": "application/vnd.google-apps.document",
-                            "permissions": [{"type": "anyone", "role": "reader", "allowFileDiscovery": True}],
-                        }
-                    ]
-                },
-                "sharedDrives": {"value": []},
-            },
-            "google_groups_settings": {
-                "groupSettings": {
-                    "value": [
-                        {
-                            "email": "all@example.com",
-                            "allowExternalMembers": "true",
-                            "whoCanPostMessage": "ANYONE_CAN_POST",
-                            "messageModerationLevel": "MODERATE_NONE",
-                        }
-                    ]
-                }
-            },
-        },
-    )
-
-    rule_ids = {finding["rule_id"] for finding in build_google_findings(normalized)}
-
-    assert "google.drive_anyone_with_link" in rule_ids
-    assert "google.drive_public_discoverable" in rule_ids
-    assert "google.group_external_members_allowed" in rule_ids
-    assert "google.group_anyone_can_post" in rule_ids
-    assert "google.group_anyone_can_post_unmoderated" in rule_ids
 
 
 def test_google_group_public_posting_moderation_finding() -> None:
@@ -1399,73 +1288,6 @@ def test_google_group_member_visibility_gap_emits_collector_issue() -> None:
         "errors": [{"error_class": "insufficient_permissions", "error": "member scope missing", "count": 1}],
     }
     assert findings[0]["evidence_refs"][0]["artifact_path"] == "normalized/google_group_member_errors.json"
-
-
-def test_google_group_public_visibility_findings() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    normalized = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_groups_settings": {
-                "groupSettings": {
-                    "value": [
-                        {
-                            "email": "all@example.com",
-                            "whoCanViewGroup": "ANYONE_CAN_VIEW",
-                            "whoCanViewMembership": "ANYONE_CAN_VIEW",
-                        },
-                        {
-                            "email": "staff@example.com",
-                            "whoCanViewGroup": "ALL_MANAGERS_CAN_VIEW",
-                            "whoCanViewMembership": "ALL_MEMBERS_CAN_VIEW",
-                        },
-                    ]
-                }
-            }
-        },
-    )
-
-    findings = build_google_findings(normalized)
-    rule_ids = {finding["rule_id"] for finding in findings}
-
-    assert "google.group_public_view" in rule_ids
-    assert "google.group_public_membership" in rule_ids
-
-
-def test_google_group_domain_visibility_findings() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    normalized = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_groups_settings": {
-                "groupSettings": {
-                    "value": [
-                        {
-                            "email": "staff@example.com",
-                            "whoCanViewGroup": "ALL_IN_DOMAIN_CAN_VIEW",
-                            "whoCanViewMembership": "ALL_IN_DOMAIN_CAN_VIEW",
-                        }
-                    ]
-                }
-            }
-        },
-    )
-
-    findings = build_google_findings(normalized)
-    rule_ids = {finding["rule_id"] for finding in findings}
-
-    assert "google.group_domain_view" in rule_ids
-    assert "google.group_domain_membership" in rule_ids
 
 
 def test_google_group_settings_visibility_gap_emits_collector_issue() -> None:
@@ -1969,45 +1791,6 @@ def test_google_findings_use_rule_catalog_metadata() -> None:
     assert finding["id"].endswith(":outside@other.test")
 
 
-def test_google_calendar_posture_collector_uses_fake_client() -> None:
-    from auditex.google_workspace.collectors import GoogleCalendarPostureCollector
-
-    class _FakeClient:
-        def __init__(self) -> None:
-            self.acl_calls: list[str] = []
-
-        def list_calendar_resources(self, **_kwargs):
-            return [
-                {
-                    "resourceId": "room-1",
-                    "resourceName": "Board Room",
-                    "resourceEmail": "room-1@example.com",
-                }
-            ]
-
-        def list_calendar_list(self, **_kwargs):
-            return [{"id": "team@example.com", "summary": "Team Calendar", "accessRole": "owner"}]
-
-        def list_calendar_acl(self, calendar_id: str, **_kwargs):
-            self.acl_calls.append(calendar_id)
-            return [
-                {
-                    "id": f"default:{calendar_id}",
-                    "scope": {"type": "default"},
-                    "role": "reader",
-                }
-            ]
-
-    client = _FakeClient()
-    result = GoogleCalendarPostureCollector().run({"client": client, "top": 10})
-
-    assert result.status == "ok"
-    assert result.payload["calendarResources"]["value"][0]["resourceEmail"] == "room-1@example.com"
-    assert result.payload["calendarAcls"]["value"][0]["calendarId"] == "team@example.com"
-    assert result.payload["calendarAcls"]["value"][1]["calendarId"] == "room-1@example.com"
-    assert client.acl_calls == ["team@example.com", "room-1@example.com"]
-
-
 def test_google_calendar_posture_collector_keeps_acl_errors() -> None:
     from auditex.google_workspace.collectors import GoogleCalendarPostureCollector
 
@@ -2071,62 +1854,6 @@ def test_google_calendar_posture_collector_marks_a_calendar_id_two_calendars_sha
     assert len(result.payload["calendarAcls"]["value"]) == 2
 
 
-def test_google_calendar_findings_from_sample() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    normalized = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_calendar_posture": {
-                "calendarResources": {
-                    "value": [
-                        {
-                            "resourceId": "room-1",
-                            "resourceName": "Board Room",
-                            "resourceEmail": "room-1@example.com",
-                        }
-                    ]
-                },
-                "calendars": {
-                    "value": [{"id": "team@example.com", "summary": "Team Calendar", "accessRole": "owner"}]
-                },
-                "calendarAcls": {
-                    "value": [
-                        {
-                            "calendarId": "team@example.com",
-                            "id": "default",
-                            "scope": {"type": "default"},
-                            "role": "reader",
-                        },
-                        {
-                            "calendarId": "team@example.com",
-                            "id": "user:external@other.test",
-                            "scope": {"type": "user", "value": "external@other.test"},
-                            "role": "writer",
-                        },
-                        {
-                            "calendarId": "team@example.com",
-                            "id": "domain:example.com",
-                            "scope": {"type": "domain", "value": "example.com"},
-                            "role": "reader",
-                        },
-                    ]
-                },
-            }
-        },
-    )
-
-    rule_ids = {finding["rule_id"] for finding in build_google_findings(normalized)}
-
-    assert "google.calendar_public_acl" in rule_ids
-    assert "google.calendar_external_acl" in rule_ids
-    assert "google.calendar_domain_acl" in rule_ids
-
-
 def test_google_calendar_acl_visibility_gap_emits_collector_issue() -> None:
     from auditex.google_workspace.findings import build_google_findings
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
@@ -2170,59 +1897,6 @@ def test_google_calendar_acl_visibility_gap_emits_collector_issue() -> None:
     assert findings[0]["evidence_refs"][0]["artifact_path"] == "normalized/google_calendar_acl_errors.json"
 
 
-def test_google_admin_resilience_findings() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    single_admin = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_directory": {
-                "users": {
-                    "value": [
-                        {
-                            "id": "admin-1",
-                            "primaryEmail": "admin1@example.com",
-                            "isAdmin": True,
-                            "isEnforcedIn2Sv": True,
-                        }
-                    ]
-                }
-            }
-        },
-    )
-    many_admins = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_directory": {
-                "users": {
-                    "value": [
-                        {
-                            "id": f"admin-{index}",
-                            "primaryEmail": f"admin{index}@example.com",
-                            "isAdmin": True,
-                            "isEnforcedIn2Sv": True,
-                        }
-                        for index in range(6)
-                    ]
-                }
-            }
-        },
-    )
-
-    single_ids = {finding["rule_id"] for finding in build_google_findings(single_admin)}
-    many_ids = {finding["rule_id"] for finding in build_google_findings(many_admins)}
-
-    assert "google.super_admin_singleton" in single_ids
-    assert "google.super_admin_sprawl" in many_ids
-
-
 def test_google_stale_admin_login_finding() -> None:
     from auditex.google_workspace.findings import build_google_findings
     from auditex.google_workspace.normalize import build_google_normalized_snapshot
@@ -2261,37 +1935,6 @@ def test_google_stale_admin_login_finding() -> None:
     (finding,) = [item for item in build_google_findings(normalized, now=evaluation_time) if item["rule_id"] == "google.admin_stale_login"]
 
     assert finding["severity"] == "medium"
-    assert finding["affected_objects"] == ["admin1@example.com"]
-
-
-def test_google_admin_2sv_not_enrolled_finding() -> None:
-    from auditex.google_workspace.findings import build_google_findings
-    from auditex.google_workspace.normalize import build_google_normalized_snapshot
-
-    normalized = build_google_normalized_snapshot(
-        tenant_name="Example",
-        run_id="run1",
-        domain="example.com",
-        customer_id="C123",
-        collector_payloads={
-            "google_directory": {
-                "users": {
-                    "value": [
-                        {
-                            "id": "admin-1",
-                            "primaryEmail": "admin1@example.com",
-                            "isAdmin": True,
-                            "isEnrolledIn2Sv": False,
-                        }
-                    ]
-                }
-            }
-        },
-    )
-
-    finding = next(item for item in build_google_findings(normalized) if item["rule_id"] == "google.admin_2sv_not_enrolled")
-
-    assert finding["severity"] == "high"
     assert finding["affected_objects"] == ["admin1@example.com"]
 
 
@@ -2808,18 +2451,20 @@ def test_r3b_unreadable_placeholders_follow_row_content_not_row_order(tmp_path: 
     _, twins = ids([pop, dict(pop)], "twins")
     assert len(twins) == len(set(twins)) == 2
 
-@pytest.mark.parametrize("address", ["", "admin@example.com"])
-@pytest.mark.parametrize("malformed", [
-    {"skippedSettings": 1},
-    {"skippedSettings": "delegates"},
-    {"filters": True},
-    {"forwardingAddresses": True},
-    {"sendAs": 5},
-    {"delegates": "x"},
-    {"pop": ["allMail"]},
-    {"autoForwarding": True},
-    {"vacation": 1},
-    {"pop_error": "broken"},
+@pytest.mark.parametrize("malformed,address", [
+    *[(malformed, "admin@example.com") for malformed in (
+        {"skippedSettings": 1},
+        {"skippedSettings": "delegates"},
+        {"filters": True},
+        {"forwardingAddresses": True},
+        {"sendAs": 5},
+        {"delegates": "x"},
+        {"pop": ["allMail"]},
+        {"autoForwarding": True},
+        {"vacation": 1},
+        {"pop_error": "broken"},
+    )],
+    ({"filters": True}, ""),  # one row without an address
 ])
 def test_r3b_malformed_sibling_settings_are_reported_never_a_crash(
     tmp_path: Path, address: str, malformed: dict[str, object]

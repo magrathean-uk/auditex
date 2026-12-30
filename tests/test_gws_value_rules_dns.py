@@ -104,13 +104,6 @@ def test_one_check_never_reads_another_checks_fields():
                         "GWS.GMAIL.4.3v1": "domain_violates", "GWS.GMAIL.4.4v1": "no_domain_violates"}
 
 
-def test_resolver_error_is_never_met():
-    errored = {"domain": "a.example.com", "alias": False, "resolver_error": True}
-    for policy in ROWS:
-        record = gws.assess(policy, {"gws_dns": {"complete": True, "domains": [errored]}})
-        assert (record["verdict"], record["cell"]) == ("not_assessed", "resolver_error"), policy
-
-
 @pytest.mark.parametrize("params", [{}, {"check": "spf"}, {"check": "spf", "domains": "some"},
                                     {"check": "mx", "domains": "all"}, {"check": ["spf"], "domains": "all"}])
 def test_unknown_parameters_raise(params):
@@ -123,10 +116,10 @@ def test_a_long_run_of_blanks_is_linear():
     # A quadratic blank-stripping regex took about ten seconds on 80,000 blanks.
     import time
     entry = _dom("a.example.com", ["v=spf1 -all"], ["v=DMARC1;" + " " * 400000])
-    started = time.monotonic()
+    started = time.process_time()
     record = gws.assess("GWS.GMAIL.4.2v1", {"gws_dns": {"complete": True, "domains": [entry]}})
     assert (record["verdict"], record["cell"]) == ("not_met", "domain_violates")
-    assert time.monotonic() - started < 3
+    assert time.process_time() - started < 3
 
 
 def test_long_records_parse_in_linear_time():
@@ -135,12 +128,12 @@ def test_long_records_parse_in_linear_time():
     long_rua = "v=DMARC1; p=reject; rua=mailto:" + "a" * 200000 + "@" + "b." * 100000 + "example.com!"
     long_spf = "v=spf1 " + "include:" + "x" * 200000 + " " + " " * 200000 + "~all"
     entry = _dom("a.example.com", [long_spf], [long_rua])
-    started = time.monotonic()
+    started = time.process_time()
     answers = {policy: gws.assess(policy, {"gws_dns": {"complete": True, "domains": [entry]}})["cell"]
                for policy in ("GWS.GMAIL.3.1v1", "GWS.GMAIL.4.3v1", "GWS.GMAIL.4.4v1")}
     assert answers == {"GWS.GMAIL.3.1v1": "domain_violates", "GWS.GMAIL.4.3v1": "domain_violates",
                        "GWS.GMAIL.4.4v1": "domain_violates"}
-    assert time.monotonic() - started < 3
+    assert time.process_time() - started < 3
 
 
 def test_oversized_numbers_and_long_macros_are_malformed_not_errors():
@@ -159,11 +152,11 @@ def test_oversized_numbers_and_long_macros_are_malformed_not_errors():
          + "a=b&" * 50000 + "c=d,mailto:" + "a." * 100000 + "a@example.org; ruf=mailto:f@example.com"):
             "no_domain_violates",
     }
-    started = time.monotonic()
+    started = time.process_time()
     answers = {key: gws.assess(key[0], {"gws_dns": {"complete": True, "domains": [
         _dom("a.example.com", [key[1]], [key[2]] if key[2] else [])]}})["cell"] for key in cases}
     assert answers == cases
-    assert time.monotonic() - started < 3
+    assert time.process_time() - started < 3
 
 
 _AGENCY = "mailto:owner@example.org"

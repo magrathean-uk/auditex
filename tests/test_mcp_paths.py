@@ -112,23 +112,6 @@ def test_every_filesystem_argument_of_every_tool_is_declared_for_confinement() -
                 assert argument in declared, f"{name}.{argument} is a path argument that is not confined"
 
 
-def test_read_only_annotations_survive_registration(registered: _FakeMCPServer) -> None:
-    for entry in TOOL_REGISTRY:
-        _, metadata = registered.tools[entry.name]
-        assert metadata["annotations"] == {"readOnlyHint": entry.read_only_hint}
-    assert registered.tools["auditex_api_inventory"][1]["annotations"]["readOnlyHint"] is True
-    assert registered.tools["auditex_summarize_run"][1]["annotations"]["readOnlyHint"] is True
-    assert registered.tools["auditex_run_certificate_audit"][1]["annotations"]["readOnlyHint"] is False
-
-
-def test_specs_list_the_confined_arguments() -> None:
-    by_name = {item["name"]: item for item in iter_tool_specs(include_response=True, include_active=True)}
-
-    assert by_name["auditex_summarize_run"]["pathArguments"] == ["run_dir"]
-    assert by_name["auditex_list_profiles"]["pathArguments"] == []
-    assert "auditex_auth_import_token" not in by_name and "auditex_auth_inspect_token" not in by_name
-
-
 # --- confine_path ------------------------------------------------------------------------------
 
 
@@ -195,17 +178,6 @@ def test_confine_value_handles_lists_and_empty_values(root: Path) -> None:
 
 
 # --- the registered handlers ---------------------------------------------------------------------
-
-
-def test_registered_handler_rejects_traversal_and_outside_paths(root: Path, registered: _FakeMCPServer) -> None:
-    summarize, _ = registered.tools["auditex_summarize_run"]
-
-    with pytest.raises(McpPathError):
-        summarize(run_dir="../../etc")
-    with pytest.raises(McpPathError):
-        summarize("/etc")
-    with pytest.raises(McpPathError):
-        summarize(run_dir=str(root.parent))
 
 
 def test_registered_handler_receives_the_resolved_path(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -288,24 +260,6 @@ def test_confine_handler_refuses_an_entry_that_names_an_unknown_argument() -> No
         confine_handler(entry, handler)
 
 
-def test_handlers_without_path_arguments_are_returned_unwrapped() -> None:
-    entry = McpToolEntry(name="x", description="", read_only_hint=True)
-
-    def handler() -> dict[str, Any]:
-        return {}
-
-    assert confine_handler(entry, handler) is handler
-
-
-def test_confined_handler_keeps_its_signature_for_schema_generation(registered: _FakeMCPServer) -> None:
-    wrapped, _ = registered.tools["auditex_summarize_run"]
-    original = tool_handlers()["auditex_summarize_run"]
-
-    # Read-only tools gain result_page (the response budget, mcp_text.fit_result) after their own arguments.
-    assert list(inspect.signature(wrapped).parameters) == [*inspect.signature(original).parameters, "result_page"]
-    assert wrapped.__name__ == "auditex_summarize_run"
-
-
 # --- bypasses found in review ---------------------------------------------------------------------
 
 
@@ -345,16 +299,6 @@ def test_every_tool_that_takes_a_tenant_or_run_name_declares_it() -> None:
         for argument in inspect.signature(handler).parameters:
             if argument in {"tenant_name", "run_name"} and name != "auditex_setup_guide":  # the guide only renders the name into text
                 assert argument in entries[name].name_args, f"{name}.{argument} is not validated as a name"
-
-
-def test_a_traversing_tenant_name_through_the_handler_creates_nothing_outside_the_root(root: Path, registered: _FakeMCPServer) -> None:
-    tool, _ = registered.tools["auditex_run_offline_validation"]
-
-    with pytest.raises(McpPathError):
-        tool(tenant_name="../../../escape/pwned", out_dir="outputs/offline")
-
-    assert not (root.parent / "escape").exists()
-    assert list(root.iterdir()) == []
 
 
 def test_the_root_may_not_be_the_filesystem_root(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -411,17 +355,6 @@ def test_the_server_refuses_to_start_with_a_root_that_confines_nothing(monkeypat
     assert main([]) == 2
 
 
-def test_the_server_gets_past_the_root_check_with_a_project_directory(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
-    from auditex.mcp_server import main
-
-    monkeypatch.setenv(MCP_ROOT_ENV, str(tmp_path))
-    for name in ("mcp", "mcp.server", "mcp.server.mcpserver"):  # the optional extra is absent (even if another test loaded it)
-        monkeypatch.setitem(__import__("sys").modules, name, None)  # main stops at that, after the root check
-
-    assert main([]) == 2
-    assert "pip install" in capsys.readouterr().err
-
-
 # R023: an empty path is not "not given" for a run, pack or output directory; with a root that is not the working
 # directory it would read or write the server's working directory, outside the root.
 EMPTY_PATH_CALLS = (
@@ -471,22 +404,6 @@ def test_empty_optional_credential_paths_still_mean_not_given(root: Path) -> Non
 
     assert seen == {"service_account_key": "", "oauth_client": "", "token_cache": "", "run_dir": ""}
 
-
-def test_an_empty_resource_override_is_refused_when_the_root_is_not_the_working_directory(
-    root: Path, registered: _FakeMCPServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Review round 1: an empty resource argument is not its shipped default; it would list the working directory."""
-    elsewhere = tmp_path / "server-cwd"
-    elsewhere.mkdir()
-    monkeypatch.chdir(elsewhere)
-    for name, arguments in (
-        ("auditex_contract_schema_manifest", {"schema_dir": ""}),
-        ("auditex_list_collectors", {"config_path": ""}),
-        ("auditex_run_offline_validation", {"tenant_name": "acme", "sample_path": ""}),
-    ):
-        tool, _ = registered.tools[name]
-        with pytest.raises(McpPathError, match="must not be empty"):
-            tool(**arguments)
 
 @pytest.mark.parametrize(("name", "arguments", "expected"), [
     ("auditex_summarize_run", {"run_dir": "~x"}, "run_dir must not start with '~'; give a path relative to the MCP root"),

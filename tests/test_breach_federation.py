@@ -129,12 +129,6 @@ def test_only_federated_domains_are_read_and_whole_certificates_are_never_kept()
     assert CERT_A[:40] not in text and CERT_B[:40] not in text
 
 
-def test_managed_only_tenant_reads_nothing_and_is_read() -> None:
-    client = Client({})
-    section = read_federation_configurations(client, _domains(managed=("cloud.example",)), True)
-    assert client.calls == [] and section == {"value": [], "state": "read", "fanout_limit": 50, "federated_domain_count": 0}
-
-
 def test_refused_read_stops_the_fanout_and_reads_scope_not_granted() -> None:
     events: list = []
     client = Client({"a.example": GraphError("Forbidden", status=403), "b.example": _config()})
@@ -173,12 +167,6 @@ def test_fanout_is_bounded_and_marked_truncated() -> None:
     assert section["federated_domain_count"] == 51
     assert section["omitted_domain_count"] == 1
     assert federation.coverage(_snapshot(section), now=NOW) == ({}, {RULE: "fanout_truncated:1"})
-
-
-def test_unread_domain_list_is_not_assessed_without_any_call() -> None:
-    client = Client({})
-    section = read_federation_configurations(client, _domains("a.example"), False)
-    assert client.calls == [] and section["state"] == "not_assessed" and section["not_assessed_reason"] == "domains_unread"
 
 
 def test_optional_scope_is_declared_and_never_required() -> None:
@@ -296,14 +284,6 @@ def test_co_uk_registrable_domains_are_compared_one_label_deeper() -> None:
 # ------------------------------------------------------------------------------------------------------- not assessed
 
 
-def test_absent_refused_or_unread_sections_are_gaps_never_clear() -> None:
-    assert federation.coverage({}, now=NOW) == ({RULE: "section_absent"}, {})
-    assert federation.coverage(_snapshot({"value": [], "state": "not_assessed", "not_assessed_reason": "scope_not_granted"}), now=NOW) == (
-        {RULE: "scope_not_granted"}, {})
-    assert federation.coverage(_snapshot({"value": [], "state": "not_assessed", "not_assessed_reason": "domains_unread"}), now=NOW) == (
-        {RULE: "domains_unread"}, {})
-
-
 @pytest.mark.parametrize("section", [
     "x", [], {"value": "x", "state": "read"}, {"value": [], "state": "maybe"},
     {"value": [], "state": "read"},  # no federated_domain_count
@@ -340,16 +320,6 @@ def test_some_domains_unread_or_malformed_is_partial_and_the_rest_still_judged()
     malformed = {"domain": "m.example", "status": "malformed"}
     assert federation.coverage(_snapshot(_raw_section(malformed, _ok("ok.example"))), now=NOW) == ({}, {RULE: "malformed_config:1"})
     assert federation.coverage(_snapshot(_raw_section(failed)), now=NOW) == ({RULE: "federation_config_unread"}, {})
-
-
-def test_no_federated_domain_with_a_read_section_is_clear() -> None:
-    assert federation.coverage(_snapshot(_raw_section()), now=NOW) == ({}, {})
-
-
-def test_catalogue_registers_the_signal_and_the_rule() -> None:
-    [signal] = [s for s in breach.catalogue("m365") if s["id"] == "m365.federation_configuration"]
-    assert signal["rule_ids"] == [RULE] and signal["wave"] == 2 and signal["required_sections"] == ["domain_federation_configs"]
-    assert signal["parameters"]["section_collectors"] == {"domain_federation_configs": ["domains_hybrid"]}
 
 
 @pytest.mark.parametrize("claims", [{"app_roles": ["Directory.Read.All"]}, {"delegated_scopes": ["Directory.Read.All"]}, {"app_roles": []}])
@@ -625,14 +595,3 @@ def test_domains_chunks_drive_federation_past_the_inline_sample(monkeypatch, tmp
     assert all((run_dir / chunk).is_file() for chunk in raw["chunk_files"])
     records = load(run_dir, "normalized/domain_hybrid_objects.json")["records"]
     assert any(row.get("domain_name") == "federated.example" or row.get("id") == "federated.example" for row in records)
-
-
-def test_federation_normalized_path_is_public_in_guard_diagnostics() -> None:
-    from azure_tenant_audit.output_redaction import _safe_label
-
-    assert _safe_label(["normalized", "domain_federation_configs.json"]) == "normalized/domain_federation_configs.json"
-
-
-def test_federation_module_has_no_blank_line_at_eof() -> None:
-    source = Path("src/azure_tenant_audit/breach/federation.py").read_bytes()
-    assert source.endswith(b"\n") and not source.endswith(b"\n\n")

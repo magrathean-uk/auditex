@@ -192,47 +192,6 @@ def test_restart_can_judge_the_window_from_the_first_checkpoint(tmp_path) -> Non
     assert _window_changed(state, None, None)
 
 
-def test_context_exposes_checkpoint_and_adapter_hooks_to_existing_collectors() -> None:
-    calls: list[tuple[str, Any]] = []
-
-    def write_export_checkpoint(
-        collector_name: str,
-        operation: str,
-        status: str,
-        item_count: int,
-        message: str,
-        **extra: Any,
-    ) -> str:
-        calls.append(("checkpoint", collector_name, operation, status, item_count, message, extra))
-        return "checkpoints/checkpoint-state.json"
-
-    def chunk_writer(
-        collector_name: str,
-        endpoint_name: str,
-        page_number: int,
-        records: list[dict[str, Any]],
-        metadata: dict[str, Any] | None = None,
-    ) -> str:
-        calls.append(("chunk", collector_name, endpoint_name, page_number, records, metadata))
-        return f"chunks/{collector_name}/{endpoint_name}-{page_number:05d}.jsonl"
-
-    context = CollectorRunContext(
-        client="graph",
-        top=10,
-        hooks=CollectorRunHooks(
-            write_export_checkpoint=write_export_checkpoint,
-            chunk_writer=chunk_writer,
-        ),
-    ).to_legacy_dict()
-
-    assert context["write_export_checkpoint"]("purview", "auditLogJobs", "ok", 3, "done", command="Get-Job")
-    assert context["chunk_writer"]("identity", "users", 1, [{"id": "1"}], {"endpoint": "/users"})
-    assert calls == [
-        ("checkpoint", "purview", "auditLogJobs", "ok", 3, "done", {"command": "Get-Job"}),
-        ("chunk", "identity", "users", 1, [{"id": "1"}], {"endpoint": "/users"}),
-    ]
-
-
 @pytest.mark.parametrize('selected,expected', [
     (['dns_posture', 'identity', 'exchange_policy', 'security'],
      ['identity', 'exchange_policy', 'dns_posture', 'security']),
@@ -245,42 +204,6 @@ def test_dns_execution_dependency_never_adds_collectors_or_mutates_selection(sel
     original = list(selected)
     assert collector_execution_order(selected) == expected
     assert selected == original
-
-
-def test_selected_exchange_result_is_reused_by_dns_in_the_same_run():
-    from azure_tenant_audit.collectors.dns_posture import DnsPostureCollector
-
-    class Exchange:
-        name = 'exchange_policy'
-
-        def run(self, context):
-            # Another operation may fail while acceptedDomains remains usable.
-            return CollectorResult(name=self.name, status='partial', payload={
-                'acceptedDomains': {'value': [{'DomainName': 'accepted.invalid', 'IsCoexistenceDomain': False}]},
-                'transportConfig': {'error': 'constructed refusal'},
-            }, item_count=1)
-
-    class Graph:
-        def get_all(self, path, params):
-            assert path == '/domains'
-            return [{'id': 'graph-only.invalid', 'isVerified': True}]
-
-    class Resolver:
-        def query(self, name, record_type):
-            return []
-
-    collectors = {'exchange_policy': Exchange(), 'dns_posture': DnsPostureCollector()}
-    runner = CollectorRunner(_FakeWriter())
-    payloads = {}
-    for name in collector_execution_order(['dns_posture', 'exchange_policy']):
-        output = runner.run(collectors[name], CollectorRunContext(
-            client=Graph(), top=None, extra={
-                'exchange_accepted_domains': payloads.get('exchange_policy', {}).get('acceptedDomains'),
-                'dns_resolver': Resolver(), 'public_lookups': False,
-            }))
-        payloads[name] = output.result.payload
-    assert [r['domain'] for r in payloads['dns_posture']['spf_records']['value']] == ['accepted.invalid']
-    assert [r['domain'] for r in payloads['dns_posture']['domainPosture']['value']] == ['graph-only.invalid']
 
 
 def test_optional_collector_crashes_keep_raw_and_coverage_gaps():

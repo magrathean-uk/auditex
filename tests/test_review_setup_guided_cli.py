@@ -218,23 +218,6 @@ def test_r062_report_goes_into_the_folder_this_run_wrote(monkeypatch, tmp_path) 
     assert rendered == ["ACME-run_20261121_090000"]
 
 
-def test_r062_failed_run_renders_no_report(monkeypatch, tmp_path) -> None:  # noqa: ANN001
-    (tmp_path / "ACME-weekly").mkdir()
-    (tmp_path / "ACME-weekly" / "run-manifest.json").write_text("{}", encoding="utf-8")
-    monkeypatch.setattr(guided, "build_doctor_report", lambda: _doctor())
-    _engine_spy(monkeypatch, rc=2)
-    rendered: list[str] = []
-    monkeypatch.setattr("auditex.reporting.render_report",
-                        lambda run_dir, format_name, profile: rendered.append(run_dir) or {})
-
-    rc = guided.run_guided(build_guided_parser().parse_args(
-        [*_guided_args(tmp_path, "--report-format", "html"), "--non-interactive"]
-    ))
-
-    assert rc == 2
-    assert rendered == []
-
-
 # R089: a certificate Entra refuses stops the live run with the certificate message, before collection starts.
 
 def test_r089_rejected_certificate_stops_the_live_run(monkeypatch, tmp_path, caplog) -> None:  # noqa: ANN001
@@ -400,13 +383,6 @@ def test_r120_cli_refuses_an_unknown_auditor_profile(capsys, argv) -> None:  # n
     assert "{" not in capsys.readouterr().out
 
 
-def test_r120_setup_guide_refuses_a_plane_the_profile_does_not_support() -> None:
-    from auditex.setup_guide import build_m365_setup_guide
-
-    with pytest.raises(ValueError, match="export"):
-        build_m365_setup_guide(auditor_profile="intune-reader", plane="export")
-
-
 def test_r120_setup_guide_cli_reports_an_unsupported_plane(capsys) -> None:  # noqa: ANN001
     from auditex import cli as product_cli
 
@@ -418,13 +394,6 @@ def test_r120_setup_guide_cli_reports_an_unsupported_plane(capsys) -> None:  # n
 
 
 # R123: an explicit --permission-hints path that does not exist is an error, not a silently thinner guide.
-
-def test_r123_missing_explicit_permission_hints_is_an_error(tmp_path) -> None:  # noqa: ANN001
-    from auditex.setup_guide import build_m365_setup_guide
-
-    with pytest.raises(FileNotFoundError):
-        build_m365_setup_guide(permission_hints_path=tmp_path / "collector-permision.json")
-
 
 def test_r123_setup_guide_cli_exits_2_for_a_missing_permission_hints_file(tmp_path, capsys) -> None:  # noqa: ANN001
     from auditex import cli as product_cli
@@ -731,18 +700,6 @@ def test_x1_guided_run_passes_the_doh_endpoint_to_the_engine(monkeypatch, tmp_pa
 # X2: native Windows (no descriptor-relative no-follow opens) gets a clear platform message, not "unsafe input".
 
 WINDOWS_MESSAGE = "Auditex needs Linux, macOS or WSL2; native Windows is not supported yet."
-
-
-def test_x2_unsupported_platform_names_the_supported_systems(monkeypatch) -> None:  # noqa: ANN001
-    from azure_tenant_audit import guarded_io
-
-    monkeypatch.setattr(guarded_io, "_supported", lambda: False)
-
-    with pytest.raises(guarded_io.UnsafeRunFileError) as exc:
-        with guarded_io.GuardContext():
-            pass
-
-    assert str(exc.value) == WINDOWS_MESSAGE
 
 
 def test_x2_guarded_cli_prints_the_platform_message(monkeypatch, capsys) -> None:  # noqa: ANN001

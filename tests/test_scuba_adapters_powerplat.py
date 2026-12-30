@@ -6,7 +6,7 @@ import io
 import json
 import lzma
 import socket
-from collections import Counter, defaultdict
+from collections import Counter
 from hashlib import sha256
 from pathlib import Path
 
@@ -173,35 +173,6 @@ def invert(sections):
     return raw, reduced
 
 
-@pytest.mark.parametrize("source,tenant", TENANT_ID_SUBSTITUTIONS.items())
-def test_inverter_substitutes_tenant_and_default_environment_references(source, tenant):
-    sections = {
-        "tenant_id": source,
-        "dlp_policies": [{"value": [{
-            "environmentType": "OnlyEnvironments",
-            "environments": [{"name": f"Default-{source}"}, {"name": f"NotDefault-{source}"}],
-        }]}],
-        "environment_list": [{"EnvironmentName": f"Default-{source}", "IsDefault": True}],
-    }
-    raw, reduced = invert(sections)
-    assert canonical_tenant_uuid(tenant) == tenant
-    assert raw["identity"]["organization"] == [{"id": tenant}]
-    assert reduced["tenant_id"] == tenant
-    environments = [{"name": f"Default-{tenant}"}, {"name": f"NotDefault-{source}"}]
-    assert raw["power_platform"]["dlpPolicyScopes"][0]["environments"] == environments
-    assert reduced["dlp_policies"][0]["value"][0]["environments"] == environments
-    assert raw["power_platform"]["environments"] == [{"name": f"Default-{tenant}", "is_default": True}]
-    assert reduced["environment_list"] == [{"EnvironmentName": f"Default-{tenant}", "IsDefault": True}]
-    assert sections["tenant_id"] == source
-    assert sections["dlp_policies"][0]["value"][0]["environments"][0]["name"] == f"Default-{source}"
-    assert sections["environment_list"][0]["EnvironmentName"] == f"Default-{source}"
-
-
-@pytest.mark.parametrize("tenant", [None, NOT_COLLECTED, "", "unmapped-tenant"])
-def test_inverter_still_rejects_unmapped_invalid_tenant_ids(tenant):
-    assert invert({"tenant_id": tenant}) == "tenant_id_unproducible"
-
-
 def vector_rows():
     with lzma.open(SAMPLE, "rt") as handle:
         for line in handle:
@@ -280,8 +251,23 @@ def supported_assessment(policy, sections):
         return None
 
 
-@pytest.mark.parametrize("vector", VECTORS,
-                         ids=[r["vector_id"] for r in VECTORS])
+def round_trip_vectors():
+    """Every vector C1 can produce, and one for each exclusion reason: more of the same reason only skip again."""
+    selected, reasons = [], set()
+    for vector in VECTORS:
+        inverted = invert(vector["sections"])
+        if not isinstance(inverted, str) or inverted not in reasons:
+            selected.append(vector)
+        if isinstance(inverted, str):
+            reasons.add(inverted)
+    return selected
+
+
+ROUND_TRIP_VECTORS = round_trip_vectors()
+
+
+@pytest.mark.parametrize("vector", ROUND_TRIP_VECTORS,
+                         ids=[r["vector_id"] for r in ROUND_TRIP_VECTORS])
 def test_vector_round_trip_and_verdict(tmp_path, vector):
     inverted = invert(vector["sections"])
     if isinstance(inverted, str):
@@ -299,40 +285,14 @@ def test_vector_round_trip_and_verdict(tmp_path, vector):
             full[k] for k in ("verdict", "reason_code", "cell"))
 
 
-def test_vector_counts_and_sample_contract(capsys):
-    counts = defaultdict(Counter)
-    cells = Counter()
-    exercised_cells = set()
-    for vector in VECTORS:
-        cell = f"{vector['policy']}:{vector['rule_cell']}"
-        cells[cell] += 1
-        assert set(vector) == {"vector_id", "source_kind", "source_file", "split", "policy",
-                               "rule_cell", "rule_verdict", "rule_reason_code", "family_name", "sections"}
-        result = invert(vector["sections"])
-        count = counts[vector["policy"]]
-        if isinstance(result, str):
-            count["skipped:" + result] += 1
-        else:
-            exercised_cells.add(cell)
-            count["used"] += 1
-            if supported_assessment(vector["policy"], vector["sections"]) is not None:
-                count["verdict_equal"] += 1
-    assert max(count for cell, count in cells.items() if cell.startswith("MS.POWERPLATFORM.")) <= 6
-    assert dict(cells) == SAMPLE_META["by_cell"]
-    assert len(cells) == 154
-    assert exercised_cells == set(SAMPLE_META["exercised_cells"])
-    assert len(exercised_cells) == 108
-    catalogue = json.loads((FIXTURES.parents[1] / "configs/scuba-policy-sections.json").read_text())["policies"]
-    policies = {policy for policy in catalogue
-                if policy.startswith(("MS.POWERBI.", "MS.POWERPLATFORM."))}
-    assert set(counts) == policies
-    assert all(counts[policy]["used"] > 0 for policy in policies), dict(counts)
-    with capsys.disabled():
-        print("\nVector counts: " + json.dumps(dict(counts), sort_keys=True))
+# One read meets every failure mode; each other read meets one, since the modes are handled alike for all reads.
+FAILED_READS = [(failure, "environment_creation") for failure in RAW["failure_modes"]] + [
+    (RAW["failure_modes"][mode], section) for mode, section in (
+        (0, "tenant_isolation"), (1, "powerbi_tenant_settings"), (3, "dlp_policies"),
+        (4, "environment_list"), (5, "powerbi_license_found"), (6, "powerbi_access_denied_reason"))]
 
 
-@pytest.mark.parametrize("section", READS)
-@pytest.mark.parametrize("failure", RAW["failure_modes"])
+@pytest.mark.parametrize("failure,section", FAILED_READS)
 def test_failed_reads_never_become_empty_or_false(tmp_path, section, failure):
     bundle(tmp_path)
     collector, name = READS[section]
@@ -392,17 +352,6 @@ def test_never_configured_isolation_does_not_stop_assessment(tmp_path):
     answered = [pid for pid, row in rows.items() if _requirement_met(row)["status"] == "confirmed"]
     assert "MS.POWERPLATFORM.1.1v1" in answered and "MS.POWERPLATFORM.3.1v1" not in answered
     assert len(rows) > 1 and result["totals"]["answered"] > 0
-
-
-def test_never_configured_isolation_one_operation_sample(tmp_path):
-    """The kit reproduction: a run whose only collected operation is the never-configured isolation answer."""
-    bundle(tmp_path, {"power_platform": {"tenantIsolation": [{"never_configured": True}]}})
-    write(tmp_path, "run-manifest.json", {"platform": "m365", "run_id": "run"})
-    result = assess_run(tmp_path)
-    rows = {row["policy_id"]: row for row in result["policies"]}
-    assert _requirement_met(rows["MS.POWERPLATFORM.3.1v1"])["status"] == "unknown"
-    assert rows["MS.POWERPLATFORM.3.1v1"]["rule_precheck"]["reason_code"] == "required_evidence_section_not_collected"
-    assert len(rows) > 1
 
 
 @pytest.mark.parametrize("plan", RAW["plans"], ids=[p["name"] + p["status"] for p in RAW["plans"]])

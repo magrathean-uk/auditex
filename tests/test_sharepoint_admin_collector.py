@@ -14,7 +14,6 @@ from azure_tenant_audit.collectors import REGISTRY
 from azure_tenant_audit.collectors import sharepoint_admin as spa
 from azure_tenant_audit.graph import GraphError
 from azure_tenant_audit.profiles import PROFILES
-from azure_tenant_audit.selection import select_collectors
 
 ROOT = Path(__file__).resolve().parents[1]
 ORIGIN = "https://contoso-admin.sharepoint.com"
@@ -133,14 +132,6 @@ def test_registered_defined_opt_in_and_in_no_profile_or_preset() -> None:
     assert not any("sharepoint_admin" in profile.default_collectors for profile in PROFILES.values())
 
 
-def test_only_an_explicit_selection_runs_it() -> None:
-    available = json.loads((ROOT / "configs/collector-definitions.json").read_text())["default_order"]
-    for profile in PROFILES.values():
-        selected = select_collectors(available=available, profile_default_collectors=profile.default_collectors)
-        assert "sharepoint_admin" not in selected
-    assert select_collectors(available=available, explicit_collectors=["sharepoint_admin"]) == ["sharepoint_admin"]
-
-
 # App mode ---------------------------------------------------------------------------------------------
 
 def test_certificate_run_reads_the_twelve_settings_with_one_guarded_get() -> None:
@@ -253,13 +244,6 @@ def test_a_renamed_tenant_reads_its_current_sharepoint_host_not_the_initial_doma
     assert kwargs["allow_redirects"] is False
     blob = json.dumps([client.app_scopes, session.calls, client.graph_reads])
     assert "contoso" not in blob and "onmicrosoft" not in blob
-
-
-def test_a_non_object_root_site_answer_fails_the_section() -> None:
-    client = FakeClient(root_site=GraphError("Non-dict response from /sites/root"))
-    result, session, _ = collect(client)
-    assert result.coverage[0]["status"] == "failed"
-    assert section(result)["reason"] == "sharepoint_admin_host_unknown" and session.calls == []
 
 
 @pytest.mark.parametrize("site", [

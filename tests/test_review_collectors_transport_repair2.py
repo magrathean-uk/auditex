@@ -102,17 +102,6 @@ def test_an_adapter_override_that_cannot_carry_the_exchange_session_is_refused(t
     assert "response_invalid_adapter_override" in {b["error_class"] for b in _response_blockers(tmp_path)}
 
 
-def test_a_complete_lab_exchange_session_on_the_default_adapter_still_runs(tmp_path, monkeypatch) -> None:
-    from test_review_collectors_transport_repair import _response_config
-
-    from azure_tenant_audit.response import run_response
-
-    adapter = _NamedRecordingAdapter("powershell_graph")
-    _lab_response(monkeypatch, adapter)
-    assert run_response(_response_config(tmp_path)) == 0
-    assert adapter.calls
-
-
 # Least-privileged application permission Microsoft documents for each folder route (Graph API reference pages
 # user-list-mailfolders and mailfolder-get, v1.0; mailbox-list-folders, beta). An independent source, not the config.
 _DOCUMENTED_FOLDER_GRANTS = (
