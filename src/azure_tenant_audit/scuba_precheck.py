@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+from functools import lru_cache
 from typing import Any
 
 from .collection_markers import NOT_COLLECTED
@@ -19,7 +20,9 @@ def optional_collection_entry() -> dict[str, Any]:
     return catalogue()["optional_collection"]
 
 
+@lru_cache(maxsize=1)
 def rule_catalogue() -> dict[str, Any]:
+    """The shipped rows, parsed once per process like the value-rule catalogue; every caller only reads them."""
     return json.loads(open_text_resource("configs/scuba-rule-precheck.json"))
 
 

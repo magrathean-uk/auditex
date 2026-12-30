@@ -969,13 +969,17 @@ class GuardContext:
                         pass
 
     def discover_run(self, path: str | Path, *, manifest_max_bytes: int | None = None) -> None:
-        """Bind a run containing a selected path when its private directory is identifiable."""
-        absolute = Path(self._absolute(path))
+        """Bind a run containing a selected path when its private directory is identifiable.
 
-        def optional_lstat(candidate: Path) -> os.stat_result | None:
+        This runs for every file of a run that is read, so it works on plain strings: the path is already
+        absolute and normal, and each folder above it is looked at on disk again each time.
+        """
+        absolute = self._absolute(path)
+
+        def optional_lstat(candidate: str) -> os.stat_result | None:
             failed = False
             try:
-                return candidate.lstat()
+                return os.lstat(candidate)
             except FileNotFoundError:
                 return None
             except OSError:
@@ -984,7 +988,7 @@ class GuardContext:
                 raise UnsafeRunFileError("run") from None
             return None
 
-        def private_pair_present(directory: Path) -> bool:
+        def private_pair_present(directory: str) -> bool:
             failed = False
             descriptor = None
             found = False
@@ -1006,21 +1010,27 @@ class GuardContext:
                 raise UnsafeRunFileError("run") from None
             return found
 
+        parents: list[tuple[str, bool]] = []  # each folder above the path, from the top, and whether it may be a run
+        for parent in reversed(Path(absolute).parents):
+            # A marker inside a private directory is data, never a new trust root (_eligible_run_root).
+            inside_private = bool(parents) and not parents[-1][1]
+            parents.append((str(parent), not inside_private and parent.name.casefold() != "operator-inputs"))
+        parents.reverse()
+
         nested_manifest = False
-        for parent in absolute.parents:
-            if not self._eligible_run_root(parent):
+        for parent, eligible in parents:
+            private = os.path.join(parent, "operator-inputs")
+            manifest = os.path.join(parent, "run-manifest.json")
+            if not eligible:
                 # A pair below an ineligible root cannot be verified as a run.
                 # Refuse instead of letting that unregistered pair be read.
-                nested_private = parent / "operator-inputs"
-                if optional_lstat(nested_private) is not None and private_pair_present(nested_private):
+                if optional_lstat(private) is not None and private_pair_present(private):
                     raise UnsafeRunFileError("run") from None
                 # A marker here is not a root. It only distinguishes an unrelated
                 # tree below an empty, unmanifested operator-inputs directory.
-                if optional_lstat(parent / "run-manifest.json") is not None:
+                if optional_lstat(manifest) is not None:
                     nested_manifest = True
                 continue
-            private = parent / "operator-inputs"
-            manifest = parent / "run-manifest.json"
             private_info = optional_lstat(private)
             if private_info is None:
                 if optional_lstat(manifest) is not None:
@@ -1033,7 +1043,7 @@ class GuardContext:
                     continue
                 # The filesystem can resolve a case or Unicode variant to the
                 # same directory even when the path spellings are unequal.
-                for ancestor in absolute.parents:
+                for ancestor, _ in parents:
                     if ancestor == parent:
                         break
                     info = optional_lstat(ancestor)
