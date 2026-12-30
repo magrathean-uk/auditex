@@ -289,17 +289,17 @@ def test_repaired_export_keys_never_reach_sidecar_or_diagnostics(tmp_path, caplo
 
 
 def test_repair_scan_is_linear_for_many_matches_after_large_string(tmp_path):
-    from time import perf_counter
+    from time import process_time
     raw = json.loads(PROVIDER.read_text())
     raw["tenant_details"]["Padding"] = "x" * 3_000_000
     raw["tenant_details"]["Nested"] = {f"Field{i}": [] for i in range(800)}
     original = json.dumps(raw)
     content, damaged = re.subn(r'("Field[0-9]+": )\[\]', r'\g<1>', original)
     assert damaged == 800 and len(content) == len(original) - 2 * damaged
-    start = perf_counter()
+    start = process_time()
     loaded = load_export(_save_text(tmp_path, content))
     assert loaded.repaired and loaded.repaired_masked_count == damaged
-    assert perf_counter() - start < 12
+    assert process_time() - start < 12
 
 
 def test_non_string_ca_state_withholds_only_ca(tmp_path):

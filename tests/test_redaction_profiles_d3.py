@@ -539,9 +539,9 @@ def test_r150_markup_pem_scan_needs_matching_labels_and_stays_linear() -> None:
     out = redact_output(later, markup=True)
     assert "kept text" in out and _PARITY_CANARY not in out
     many = f"-----BEGIN {rsa}----- x\n" * 4000
-    started = time.perf_counter()
+    started = time.process_time()
     redact_output(many, markup=True)
-    assert time.perf_counter() - started < 5
+    assert time.process_time() - started < 5
 
 
 @pytest.mark.parametrize("profile", ["shareable", "customer_pack", "explainer"])

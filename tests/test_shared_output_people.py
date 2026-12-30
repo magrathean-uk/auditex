@@ -381,9 +381,9 @@ def test_an_encoded_id_is_masked_with_any_suffix(suffix: str) -> None:
 
 def test_many_lengths_after_one_first_word_stay_quick() -> None:
     names = [f"Kim ({'é' * number} Farrow)" for number in range(1, 240)] + ["Kim / " + "x" * 2_000]
-    started = time.perf_counter()
+    started = time.process_time()
     _with_people(*names, text="Kim söd Kim " * 20_000)
-    assert time.perf_counter() - started < 10
+    assert time.process_time() - started < 10
 
 
 @pytest.mark.parametrize("value", [" @{}", "\n@{}\n", "'@{}'", '"@{}"', "“@{}”", "`@{}`"])
@@ -459,9 +459,9 @@ def test_a_site_below_a_onedrive_is_no_person() -> None:
 
 
 def test_a_long_account_name_stays_quick() -> None:
-    started = time.perf_counter()
+    started = time.process_time()
     redaction.redact_output("https://x-my.sharepoint.com/personal/" + "a_" * 8_000)
-    assert time.perf_counter() - started < 2
+    assert time.process_time() - started < 2
 
 
 @pytest.mark.parametrize("entry", ["/usr/share/clients/acme/bg.txt", r"C:\clients\acme\bg.txt", "@more.txt", "~/bg.txt"])

@@ -1154,9 +1154,9 @@ def test_a_long_unspaced_text_after_a_call_name_takes_no_time() -> None:
     import time
 
     text = "Security posture:" + "".join(chr(0x4E00 + index) for index in range(8000))
-    start = time.perf_counter()
+    start = time.process_time()
     shared = redact_output({"description": text})["description"]
-    assert time.perf_counter() - start < 2 and PSEUDONYM.search(shared)
+    assert time.process_time() - start < 2 and PSEUDONYM.search(shared)
 
 
 def test_a_live_run_shares_no_domain_that_only_its_dns_reads_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

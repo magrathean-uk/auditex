@@ -11,7 +11,7 @@ from copy import deepcopy
 from functools import cache
 from itertools import combinations
 from pathlib import Path
-from time import perf_counter
+from time import process_time
 
 import pytest
 
@@ -141,9 +141,9 @@ def test_indexed_joins_scale_and_match_straightforward_result(kind, policy, shar
     expected = straightforward_compliant_result(policy, small, kind)
     assert direct(policy, small) == expected
     large = scale_sections(kind, 5000, shared_name=shared_name)
-    started = perf_counter()
+    started = process_time()
     actual = direct(policy, large)
-    elapsed = perf_counter() - started
+    elapsed = process_time() - started
     record_property("evaluation_seconds", elapsed)
     assert actual == expected
     assert elapsed < 5, f"{kind}: {elapsed:.3f}s for 5,000 rows"

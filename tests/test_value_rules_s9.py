@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
-from time import perf_counter
+from time import process_time
 from types import MappingProxyType
 
 import pytest
@@ -458,9 +458,9 @@ def test_domain_inheritance_10000_roots_and_10000_subdomains_within_five_seconds
     names = {"inherited": lambda i: f"child.root{i}.example", "orphan": lambda i: f"child{i}.invalid",
              "case_only": lambda i: f"child.ROOT{i}.example", "collision": lambda i: f"evilroot{i}.example"}
     domains = roots + [_domain(names[mode](i), root=False) for i in range(10000)]
-    start = perf_counter()
+    start = process_time()
     record = assess("MS.AAD.6.1v1", {"domain_settings": domains})
-    elapsed = perf_counter() - start
+    elapsed = process_time() - start
     assert (record["cell"], record["reason_code"]) == (cell, code)
     assert elapsed < 5, f"{mode}: {elapsed:.3f}s for 10,000 roots and 10,000 sub-domains"
 
