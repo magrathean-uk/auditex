@@ -1078,6 +1078,39 @@ def test_scubaresults_other_labels_and_testresults_criticalities():
     assert reasons == {ids[2]: "not_implemented", ids[3]: "third_party"}
 
 
+def test_warning_and_na_switches_are_independent_and_keep_ledger_failures():
+    raw = json.loads(PROVIDER.read_text())
+    rows = json.loads((FIXTURES / "mocktenant-testresults.json").read_text())
+    default, _, _ = build_baseline(rows, raw, kind="testresults")
+    for changed_key in ("Warning", "N/A"):
+        replacement = "not_assessed" if changed_key == "Warning" else "fail"
+        changed, reasons, _ = build_baseline(rows, raw, kind="testresults",
+                                             verdict_map={**VERDICT_MAP, changed_key: replacement})
+        assert {pid for pid in changed if changed[pid] != default[pid]} == (
+            {"MS.AAD.7.3v1"} if changed_key == "Warning" else {"MS.AAD.7.4v1", "MS.AAD.1.1v1"})
+        assert all(reason in NOT_ASSESSED_REASONS for reason in reasons.values())
+        raw_failed = deepcopy(raw)
+        raw_failed.pop("aad_successful_commands")
+        failed, failed_reasons, _ = build_baseline(rows, raw_failed, kind="testresults",
+                                                  verdict_map={**VERDICT_MAP, changed_key: replacement})
+        assert set(failed.values()) == {"not_assessed"}
+        assert set(failed_reasons.values()) == {"ledger_unavailable"}
+    wrapper = json.loads(RESULTS.read_text())["Results"]
+    default_scuba, _, _ = build_baseline(wrapper, raw, kind="scubaresults")
+    for changed_key, expected in (("Warning", {"MS.AAD.7.3v1"}),
+                                  ("N/A", {"MS.AAD.7.4v1"})):
+        replacement = "not_assessed" if changed_key == "Warning" else "fail"
+        changed, _, _ = build_baseline(wrapper, raw, kind="scubaresults",
+                                       verdict_map={**VERDICT_MAP, changed_key: replacement})
+        assert {pid for pid in changed if changed[pid] != default_scuba[pid]} == expected
+        raw_failed = deepcopy(raw)
+        raw_failed.pop("aad_successful_commands")
+        failed, failed_reasons, _ = build_baseline(wrapper, raw_failed, kind="scubaresults",
+                                                  verdict_map={**VERDICT_MAP, changed_key: replacement})
+        assert set(failed.values()) == {"not_assessed"}
+        assert set(failed_reasons.values()) == {"ledger_unavailable"}
+
+
 def test_hostile_report_uuid_never_becomes_run_id(tmp_path):
     raw = json.loads(PROVIDER.read_text())
     raw["report_uuid"] = SENTINEL

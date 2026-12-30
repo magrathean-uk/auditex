@@ -248,6 +248,30 @@ def test_build_findings_uses_registry_metadata_for_templates_and_framework_mappi
     assert finding["framework_mappings"]["dora"] == ["Article 9(2)"]
 
 
+def test_build_findings_keeps_python_fallback_when_registry_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(findings_module, "_FINDING_TEMPLATE_REGISTRY", {})
+    monkeypatch.setattr(findings_module, "_CONTROL_MAPPING_REGISTRY", {})
+
+    findings = build_findings(
+        [
+            {
+                "collector": "security",
+                "item": "securityAlerts",
+                "status": "failed",
+                "error_class": "insufficient_permissions",
+                "error": "Forbidden",
+            }
+        ]
+    )
+
+    finding = findings[0]
+    assert finding["description"] == "Auditex could not read the requested Microsoft 365 surface with the supplied identity."
+    assert finding["impact"] == "The report has a confirmed evidence gap for this area, so the related control cannot be asserted from this run."
+    assert finding["remediation"] == "Rerun with the minimum read permission required for the blocked surface, or exclude that surface from the agreed scope."
+    assert finding["references"] == ["Microsoft Graph permission review", "Auditex collector permission matrix"]
+    assert "framework_mappings" not in finding
+
+
 def test_finding_schema_framework_mappings_match_contract_keys() -> None:
     import jsonschema
 
@@ -303,6 +327,162 @@ def test_build_report_pack_excludes_accepted_findings_from_action_plan() -> None
     assert report["summary"]["open_count"] == 1
     assert len(report["action_plan"]) == 1
     assert report["action_plan"][0]["rule_id"] == "sharepoint.broad_link"
+
+
+def test_build_findings_promotes_normalized_workload_risks() -> None:
+    normalized = {
+        "sharepoint_sharing_findings": {
+            "records": [
+                {
+                    "id": "site-1:perm-1:sharing",
+                    "site_id": "site-1",
+                    "site_name": "Executive",
+                    "link_scope": "anonymous",
+                    "severity": "high",
+                }
+            ]
+        },
+        "sharepoint_site_posture_objects": {
+            "records": [
+                {
+                    "id": "site-1",
+                    "site_name": "Executive",
+                    "site_kind": "personal",
+                    "sharing_capability": "externalUserAndGuestSharing",
+                    "permission_count": 1,
+                    "principal_count": 1,
+                    "anonymous_link_count": 1,
+                    "ownership_state": "weak",
+                }
+            ]
+        },
+        "sharepoint_permission_edges": {
+            "records": [
+                {
+                    "id": "site-1:perm-2:external-user",
+                    "site_id": "site-1",
+                    "site_name": "Executive",
+                    "permission_id": "perm-2",
+                    "target_type": "user",
+                    "target_id": "external-user",
+                    "target_name": "consultant@external.test",
+                    "roles": ["write"],
+                },
+                {
+                    "id": "site-1:perm-3:internal-user",
+                    "site_id": "site-1",
+                    "site_name": "Executive",
+                    "permission_id": "perm-3",
+                    "target_type": "user",
+                    "target_id": "internal-user",
+                    "target_name": "alice@contoso.com",
+                    "roles": ["read"],
+                },
+            ]
+        },
+        "application_consents": {
+            "records": [
+                {
+                    "id": "grant-1",
+                    "service_principal_name": "Contoso App",
+                    "scope": "Directory.Read.All Mail.Read",
+                    "owner_count": 0,
+                }
+            ]
+        },
+        "exchange_policy_objects": {
+            "records": [
+                {
+                    "id": "forwarding-user-1",
+                    "source_name": "mailboxForwarding",
+                    "display_name": "Alice Example",
+                    "forwarding_smtp_address": "external@example.net",
+                }
+            ]
+        },
+        "teams_policy_objects": {
+            "records": [
+                {
+                    "id": "teams-federation-1",
+                    "source_name": "tenantFederationConfiguration",
+                    "policy_name": "Global",
+                    "allow_public_users": True,
+                    "allow_federated_users": True,
+                    "allowed_domains_state": "open",
+                }
+            ]
+        },
+        "service_health_objects": {
+            "records": [
+                {
+                    "id": "issue-1",
+                    "source_name": "serviceIssues",
+                    "service": "Exchange Online",
+                    "title": "Mail delivery delay",
+                    "status": "serviceDegradation",
+                }
+            ]
+        },
+        "external_identity_objects": {
+            "records": [
+                {
+                    "id": "authz-1",
+                    "source_name": "authorizationPolicy",
+                    "allow_invites_from": "everyone",
+                }
+            ]
+        },
+        "consent_policy_objects": {
+            "records": [
+                {
+                    "id": "consent-1",
+                    "source_name": "adminConsentRequestPolicy",
+                    "is_enabled": False,
+                }
+            ]
+        },
+        "onedrive_posture_objects": {
+            "records": [
+                {
+                    "id": "od-1",
+                    "site_name": "Alice OneDrive",
+                    "site_kind": "personal",
+                    "sharing_capability": "externalUserAndGuestSharing",
+                },
+                {
+                    "id": "team-1",
+                    "site_name": "Team Site",
+                    "site_kind": "team",
+                    "sharing_capability": "externalUserAndGuestSharing",
+                },
+            ]
+        },
+        "domain_hybrid_objects": {
+            "records": [
+                {
+                    "id": "contoso.com",
+                    "source_name": "domains",
+                    "is_verified": True,
+                }
+            ]
+        },
+        "snapshot": {"tenant_name": "acme", "run_id": "run-1", "object_counts": {}},
+    }
+
+    findings = build_findings([], normalized_snapshot=normalized)
+    ids = {item["id"] for item in findings}
+
+    assert "sharepoint:site-1:perm-1:sharing" in ids
+    assert "sharepoint_permission:site-1:perm-2:external-user:external_principal" in ids
+    assert "sharepoint_site_posture:site-1:weak_ownership" in ids
+    assert "onedrive_posture:tenant:external_sharing_enabled" in ids
+    assert "onedrive_posture:od-1:external_sharing_enabled" not in ids, "one finding for the tenant, not one per site"
+    assert "app_consent:grant-1:high_privilege" in ids
+    assert "exchange:forwarding-user-1:mailbox_forwarding" in ids
+    assert "teams_policy:teams-federation-1:external_federation_open" in ids
+    assert "service_health:issue-1:active_service_issue" in ids
+    assert "external_identity:authz-1:broad_guest_invite_policy" in ids
+    assert "consent_policy:consent-1:admin_consent_workflow_disabled" in ids
 
 
 def test_build_findings_makes_conditional_access_ids_unique() -> None:

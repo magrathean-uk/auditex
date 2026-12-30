@@ -134,6 +134,15 @@ def test_a_replayed_purview_skip_is_not_a_complete_read() -> None:
     assert replay_collector_status(replay_coverage_rows("purview", payload)) == "partial"
 
 
+def test_include_exchange_is_refused_by_name(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["--tenant-name", "acme", "--collectors", "identity", "--include-exchange"])
+
+    assert stopped.value.code == 2
+    message = capsys.readouterr().err
+    assert "--include-exchange was removed" in message and "exchange_policy" in message
+
+
 # ---- surfaces and readiness -------------------------------------------------------------------------------------------
 
 

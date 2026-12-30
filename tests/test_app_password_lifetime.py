@@ -83,6 +83,7 @@ def _keys(*rows: dict[str, Any]) -> dict[str, Any]:
 
 # name: (default policy, custom policy, its apps) -> status of the control, verdict of assess
 CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
+    "cap of 90 days": (_policy([_entry(days="P90D")]), None, (), "pass", "met"),
     "cap of 180 days": (_policy([_entry()]), None, (), "pass", "met"),
     "cap of 182 days": (_policy([_entry(days="P182D")]), None, (), "fail", "not_met"),
     "cap of 365 days": (_policy([_entry(days="P365D")]), None, (), "fail", "not_met"),

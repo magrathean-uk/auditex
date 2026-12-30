@@ -17,12 +17,15 @@ from azure_tenant_audit import baselines
 from azure_tenant_audit.adapters.powershell_graph import PowerShellGraphAdapter
 from azure_tenant_audit.api_inventory import observe_audit_events
 from azure_tenant_audit.collection_gaps import SAMPLE_JUDGED_RULES
+from azure_tenant_audit.collectors import power_platform as power_platform_module
 from azure_tenant_audit.collectors.dns_posture import DnsPostureCollector
 from azure_tenant_audit.collectors.identity_protection import (
     IdentityProtectionCollector,
 )
+from azure_tenant_audit.collectors.power_platform import PowerPlatformCollector
 from azure_tenant_audit.contracts import build_validation_report
 from azure_tenant_audit.dns_lookup import DohClient, collect_domain_posture
+from azure_tenant_audit.power_platform import PowerPlatformError
 
 # ---- 13. DNS edge cases ------------------------------------------------------------------------------------------
 
@@ -230,8 +233,86 @@ def test_a_risky_users_link_that_cannot_be_followed_is_recorded_as_not_followed(
     assert result.status == "partial"
 
 
+class _PowerPlatform:
+    token = "t"
+
+    def __init__(self, pages: dict[str, dict[str, Any] | Exception]) -> None:
+        self.pages = pages
+        self.paths: list[str] = []
+
+    def get(self, path: str, *, api_version: str | None = None) -> Any:
+        self.paths.append(path)
+        page = self.pages.get(path, {})
+        if isinstance(page, Exception):
+            raise page
+        return page
+
+    def request(self, method: str, path: str) -> Any:
+        assert method == "GET"
+        return self.get(path)
+
+
 ENVIRONMENTS = "/providers/Microsoft.BusinessAppPlatform/scopes/admin/environments?api-version=2023-06-01"
 POLICIES = "/providers/PowerPlatform.Governance/v2/policies?api-version=2020-10-01"
+NEXT_ENVIRONMENTS = "https://api.bap.microsoft.com/environments?page=2"
+
+
+def _environment(index: int) -> dict[str, Any]:
+    return {"id": f"e{index}", "name": f"e{index}", "properties": {"displayName": f"Env {index}"}}
+
+
+def _power_platform_run(client: _PowerPlatform) -> Any:
+    return PowerPlatformCollector().run({"power_platform_client": client, "audit_logger": None})
+
+
+def test_power_platform_lists_follow_their_next_link() -> None:
+    client = _PowerPlatform(
+        {
+            ENVIRONMENTS: {"value": [_environment(0), _environment(1)], "nextLink": NEXT_ENVIRONMENTS},
+            NEXT_ENVIRONMENTS: {"value": [_environment(2)]},
+            POLICIES: {"value": []},
+        }
+    )
+
+    result = _power_platform_run(client)
+
+    assert [row["id"] for row in result.payload["environments"]["value"]] == ["e0", "e1", "e2"]
+    rows = {row["name"]: row for row in result.coverage}
+    assert rows["environments"]["status"] == "ok" and rows["environments"]["item_count"] == 3
+    assert not rows["environments"].get("collection_truncated") and "collection_truncated" not in result.payload["environments"]
+    assert client.paths[:2] == [ENVIRONMENTS, NEXT_ENVIRONMENTS]
+
+
+def test_a_power_platform_page_that_fails_leaves_a_marked_cut_list() -> None:
+    client = _PowerPlatform(
+        {
+            ENVIRONMENTS: {"value": [_environment(0)], "nextLink": NEXT_ENVIRONMENTS},
+            NEXT_ENVIRONMENTS: PowerPlatformError("power platform request denied: 403", status=403, request=NEXT_ENVIRONMENTS),
+            POLICIES: {"value": []},
+        }
+    )
+
+    result = _power_platform_run(client)
+
+    row = next(item for item in result.coverage if item["name"] == "environments")
+    assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("failed", True, "pagination_failed")
+    assert result.payload["environments"]["collection_truncated"] is True
+    assert [item["id"] for item in result.payload["environments"]["value"]] == ["e0"]
+    assert result.status == "partial"
+
+
+def test_a_power_platform_list_longer_than_the_page_bound_is_a_marked_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(power_platform_module, "MAX_LIST_PAGES", 2)
+    pages: dict[str, dict[str, Any] | Exception] = {
+        POLICIES: {"value": [], "nextLink": "https://api.bap.microsoft.com/p?page=2"},
+        "https://api.bap.microsoft.com/p?page=2": {"value": [], "nextLink": "https://api.bap.microsoft.com/p?page=3"},
+        "https://api.bap.microsoft.com/p?page=3": {"value": []},
+    }
+
+    result = _power_platform_run(_PowerPlatform(pages))
+
+    row = next(item for item in result.coverage if item["name"] == "dlpPolicies")
+    assert (row["status"], row["collection_truncated"], row["truncation_reason"]) == ("partial", True, "pagination_not_followed")
 # ---- 17. the API ledger ------------------------------------------------------------------------------------------
 
 

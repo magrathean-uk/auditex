@@ -63,6 +63,32 @@ def _answer(policy_id: str, sections: dict) -> tuple[str, str]:
     return record["verdict"], record["cell"]
 
 
+def test_address_list_index_keeps_exact_ids_and_validates_each_collection_once(monkeypatch):
+    from azure_tenant_audit.value_rules.gws import lists
+    from azure_tenant_audit.value_rules.gws.reduce import Units
+
+    def address(name):
+        return {"id": name, "entry_count": 1, "domain_entry_count": 1}
+
+    top = "ou:root"
+    values = {top: {
+        "gmail_email_address_lists": {"emailAddressList": [address("one"), address("one"), address(48), address(" 48")]},
+        "gmail_rule_states": {"ruleStates": [{"ruleId": name, "enabled": True} for name in ("one", 48)]},
+    }}
+    original = lists._id_index
+    indexed = []
+
+    def index(value, rows, key):
+        indexed.append(rows)
+        return original(value, rows, key)
+
+    monkeypatch.setattr(lists, "_id_index", index)
+    lookup = lists._domain_list_lookup(Units(top, True, values, {}))
+    assert lookup("one") is lookup("one") is True
+    assert lookup(48) is lookup("48") is lookup("missing") is lookup(True) is None
+    assert indexed == ["emailAddressList", "ruleStates"]
+
+
 def test_rows_name_the_kind_and_check():
     assert {pid: (row["kind"], row["sections"], row["params"]["check"])
             for pid, row in catalogue()["policies"].items() if row["kind"] == "gws_list_settings"} == {

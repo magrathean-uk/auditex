@@ -232,6 +232,32 @@ def test_misspelled_sensitive_user_option_does_not_disclose_path(tmp_path, capsy
 
 
 @pytest.mark.parametrize("entrypoint", ["engine", "guided"])
+@pytest.mark.parametrize("equals", [False, True])
+@pytest.mark.parametrize("placement", ["after-option", "after-double-dash", "repeated"])
+def test_rejected_sensitive_user_path_is_hidden_in_any_position(tmp_path, capsys, entrypoint, equals, placement):
+    from auditex.cli import main as product_main
+
+    path = tmp_path / "confidential user path.json"
+    extra = [f"--sensitive-usres={path}"] if equals else ["--sensitive-usres", str(path)]
+    prefixes = {
+        "after-option": ["--tenant-name", "constructed"],
+        "after-double-dash": ["--"],
+        "repeated": ["--sensitive-users", "constructed"],
+    }
+    argv = [*prefixes[placement], *extra]
+    command = cli.main if entrypoint == "engine" else product_main
+    if entrypoint == "guided":
+        argv = ["guided-run", *argv]
+    with pytest.raises(SystemExit) as caught:
+        command(argv)
+    assert caught.value.code == 2
+    diagnostic = capsys.readouterr().err
+    assert "error: invalid arguments" in diagnostic
+    assert str(path) not in diagnostic
+    assert path.name not in diagnostic
+
+
+@pytest.mark.parametrize("entrypoint", ["engine", "guided"])
 def test_short_sensitive_value_does_not_corrupt_parser_diagnostics(capsys, entrypoint):
     from auditex.cli import main as product_main
 

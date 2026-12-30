@@ -625,6 +625,18 @@ def test_an_alias_flag_contradicting_the_directory_is_unusable(bundle: Path) -> 
     assert project_gws_run(bundle)["gws_dns"]["domains"][1]["alias"] is None
 
 
+@pytest.mark.parametrize("read_state", [False, True])
+def test_a_partial_posture_read_is_incomplete(bundle: Path, read_state) -> None:
+    domains = [good_domain(), good_domain("example.net", alias=True)]
+    dns_only(bundle, *domains, *([state("google_dns_posture", 2)] if read_state else []))
+    raw = load(bundle, "raw/google_dns_posture.json")
+    raw["domainPosture"].update(partial=True, error_class="denied")
+    write(bundle, "raw/google_dns_posture.json", raw)
+    projection = project_gws_run(bundle)
+    assert projection["gws_dns"]["complete"] is False
+    assert verdict(projection, "GWS.GMAIL.3.1v1") == ("not_assessed", "data_unavailable_dns_read_incomplete")
+
+
 # --- M1: attributed failures weaken only what they name -----------------------------------------------------------
 
 
@@ -1328,6 +1340,15 @@ def test_a_blank_admin_id_proves_no_count(bundle: Path) -> None:
     assert verdict(projection, "GWS.COMMONCONTROLS.6.2v1") == ("not_assessed", "data_unavailable_user_read_incomplete")
 
 
+def test_a_delete_with_a_value_is_ambiguous(bundle: Path) -> None:
+    chat_delete(bundle)
+    assert verdict(project_gws_run(bundle), "GWS.CHAT.5.2v1") == ("not_met", "unit_violates")
+    chat_delete(bundle, new_value={"invalid": True})
+    projection = project_gws_run(bundle)
+    assert projection["gws_setting_events"]["events"][0]["unit"] is None
+    assert verdict(projection, "GWS.CHAT.5.2v1") == ("not_assessed", "data_unavailable_event_read_incomplete")
+
+
 # B4: memberships and role joins must reconcile, not merely be present.
 
 # B5: a delete that carries a value is malformed, never a delete the kind can rank.
@@ -1642,13 +1663,13 @@ def test_policy_attribution_requires_agreement_at_each_source(bundle: Path, faul
 
 # Each tuple identifies a required field in the fixture whose evidence reaches the rule. Optional fields with a
 # defined absence (e.g. the value on a delete and the parent of the root) have separate cases.
-# Each field is tried absent and with a wrong type; the last column names the other replacements that it needs.
+# Each field is tried absent, null and with a wrong type; the last column names the other replacements that it needs.
 REQUIRED_FIELDS = [
     ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "orgUnitId"), "blank"),
     ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "orgUnitPath"), "blank"),
     ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "parentOrgUnitPath"), "blank"),
     ("2sv", "gws_tenant", "raw/google_directory.json", ("orgUnits", "value", 1, "parentOrgUnitId"), "blank"),
-    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "parent_id"), "null blank"),
+    ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "parent_id"), "blank"),
     ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 0, "is_root"), ""),
     ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 2, "root_id_known"), ""),
     ("2sv", "gws_tenant", "normalized/google_org_units.json", ("records", 2, "malformed_count"), "blank"),
@@ -1656,51 +1677,51 @@ REQUIRED_FIELDS = [
      ("policySettings", "value", 0, "policyQuery", "orgUnit"), "blank"),
     ("2sv", "gws_policies", "raw/google_policies.json", ("policySettings", "value", 0, "setting", "type"), "blank"),
     ("2sv", "gws_policies", "raw/google_policies.json",
-     ("policySettings", "value", 0, "setting", "value"), "null malformed"),
+     ("policySettings", "value", 0, "setting", "value"), "malformed"),
     ("2sv", "gws_policies", "normalized/google_policy_settings.json", ("records", 0, "sort_order"), "blank"),
     ("2sv", "gws_policies", "normalized/google_policy_settings.json",
-     ("records", 1, "value", "enforcedFrom"), "null blank"),
+     ("records", 1, "value", "enforcedFrom"), "blank"),
     ("2sv", "gws_policies", "normalized/google_policy_settings.json",
-     ("records", 2, "unusable_sections"), "null blank malformed"),
+     ("records", 2, "unusable_sections"), "blank malformed"),
     ("2sv", "gws_policies", "normalized/google_policy_settings.json",
-     ("records", 2, "unusable_scopes"), "null blank malformed"),
+     ("records", 2, "unusable_scopes"), "blank malformed"),
     ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "window_start"), "blank"),
     ("delete", "gws_setting_events", "raw/google_setting_events.json", ("settingEvents", "window_end"), "blank"),
     ("delete", "gws_setting_events", "raw/google_setting_events.json",
      ("settingEvents", "value", 0, "event_time"), "blank"),
     ("delete", "gws_setting_events", "raw/google_setting_events.json",
      ("settingEvents", "value", 0, "events", 0, "name"), "blank"),
-    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "setting"), "null blank"),
-    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "org_unit"), "null blank"),
+    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "setting"), "blank"),
+    ("delete", "gws_setting_events", "normalized/google_setting_events.json", ("records", 0, "org_unit"), "blank"),
     ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domains", "value", 0, "verified"), ""),
     ("dns_fail", "gws_dns", "raw/google_dns_posture.json", ("domainPosture", "value", 0, "domain"), "blank"),
     ("dns_fail", "gws_dns", "raw/google_dns_posture.json",
-     ("domainPosture", "value", 0, "spf", "records"), "null blank malformed"),
-    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "query_name"), "null blank"),
-    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "inherited"), "null"),
+     ("domainPosture", "value", 0, "spf", "records"), "blank malformed"),
+    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "query_name"), "blank"),
+    ("dns_fail", "gws_dns", "normalized/google_dns_posture.json", ("records", 0, "dmarc", "inherited"), ""),
     ("dns_fail", "gws_dns", "normalized/google_dns_posture.json",
-     ("records", 0, "dkim", "selectors", "selector1"), "null blank malformed"),
+     ("records", 0, "dkim", "selectors", "selector1"), "blank malformed"),
     ("dns_fail", "gws_dns", "normalized/google_domains.json", ("records", 0, "domain_kind"), "blank"),
     ("count", "gws_admins", "raw/google_directory.json", ("users", "value", 1, "isAdmin"), ""),
     ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "is_admin"), ""),
     ("count", "gws_admins", "normalized/google_users.json", ("records", 1, "kind"), "blank"),
-    ("roles", "privileged", "raw/google_directory.json", ("users", "value", 4, "orgUnitPath"), "null blank"),
-    ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges"), "null malformed"),
+    ("roles", "privileged", "raw/google_directory.json", ("users", "value", 4, "orgUnitPath"), "blank"),
+    ("roles", "privileged", "raw/google_directory.json", ("roles", "value", 3, "rolePrivileges"), "malformed"),
     ("roles", "privileged", "raw/google_directory.json",
      ("roles", "value", 3, "rolePrivileges", 0, "privilegeName"), "blank"),
     ("roles", "privileged", "normalized/google_users.json", ("records", 4, "org_unit_path"), "blank"),
     ("groups", "memberships_complete", "raw/google_directory.json",
      ("groupMembers", "value", 0, "groupEmail"), "blank"),
-    ("groups", "memberships_complete", "raw/google_directory.json", ("groupMembers", "value", 0, "id"), "null blank"),
+    ("groups", "memberships_complete", "raw/google_directory.json", ("groupMembers", "value", 0, "id"), "blank"),
     ("groups", "memberships_complete", "raw/google_directory.json",
-     ("groupMembers", "value", 0, "email"), "null blank"),
-    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "id"), "null blank"),
-    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "email"), "null blank"),
+     ("groupMembers", "value", 0, "email"), "blank"),
+    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "id"), "blank"),
+    ("groups", "memberships_complete", "normalized/google_group_members.json", ("records", 0, "email"), "blank"),
     ("sso", "gws_sso", "raw/google_sso_assignments.json",
-     ("inboundSsoAssignments", "value", 0, "targetOrgUnit"), "null blank"),
+     ("inboundSsoAssignments", "value", 0, "targetOrgUnit"), "blank"),
     ("sso", "gws_sso", "raw/google_sso_assignments.json",
-     ("inboundSsoAssignments", "value", 0, "ssoMode"), "null blank"),
-    ("sso", "gws_sso", "normalized/google_sso_assignments.json", ("records", 0, "target_org_unit"), "null blank"),
+     ("inboundSsoAssignments", "value", 0, "ssoMode"), "blank"),
+    ("sso", "gws_sso", "normalized/google_sso_assignments.json", ("records", 0, "target_org_unit"), "blank"),
 ]
 
 
@@ -1735,7 +1756,7 @@ def test_an_unprovable_delegated_flag_keeps_a_proven_external_sso_admin(bundle: 
     pytest.param(base, proof, source, path, REPLACEMENTS[name],
                  id=f"{name}-" + "/".join(map(str, (source.split("/")[-1], *path))))
     for base, proof, source, path, others in REQUIRED_FIELDS
-    for name in ("absent", "wrong-type", *others.split())
+    for name in ("absent", "null", "wrong-type", *others.split())
 ])
 def test_required_field_matrix(bundle: Path, base, proof, source, path, replacement) -> None:
     setup, policy, expected = BASES[base]

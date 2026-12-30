@@ -14,6 +14,7 @@ from azure_tenant_audit.exposure_lookup import (
     RequestsHttpsFetcher,
     fetch_mta_sts_policy,
     fetch_tenant_discovery,
+    parse_mta_sts_policy,
     parse_openid_configuration,
     summarize_public_footprint,
 )
@@ -71,6 +72,22 @@ def test_parse_tls_rpt_and_posture_query() -> None:
     assert posture["tls_rpt"]["present"] is True
     assert ("_smtp._tls.contoso.com", "TXT") in resolver.queries
     assert collect_domain_posture("other.example", _Resolver({}))["tls_rpt"]["present"] is False
+
+
+def test_parse_mta_sts_policy_modes() -> None:
+    policy = parse_mta_sts_policy(
+        "version: STSv1\nmode: enforce\nmx: *.mail.protection.outlook.com\nmax_age: 604800\n"
+    )
+    assert policy == {
+        "version": "STSv1",
+        "mode": "enforce",
+        "mode_valid": True,
+        "mx": ["*.mail.protection.outlook.com"],
+        "max_age": 604800,
+    }
+    assert parse_mta_sts_policy("version: STSv1\nmode: testing\n")["mode"] == "testing"
+    assert parse_mta_sts_policy("<html>not a policy</html>") is None
+    assert parse_mta_sts_policy("") is None
 
 
 def test_fetch_mta_sts_policy_statuses() -> None:

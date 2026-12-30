@@ -964,6 +964,19 @@ def test_accounts_named_like_product_files_do_not_break_a_pack(tmp_path: Path) -
     assert (pack / "source-artifacts" / "bundle-hashes.json").read_bytes() == (run_dir / "bundle-hashes.json").read_bytes()
 
 
+def test_a_pack_that_could_not_carry_its_hash_manifest_is_refused_before_anything_is_written(tmp_path: Path) -> None:
+    from gate_support import offline_run
+
+    run_dir = offline_run(tmp_path)
+    (run_dir / "chunks").mkdir(exist_ok=True)
+    (run_dir / "chunks" / "case-priya-kovalenko.json").write_text("{}", encoding="utf-8")
+    _with_people(run_dir, "Priya Kovalenko")
+
+    with pytest.raises(BundleIntegrityError, match="masked for a customer"):
+        write_enterprise_handoff_pack(run_dir, tmp_path / "pack")
+    assert not (tmp_path / "pack").exists()
+
+
 def test_verify_pack_reports_a_waiver_that_expired_after_the_pack_was_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

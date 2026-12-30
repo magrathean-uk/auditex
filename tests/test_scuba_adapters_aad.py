@@ -368,6 +368,29 @@ def test_absence_null_and_minimisation(run):
     assert result["app_management_policies"][0]["Restrictions"]["PasswordCredentials"][0]["AppliesTo"] == [{"Id": "app1"}]
 
 
+def test_restriction_scope_keeps_entries_and_targets_as_independent_copies(monkeypatch):
+    entry = {"state": "enabled", "maxLifetime": {"days": [30]}}
+    scope = {"passwordCredentials": [entry, entry], "keyCredentials": None}
+    targets = [{"id": "synthetic-app"}]
+    expected = {"State": "enabled", "MaxLifetime": {"Days": [30]}, "AppliesTo": [{"Id": "synthetic-app"}]}
+    convert = aad._pascal
+
+    def without_scope_pass(value):
+        if isinstance(value, dict):
+            assert {"passwordCredentials", "keyCredentials"}.isdisjoint(value)
+        return convert(value)
+
+    monkeypatch.setattr(aad, "_pascal", without_scope_pass)
+    result = aad._scope(scope, targets)
+    assert result == {"PasswordCredentials": [expected, expected], "KeyCredentials": None}
+    first, second = result["PasswordCredentials"]
+    first["MaxLifetime"]["Days"].append(7)
+    first["AppliesTo"][0]["Id"] = "changed"
+    assert second == expected
+    assert entry == {"state": "enabled", "maxLifetime": {"days": [30]}}
+    assert targets == [{"id": "synthetic-app"}]
+
+
 @pytest.mark.parametrize("bad", ["missing", "truncated", "duplicate", "null", "no_policy_row"])
 def test_app_fanout_must_be_complete(run, bad):
     seed(run, "app_management_policies")

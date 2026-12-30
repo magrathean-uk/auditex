@@ -806,6 +806,15 @@ def test_a_formerly_ruleless_rule_is_not_assessed_when_its_collector_did_not_com
     assert _control_status(alignment) == "not_assessed"
 
 
+@pytest.mark.parametrize(("rule", "collector"), _FORMERLY_RULELESS_COLLECTORS)
+def test_a_formerly_ruleless_rule_with_an_open_finding_fails_and_an_accepted_one_is_accepted(rule: str, collector: str) -> None:
+    open_finding = [{"id": f"{collector}:1", "rule_id": rule, "status": "open"}]
+    accepted = [{"id": f"{collector}:1", "rule_id": rule, "status": "accepted_risk"}]
+
+    assert _rule(_alignment(rule, findings=open_finding, ledger=_ledger(collector)), rule)["status"] == "fail"
+    assert _rule(_alignment(rule, findings=accepted, ledger=_ledger(collector)), rule)["status"] == "accepted_risk"
+
+
 def test_each_formerly_ruleless_builder_reports_under_the_collector_its_namespace_maps_to() -> None:
     snapshot = {
         "ca_findings": {"records": [

@@ -187,6 +187,10 @@ def test_accepted_statuses_are_recognised_consistently() -> None:
     assert not any(is_accepted_status(status) for status in ("open", "resolved", "", None))
 
 
+def test_no_configured_waiver_file_means_no_waivers() -> None:
+    assert load_waivers(None) == []
+
+
 # ---- a configured waiver file that cannot be trusted is a hard error -----------------------------------
 
 

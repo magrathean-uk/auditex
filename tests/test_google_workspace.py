@@ -2456,6 +2456,7 @@ def test_r3b_unreadable_placeholders_follow_row_content_not_row_order(tmp_path: 
         {"skippedSettings": 1},
         {"skippedSettings": "delegates"},
         {"filters": True},
+        {"forwardingAddresses": True},
         {"sendAs": 5},
         {"delegates": "x"},
         {"pop": ["allMail"]},

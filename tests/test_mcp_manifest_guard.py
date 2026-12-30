@@ -194,7 +194,7 @@ _BUNDLE_FILES = (
     ("auditex_local_answer", "model_assessment.json"),
     ("auditex_compare_runs:left", "bundle-hashes.json"),
 )
-# The files whose outcome depends on the kind of bad file; every other file is tried as a symlink only.
+# The files whose outcome depends on the kind of bad file; every other file is tried as a symlink and oversize.
 _KIND_FILES = (
     ("auditex_summarize_run", "index/evidence.sqlite"),
     ("auditex_report_preview", "normalized/users.json"),
@@ -216,7 +216,7 @@ _FOLDER_FILES = (
         ("symlink", _BUNDLE_FILES),
         ("hardlink", _KIND_FILES),
         ("directory", _KIND_FILES + _FOLDER_FILES),
-        ("oversize", _KIND_FILES),
+        ("oversize", _BUNDLE_FILES),
     )
     for case in cases
 ])

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from auditex import scuba_adapters_powerplat as adapters
 from auditex.rule_assessment import assess_run
 from auditex.scuba_projection import project_run
 from azure_tenant_audit.collection_markers import NOT_COLLECTED
@@ -319,6 +320,14 @@ def test_raw_cases(tmp_path, case):
         assert projection.report["sections"][case["section"]]["reason"] == case["reason"]
     else:
         assert projection.rule_sections[case["section"]] == case["expected"]
+
+
+def test_never_configured_switch(tmp_path, monkeypatch):
+    assert adapters.NEVER_CONFIRMED_NULL_SENTINEL is False
+    bundle(tmp_path)
+    operation(tmp_path, "power_platform", "tenantIsolation", [{"never_configured": True}])
+    monkeypatch.setattr(adapters, "NEVER_CONFIRMED_NULL_SENTINEL", True)
+    assert project_run(tmp_path, redact=False).rule_sections["tenant_isolation"] == ["null"]
 
 
 def _requirement_met(row):

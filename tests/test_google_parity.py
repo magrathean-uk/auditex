@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import sys
 import types
+from collections import OrderedDict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -436,6 +437,16 @@ def test_a_delegated_client_acts_as_each_user_and_a_non_delegated_one_never_does
     assert oauth.per_user_delegation is False
     # A delegated flag without credentials that can act as someone else is not delegation.
     assert GoogleWorkspaceClient(object(), delegated=True).per_user_delegation is False
+
+
+def test_per_user_services_are_cached_in_a_small_bounded_window(fake_discovery: list[dict[str, Any]]) -> None:
+    client = GoogleWorkspaceClient(_Credentials("admin@example.com"), delegated=True)
+
+    for index in range(20):
+        client.get_gmail_settings_for_user(f"u{index}@example.com")
+
+    assert isinstance(client._subject_services, OrderedDict) and len(client._subject_services) <= 8
+    assert len(fake_discovery) == 20
 
 
 def test_user_delegated_credentials_are_narrowed_only_when_asked() -> None:
