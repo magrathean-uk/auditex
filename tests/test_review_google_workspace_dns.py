@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -118,7 +119,7 @@ def test_l6_notice_names_only_the_host_of_a_configured_resolver(
     with caplog.at_level(logging.INFO, logger="auditex.google_workspace"):
         run_google_live(GoogleRunConfig(tenant_name="Example", out=tmp_path, run_name="dns", collectors="google_dns_posture"))
     notice = " ".join(record.getMessage() for record in caplog.records)
-    assert "dns.example.net" in notice and "profile-abc123" not in notice
+    assert re.search(r"\bdns\.example\.net\b", notice) and "profile-abc123" not in notice
     assert "profile-abc123" not in (tmp_path / "Example-dns" / "audit-log.jsonl").read_text(encoding="utf-8")
 
 
@@ -129,4 +130,4 @@ def test_l6_data_handling_record_carries_the_dns_notice(tmp_path: Path, monkeypa
     record = json.loads((tmp_path / "Example-dns" / "data-handling.json").read_text(encoding="utf-8"))
     notices = " ".join(record["collection_notices"])
     assert "--exclude google_dns_posture" in notices
-    assert "dns.example.net" in notices and "profile-abc123" not in notices
+    assert re.search(r"\bdns\.example\.net\b", notices) and "profile-abc123" not in notices

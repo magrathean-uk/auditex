@@ -4,6 +4,7 @@ Every row here is constructed; no tenant evidence is used.
 """
 import base64
 import json
+import re
 
 import pytest
 
@@ -175,8 +176,8 @@ def test_certificate_run_names_the_skip_and_never_calls_the_unified_host(monkeyp
     client = Client()
     result, calls, events = collect(monkeypatch, client, rest_answers())
     assert client.scopes == [rest.TEAMS_ADMIN_SCOPE]  # no token is requested for the unified settings
-    assert len(calls) == 5 and not any("substrate.office.com" in url for url, _ in calls)
-    assert not any("substrate.office.com" in json.dumps(event, default=str) for event in events)
+    assert len(calls) == 5 and not any(re.search(r"substrate\.office\.com", url) for url, _ in calls)
+    assert not any(re.search(r"substrate\.office\.com", json.dumps(event, default=str)) for event in events)
     envelope = result.payload[APP_SETTINGS_OPERATION]
     assert envelope["status"] == "skipped" and envelope["value"] == []
     assert envelope["reason"] == envelope["error_class"] == "teams_powershell_not_supported"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -71,7 +72,7 @@ def test_r164_m365_default_resolver_is_still_named_cloudflare(
     with caplog.at_level(logging.INFO):
         cli.run_live(args)
 
-    assert "cloudflare-dns.com" in " ".join(record.getMessage() for record in caplog.records)
+    assert re.search(r"\bcloudflare-dns\.com\b", " ".join(record.getMessage() for record in caplog.records))
     assert _data_handling(tmp_path)["dns_resolver"] == "cloudflare-dns.com"
 
 
@@ -225,7 +226,7 @@ def test_r164_servfail_gap_reason_names_the_configured_resolver(provider: str) -
     for row in rows:
         reason = collector_gap_reason(collector, row["error_class"], doh_endpoint=row.get("doh_endpoint"))
         assert reason is not None
-        assert "https://dns.corp.example" in reason and _TOKEN not in reason
+        assert re.search(r"https://dns\.corp\.example\b", reason) and _TOKEN not in reason
         assert "Cloudflare" not in reason and collector in reason
 
 
