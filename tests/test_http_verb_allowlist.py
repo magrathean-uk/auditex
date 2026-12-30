@@ -949,6 +949,16 @@ def unclassified(scan: Scan) -> list[str]:
     return problems
 
 
+def _names_in(node: ast.AST) -> set[str]:
+    names: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            names.add(child.id)
+        elif isinstance(child, ast.Attribute):
+            names.add(child.attr)
+    return names
+
+
 def test_every_non_get_call_site_under_src_is_in_the_frozen_allow_list() -> None:
     problems = unclassified(src_scan())
     assert not problems, (
@@ -1003,6 +1013,15 @@ def test_variable_method_sites_resolve_to_their_guard() -> None:
     for entry in ALLOW_LIST:
         if entry.guard:
             assert entry.guard.startswith("call:"), entry
+
+
+def test_the_graph_dispatch_applies_the_read_guard_before_anything_else() -> None:
+    dispatch = src_scan().functions[(_GRAPH, "GraphClient._request")]
+    assert isinstance(dispatch, ast.FunctionDef)
+    first = dispatch.body[0]
+    assert isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
+    assert ast.unparse(first.value.func) == "self._enforce_read_only"
+    assert "read_only_violation" in _names_in(src_scan().functions[(_GRAPH, "GraphClient._enforce_read_only")])
 
 
 def test_the_scanner_sees_the_known_get_call_sites() -> None:

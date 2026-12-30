@@ -44,6 +44,20 @@ def test_resource_root_env_is_the_explicit_override(tmp_path, monkeypatch):
     assert resolved == project / "configs" / "collector-definitions.json"
 
 
+def test_a_root_that_holds_the_file_serves_it_when_a_later_root_cannot_be_read(tmp_path, monkeypatch):
+    def unreadable(_root):
+        raise PermissionError("constructed")
+
+    project = _plant_foreign_checkout(tmp_path)
+    monkeypatch.setenv(resources.RESOURCE_ROOT_ENV, str(project))
+    monkeypatch.setattr(resources, "_looks_like_dev_root", unreadable)
+    monkeypatch.setattr(resources, "_looks_like_installed_root", unreadable)
+    planted = project / "configs" / "collector-definitions.json"
+    assert resources.resolve_resource_path("configs/collector-definitions.json") == planted
+    with pytest.raises(PermissionError):
+        resources.resolve_resource_path("configs/not-in-the-override.json")
+
+
 def test_own_checkout_is_still_a_dev_root(monkeypatch):
     monkeypatch.delenv(resources.RESOURCE_ROOT_ENV, raising=False)
     if not (ROOT / "pyproject.toml").exists():
