@@ -84,6 +84,12 @@ def test_output_mask_coerces_unexpected_types(value) -> None:
     _assert_private(redact_output(value))
 
 
+@pytest.mark.parametrize("limit", [-5000, -5, 0])
+@pytest.mark.parametrize("value", ["diagnostic text", DIAGNOSTIC, DIAGNOSTIC.encode(), "x" * 3000])
+def test_output_mask_nonpositive_limit_is_empty(value, limit) -> None:
+    assert redact_output(value, limit=limit) == ""
+
+
 @pytest.mark.parametrize("value", [42, 1.5, [EMAIL], {"user": EMAIL}])
 def test_toolchain_parser_nonstring_version_is_coerced_and_masked(value) -> None:
     from auditex.auth_runtime import ToolchainRuntime, ToolchainRuntimeAdapters
@@ -274,29 +280,34 @@ def test_toolchain_parser_sees_original_output_before_diagnostics_are_masked() -
     'password="', "Bearer ", "eyJa.", "eyJa.eyJa.",
 ])
 def test_output_mask_large_adversarial_input_is_bounded(unit, record_property) -> None:
-    # 128 KiB takes milliseconds. A pattern whose time grows with the square of the length needs over ten seconds, so
-    # a budget of two seconds finds it and still allows for a busy host. A child deadline bounds worse regressions.
+    # Four times the text may take about four times as long. A pattern that grows with the square of the length takes
+    # sixteen times as long, which shows long before it hurts. Processor time leaves out what a busy host adds, and a
+    # child deadline bounds worse regressions.
     script = r"""
 import json, re, sys, time
 from auditex.command_runner import _redact_text
 from azure_tenant_audit import secret_hygiene
 unit = sys.argv[1]
-text = (unit * (131_072 // len(unit) + 1))[:131_072]
+short, long = ((unit * (size // len(unit) + 1))[:size] for size in (65_536, 262_144))
 timings = {}
 def timed(name, operation):
-    started = time.monotonic()
-    operation()
-    timings[name] = time.monotonic() - started
-    assert timings[name] < 2.0, (name, timings[name])
+    seconds = []
+    for text in (short, long):
+        started = time.process_time()
+        operation(text)
+        seconds.append(time.process_time() - started)
+    timings[name] = seconds
+    assert seconds[1] < 3.75, (name, seconds)
+    assert seconds[1] < 0.2 or seconds[1] < 8 * seconds[0], (name, seconds)
 for name, pattern in vars(secret_hygiene).items():
     if isinstance(pattern, re.Pattern):
-        timed(name, lambda: pattern.sub('', text))
-timed('trailing_token', lambda: re.split(r'''[\s,;:"'<>()\[\]{}]''', text))
-timed('full', lambda: secret_hygiene.redact_output(text, limit=None))
-timed('clipped', lambda: secret_hygiene.redact_output(text))
+        timed(name, lambda text: pattern.sub('', text))
+timed('trailing_token', lambda text: re.split(r'''[\s,;:"'<>()\[\]{}]''', text))
+timed('full', lambda text: secret_hygiene.redact_output(text, limit=None))
+timed('clipped', lambda text: secret_hygiene.redact_output(text))
 # Force the real exemption pass even when this pattern has no operator value.
 operator = 'a' * 512
-timed('operator', lambda: _redact_text(text + '\n' + operator, set(), {operator}))
+timed('operator', lambda text: _redact_text(text + '\n' + operator, set(), {operator}))
 print(json.dumps(timings))
 """
     result = subprocess.run(

@@ -21,9 +21,13 @@ def optional_collection_entry() -> dict[str, Any]:
 
 
 @lru_cache(maxsize=1)
+def _parsed(text: str) -> dict[str, Any]:
+    return json.loads(text)
+
+
 def rule_catalogue() -> dict[str, Any]:
-    """The shipped rows, parsed once per process like the value-rule catalogue; every caller only reads them."""
-    return json.loads(open_text_resource("configs/scuba-rule-precheck.json"))
+    """The rows as the file holds them now, parsed again only when its text changed; callers only read them."""
+    return _parsed(open_text_resource("configs/scuba-rule-precheck.json"))
 
 
 def policy_rule(policy_id: str) -> dict[str, Any] | None:

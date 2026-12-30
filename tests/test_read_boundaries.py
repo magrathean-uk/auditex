@@ -2282,6 +2282,15 @@ def test_non_subprocess_launch_with_unseen_input_is_reported(source: str) -> Non
     assert [qualname for _, qualname, _ in unresolved] == ["f"]
 
 
+def test_shell_script_flags_open_a_script_of_their_own() -> None:
+    assert _command_names("pwsh -NoProfile -Command Get-Mailbox; Set-Mailbox x") == ["Get-Mailbox", "Set-Mailbox"]
+    assert _command_names("pwsh -c 'Remove-Mailbox x'") == ["Remove-Mailbox"]
+    assert _command_names('cmd /c "pwsh -Com Set-Mailbox x"') == ["Set-Mailbox"]
+    # A flag with no script after it, or an argv element of its own, adds nothing.
+    assert _command_names("-Command") == []
+    assert _command_names("az login -c") == []
+
+
 def test_untraceable_launches_are_exactly_the_reviewed_ones() -> None:
     found = {
         (file, qualname) for path in _python_files(SRC) for file, qualname, _, _ in _untraceable_launches(_module_for(path))

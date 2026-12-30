@@ -641,6 +641,20 @@ def test_a_link_at_the_partial_file_is_never_written_through(link, monkeypatch, 
     assert path.read_bytes() == data and not path.is_symlink() and victim.read_bytes() == b"keep"
 
 
+def test_the_partial_file_is_closed_before_it_gets_its_name(monkeypatch):
+    data = b"pretend gguf bytes"
+    handles, original, replace = [], la._open_part, os.replace
+    monkeypatch.setattr(la, "_open_part", lambda part: handles.append(original(part)) or handles[-1])
+
+    def closed_replace(source, target):
+        assert handles and all(handle.closed for handle in handles)
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", closed_replace)
+    _hub(monkeypatch, lambda *a, **k: FakeResponse(data))
+    assert la.ensure_model(spec_for(data)).read_bytes() == data
+
+
 def test_a_folder_without_file_locks_gives_the_remedy(monkeypatch):
     def unsupported(descriptor):
         raise OSError("no locks")
@@ -955,7 +969,7 @@ def test_the_answer_is_a_named_post_finalisation_output_of_a_sealed_bundle(tmp_p
     from azure_tenant_audit.bundle_integrity import verify_bundle_hashes
     from azure_tenant_audit.cli import run_offline
 
-    assert run_offline(ROOT / "examples/sample_audit_bundle/known_bad_result.json", tmp_path, "synthetic", "demo", plane="full",
+    assert run_offline(ROOT / "examples/demo_tenant/demo_tenant.json", tmp_path, "synthetic", "demo", plane="full",
                        as_of=DEMO_AS_OF) == 0
     run = tmp_path / "synthetic-demo"
     assess_run(run)

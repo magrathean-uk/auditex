@@ -98,7 +98,7 @@ def test_installed_wheel_resources_offline(tmp_path):
 import hashlib, json
 from azure_tenant_audit import resources, explainer
 from azure_tenant_audit.explainer.textkit import FAULT
-adapters = resources._resource_adapters()
+adapters = list(resources._resource_adapters())
 assert adapters and all(a.name == "installed" for a in adapters), adapters
 names = ("configs/explainer-baselines.json", "configs/explainer-template.json",
          "configs/explainer-what-to-collect.json", "schemas/explainer.schema.json")
