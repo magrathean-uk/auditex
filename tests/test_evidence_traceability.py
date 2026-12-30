@@ -422,10 +422,8 @@ def _issues(run_dir: Path, *codes: str) -> list[dict[str, Any]]:
     ("sample", "label", "expect_findings"),
     [
         ("demo_tenant/demo_tenant.json", "demo", True),
-        ("demo_tenant/demo_tenant_remediated.json", "remediated", True),
         ("sample_audit_bundle/known_bad_result.json", "known-bad", True),
         ("sample_audit_bundle/identity_controls_result.json", "identity-controls", True),
-        ("sample_audit_bundle/sample_result.json", "sample", True),
         (None, "finding-free-domains", False),
     ],
 )

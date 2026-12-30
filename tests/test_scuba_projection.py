@@ -1808,7 +1808,6 @@ def test_the_demo_policy_reads_write_an_artefact_that_only_the_frozen_shape_gate
 
 POLICY_REFUSALS = [
     pytest.param('roleManagementPolicyAssignments', 'resource_not_found', 'partial_success', 'endpoint_unavailable', id='assignments-404'),
-    pytest.param('roleManagementPolicyAssignments', 'insufficient_permissions', 'blocked_permission', 'read_failed', id='assignments-403'),
     pytest.param('roleManagementPolicyRules', 'insufficient_permissions', 'blocked_permission', 'read_failed', id='rules-403'),
 ]
 

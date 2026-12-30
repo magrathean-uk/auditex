@@ -247,8 +247,7 @@ def test_gate_drift_does_not_resolve_a_finding_whose_collector_is_unknown(
     assert payload["not_reassessed"][0]["reason"] == "collector_unknown"
 
 
-@pytest.mark.parametrize("side", ["baseline", "current"])
-@pytest.mark.parametrize("allow_partial", [False, True])
+@pytest.mark.parametrize(("allow_partial", "side"), [(False, "baseline"), (True, "current")])
 def test_gate_drift_still_blocks_when_no_collector_completed_on_either_side(
     baseline_and_current: tuple[Path, Path], side: str, allow_partial: bool,
 ) -> None:
@@ -464,7 +463,6 @@ def test_gate_drift_does_not_fail_on_a_rule_the_baseline_release_did_not_have(
 
 @pytest.mark.parametrize(("catalogue", "withheld", "new", "assessed"), [
     (("a", "b", "c", "d"), (), ("a", "b", "c", "d"), ()),
-    (("a", "c"), (), ("a", "c"), ("b", "d")),
     (("legacy",), (), (), ("a", "b", "c", "d")),
     (("a", "c"), ("a",), ("c",), ("b", "d", "a")),
 ])

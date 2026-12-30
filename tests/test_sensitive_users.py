@@ -302,7 +302,7 @@ def test_invalid_input_stops_before_collection(tmp_path, monkeypatch, capsys, ca
     assert not out.exists()
 
 
-@pytest.mark.parametrize("entrypoint", ["engine", "product"])
+@pytest.mark.parametrize("entrypoint", ["product"])
 def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplog, entrypoint):
     from auditex import cli as product_cli
     from auditex.explorer import write_explorer

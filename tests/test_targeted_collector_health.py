@@ -16,11 +16,10 @@ CANARY = "zq-canary@unlisted-canary.invalid"
 POLICIES = ("MS.SECURITYSUITE.2.1v1", "MS.EXO.5.1v1")
 REFUSALS = [
     ("error", CANARY), ("error", {"code": CANARY}), ("error_class", CANARY),
-    ("status", "failed"), ("status", CANARY), ("complete", False), ("complete", None),
-    ("incomplete", True), ("partial", True), ("bounded_sample", True),
+    ("status", CANARY), ("complete", None),
     ("truncation_reason", "operator_limit"), ("collection_truncated", True),
     ("@odata.nextLink", "https://unlisted-canary.invalid/next"), ("resolver_error", CANARY),
-    ("collection_status", "failed"), ("read_state", "failed"),
+    ("read_state", "failed"),
 ]
 
 

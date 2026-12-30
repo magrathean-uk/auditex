@@ -199,7 +199,8 @@ _NAMED_RUN_COMMANDS = {
 }
 
 
-@pytest.mark.parametrize("inside_a_run", [False, True])
+# Inside a run is where an empty folder read as the current directory would be accepted.
+@pytest.mark.parametrize("inside_a_run", [True])
 @pytest.mark.parametrize("name", _NAMED_RUN_COMMANDS)
 def test_an_empty_run_folder_is_never_read_as_the_current_directory(
     name: str, inside_a_run: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],

@@ -43,6 +43,20 @@ def citation_cases():
 CITATIONS = citation_cases()
 
 
+def step_cases():
+    """Only a not_assessed cell shows steps: its citation of the most sections, and any that cites nothing."""
+    widest, uncited = {}, []
+    for case in CITATIONS:
+        key = case["policy_id"], case["cell"]
+        if CATALOGUE[key[0]]["cells"][key[1]]["verdict"] != "not_assessed":
+            continue
+        if case["cited_sections"] is None:
+            uncited.append(case)
+        elif key not in widest or len(case["cited_sections"]) > len(widest[key]["cited_sections"]):
+            widest[key] = case
+    return uncited + list(widest.values())
+
+
 def load(data):
     return collection.load_collection(lambda name: json.dumps(data))
 
@@ -132,7 +146,7 @@ def test_non_manual_entry_requires_collection_key_and_sections(problem):
         load(data)
 
 
-@pytest.mark.parametrize("case", CITATIONS, ids=lambda c: f"{c['policy_id']}/{c['cell']}:{c['cited_sections']}")
+@pytest.mark.parametrize("case", step_cases(), ids=lambda c: f"{c['policy_id']}/{c['cell']}:{c['cited_sections']}")
 def test_all_vector_citation_cases(data, cells_by_id, case):
     p, cell, cites = case["policy_id"], case["cell"], case["cited_sections"]
     entry = cells_by_id[f"{p}/{cell}"]

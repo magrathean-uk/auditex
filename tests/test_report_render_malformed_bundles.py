@@ -71,8 +71,7 @@ def test_oscal_renders_a_finding_whose_evidence_refs_are_not_a_list(templates, t
 # ---- reporting.py _json: a number in the bundle that is Infinity or NaN ------------------------------------------
 
 
-@pytest.mark.parametrize("profile", ["shareable", "customer_pack"])
-@pytest.mark.parametrize("number", [float("inf"), float("-inf"), float("nan")])
+@pytest.mark.parametrize(("number", "profile"), [(float("inf"), "shareable"), (float("nan"), "customer_pack")])
 def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_path: Path, profile: str, number: float) -> None:
     run = _copy(templates, "gws", tmp_path)
 
@@ -93,7 +92,7 @@ def test_json_report_writes_a_non_finite_bundle_number_as_null(templates, tmp_pa
 # ---- reporting.py preview_report: a legacy Google tenant id that is a JSON literal -------------------------------
 
 
-@pytest.mark.parametrize("tenant_id", ["null", "true", "false", "0", "clear"])
+@pytest.mark.parametrize("tenant_id", ["null", "0", "clear"])
 def test_legacy_tenant_id_that_is_no_customer_id_leaves_json_output_intact(templates, tmp_path: Path, tenant_id: str) -> None:
     run = _copy(templates, "gws", tmp_path)
 

@@ -2503,6 +2503,8 @@ _MAPPING_CHANGES = [
     'opts.setdefault("args", "pwsh -Command Set-Mailbox x")', 'opts.__setitem__("cmd", "pwsh -Command Set-Mailbox x")',
     'opts |= {"cmd": "pwsh -Command Set-Mailbox x"}', 'del opts["cmd"]', 'opts.pop("cmd")', "fill(opts)",
 ]
+_BYTES_INPUTS = ('b"Set-Mailbox x"', 'bytearray(b"Set-Mailbox x")', '"Set-Mailbox x".encode()', 'bytes(SCRIPT)')
+# Every change and every kind of bytes is tried on one launcher; a second launcher takes the first of them.
 _CHANGED_AFTER_BINDING = [
     # Item 1: a mapping changed after it is bound, at ``**`` of a shell launcher and of ``subprocess.run``.
     'import asyncio\nasync def f():\n    opts = {}\n    opts["cmd"] = "pwsh -Command Set-Mailbox x"\n'
@@ -2510,10 +2512,10 @@ _CHANGED_AFTER_BINDING = [
     *(f'import asyncio\nasync def f():\n    opts = {{"cmd": "pwsh -Command Get-Date"}}\n    {change}\n'
       f'    await asyncio.create_subprocess_shell(**opts)\n' for change in _MAPPING_CHANGES),
     *(f'import subprocess\ndef f():\n    opts = {{"args": {_ARGV}}}\n    {change.replace("cmd", "args")}\n'
-      f'    subprocess.run(**opts)\n' for change in _MAPPING_CHANGES),
+      f'    subprocess.run(**opts)\n' for change in _MAPPING_CHANGES[:1]),
     # The same changes to a list handed on as ``*args`` and as an argv.
     *(f'import asyncio\nasync def f():\n    argv = {_ARGV}\n    {change}\n'
-      f'    await asyncio.create_subprocess_exec(*argv)\n' for change in _LIST_CHANGES),
+      f'    await asyncio.create_subprocess_exec(*argv)\n' for change in _LIST_CHANGES[:1]),
     *(f'import subprocess\ndef f():\n    argv = {_ARGV}\n    {change}\n    subprocess.run(argv)\n'
       for change in _LIST_CHANGES),
     # A module-level list or a class attribute changed in another scope, through a returned reference.
@@ -2536,8 +2538,8 @@ _CHANGED_AFTER_BINDING = [
     f'import subprocess\nARGV = {_ARGV}\ndef f(log):\n    log([ARGV])\n    subprocess.run(ARGV)\n',
     # Item 3: bytes or bytearray on standard input, on every launcher that takes ``input=``.
     *(f'import subprocess\ndef f():\n    subprocess.{launcher}(["pwsh", "-Command", "-"], input={given})\n'
-      for launcher in ("run", "check_output")
-      for given in ('b"Set-Mailbox x"', 'bytearray(b"Set-Mailbox x")', '"Set-Mailbox x".encode()', 'bytes(SCRIPT)')),
+      for launcher, inputs in (("run", _BYTES_INPUTS), ("check_output", _BYTES_INPUTS[:1]))
+      for given in inputs),
     'import subprocess\ndef f():\n    subprocess.run(["pwsh", "-Command", "-"], **{"input": b"Set-Mailbox x"})\n',
     # Text the scan cannot prove: an f-string field, a ``+`` or ``%`` join, a string method, an unknown call.
     'import os\ndef f():\n    verb = "Set"\n    os.system(f"pwsh -Command {verb}-Mailbox x")\n',

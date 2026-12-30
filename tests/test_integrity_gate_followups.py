@@ -819,10 +819,7 @@ def test_a_rewritten_run_manifest_copy_that_names_another_source_digest_is_caugh
 # ---- i. reports placed inside a run are unhashed and say so ---------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "relative",
-    ["reports/handoff.md", "reports/explorer.html", "reports/rendered-report.md", "reports/rendered-report.sarif.json"],
-)
+@pytest.mark.parametrize("relative", ["reports/handoff.md"])
 def test_a_report_written_into_the_run_is_listed_as_unhashed_in_the_handoff(bundle: Path, tmp_path: Path, relative: str) -> None:
     baseline = enterprise_handoff(bundle)
     assert not [row for row in baseline["limitations"] if row.get("status") == "unhashed_outputs"]

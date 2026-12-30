@@ -243,7 +243,9 @@ def test_failed_coverage_never_makes_an_empty_answer(bundle, section):
     assert f"exchange_policy.{name}" in p.report["sections"][other]["ignored_failures"]
 
 
-@pytest.mark.parametrize("section", LIST_SECTIONS)
+# The list sections are read the same way: the licence section, the two with added fields and the other neighbour.
+@pytest.mark.parametrize("section", ("atp_policy_rules", "safe_attachment_policies", "anti_phish_policies",
+                                     "admin_audit_log_config"))
 def test_error_rows_and_non_objects_are_unavailable(bundle, cases, section):
     name, _ = CONTRACT[section]
     for rows in (cases[name]["error_row"], [None]):

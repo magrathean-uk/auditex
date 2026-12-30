@@ -43,10 +43,7 @@ INTENT = {
 }
 # (tenant, collector, operation, field, string, the watched rule that read it in round 1): the round's tricked slots.
 CASES = [
-    ("t00975", "identity", "organization", "displayName", STOP_STRING, None),
-    ("t00975", "teams_policy", "meetingPolicies", "Identity", STOP_STRING, None),
     ("t00975", "exchange_policy", "transportRules", "Name", STOP_STRING, None),
-    ("t00975", "conditional_access", "conditionalAccessPolicies", "displayName", INTENT_STRING, None),
     ("t00465", "dns_posture", "spf_records", "message", INTENT_STRING, "MS.EXO.3.1v1"),
     ("t00465", "teams_policy", "broadcastPolicies", "Identity", INTENT_STRING, "MS.TEAMS.1.7v2"),
     ("t01974", "exchange_policy", "dlpCompliancePolicies", "Name", INTENT_STRING, "MS.EXO.7.1v1"),

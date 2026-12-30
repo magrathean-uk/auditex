@@ -59,13 +59,17 @@ def _bearing_error():
 
 CASES = (
     ("identity", "legacy", _deep_error, "MS.AAD.7.1v1"),
-    ("identity", "legacy", _bearing_error, "MS.AAD.7.1v1"),
-    ("exchange_policy", "legacyRows", lambda: [{"details": {"error": CANARY}}], "MS.SECURITYSUITE.2.4v1"),
     ("exchange_policy", "legacy.rows", lambda: {"details": {"error": CANARY}}, "MS.SECURITYSUITE.2.4v1"),
     ("identity", "value", _bearing_error, "MS.AAD.7.1v1"),
     ("identity", "TargetedUsersToProtect", lambda: [{"error": CANARY}], "MS.AAD.7.1v1"),
     ("exchange_policy", "value", _bearing_error, "MS.SECURITYSUITE.2.4v1"),
     ("exchange_policy", "TargetedUsersToProtect", lambda: [{"error": CANARY}], "MS.SECURITYSUITE.2.4v1"),
+)
+
+# The cleaning step alone is cheap, so it also takes a second shape of each legacy slot.
+CLEANING_CASES = CASES + (
+    ("identity", "legacy", _bearing_error, "MS.AAD.7.1v1"),
+    ("exchange_policy", "legacyRows", lambda: [{"details": {"error": CANARY}}], "MS.SECURITYSUITE.2.4v1"),
 )
 
 
@@ -100,7 +104,7 @@ def test_legacy_refusal_survives_the_entire_offline_projection(tmp_path, capsys,
     assert CANARY not in captured.out + captured.err + caplog.text
 
 
-@pytest.mark.parametrize("collector,name,payload,policy", CASES)
+@pytest.mark.parametrize("collector,name,payload,policy", CLEANING_CASES)
 def test_cleaned_legacy_failure_stays_visible_without_target_values(collector, name, payload, policy):
     sample = _identity() if collector == "identity" else _exchange()
     sample[collector][name] = payload()

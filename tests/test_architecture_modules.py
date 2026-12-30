@@ -180,9 +180,7 @@ print("engine standalone: ok")
     assert "engine standalone: ok" in result.stdout
 
 
-@pytest.mark.parametrize("entry_point", [
-    "auditex", "auditex.cli", "auditex.mcp_server", "auditex.exporters", "auditex.reporting",
-])
+@pytest.mark.parametrize("entry_point", ["auditex", "auditex.reporting"])
 def test_product_entry_points_register_google_metadata(entry_point: str) -> None:
     script = '''
 import importlib

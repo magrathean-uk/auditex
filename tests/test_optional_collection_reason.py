@@ -25,30 +25,19 @@ ENTRY = optional_collection_entry()
 POLICIES = sorted(ENTRY["policies"])
 OPTIONAL_SECTIONS = {s for p in ENTRY["policies"].values() for s in p["sections"]}
 ROOT = Path(__file__).resolve().parents[1]
-COLLECTOR_NAMES = sorted(json.loads((ROOT / "configs/collector-definitions.json").read_text())["collectors"])
 AMBIGUOUS_SELECTIONS = [
     ("boolean-true", True),
-    ("boolean-false", False),
     ("dict", {"identity": True}),
     ("duplicates", ["identity", "identity"]),
-    ("optional-duplicates", ["power_bi", "power_bi"]),
-    ("mixed-case", ["POWER_BI", "POWER_PLATFORM"]),
     ("part-mixed-case", ["identity", "Power_Bi"]),
     ("leading-whitespace", [" power_bi", "identity"]),
-    ("trailing-whitespace", ["power_platform "]),
-    ("embedded-whitespace", ["power bi"]),
     ("empty-string", [""]),
-    ("part-empty-string", ["identity", ""]),
     ("non-string-element", ["identity", 1]),
-    ("boolean-element", ["identity", True]),
     ("dict-element", [{"identity": True}]),
-    ("nested-list", [["identity"]]),
-    ("null-element", [None]),
     ("null", None),
     ("empty-list", []),
     ("string", "identity"),
     ("unknown-canonical-name", ["unknown_collector"]),
-    ("punctuation", ["power-bi"]),
 ]
 
 
@@ -89,21 +78,17 @@ def test_catalogue_exact_scope_and_constant():
     ({"selected_collectors": ["power_bi"]}, {"power_platform"}),
     ({"selected_collectors": ["power_platform"]}, {"power_bi"}),
     ({"selected_collectors": ["power_bi", "power_platform"]}, set()),
-    ({"collectors": ["power_bi"]}, {"power_platform"}),
-    ({"collectors": ["power_platform"]}, {"power_bi"}),
-    ({"collectors": ["power_bi", "power_platform"]}, set()),
-    ({"selected_collectors": COLLECTOR_NAMES}, set()),
-    ({"collectors": COLLECTOR_NAMES}, set()),
-    ({"selected_collectors": [c for c in COLLECTOR_NAMES if c not in {"power_bi", "power_platform"}]},
-     {"power_bi", "power_platform"}),
     ({"selected_collectors": ["identity"], "collectors": ["power_bi", "power_platform"]},
      {"power_bi", "power_platform"}),
     ({}, set()),
-    *[pytest.param({key: selection}, set(), id=f"{key}-{label}")
-      for key in ("selected_collectors", "collectors") for label, selection in AMBIGUOUS_SELECTIONS],
-    *[pytest.param({"selected_collectors": selection, "collectors": ["identity"]}, set(),
-                   id=f"invalid-selection-overrides-fallback-{label}")
+    *[pytest.param({"selected_collectors": selection}, set(), id=f"selected_collectors-{label}")
       for label, selection in AMBIGUOUS_SELECTIONS],
+    # The older key and the fallback to it are read by the same check, so a few shapes are enough for them.
+    pytest.param({"collectors": "identity"}, set(), id="collectors-string"),
+    pytest.param({"selected_collectors": None, "collectors": ["identity"]}, set(),
+                 id="invalid-selection-overrides-fallback-null"),
+    pytest.param({"selected_collectors": [], "collectors": ["identity"]}, set(),
+                 id="invalid-selection-overrides-fallback-empty-list"),
 ])
 def test_selection_cases(tmp_path, metadata, omitted):
     manifest(tmp_path, **metadata)

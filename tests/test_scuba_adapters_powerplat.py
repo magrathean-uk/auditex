@@ -250,8 +250,23 @@ def supported_assessment(policy, sections):
         return None
 
 
-@pytest.mark.parametrize("vector", VECTORS,
-                         ids=[r["vector_id"] for r in VECTORS])
+def round_trip_vectors():
+    """Every vector C1 can produce, and one for each exclusion reason: more of the same reason only skip again."""
+    selected, reasons = [], set()
+    for vector in VECTORS:
+        inverted = invert(vector["sections"])
+        if not isinstance(inverted, str) or inverted not in reasons:
+            selected.append(vector)
+        if isinstance(inverted, str):
+            reasons.add(inverted)
+    return selected
+
+
+ROUND_TRIP_VECTORS = round_trip_vectors()
+
+
+@pytest.mark.parametrize("vector", ROUND_TRIP_VECTORS,
+                         ids=[r["vector_id"] for r in ROUND_TRIP_VECTORS])
 def test_vector_round_trip_and_verdict(tmp_path, vector):
     inverted = invert(vector["sections"])
     if isinstance(inverted, str):
@@ -269,8 +284,14 @@ def test_vector_round_trip_and_verdict(tmp_path, vector):
             full[k] for k in ("verdict", "reason_code", "cell"))
 
 
-@pytest.mark.parametrize("section", READS)
-@pytest.mark.parametrize("failure", RAW["failure_modes"])
+# One read meets every failure mode; each other read meets one, since the modes are handled alike for all reads.
+FAILED_READS = [(failure, "environment_creation") for failure in RAW["failure_modes"]] + [
+    (RAW["failure_modes"][mode], section) for mode, section in (
+        (0, "tenant_isolation"), (1, "powerbi_tenant_settings"), (3, "dlp_policies"),
+        (4, "environment_list"), (5, "powerbi_license_found"), (6, "powerbi_access_denied_reason"))]
+
+
+@pytest.mark.parametrize("failure,section", FAILED_READS)
 def test_failed_reads_never_become_empty_or_false(tmp_path, section, failure):
     bundle(tmp_path)
     collector, name = READS[section]

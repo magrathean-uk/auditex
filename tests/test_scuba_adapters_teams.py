@@ -27,7 +27,39 @@ VALID = {
                                  "AllowedDomains": [], "CustomizeFederation": False},
 }
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/teams-rule-vectors-v39.json").read_text())
-CASES = [(row, section) for row in FIXTURE["vectors"] for section in OPERATIONS if section in row["sections"]]
+# Names of list values that the adapter passes through without telling them apart.
+ORDINARY_VALUES = {"AlwaysDisabled", "AlwaysEnabled", "UserOverride", "AllowedAppList", "BlockedAppList"}
+
+
+def _input_shape(value, key=None):
+    """A value with the ordinary list values and the names counted as one."""
+    if isinstance(value, dict):
+        return {k: _input_shape(v, k) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_input_shape(v, key) for v in value]
+    if isinstance(value, str) and value:
+        if value in ORDINARY_VALUES:
+            return "<value>"
+        if key in {"Identity", "AllowedDomain"}:
+            return "<name>"
+    return value
+
+
+def _section_shape(section, rows):
+    """The input as the adapter sees it: of each row, only the fields it reads."""
+    if isinstance(rows, list):
+        rows = [{k: v for k, v in row.items() if k in VALID[section]} if isinstance(row, dict) else row for row in rows]
+    return json.dumps(_input_shape(rows), sort_keys=True)
+
+
+# The adapter does not see which policy a vector was built for, so one vector for each input shape is enough.
+_FIRST_OF_SHAPE = {}
+for _row in FIXTURE["vectors"]:
+    for _section in OPERATIONS:
+        if _section in _row["sections"]:
+            _shape = _section_shape(_section, _row["sections"][_section])
+            _FIRST_OF_SHAPE.setdefault((_section, _shape), (_row, _section))
+CASES = list(_FIRST_OF_SHAPE.values())
 SENTINEL = "Domain=<withheld>"
 PARTNERS = ["partner-one.invalid", "partner-two.invalid"]
 
@@ -213,11 +245,26 @@ def test_required_key_gaps_withhold_whole_section(bundle, section, field):
     assert detail["detail"] == {"field": field, "kind": "missing_field"}
 
 
-BAD_TYPES = [(section, field, value) for section, row in VALID.items() for field in row
-             if field not in {"AllowedDomains", "CustomizeFederation"} for value in
-             ([None, "false", 0, 1, [], {}] if isinstance(row[field], bool) else
-              [False, 1, [], {}] if section == "client_configuration" else
-              [None, "", False, 1, [], {}])]
+def _bad_values(section, field):
+    if isinstance(VALID[section][field], bool):
+        return [None, "false", 0, 1, [], {}]
+    if section == "client_configuration":
+        return [False, 1, [], {}]
+    return [None, "", False, 1, [], {}]
+
+
+# A required name, an optional name and a switch meet every bad value; each other field meets one, in turn.
+EVERY_BAD_VALUE = [("broadcast_policies", "Identity"), ("client_configuration", "Identity"),
+                   ("client_configuration", "AllowEmailIntoChannel")]
+SCALARS = [(section, field) for section, row in VALID.items() for field in row
+           if field not in {"AllowedDomains", "CustomizeFederation"}]
+ONE_BAD_VALUE = [scalar for scalar in SCALARS if scalar not in EVERY_BAD_VALUE]
+BAD_TYPES = [
+    (section, field, value)
+    for section, field in SCALARS
+    for value in (_bad_values(section, field) if (section, field) in EVERY_BAD_VALUE else
+                  [_bad_values(section, field)[ONE_BAD_VALUE.index((section, field)) % 6]])
+]
 
 
 @pytest.mark.parametrize("section,field,value", BAD_TYPES)

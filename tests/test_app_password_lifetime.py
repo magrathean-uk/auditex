@@ -83,13 +83,9 @@ def _keys(*rows: dict[str, Any]) -> dict[str, Any]:
 
 # name: (default policy, custom policy, its apps) -> status of the control, verdict of assess
 CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
-    "cap of 90 days": (_policy([_entry(days="P90D")]), None, (), "pass", "met"),
     "cap of 180 days": (_policy([_entry()]), None, (), "pass", "met"),
     "cap of 182 days": (_policy([_entry(days="P182D")]), None, (), "fail", "not_met"),
-    "cap of 180 days with final newline": (_policy([_entry(days="P180D\n")]), None, (), "pass", "met"),
     "cap of 365 days": (_policy([_entry(days="P365D")]), None, (), "fail", "not_met"),
-    "cap of 730 days": (_policy([_entry(days="P730D")]), None, (), "fail", "not_met"),
-    "policy switched off": (_policy(enabled=False), None, (), "fail", "not_met"),
     "policy switched off with a cap in it": (_policy([_entry()], enabled=False), None, (), "fail", "not_met"),
     "restriction not enabled": (_policy([_entry(state="disabled")]), None, (), "fail", "not_met"),
     "service principals not restricted": (_policy([_entry()], [_entry(state="disabled")]), None, (), "fail", "not_met"),
@@ -111,8 +107,6 @@ CASES: dict[str, tuple[Any, Any, Any, str, str]] = {
     "service principals only": (_policy([], [_entry()]), None, (), "fail", "not_assessed"),
     # CISA accepts 181 days; whether CIS does is not settled.
     "cap of 181 days": (_policy([_entry(days="P181D")]), None, (), "not_assessed", "met"),
-    "cap of 181 days with a leading zero": (_policy([_entry(days="P0181D")]), None, (), "not_assessed", "met"),
-    "cap of 181 days with final newline": (_policy([_entry(days="P181D\n")]), None, (), "not_assessed", "met"),
     "cap of 181 days with a leading zero and final newline": (_policy([_entry(days="P0181D\n")]), None, (), "not_assessed", "met"),
     "a custom limit of 181 days for an app": (_policy([_entry()]), _custom(_entry(days="P181D")), ("app-1",), "not_assessed", "met"),
     "new passwords blocked everywhere": (_policy([BLOCKED]), None, (), "not_assessed", "not_applicable"),

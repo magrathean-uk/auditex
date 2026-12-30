@@ -344,8 +344,9 @@ def test_six_undeclared_calls_of_one_kind_are_counted_and_five_are_shown_without
     assert all(f"Undeclared{index}" in warning for index in range(3)) and "Undeclared3" not in warning
 
 
-@pytest.mark.parametrize("calls", [5, True, "text", {"method": "GET"}])
-@pytest.mark.parametrize("kind", ["graph", "commands", "teams_admin_rest", "sharepoint_admin_rest"])
+@pytest.mark.parametrize("kind,calls", [
+    ("graph", 5), ("commands", True), ("teams_admin_rest", "text"), ("sharepoint_admin_rest", {"method": "GET"}),
+])
 def test_undeclared_calls_that_are_not_a_list_are_a_gate_warning_without_names(tmp_path: Path, kind: str, calls: Any) -> None:
     run_dir = offline_run(tmp_path)
     inventory_path = run_dir / "api-inventory.json"

@@ -143,33 +143,3 @@ def load(read_text):
 
 def portal_vocab(baselines):
     return {x.casefold() for key in ("bold", "links", "portals") for x in baselines[key] if x}
-
-
-def instruction_range(raw, policy_id, labels=None):
-    """Independent selection of top-level numbered items, retaining descendants.
-
-    Selection happens on raw markdown before plain-text parsing. A pointer with
-    labels=None keeps the preamble as well as every numbered item. This tests
-    ranges, rather than merely proving a chosen substring exists in a target.
-    """
-    lines, active, selected, fence = [], False, labels is None, None
-    labels = None if labels is None else set(labels)
-    for line in raw.splitlines():
-        if fence is None:
-            heading = _HEAD.match(line)
-            if heading or _ANYHEAD.match(line):
-                if active:
-                    break
-                active = bool(heading and heading[1] == policy_id and heading[2])
-                continue
-        in_fence = fence is not None
-        fence = fence_after(line, fence)
-        if not active:
-            continue
-        numbered = re.match(r'^(\d+)\.\s+', line) if not in_fence and fence is None else None
-        if numbered and labels is not None:
-            selected = numbered[1] in labels
-        if selected:
-            lines.append(line)
-    tiny = f'## {policy_id}\n\n### {policy_id} Instructions\n' + '\n'.join(lines)
-    return load({'range.md': tiny})['policies'][policy_id]['lines']

@@ -75,7 +75,8 @@ def test_every_parser_rejects_sensitive_abbreviations(builder, capsys, monkeypat
     assert not list(tmp_path.rglob("run-manifest.json"))
 
 
-@pytest.mark.parametrize("flag", SENSITIVE_FLAGS)
+# The parser test above tries every sensitive flag; two are enough to show each entry point refuses before it acts.
+@pytest.mark.parametrize("flag", ["--certificate-path", "--client-secret"])
 @pytest.mark.parametrize("inline", [False, True])
 @pytest.mark.parametrize("entry", ["engine", "legacy", "run", "guided", "probe", "google-run", "google-probe", "google-doctor", "setup-google", "response", "mcp", "setup", "doctor", "assess"])
 def test_entrypoints_reject_before_bundle_creation(entry, flag, inline, monkeypatch, tmp_path, capsys) -> None:

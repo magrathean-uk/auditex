@@ -418,9 +418,27 @@ def test_r2_each_clean_policy_baseline_is_compliant(policy_id, base):
                                                           for name, value in _BASE[base].items()]]) == MET
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
-@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent"), WALK,
-                         ids=[f"{case[0]}:{case[1]}:{case[2]}.{case[3]}" for case in WALK])
+def _walk_cases(*wrong_type_fields: tuple[str, str]) -> list:
+    """Absent, null and contradictory for every field; blank where the value is text; an empty record once for each
+    section a policy reads, as it drops every field alike; wrong_type for the named fields, one text and one boolean."""
+    cases, sections = [], set()
+    for case in WALK:
+        policy_id, base, section, field = case[:4]
+        variants = {"absent", "null", "contradictory"}
+        if isinstance(_BASE[base][section][field], str):
+            variants.add("blank")
+        if (policy_id, base, section) not in sections:
+            variants.add("empty_record")
+            sections.add((policy_id, base, section))
+        if (policy_id, field) in wrong_type_fields:
+            variants.add("wrong_type")
+        cases += [pytest.param(*case, variant, id=f"{policy_id}:{base}:{section}.{field}-{variant}")
+                  for variant in VARIANTS if variant in variants]
+    return cases
+
+
+@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent", "variant"), _walk_cases(
+    ("GWS.DRIVEDOCS.1.3v1", "warnForExternalSharing"), ("GWS.DRIVEDOCS.1.4v1", "externalSharingMode")))
 def test_r2_every_participating_field_at_the_top_unit(policy_id, base, section, field, other, top_absent, variant):
     """Absent takes the pinned default, else setting_absent (consequence lists ignore it); every other variant is
     unreadable, an empty record included."""
@@ -429,9 +447,8 @@ def test_r2_every_participating_field_at_the_top_unit(policy_id, base, section, 
         "ou:root", _BASE[base], section, field, other, variant)]) == expected
 
 
-@pytest.mark.parametrize("variant", VARIANTS)
-@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent"), WALK,
-                         ids=[f"{case[0]}:{case[1]}:{case[2]}.{case[3]}" for case in WALK])
+@pytest.mark.parametrize(("policy_id", "base", "section", "field", "other", "top_absent", "variant"), _walk_cases(
+    ("GWS.GMAIL.5.5v1", "anomalousAttachmentProtectionConsequence"), ("GWS.GMAIL.9.1v1", "enableImapAccess")))
 def test_r2_every_participating_field_in_a_child_unit(policy_id, base, section, field, other, top_absent, variant):
     """The top unit is compliant; the child restates every record, then one variant. An absent field is inherited;
     every other variant, an empty record included, is unreadable and never inherits."""

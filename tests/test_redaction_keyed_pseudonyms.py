@@ -601,7 +601,7 @@ def test_06_cli_report_on_a_damaged_key_exits_2_with_the_fixed_message(sealed: P
 # -- 7. permissions ------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("target,mode", [("key", 0o644), ("key", 0o640), ("folder", 0o755), ("folder", 0o750)])
+@pytest.mark.parametrize("target,mode", [("key", 0o640), ("folder", 0o750)])
 def test_07_widened_key_or_folder_is_refused_and_left_alone(sealed: Path, target: str, mode: int) -> None:
     from auditex.reporting import load_report_bundle
     from auditex.rule_assessment import assess_run

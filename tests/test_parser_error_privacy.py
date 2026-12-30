@@ -148,8 +148,13 @@ def _add_test_options(parser):
             parser.add_argument(*flags, **kwargs)
 
 
-@pytest.mark.parametrize("parser", PARSERS, ids=lambda parser: parser.prog)
-@pytest.mark.parametrize("argv", [
+# Parsers that keep argparse's default program name, the MCP server's and one of the product's subcommands.
+_REPORT_PARSER = next(parser for parser in PARSERS if parser.prog == "auditex report")
+_DEFAULT_PROG = argparse.ArgumentParser().prog
+SAMPLE_PARSERS = [parser for parser in PARSERS
+                  if parser.prog.startswith(_DEFAULT_PROG) or parser.prog == "auditex-mcp" or parser is _REPORT_PARSER]
+
+MALFORMED_ARGVS = [
     [f"--privacy-switch=x --client-secret {SECRET}"],
     [f"--privacy-switch=x --client-secret={SECRET}"],
     [f"-qqq--client-secret {SECRET}"],
@@ -163,6 +168,14 @@ def _add_test_options(parser):
     ["--privacy-int", "--privacy-switch", SECRET],
     ["-T", SECRET],
     ["--not-a-real-option", SECRET],
+]
+
+
+# The bad choice runs on every parser. The other shapes fail in the shared factory's code, so a sample covers them.
+@pytest.mark.parametrize("argv,parser", [
+    pytest.param(argv, parser, id=f"argv{number}-{parser.prog}")
+    for number, argv in enumerate(MALFORMED_ARGVS)
+    for parser in (PARSERS if argv[0] == "--privacy-choice" else SAMPLE_PARSERS)
 ])
 def test_all_parser_errors_hide_malformed_argument_values(parser, argv, capsys):
     # The extra options force argparse down each error path on every parser,
@@ -260,7 +273,7 @@ def test_argument_error_keeps_its_type_without_its_value(parser, method, capsys)
     assert caught.value.__context__ is None
 
 
-@pytest.mark.parametrize("parser", PARSERS, ids=lambda parser: parser.prog)
+@pytest.mark.parametrize("parser", SAMPLE_PARSERS, ids=lambda parser: parser.prog)
 @pytest.mark.parametrize("method", ["parse_args", "parse_known_args", "parse_intermixed_args", "parse_known_intermixed_args"])
 def test_unknown_arguments_do_not_leak_from_exceptions(parser, method, capsys):
     # Isolate this path from each parser's required options, positionals and

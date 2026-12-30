@@ -273,7 +273,15 @@ def vectors():
     return [json.loads(line) for line in text.splitlines()]
 
 
-@pytest.mark.parametrize("vector", vectors(), ids=lambda r: r["vector_id"])
+def distinct_inputs():
+    # Vectors with equal sections give the projection the same input, so the first of each is enough.
+    first = {}
+    for vector in vectors():
+        first.setdefault(json.dumps(vector["sections"], sort_keys=True), vector)
+    return list(first.values())
+
+
+@pytest.mark.parametrize("vector", distinct_inputs(), ids=lambda r: r["vector_id"])
 def test_vector_round_trip(run, vector):
     for section, pack in vector["sections"].items():
         for collector, name, raw, singleton in raw_contract(section, pack):

@@ -433,11 +433,13 @@ def test_nested_manifest_never_hides_enclosing_private_pair(
                 pytest.fail("nested marker hid the enclosing private pair")
 
 
-@pytest.mark.parametrize("outer_manifest", [True, False])
-@pytest.mark.parametrize("decoy_private_dir", [True, False])
-@pytest.mark.parametrize("private_name", ["sensitive-users.key", "sensitive-users.txt"])
-@pytest.mark.parametrize("consumer", ["read", "hash"])
-@pytest.mark.parametrize("root_scope", ["private", "run", "parent"])
+# Every root, consumer and file; the two markers vary with the file and the consumer, so all four pairs occur.
+@pytest.mark.parametrize("root_scope,consumer,private_name,decoy_private_dir,outer_manifest", [
+    (root_scope, consumer, private_name, private_name.endswith(".key"), consumer == "read")
+    for root_scope in ("private", "run", "parent")
+    for consumer in ("read", "hash")
+    for private_name in ("sensitive-users.key", "sensitive-users.txt")
+])
 def test_run_file_root_inside_private_directory_never_admits_pair(
     private_run: Path, outer_manifest: bool, decoy_private_dir: bool, private_name: str, consumer: str,
     root_scope: str,

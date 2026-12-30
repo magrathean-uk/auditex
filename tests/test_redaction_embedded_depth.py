@@ -51,9 +51,13 @@ def _protected_deep(depth: int, wrapper: str) -> str:
     return wrapper * depth + inner + "}" * depth if wrapper == '{"a":' else wrapper * depth + inner + "]" * depth
 
 
-@pytest.mark.parametrize("profile", PROFILES)
-@pytest.mark.parametrize("wrapper", ['{"a":', "["])
-@pytest.mark.parametrize("depth", [MAX_DEPTH + 1, 100_000])  # walk overflow at 101, json.loads RecursionError at 100000
+# Walk overflow at 101, json.loads RecursionError at 100000. Every profile meets one input, and each other input one.
+@pytest.mark.parametrize("depth,wrapper,profile", [
+    *((MAX_DEPTH + 1, '{"a":', profile) for profile in PROFILES),
+    (MAX_DEPTH + 1, "[", "shareable"),
+    (100_000, '{"a":', "customer_pack"),
+    (100_000, "[", "explainer"),
+])
 def test_a_too_deep_string_is_withheld_whole_with_a_visible_marker(profile: str, wrapper: str, depth: int) -> None:
     text = _protected_deep(depth, wrapper)
     out = redact_output({"calendar": {"summary": text}, "s": text}, profile=profile)

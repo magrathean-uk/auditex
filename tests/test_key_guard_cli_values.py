@@ -179,8 +179,13 @@ def _prefix_for(flag: str, request: pytest.FixtureRequest) -> list[str]:
     return commands[flag]
 
 
-@pytest.mark.parametrize("flag", _FILE_FLAGS)
-@pytest.mark.parametrize("suffix", [" ", ".", "\u00a0", "\u2003", "\u3000", "\u200b"])
+# Each file flag meets one trailing character in turn, and --sample meets every one: the flags share one check.
+_SUFFIXES = [" ", ".", "\u00a0", "\u2003", "\u3000", "\u200b"]
+_SUFFIX_FLAGS = [(suffix, "--sample") for suffix in _SUFFIXES] + [
+    (_SUFFIXES[index % len(_SUFFIXES)], flag) for index, flag in enumerate(_FILE_FLAGS) if flag != "--sample"]
+
+
+@pytest.mark.parametrize("suffix,flag", _SUFFIX_FLAGS)
 @pytest.mark.parametrize("link", ["symlink", "hardlink"])
 @pytest.mark.parametrize("inline", [False, True])
 def test_cli_path_alias_matrix(

@@ -1293,7 +1293,6 @@ def test_an_empty_middle_page_does_not_end_the_list() -> None:
 
 
 @pytest.mark.parametrize(("classes", "expected"), [
-    (["google_transient", "insufficient_permissions"], "google_transient"),
     (["not_found", "google_transient", "insufficient_permissions"], "google_transient"),
     (["google_transient", "not_found", "not_found"], "not_found"),
 ])

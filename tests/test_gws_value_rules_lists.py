@@ -522,61 +522,64 @@ MATRIX = [
     ("g183-states-contradictory-spelling", "GWS.GMAIL.18.3v1",
      lambda v: _g183(v, states=_states(_state("o1", True), _state("o1 ", False))), UNUSABLE),
 ]
+# GMAIL.18.1 and 18.2 read the address-list section, list ids, counts and list state the same way: 18.1 shows it.
+_policy, _short = "GWS.GMAIL.18.1v1", "g181"
+MATRIX += [
+    (f"{_short}-lists-absent", _policy, lambda v, p=_policy: _g18l(p, v, lists=DROP), UNUSABLE),
+    (f"{_short}-lists-empty", _policy, lambda v, p=_policy: _g18l(p, v, lists={}), UNUSABLE),
+    (f"{_short}-lists-null", _policy, lambda v, p=_policy: _g18l(p, v, lists={"emailAddressList": None}),
+     UNUSABLE),
+    (f"{_short}-list-unread", _policy,
+     lambda v, p=_policy: _g18l(p, v, lists={"emailAddressList": []}), UNUSABLE),
+    *[(f"{_short}-list-id-{name}", _policy,
+       lambda v, p=_policy, bad=bad: _g18l(p, v, entry={"id": bad, "entry_count": 1,
+                                                        "domain_entry_count": int(v)}), UNUSABLE)
+      for name, bad in (("null", None), ("blank", ""), ("spaces", "  "), ("float", 1.5), ("bool", True),
+                        ("int-other", 1))],
+    (f"{_short}-list-id-absent", _policy,
+     lambda v, p=_policy: _g18l(p, v, entry={"entry_count": 1, "domain_entry_count": int(v)}), UNUSABLE),
+    (f"{_short}-list-id-int-vs-str-ref", _policy,
+     lambda v, p=_policy: _g18l(p, v, entry={"id": 42, "entry_count": 1, "domain_entry_count": int(v)},
+                                override={"ruleId": "o1", _LIST_FIELDS[p][0]: True, _LIST_FIELDS[p][1]: ["42"]},
+                                states=_states(_state("o1"), _state(42))), UNUSABLE),
+    (f"{_short}-list-id-str-vs-int-ref", _policy,
+     lambda v, p=_policy: _g18l(p, v, entry={"id": "42", "entry_count": 1, "domain_entry_count": int(v)},
+                                override={"ruleId": "o1", _LIST_FIELDS[p][0]: True, _LIST_FIELDS[p][1]: [42]},
+                                states=_states(_state("o1"), _state(42))), UNUSABLE),
+    (f"{_short}-list-id-padded", _policy,
+     lambda v, p=_policy: _g18l(p, v, entry={"id": " l1", "entry_count": 1, "domain_entry_count": int(v)}),
+     UNUSABLE),
+    *[(f"{_short}-{field}-{name}", _policy,
+       lambda v, p=_policy, field=field, bad=bad: _g18l(p, v, entry={
+           "id": "l1", "entry_count": 1, "domain_entry_count": int(v), field: bad}), UNUSABLE)
+      for field in ("entry_count", "domain_entry_count")
+      for name, bad in (("null", None), ("float", 1.0), ("bool", True), ("str", "1"), ("negative", -1))],
+    *[(f"{_short}-{field}-absent", _policy,
+       lambda v, p=_policy, field=field: _g18l(p, v, entry=_without(
+           {"id": "l1", "entry_count": 1, "domain_entry_count": int(v)}, field)), UNUSABLE)
+      for field in ("entry_count", "domain_entry_count")],
+    (f"{_short}-counts-contradictory", _policy,
+     lambda v, p=_policy: _g18l(p, v, entry={"id": "l1", "entry_count": 0, "domain_entry_count": 1}), UNUSABLE),
+    (f"{_short}-list-rows-contradictory", _policy,
+     lambda v, p=_policy: _g18l(p, v, lists=DROP, extra=_tie(
+         "gmail_email_address_lists",
+         {"emailAddressList": [{"id": "l1", "entry_count": 1, "domain_entry_count": 0}]},
+         {"emailAddressList": [{"id": "l1", "entry_count": 1, "domain_entry_count": 1}]})), UNUSABLE),
+    (f"{_short}-list-duplicate-spelling", _policy,
+     lambda v, p=_policy: _g18l(p, v, lists={"emailAddressList": [
+         {"id": "l1", "entry_count": 1, "domain_entry_count": 0},
+         {"id": "l1 ", "entry_count": 1, "domain_entry_count": 1}]}), UNUSABLE),
+    (f"{_short}-list-state-missing", _policy,
+     lambda v, p=_policy: _g18l(p, v, states=_states(_state("o1"))), UNUSABLE),
+    *[(f"{_short}-list-enabled-{name}", _policy,
+       lambda v, p=_policy, bad=bad: _g18l(p, v, states=_states(_state("o1"), _state("l1", bad))), UNUSABLE)
+      for name, bad in (("absent", DROP), ("null", None), ("int-1", 1), ("int-0", 0), ("float-0", 0.0),
+                        ("str", "true"))],
+]
 for _policy in _LIST_FIELDS:
     _short = "g181" if _policy.endswith("18.1v1") else "g182"
     _enable, _allow = _LIST_FIELDS[_policy]
     MATRIX += [
-        # GMAIL.18.1 and 18.2: the address-list section, list id, counts and list state.
-        (f"{_short}-lists-absent", _policy, lambda v, p=_policy: _g18l(p, v, lists=DROP), UNUSABLE),
-        (f"{_short}-lists-empty", _policy, lambda v, p=_policy: _g18l(p, v, lists={}), UNUSABLE),
-        (f"{_short}-lists-null", _policy, lambda v, p=_policy: _g18l(p, v, lists={"emailAddressList": None}),
-         UNUSABLE),
-        (f"{_short}-list-unread", _policy,
-         lambda v, p=_policy: _g18l(p, v, lists={"emailAddressList": []}), UNUSABLE),
-        *[(f"{_short}-list-id-{name}", _policy,
-           lambda v, p=_policy, bad=bad: _g18l(p, v, entry={"id": bad, "entry_count": 1,
-                                                            "domain_entry_count": int(v)}), UNUSABLE)
-          for name, bad in (("null", None), ("blank", ""), ("spaces", "  "), ("float", 1.5), ("bool", True),
-                            ("int-other", 1))],
-        (f"{_short}-list-id-absent", _policy,
-         lambda v, p=_policy: _g18l(p, v, entry={"entry_count": 1, "domain_entry_count": int(v)}), UNUSABLE),
-        (f"{_short}-list-id-int-vs-str-ref", _policy,
-         lambda v, p=_policy: _g18l(p, v, entry={"id": 42, "entry_count": 1, "domain_entry_count": int(v)},
-                                    override={"ruleId": "o1", _LIST_FIELDS[p][0]: True, _LIST_FIELDS[p][1]: ["42"]},
-                                    states=_states(_state("o1"), _state(42))), UNUSABLE),
-        (f"{_short}-list-id-str-vs-int-ref", _policy,
-         lambda v, p=_policy: _g18l(p, v, entry={"id": "42", "entry_count": 1, "domain_entry_count": int(v)},
-                                    override={"ruleId": "o1", _LIST_FIELDS[p][0]: True, _LIST_FIELDS[p][1]: [42]},
-                                    states=_states(_state("o1"), _state(42))), UNUSABLE),
-        (f"{_short}-list-id-padded", _policy,
-         lambda v, p=_policy: _g18l(p, v, entry={"id": " l1", "entry_count": 1, "domain_entry_count": int(v)}),
-         UNUSABLE),
-        *[(f"{_short}-{field}-{name}", _policy,
-           lambda v, p=_policy, field=field, bad=bad: _g18l(p, v, entry={
-               "id": "l1", "entry_count": 1, "domain_entry_count": int(v), field: bad}), UNUSABLE)
-          for field in ("entry_count", "domain_entry_count")
-          for name, bad in (("null", None), ("float", 1.0), ("bool", True), ("str", "1"), ("negative", -1))],
-        *[(f"{_short}-{field}-absent", _policy,
-           lambda v, p=_policy, field=field: _g18l(p, v, entry=_without(
-               {"id": "l1", "entry_count": 1, "domain_entry_count": int(v)}, field)), UNUSABLE)
-          for field in ("entry_count", "domain_entry_count")],
-        (f"{_short}-counts-contradictory", _policy,
-         lambda v, p=_policy: _g18l(p, v, entry={"id": "l1", "entry_count": 0, "domain_entry_count": 1}), UNUSABLE),
-        (f"{_short}-list-rows-contradictory", _policy,
-         lambda v, p=_policy: _g18l(p, v, lists=DROP, extra=_tie(
-             "gmail_email_address_lists",
-             {"emailAddressList": [{"id": "l1", "entry_count": 1, "domain_entry_count": 0}]},
-             {"emailAddressList": [{"id": "l1", "entry_count": 1, "domain_entry_count": 1}]})), UNUSABLE),
-        (f"{_short}-list-duplicate-spelling", _policy,
-         lambda v, p=_policy: _g18l(p, v, lists={"emailAddressList": [
-             {"id": "l1", "entry_count": 1, "domain_entry_count": 0},
-             {"id": "l1 ", "entry_count": 1, "domain_entry_count": 1}]}), UNUSABLE),
-        (f"{_short}-list-state-missing", _policy,
-         lambda v, p=_policy: _g18l(p, v, states=_states(_state("o1"))), UNUSABLE),
-        *[(f"{_short}-list-enabled-{name}", _policy,
-           lambda v, p=_policy, bad=bad: _g18l(p, v, states=_states(_state("o1"), _state("l1", bad))), UNUSABLE)
-          for name, bad in (("absent", DROP), ("null", None), ("int-1", 1), ("int-0", 0), ("float-0", 0.0),
-                            ("str", "true"))],
         # The override: its ruleId, flag, address-list field and rule state.
         (f"{_short}-overrides-absent", _policy, lambda v, p=_policy: _g18l(p, v, overrides=DROP), ABSENT),
         (f"{_short}-overrides-null", _policy,

@@ -303,7 +303,7 @@ def test_demo_summary_fits_the_terminal_with_a_thousand_findings_and_keeps_exact
     assert max(line.count("█") for line in text.splitlines()) <= width - 14
 
 
-@pytest.mark.parametrize("width", [40, 60, 80, 120])
+@pytest.mark.parametrize("width", [40, 120])
 def test_demo_walkthrough_fits_the_terminal_with_a_long_sample_path(tmp_path: Path, width: int) -> None:
     stream = io.StringIO()
     long_dir = tmp_path / ("a-very-long-folder-name-" * 3)

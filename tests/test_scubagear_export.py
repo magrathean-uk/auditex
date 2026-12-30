@@ -2170,9 +2170,12 @@ def test_export_environment_is_retained_only_when_recognised(tmp_path, environme
 # Retaining recognised rule-view environments lets the commercial-only Teams gates fire.
 # Compare with the same export under the previous environment branch; unrelated rule additions
 # must not invalidate this regression, and case bytes must remain byte-identical.
-@pytest.mark.parametrize('source', [PROVIDER, REAL], ids=['provider', 'realformat'])
-@pytest.mark.parametrize('environment', ['gcc', 'gcchigh', 'dod'])
-@pytest.mark.parametrize('redact', [True, False])
+@pytest.mark.parametrize('redact,environment,source', [
+    (True, 'gcc', PROVIDER),
+    (True, 'gcchigh', REAL),
+    (False, 'gcc', REAL),
+    (False, 'dod', PROVIDER),
+], ids=lambda value: {PROVIDER: 'provider', REAL: 'realformat'}.get(value) if isinstance(value, Path) else None)
 def test_noncommercial_export_case_bytes_and_prechecks_match_committed_behaviour(
         tmp_path, monkeypatch, source, environment, redact):
     from auditex import scubagear_export

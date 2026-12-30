@@ -28,7 +28,29 @@ def records():
                    "reason_code": cell["reason_code"], "reason_text": reason, "cited_sections": cited}, row
 
 
-@pytest.mark.parametrize("record,row", list(records()), ids=lambda x: None)
+def cases():
+    """The records that can render differently, named by their place among all records."""
+    every = list(records())
+    baseline = json.loads((ROOT / "configs/explainer-gws-template.json").read_text())["policies"]
+    shapes, longest_baseline, longest_output = {}, {}, {}
+    for index, (record, row) in enumerate(every):
+        policy, kind = record["policy_id"], row["kind"]
+        # Each cell of a kind with each set of cited sections.
+        shapes.setdefault((kind, record["cell"], tuple(record["cited_sections"])), index)
+        # The policies nearest to the output limits: the longest requirement of each kind, and each longest explanation.
+        words = len(baseline[policy]["baseline_text"].split())
+        if words > longest_baseline.get(kind, (0, ""))[0]:
+            longest_baseline[kind] = (words, policy)
+        words = len(explain(record, {}, row["sections"])["explanation"].split())
+        if words > longest_output.get(policy, (0, 0))[0]:
+            longest_output[policy] = (words, index)
+    full = {policy for _, policy in longest_baseline.values()}
+    chosen = {*shapes.values(), *(index for _, index in longest_output.values()),
+              *(index for index, (record, _) in enumerate(every) if record["policy_id"] in full)}
+    return [pytest.param(*every[index], id=f"record{index}-row{index}") for index in sorted(chosen)]
+
+
+@pytest.mark.parametrize("record,row", cases())
 def test_all_cells_are_fixed_and_validate(record, row):
     sections = {s: {"untrusted": "example.com"} for s in row["sections"]}
     result = explain(record, sections, row["sections"])

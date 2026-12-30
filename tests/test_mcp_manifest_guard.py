@@ -115,8 +115,12 @@ def _tool_args(tool: str, bad_run: Path, good_run: Path) -> tuple[str, tuple[obj
     return name, (str(bad_run),)
 
 
-@pytest.mark.parametrize("tool", _RUN_TOOLS)
-@pytest.mark.parametrize("kind", ("fifo", "symlink", "hardlink", "directory", "oversize"))
+# Every tool meets one kind of bad file; two of them are enough to show the other kinds.
+@pytest.mark.parametrize(("kind", "tool"), [
+    (kind, tool)
+    for kind in ("fifo", "symlink", "hardlink", "directory", "oversize")
+    for tool in (_RUN_TOOLS if kind == "hardlink" else ("auditex_summarize_run", "auditex_diff_runs:left"))
+])
 def test_mcp_tools_reject_unsafe_manifests(tmp_path: Path, tool: str, kind: str) -> None:
     from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
 
@@ -170,7 +174,7 @@ def _write_local_answer(run: Path) -> None:
     write_answer(run, assemble_answer(build_digest(run), {}, None, model=None, runtime=None, reason="runtime_missing"))
 
 
-@pytest.mark.parametrize("tool,relative", (
+_BUNDLE_FILES = (
     ("auditex_summarize_run", "summary.json"),
     ("auditex_summarize_run", "summary.md"),
     ("auditex_summarize_run", "raw/identity.json"),
@@ -189,8 +193,33 @@ def _write_local_answer(run: Path) -> None:
     ("auditex_local_answer", "local_answer.json"),
     ("auditex_local_answer", "model_assessment.json"),
     ("auditex_compare_runs:left", "bundle-hashes.json"),
-))
-@pytest.mark.parametrize("kind", ("fifo", "symlink", "hardlink", "directory", "oversize"))
+)
+# The files whose outcome depends on the kind of bad file; every other file is tried as a symlink only.
+_KIND_FILES = (
+    ("auditex_summarize_run", "index/evidence.sqlite"),
+    ("auditex_report_preview", "normalized/users.json"),
+    ("auditex_enterprise_handoff", "bundle-hashes.json"),
+    ("auditex_compare_runs:left", "bundle-hashes.json"),
+)
+# A folder in place of a section file is answered differently from the other kinds.
+_FOLDER_FILES = (
+    ("auditex_summarize_run", "normalized/auth_context.json"),
+    ("auditex_report_preview", "normalized/snapshot.json"),
+    ("auditex_report_preview", "normalized/coverage_ledger.json"),
+)
+
+
+@pytest.mark.parametrize(("kind", "tool", "relative"), [
+    (kind, *case)
+    for kind, cases in (
+        ("fifo", _KIND_FILES),
+        ("symlink", _BUNDLE_FILES),
+        ("hardlink", _KIND_FILES),
+        ("directory", _KIND_FILES + _FOLDER_FILES),
+        ("oversize", _KIND_FILES),
+    )
+    for case in cases
+])
 def test_mcp_tools_reject_unsafe_bundle_files(tmp_path: Path, tool: str, relative: str, kind: str) -> None:
     from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
 
@@ -454,8 +483,10 @@ def test_mcp_rejects_unsafe_manifest_selected_index(tmp_path: Path, kind: str) -
 
 
 @pytest.mark.parametrize(("kind", "source"), [
-    (kind, source) for kind in ("fifo", "symlink", "directory", "oversize") for source in ("hash_manifest", "evidence_ref")
-] + [("valid", "evidence_ref")])
+    *((kind, "hash_manifest") for kind in ("fifo", "symlink", "directory", "oversize")),
+    ("symlink", "evidence_ref"),
+    ("valid", "evidence_ref"),
+])
 def test_handoff_rejects_unsafe_artifacts_and_supports_an_admitted_reference(tmp_path: Path, kind: str, source: str) -> None:
     (tmp_path / "run-manifest.json").write_text("{}", encoding="utf-8")
     relative = "custom/evidence.json"
@@ -493,11 +524,16 @@ def test_handoff_rejects_unsafe_artifacts_and_supports_an_admitted_reference(tmp
         assert outcome == {"error": "UnsafeRunFileError", "message": "Refusing run-file: unsafe input."}
 
 
-@pytest.mark.parametrize("kind", ("fifo", "symlink", "directory", "oversize"))
-@pytest.mark.parametrize("relative", (
-    "pack-manifest.json", "checksums.sha256", "source-artifacts/run-manifest.json",
-    "source-artifacts/bundle-hashes.json",
-))
+@pytest.mark.parametrize(("relative", "kind"), [
+    (relative, kind)
+    for relative, kinds in (
+        ("pack-manifest.json", ("fifo", "symlink", "directory", "oversize")),
+        ("checksums.sha256", ("symlink",)),
+        ("source-artifacts/run-manifest.json", ("symlink",)),
+        ("source-artifacts/bundle-hashes.json", ("fifo", "symlink", "directory", "oversize")),
+    )
+    for kind in kinds
+])
 def test_mcp_pack_verification_rejects_unsafe_bundle_files(tmp_path: Path, kind: str, relative: str) -> None:
     if relative != "pack-manifest.json":
         (tmp_path / "pack-manifest.json").write_text("{}", encoding="utf-8")

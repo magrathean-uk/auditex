@@ -30,7 +30,7 @@ make install                                                  # creates .venv wi
 .venv/bin/python -m pip install -e '.[test,google,mcp,dev]'   # what the whole suite and the linter need
 .venv/bin/python -m pytest tests/test_cli.py -k offline       # focused tests while you work
 make lint                                                     # compiles src and tests, then runs the pinned Ruff
-make test                                                     # the whole suite, more than 37,000 cases in one process
+make test                                                     # the whole suite, about 32,000 cases in one process
 make contract-smoke                                           # offline runs checked against the output contract
 python3 scripts/generate-rule-packs.py --check                # the generated rule pack matches its sources
 python3 scripts/generate-report-tokens.py --check             # the report stylesheet matches its design values

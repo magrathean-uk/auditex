@@ -93,9 +93,18 @@ VARIANTS = {
 }
 
 
-@pytest.mark.parametrize("adapter", ["powershell_graph", "m365dsc"])
-@pytest.mark.parametrize("cmdlet", DENIED)
-@pytest.mark.parametrize("variant", VARIANTS.values(), ids=VARIANTS.keys())
+# Every cmdlet once shows the list is complete; three of them are enough to cover each spelling and adapter.
+_SPELLING_PROBES = ("Get-MgUserMessage", "Get-MgBetaUserMessageAttachment", "Get-Content")
+_REFUSAL_CASES = [
+    pytest.param(VARIANTS[name], cmdlet, adapter, id=f"{name}-{cmdlet}-{adapter}")
+    for name in VARIANTS
+    for cmdlet in DENIED
+    for adapter in ("powershell_graph", "m365dsc")
+    if cmdlet in _SPELLING_PROBES or (name, adapter) == ("as-written", "powershell_graph")
+]
+
+
+@pytest.mark.parametrize(("variant", "cmdlet", "adapter"), _REFUSAL_CASES)
 def test_content_cmdlets_are_refused_everywhere(adapter, cmdlet, variant):
     word = variant(cmdlet)
     for script in (

@@ -181,8 +181,7 @@ def test_sorted_batches_reuse_the_order_and_print_restores_it(single: dict[str, 
 
 
 @needs_node
-@pytest.mark.parametrize("view", ["overview", "paths", "findings"])
-@pytest.mark.parametrize("cancelled", [False, True])
+@pytest.mark.parametrize("cancelled,view", [(False, "overview"), (True, "findings")])
 def test_full_redraw_releases_the_print_findings(single: dict[str, Any], tmp_path: Path, view: str, cancelled: bool) -> None:
     out = _run_js(tmp_path, _inflate(single, 1000), f"""
         const fs = require('fs');

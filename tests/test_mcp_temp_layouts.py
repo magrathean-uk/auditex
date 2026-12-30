@@ -25,8 +25,10 @@ def demo_run(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return parent / "ci-demo"
 
 
-@pytest.mark.parametrize("encrypted_proof", (False, True))
-@pytest.mark.parametrize("layout", ("run_in_tmp", "cli_out_tmp", "run_job", "tmp_is_run", "tmp_in_run", "separate_scratch"))
+@pytest.mark.parametrize("layout,encrypted_proof", [
+    *((layout, True) for layout in ("run_in_tmp", "cli_out_tmp", "run_job", "tmp_is_run", "tmp_in_run", "separate_scratch")),
+    ("separate_scratch", False),
+])
 def test_demo_index_in_common_tmp_layouts(
     demo_run: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, layout: str, encrypted_proof: bool,
 ) -> None:

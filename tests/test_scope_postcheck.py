@@ -509,9 +509,12 @@ MUTATIONS = {
 }
 
 
-@pytest.mark.parametrize("version", ["2026-10-29", "2026-11-05", "2026-11-22"])
-@pytest.mark.parametrize("claim_status", ["confirmed", "inferred"])
-@pytest.mark.parametrize("condition", ["conditions.locations", "grantControls.operator"])
+@pytest.mark.parametrize("condition,claim_status,version", [
+    ("conditions.locations", "confirmed", "2026-10-29"),
+    ("conditions.locations", "confirmed", "2026-11-05"),
+    ("conditions.locations", "confirmed", "2026-11-22"),
+    ("grantControls.operator", "inferred", "2026-11-22"),
+])
 def test_schema_and_validators_accept_the_marked_result(marked, version, claim_status, condition):
     marked["schema_version"] = version
     if version == "2026-10-29":

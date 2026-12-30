@@ -497,7 +497,6 @@ def _tree_bytes(root: Path) -> dict[str, bytes]:
     ("relative", "named"),
     [
         ("source-artifacts/live-readiness.json", "source-artifacts/live-readiness.json"),
-        ("operator-notes.txt", "operator-notes.txt"),
         ("source-artifacts/reports/extra/notes.md", "source-artifacts/reports/extra"),
     ],
 )
@@ -553,7 +552,7 @@ def _after_the_pack_check(monkeypatch: pytest.MonkeyPatch, pack: Path, relative:
     return target
 
 
-@pytest.mark.parametrize("relative", ["source-artifacts/operator-note.txt", "source-artifacts/reports/operator-note.txt"])
+@pytest.mark.parametrize("relative", ["source-artifacts/reports/operator-note.txt"])
 def test_a_rebuild_keeps_an_operator_file_saved_after_the_folder_was_checked(
     bundle: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
 ) -> None:

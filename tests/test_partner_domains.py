@@ -254,9 +254,8 @@ def test_operator_validation_diagnostics_hide_source_values_and_path(
     assert secret not in diagnostic and str(path) not in diagnostic and path.name not in diagnostic
 
 
-@pytest.mark.parametrize("entrypoint", ["engine", "product"])
-def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplog, entrypoint):
-    from auditex import cli as product_cli
+@pytest.mark.parametrize("main", [cli.main], ids=["engine"])
+def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplog, main):
     from auditex.explorer import write_explorer
     from auditex.exporters import BUILTIN_EXPORTERS, run_exporter
     from auditex.report_pack import _copy_source_artifact
@@ -287,7 +286,7 @@ def test_canaries_stay_only_in_private_copy(tmp_path, monkeypatch, capsys, caplo
     monkeypatch.setattr(os, "open", spy)
     argv = ["--offline", "--sample", SAMPLE, "--out", str(tmp_path / "runs"),
             "--tenant-name", "test", "--run-name", "canary", "--partner-domains", str(path)]
-    assert (cli.main(argv) if entrypoint == "engine" else product_cli.main(["run", *argv])) == 0
+    assert main(argv) == 0
     assert len(opened) == 1
     run = tmp_path / "runs" / "test-canary"
     private = run / BUNDLE_PATH

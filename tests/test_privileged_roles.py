@@ -945,8 +945,11 @@ def test_instance_start_changes_aad_7_5_through_the_eight_role_projection(tmp_pa
     assert answers["MS.AAD.7.5v1"]["verdict"] == expected, answers["MS.AAD.7.5v1"]
 
 
-@pytest.mark.parametrize(("role", "policy"), [(GA, "MS.AAD.7.8v1"), (EXO, "MS.AAD.7.9v1")])
-@pytest.mark.parametrize("level", ["All", "Critical", None])
+# Every level on the Global Administrator rule; the Exchange Administrator rule is checked on the critical-only level.
+@pytest.mark.parametrize(("level", "role", "policy"), [
+    ("All", GA, "MS.AAD.7.8v1"), ("Critical", GA, "MS.AAD.7.8v1"), ("Critical", EXO, "MS.AAD.7.9v1"),
+    (None, GA, "MS.AAD.7.8v1"),
+])
 def test_an_alert_rule_that_sends_critical_emails_only_or_has_no_level_is_never_met(tmp_path: Path, role: str, policy: str, level: str | None) -> None:
     answers = _verdicts(tmp_path, {"ga-1": GA, "ga-2": GA}, client=_AlertClient(role, level))
 

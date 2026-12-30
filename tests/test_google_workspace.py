@@ -2451,18 +2451,19 @@ def test_r3b_unreadable_placeholders_follow_row_content_not_row_order(tmp_path: 
     _, twins = ids([pop, dict(pop)], "twins")
     assert len(twins) == len(set(twins)) == 2
 
-@pytest.mark.parametrize("address", ["", "admin@example.com"])
-@pytest.mark.parametrize("malformed", [
-    {"skippedSettings": 1},
-    {"skippedSettings": "delegates"},
-    {"filters": True},
-    {"forwardingAddresses": True},
-    {"sendAs": 5},
-    {"delegates": "x"},
-    {"pop": ["allMail"]},
-    {"autoForwarding": True},
-    {"vacation": 1},
-    {"pop_error": "broken"},
+@pytest.mark.parametrize("malformed,address", [
+    *[(malformed, "admin@example.com") for malformed in (
+        {"skippedSettings": 1},
+        {"skippedSettings": "delegates"},
+        {"filters": True},
+        {"sendAs": 5},
+        {"delegates": "x"},
+        {"pop": ["allMail"]},
+        {"autoForwarding": True},
+        {"vacation": 1},
+        {"pop_error": "broken"},
+    )],
+    ({"filters": True}, ""),  # one row without an address
 ])
 def test_r3b_malformed_sibling_settings_are_reported_never_a_crash(
     tmp_path: Path, address: str, malformed: dict[str, object]
