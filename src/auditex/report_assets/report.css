@@ -45,6 +45,7 @@ thead th { border-top: 0; border-bottom: var(--rule-w) solid var(--rule); font-s
 .selection[open] { margin-bottom: 0; }
 .selection summary { cursor: pointer; padding-block: var(--s3); color: var(--accent); width: fit-content; }
 .selection summary:hover { text-decoration: underline; text-underline-offset: .2em; }
+.selection-print { display: none; }
 .figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-block: var(--rule-w) solid var(--rule); }
 .figure { padding: var(--s3) var(--s4); border-left: var(--rule-w) solid var(--lattice); }
 .figure:first-child { padding-left: 0; border-left: 0; }
@@ -183,9 +184,9 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
   body { max-width: none; padding: 0; }
   .masthead { margin: 0; padding: 0 0 var(--s3); background: transparent; border-bottom: var(--rule-w) solid var(--rule); }
   .facts { display: none; }
-  .selection { margin: var(--s2) 0 0; }
-  .selection summary { display: block; padding: 0; font-weight: var(--fw-semibold); color: var(--text); }
-  .selection::details-content { display: block; content-visibility: visible; }
+  /* Some browsers cannot reveal a closed disclosure on paper. Print the static list in either state. */
+  .selection { display: none; }
+  .selection-print { display: block; }
   .first-reader a { padding: 0; margin: 0; }
   .priorities { break-inside: avoid; }
   .priorities li a { padding-block: var(--s1); }

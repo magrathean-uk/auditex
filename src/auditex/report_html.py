@@ -536,8 +536,10 @@ def _render_result(sections: Mapping[str, Any], opening: list[tuple[str, str]], 
                 link = f' <a href="#{source}-gaps">See coverage gaps in {source.capitalize()}</a>'
         lines.append(f'<p><strong>{label}:</strong> {_html(value)}{link}</p>')
     if scope and scope.left_out and ("summary" in sections or "manifest" in sections):
-        lines.append(f'<details class="selection"><summary>Not selected ({len(scope.left_out)} of {scope.total} collectors)'
-                     f'</summary><p>{_html(scope.names_left_out)}</p></details>')
+        label = f"Not selected ({len(scope.left_out)} of {scope.total} collectors)"
+        names = _html(scope.names_left_out)
+        lines.append(f'<details class="selection"><summary>{label}</summary><p>{names}</p></details>'
+                     f'<p class="selection-print"><strong>{label}</strong><br>{names}</p>')
     return "".join(lines)
 
 

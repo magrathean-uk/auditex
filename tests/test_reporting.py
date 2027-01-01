@@ -590,8 +590,14 @@ def test_collector_count_stays_visible_with_the_full_selection_available_without
     page = _render_html({"summary": {"overall_status": "partial"}}, scope=scope)
     assert ('<details class="selection"><summary>Not selected (2 of 3 collectors)</summary>'
             '<p>teams (opt-in: power_bi)</p></details>') in page
-    assert ".selection::details-content" in page.split("@media print")[-1]
-    assert "<details" not in _render_html({"next_actions": []}, scope=scope)
+    # A browser that cannot expand closed details in print still has the full list outside the disclosure.
+    assert ('</details><p class="selection-print"><strong>Not selected (2 of 3 collectors)</strong>'
+            '<br>teams (opt-in: power_bi)</p>') in page
+    screen, paper = page.rsplit("@media print", 1)
+    assert ".selection-print { display: none; }" in screen
+    assert ".selection { display: none; }" in paper and ".selection-print { display: block; }" in paper
+    omitted = _render_html({"next_actions": []}, scope=scope)
+    assert "<details" not in omitted and 'class="selection-print"' not in omitted
 
 
 def test_html_report_carries_the_same_first_reader_wording(tmp_path: Path) -> None:

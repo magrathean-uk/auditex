@@ -613,7 +613,8 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 - The HTML and Markdown reports put the run result, missing evidence and priorities first. In HTML, priority
   titles link to the full actions and verified evidence for the first priority links to its proof row. Tables
-  stack on narrow screens. Printed reports keep a finding with its remedy where space allows.
+  stack on narrow screens. Printed reports include the names of omitted collectors even when their list
+  is closed. They keep a finding with its remedy where space allows.
 - Markdown gives each finding a heading and lists the affected objects, impact and remedy before the IDs.
   The customer pack README and handoff use the same verification steps and distinguish the hashes of the
   original files from those of the masked copies.
