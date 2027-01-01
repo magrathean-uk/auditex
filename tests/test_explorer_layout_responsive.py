@@ -859,7 +859,7 @@ def test_the_overview_leads_with_the_conclusion_and_keeps_the_scope_with_the_evi
     assert out["lead"] and run["verdict"].startswith(out["lead"]) and "collectors" not in out["lead"]
     assert scope.startswith("24 of 34 collectors were selected") and "directory_relationships" in scope
     assert scope in out["basis"], "the page script and the wording of _scope_line agree on where the scope starts"
-    assert "before treating this as tenant-wide" in out["action"], "the limit on the conclusion stays beside it"
+    assert "For a tenant-wide audit" in out["action"] and "--collectors" in out["action"]
 
 
 @needs_node

@@ -9,6 +9,7 @@ from azure_tenant_audit.run_files import UnsafeRunFileError
 
 from .report_html import _SCROLL_ROWS, _status_word
 from .report_markdown import _append_rows_markdown
+from .report_reader import _report_date
 from .report_text import (
     _HTML_STYLE,
     _dict_rows,
@@ -63,8 +64,8 @@ def _ce_plus_words(value: Any) -> str:
 def _ce_plus_age(run: Mapping[str, Any]) -> str:
     age = run.get("evidence_age_days")
     if not isinstance(age, int) or isinstance(age, bool):
-        return "age not established"
-    return f"{age} day{'' if age == 1 else 's'} old on {_text(run.get('as_of'), '')}"
+        return "not established"
+    return f"{age} day{'' if age == 1 else 's'} old on {_report_date(_text(run.get('as_of')))}"
 
 
 def _ce_plus_truncated_text(lists: list[dict[str, Any]], flagged: list[dict[str, Any]]) -> str:
@@ -219,12 +220,12 @@ def _ce_plus_header(payload: Mapping[str, Any]) -> list[tuple[str, str]]:
     run = _mapping(payload.get("run"))
     platform = _text(run.get("platform"), "unknown")
     return [
-        ("Evidence date", _text(run.get("evidence_collected_utc"), "") or "not established"),
+        ("Evidence date", _report_date(_text(run.get("evidence_collected_utc"))) or "not established"),
         ("Evidence age", _ce_plus_age(run)),
         ("Platform", _CE_PLUS_PLATFORMS.get(platform, platform)),
         (
             "Catalogue",
-            f"{_text(payload.get('catalogue_version'), '')}; requirements {_text(payload.get('requirements_version'), '')}; "
+            f"{_text(payload.get('catalogue_version'), '')} · requirements {_text(payload.get('requirements_version'), '')} · "
             f"CE+ test specification {_text(payload.get('test_specification_version'), '')}",
         ),
     ]
@@ -261,11 +262,12 @@ def render_ce_plus_markdown(payload: Mapping[str, Any]) -> str:
 def _ce_plus_html_table(title: str, rows: list[dict[str, Any]], columns: tuple[tuple[str, str], ...], level: int = 2) -> str:
     head = "".join(f"<th scope=\"col\">{_html(label)}</th>" for label, _ in columns)
     body = "".join(
-        "<tr>" + "".join(f"<td>{_html(row.get(field))}</td>" for _, field in columns) + "</tr>" for row in rows
-    ) or f"<tr><td colspan=\"{len(columns)}\">No rows</td></tr>"
+        "<tr>" + "".join(f'<td data-label="{_html(label)}">{_html(row.get(field))}</td>' for label, field in columns)
+        + "</tr>" for row in rows
+    ) or f'<tr><td colspan="{len(columns)}">No entries recorded.</td></tr>'
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     focus = ' tabindex="0"' if rows else ""
-    return (f"<h{level}>{_html(title)}</h{level}><table class=\"register{scroll}\"{focus}><thead><tr>{head}</tr></thead>"
+    return (f'<h{level}>{_html(title)}</h{level}><table class="register register-practice{scroll}"{focus}><thead><tr>{head}</tr></thead>'
             f"<tbody>{body}</tbody></table>")
 
 
@@ -281,8 +283,8 @@ def _ce_plus_requirements_html(title: str, rows: list[dict[str, Any]], level: in
         blocks.append(
             '<tbody class="finding"><tr class="finding-row">'
             f'<th scope="row"><p class="row-title">{_html(row.get("requirement"))}</p></th>'
-            f"<td>{_status_word(row.get('status'))} <span>evidence {_html(row.get('state'))}</span></td>"
-            f"<td>{_html(row.get('proof'))}</td></tr>"
+            f'<td data-label="Outcome">{_status_word(row.get("status"))} <span>evidence {_html(row.get("state"))}</span></td>'
+            f'<td data-label="Proof still needed">{_html(row.get("proof"))}</td></tr>'
             + (f'<tr class="finding-text"><td colspan="3">{facts}</td></tr>' if facts else "")
             + "</tbody>"
         )
@@ -296,7 +298,7 @@ def _ce_plus_requirements_html(title: str, rows: list[dict[str, Any]], level: in
 def render_ce_plus_html(payload: Mapping[str, Any]) -> str:
     tables = _ce_plus_tables(payload)
     source = _mapping(payload.get("source"))
-    items = "".join(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _ce_plus_header(payload))
+    items = "".join(f"<span><strong>{_html(label)}:</strong> {_html(text)}</span>" for label, text in _ce_plus_header(payload))
     quality = "".join(
         f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _ce_plus_quality_lines(payload)
     )
@@ -306,18 +308,21 @@ def render_ce_plus_html(payload: Mapping[str, Any]) -> str:
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Auditex CE+ practice run</title>",
         _HTML_STYLE,
         "</head><body><header class=\"band\">",
-        "<h1>Auditex CE+ practice run</h1>",
-        f"<p class=\"report-disclaimer\">{_html(payload.get('disclaimer'))}</p>",
-        f"<ul>{items}</ul></header><main>",
-        f"<section><h2>Evidence quality</h2><ul>{quality}</ul></section>",
-        f"<section>{_ce_plus_html_table('Next proof to gather', tables['actions'], _CE_PLUS_ACTION_COLUMNS)}</section>",
-        "<section><h2>Requirements</h2>"
+        '<div class="masthead"><div><h1>Auditex CE+ practice run</h1>',
+        f'<div class="run-details">{items}</div></div>',
+        f'<div class="handling"><p class="report-disclaimer">{_html(payload.get("disclaimer"))}</p></div></div></header>',
+        '<nav class="facts" aria-label="Practice run sections"><a href="#quality">Evidence quality</a>'
+        '<a href="#next-proof">Next proof</a><a href="#requirements">Requirements</a>'
+        '<a href="#assessor-tests">Assessor tests</a></nav><main>',
+        f'<section id="quality"><h2>Evidence quality</h2><ul class="practice-facts">{quality}</ul></section>',
+        f'<section id="next-proof">{_ce_plus_html_table("Next proof to gather", tables["actions"], _CE_PLUS_ACTION_COLUMNS)}</section>',
+        '<section id="requirements"><h2>Requirements</h2>'
         + "".join(
             _ce_plus_requirements_html(_ce_plus_words(theme).capitalize(), rows)
             for theme, rows in tables["themes"].items()
         )
         + "</section>",
-        f"<section>{_ce_plus_html_table('CE+ assessor tests', tables['tests'], _CE_PLUS_TEST_COLUMNS)}</section>",
+        f'<section id="assessor-tests">{_ce_plus_html_table("CE+ assessor tests", tables["tests"], _CE_PLUS_TEST_COLUMNS)}</section>',
         f"<section><h2>Ranking formula</h2><p>{_html(payload.get('ranking_formula'))}</p></section>",
         f"<section><h2>Source</h2><p>{_html(source.get('document_title'))}, {_html(source.get('document_url'))}, "
         f"{_html(source.get('licence'))}. The wording here is Auditex's own.</p></section>",

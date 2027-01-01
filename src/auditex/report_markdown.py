@@ -26,14 +26,22 @@ from .report_reader import (
     _AUDITOR_SCORE_TITLE,
     _BUNDLE_REFERENCES,
     _SCORE_NOTES,
+    _TOP_FINDING_COLUMNS,
     _bundle_reference_paths,
     _detection_heading,
     _disposition_at,
+    _executive_rows,
     _findings_count,
+    _first_reader_evidence_line,
     _first_reader_lines,
     _framework_rows,
+    _handling_lines,
     _not_assessed_rows,
+    _ordered_findings,
+    _priorities,
     _proof_rows_headline,
+    _run_details,
+    _severity_breakdown,
     _shown_data,
     _status_text,
 )
@@ -224,23 +232,59 @@ def _append_rows_markdown(
     title: str,
     rows: list[dict[str, Any]],
     columns: tuple[tuple[str, str], ...],
+    *,
+    level: int = 2,
 ) -> None:
-    lines.extend(["", f"## {title}", ""])
+    lines.extend(["", f"{'#' * level} {title}", ""])
+    if not rows:
+        lines.append("No entries recorded.")
+        return
     headers = [header for header, _ in columns]
     lines.append("| " + " | ".join(headers) + " |")
     lines.append("| " + " | ".join("---" for _ in columns) + " |")
-    if not rows:
-        lines.append("| " + " | ".join(["No rows", *("" for _ in columns[1:])]) + " |")
-        return
     for row in rows:
         lines.append("| " + " | ".join(_markdown_value(row.get(field)) for _, field in columns) + " |")
 
 
+def _append_executive_summary(lines: list[str], payload: Mapping[str, Any]) -> None:
+    if not payload:
+        return
+    facts, top = _executive_rows(payload)
+    lines.extend(["", "## Executive Summary"])
+    if facts:
+        lines.extend(["", "| Field | Value |", "| --- | --- |"])
+        lines.extend(f"| {_markdown_cell(label)} | {_markdown_value(value)} |" for _, label, value in facts)
+    if top:
+        columns = tuple(column for column in _TOP_FINDING_COLUMNS if any(column[1] in row for row in top))
+        _append_rows_markdown(lines, "Top findings", top, columns, level=3)
+
+
+def _append_findings_markdown(lines: list[str], findings: list[dict[str, Any]], available: bool,
+                              dispositions: list[str] | None) -> None:
+    """Keep the remedy and references with the finding, even in a narrow Markdown reader."""
+    lines.extend(["", "## Findings"])
+    if not available:
+        lines.extend(["", "Findings source unavailable: no findings are shown and none are concluded."])
+    elif not findings:
+        lines.extend(["", "No findings in the selected report sections."])
+    else:
+        for position, row in _ordered_findings(findings):
+            status = _status_text(row, _disposition_at(row, position, dispositions))
+            lines.extend(["", f"### {_markdown_cell(row.get('title')) or 'Untitled finding'}", "",
+                          f"Severity: {_markdown_cell(row.get('severity')) or 'not recorded'} · "
+                          f"Status: {_markdown_cell(status) or 'not recorded'}", ""])
+            for label, key in (("Affected", "affected_objects"), ("Impact", "impact"), ("Remediation", "remediation")):
+                if row.get(key) not in (None, "", []):
+                    lines.append(f"- {label}: {_markdown_value(row[key])}")
+            for label, key in (("ID", "id"), ("Rule", "rule_id")):
+                if row.get(key) not in (None, ""):
+                    lines.append(f"- {label}: {_markdown_code(row[key])}")
+
+
 _ACTION_MARKDOWN_COLUMNS = (
-    ("ID", "id"), ("Severity", "severity"), ("Rule", "rule_id"), ("Status", "status"), ("Title", "title"),
-    ("Remediation", "remediation"), ("Scope", "affected_objects"), ("References", "_references"),
+    ("Title", "title"), ("Severity", "severity"), ("Status", "status"), ("Remediation", "remediation"),
+    ("Scope", "affected_objects"), ("ID", "id"), ("Rule", "rule_id"), ("References", "_references"),
 )
-_ACTION_MARKDOWN_DEFAULT = ("ID", "Severity", "Title", "Remediation")
 
 
 def _action_markdown_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], tuple[tuple[str, str], ...]]:
@@ -254,8 +298,6 @@ def _action_markdown_rows(rows: list[dict[str, Any]]) -> tuple[list[dict[str, An
             if _text(ref.get("artifact_path")).strip() or _text(ref.get("record_key")).strip()
         ]
         derived.append({**row, "_references": refs})
-    if not derived:
-        return derived, tuple(column for column in _ACTION_MARKDOWN_COLUMNS if column[0] in _ACTION_MARKDOWN_DEFAULT)
     columns = tuple(column for column in _ACTION_MARKDOWN_COLUMNS
                     if any(row.get(column[1]) not in (None, "", [], {}) for row in derived))
     return derived, columns or tuple(column for column in _ACTION_MARKDOWN_COLUMNS if column[0] == "Title")
@@ -268,7 +310,7 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
     lines.extend(["", "## Reviewer Index", ""])
     start_here = _dict_rows(reviewer_index.get("start_here"))
     if start_here:
-        lines.append("### Start Here")
+        lines.append("### Review guide")
         lines.append("")
         for row in start_here:
             lines.append(
@@ -277,7 +319,7 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
         lines.append("")
     prove_this = _dict_rows(reviewer_index.get("prove_this"))
     if prove_this:
-        lines.append("### Prove This")
+        lines.append("### Evidence to check")
         lines.append("")
         lines.append("| Finding | Severity | Proof | Artifact | Record |")
         lines.append("| --- | --- | --- | --- | --- |")
@@ -298,7 +340,7 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
         lines.append("")
     known_limits = _dict_rows(reviewer_index.get("known_limits"))
     if known_limits:
-        lines.append("### Known Limits")
+        lines.append("### Known limits")
         lines.append("")
         for row in known_limits:
             lines.append(f"- {_markdown_cell(row.get('status'))}: {_markdown_cell(row.get('message'))}")
@@ -307,7 +349,7 @@ def _append_reviewer_index_markdown(lines: list[str], payload: Mapping[str, Any]
 
 def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_available: bool,
                          dispositions: list[str] | None = None) -> list[str]:
-    """The fact lines under "Read this first": each states what the report recorded, or why it has nothing to show.
+    """The fact lines in the run summary state what the report recorded, or why it has nothing to show.
 
     A report that selects neither the summary nor the manifest (an action-plan-only export, say) states no tenant,
     status, totals or scores at all; a value missing from an included summary reads as not recorded, never as 0.
@@ -329,6 +371,8 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
 
     if findings_total is not None:
         findings_text = str(findings_total)
+        if breakdown := _severity_breakdown(summary, findings_total):
+            findings_text += f" ({breakdown})"
     elif "findings" in selected_sections:
         findings_text = f"{DATA_NOT_RECORDED} (findings source unavailable)"
     else:
@@ -342,11 +386,10 @@ def _markdown_fact_lines(selected_sections: Mapping[str, Any], findings_availabl
                    if is_accepted_status(row.get("status"))]
         accepted, lapsed = claimed.count("accepted"), claimed.count("open")
         accepted_line = [f"- Accepted risk: {_plural_word(accepted, 'finding')}" + (
-            f"; {lapsed} more {'is' if lapsed == 1 else 'are'} open again because no valid waiver stands behind "
-            f"{'it' if lapsed == 1 else 'them'} (not in the count of open findings, which is from the run)" if lapsed else "")]
+            f". {lapsed} more {'is' if lapsed == 1 else 'are'} open again without a valid waiver. "
+            "The run's open count excludes these." if lapsed else "")]
     return [
-        f"- Tenant: {_markdown_cell(_text(summary.get('tenant_name'), 'unknown'))}",
-        f"- Status: {_markdown_cell(_text(summary.get('overall_status'), 'unknown'))}",
+        f"- Run status: {_markdown_cell(_text(summary.get('overall_status'), 'unknown'))}",
         f"- Findings: {_markdown_cell(findings_text)}",
         f"- Open: {_markdown_cell(_shown_data(summary.get('open_count'), count=True))}",
         *accepted_line,
@@ -370,38 +413,54 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
     api_calls = _dict_rows(api_inventory.get("observed_calls"))
     surface_coverage = _dict_rows(summary.get("surface_coverage"))
     coverage_gaps = _dict_rows(summary.get("coverage_gaps"))
+    tenant, details = _run_details(selected_sections)
+    if details:
+        details.insert(0, ("Tenant", tenant or "Not recorded"))
 
     lines = [
         "# Auditex Report",
         "",
         REPORT_DISCLAIMER,
         "",
-        "## Read this first",
+        "## Run summary",
         "",
         *([f"- Integrity: {_markdown_cell(integrity_warning)}"] if integrity_warning else []),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in details),
+        *(f"- {label}: {_markdown_cell(text)}" for label, text in _handling_lines(profile, temporary_key)),
         *(f"- {label}: {_markdown_cell(text)}" for label, text in _first_reader_lines(
-            selected_sections, "md", findings_available, profile, temporary_key, sampled, unjudged, states, scope, resolved_priority_rows)),
-        "",
+            selected_sections, "md", findings_available, sampled, unjudged, states, scope)),
+        *_markdown_fact_lines(selected_sections, findings_available, dispositions),
     ]
-    lines.pop()
-    lines.extend(_markdown_fact_lines(selected_sections, findings_available, dispositions))
     if live_readiness:
         lines.append(f"- Live readiness: {_markdown_cell(_text(live_readiness.get('trust_level'), 'unknown'))}")
         cannot_trust = live_readiness.get("cannot_trust") or []
         if cannot_trust:
             more = f" (and {len(cannot_trust) - 5} more not listed)" if len(cannot_trust) > 5 else ""
             lines.append("- Cannot trust: " + ", ".join(_markdown_cell(item) for item in cannot_trust[:5]) + more)
-    lines.append("")
-    if surface_coverage:
-        lines.append(
-            "- Coverage: "
-            + ", ".join(f"{_markdown_cell(row.get('surface'))}: {_markdown_cell(row.get('status'))}" for row in surface_coverage)
-        )
-        lines.append("")
+    where, actions, more = _priorities(selected_sections)
+    if actions:
+        lines.extend(["", "## Priorities", ""])
+        for number, (title, severity) in enumerate(actions, 1):
+            suffix = f" ({_markdown_cell(severity)})" if severity else ""
+            lines.append(f"{number}. {_markdown_cell(title)}{suffix}")
+        if more:
+            lines.extend(["", f"{more} more in {where}."])
+    if "summary" in selected_sections or "manifest" in selected_sections:
+        label, text, _ = _first_reader_evidence_line(selected_sections, resolved_priority_rows)
+        lines.extend(["", f"{label}: {_markdown_cell(text)}"])
     _append_local_answer_markdown(lines, _mapping(selected_sections.get("local_answer")))
-    # The decision summary and the short reader lists come first; the long narrative and the technical mappings
-    # (executive summary, technical appendix, citation summary) follow the priority actions.
-    _append_reviewer_index_markdown(lines, _mapping(selected_sections.get("reviewer_index")))
+    if "next_actions" in selected_sections:
+        action_rows, action_columns = _action_markdown_rows(_dict_rows(selected_sections.get("next_actions")))
+        _append_rows_markdown(lines, "Next Actions", action_rows, action_columns)
+    if surface_coverage:
+        lines.extend(["", "## Coverage by surface", ""])
+        lines.extend(f"- {_markdown_cell(row.get('surface'))}: {_markdown_cell(row.get('status'))}" for row in surface_coverage)
+    if coverage_gaps:
+        lines.extend(["", "## Coverage Gaps", ""])
+        for gap in coverage_gaps:
+            error_classes = ", ".join(_text(item) for item in gap.get("error_classes") or [])
+            detail = f" ({error_classes})" if error_classes else ""
+            lines.append(f"- {_markdown_cell(gap.get('severity'))}: {_markdown_cell(gap.get('message'))}{_markdown_cell(detail)}")
     if "limitations" in selected_sections:
         _append_rows_markdown(
             lines,
@@ -409,10 +468,45 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             _dict_rows(selected_sections.get("limitations")),
             (("Surface", "surface"), ("Status", "status"), ("Message", "message"), ("Collectors", "collectors")),
         )
-    if "next_actions" in selected_sections:
-        action_rows, action_columns = _action_markdown_rows(_dict_rows(selected_sections.get("next_actions")))
-        _append_rows_markdown(lines, "Next Actions", action_rows, action_columns)
-    _append_mapping_markdown(lines, "Executive Summary", _mapping(selected_sections.get("executive_summary")))
+    _append_reviewer_index_markdown(lines, _mapping(selected_sections.get("reviewer_index")))
+    _append_executive_summary(lines, _mapping(selected_sections.get("executive_summary")))
+    if "action_plan" in selected_sections:
+        action_rows, action_columns = _action_markdown_rows(_dict_rows(selected_sections.get("action_plan")))
+        _append_rows_markdown(lines, "Action Plan", action_rows, action_columns)
+    if "findings" in selected_sections:
+        _append_findings_markdown(lines, findings, findings_available, dispositions)
+
+    if "proof_table" in selected_sections:
+        lines.extend(
+            [
+                "",
+                "## Proof Table",
+                "",
+                _proof_rows_headline(proof_rows),
+                "",
+                *([_pack_evidence_note(()), ""] if profile == PROFILE_CUSTOMER_PACK else []),
+            ]
+        )
+        if proof_rows:
+            lines.extend(["| Finding | Rule | Proof | Collector | Artifact | Record | Pointer |",
+                          "| --- | --- | --- | --- | --- | --- | --- |"])
+            for row in proof_rows:
+                lines.append(
+                    "| "
+                    + " | ".join(
+                        [
+                            _markdown_cell(row.get("finding_id") or row.get("id")),
+                            _markdown_cell(row.get("rule_id")),
+                            _markdown_cell(row.get("proof_status")),
+                            _markdown_cell(row.get("collector")),
+                            _markdown_cell(row.get("artifact_path")),
+                            _markdown_cell(row.get("record_key")),
+                            _markdown_cell(row.get("json_pointer")),
+                        ]
+                    )
+                    + " |"
+                )
+
     _append_mapping_markdown(lines, "Technical Appendix", _mapping(selected_sections.get("technical_appendix")))
     _append_mapping_markdown(lines, "Citation Summary", _mapping(selected_sections.get("citation_summary")))
     _append_mapping_markdown(lines, "License Profile", _mapping(selected_sections.get("license_profile")))
@@ -449,82 +543,6 @@ def _render_markdown(selected_sections: dict[str, Any], *, policy_heading: Any =
             _dict_rows(footprint.get("domains")),
             (("Domain", "domain"), ("Authentication", "authentication_type"), ("Discovery", "discovery_status")),
         )
-    if coverage_gaps:
-        lines.extend(["## Coverage Gaps", ""])
-        for gap in coverage_gaps:
-            error_classes = ", ".join(_text(item) for item in gap.get("error_classes") or [])  # escaped below
-            detail = f" ({error_classes})" if error_classes else ""
-            lines.append(f"- {_markdown_cell(gap.get('severity'))}: {_markdown_cell(gap.get('message'))}{_markdown_cell(detail)}")
-        lines.append("")
-    if "action_plan" in selected_sections:
-        action_rows, action_columns = _action_markdown_rows(_dict_rows(selected_sections.get("action_plan")))
-        _append_rows_markdown(lines, "Action Plan", action_rows, action_columns)
-    if "findings" in selected_sections:
-        lines.extend(
-            [
-                "",
-                "## Findings",
-                "",
-                "| ID | Rule | Severity | Status | Title | Affected | Impact | Remediation |",
-                "| --- | --- | --- | --- | --- | --- | --- | --- |",
-            ]
-        )
-        if not findings_available:
-            lines.append("|  |  |  |  | Findings source unavailable: no findings are shown and none are concluded. |  |  |  |")
-        elif findings:
-            for position, row in enumerate(findings):
-                lines.append(
-                    "| "
-                    + " | ".join(
-                        [
-                            _markdown_cell(row.get("id")),
-                            _markdown_cell(row.get("rule_id")),
-                            _markdown_cell(row.get("severity")),
-                            _markdown_cell(_status_text(row, _disposition_at(row, position, dispositions))),
-                            _markdown_cell(row.get("title")),
-                            _markdown_value(row.get("affected_objects") or ""),
-                            _markdown_cell(row.get("impact")),
-                            _markdown_cell(row.get("remediation")),
-                        ]
-                    )
-                    + " |"
-                )
-        else:
-            lines.append("|  |  |  |  | No findings in the selected report sections. |  |  |  |")
-
-    if "proof_table" in selected_sections:
-        lines.extend(
-            [
-                "",
-                "## Proof Table",
-                "",
-                _proof_rows_headline(proof_rows),
-                "",
-                *([_pack_evidence_note(()), ""] if profile == PROFILE_CUSTOMER_PACK else []),
-                "| Finding | Rule | Proof | Collector | Artifact | Record | Pointer |",
-                "| --- | --- | --- | --- | --- | --- | --- |",
-            ]
-        )
-        if proof_rows:
-            for row in proof_rows:
-                lines.append(
-                    "| "
-                    + " | ".join(
-                        [
-                            _markdown_cell(row.get("finding_id") or row.get("id")),
-                            _markdown_cell(row.get("rule_id")),
-                            _markdown_cell(row.get("proof_status")),
-                            _markdown_cell(row.get("collector")),
-                            _markdown_cell(row.get("artifact_path")),
-                            _markdown_cell(row.get("record_key")),
-                            _markdown_cell(row.get("json_pointer")),
-                        ]
-                    )
-                    + " |"
-                )
-        else:
-            lines.append("|  |  | No proof rows in this bundle. |  |  |  |  |")
-
     if api_inventory:
         safety = _mapping(api_inventory.get("safety"))
         counts = _mapping(api_inventory.get("counts"))

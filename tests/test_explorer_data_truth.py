@@ -101,9 +101,11 @@ def test_a_limited_run_still_leads_with_its_critical_findings_and_names_unverifi
     coverage = _coverage(18, 17, 20)
     verdict, action = _verdict("critical", counts, [], [], coverage, None, [], not_selected_names=["teams", "intune"])
 
-    assert verdict.startswith("1 critical issue is open in this tenant.")
+    assert verdict.startswith("1 critical finding is open.")
     assert "18 of 20 collectors were selected and 17 of 18 selected collectors were verified" in verdict
-    assert action.startswith("1 critical issue needs action this week.") and "Re-run with --collectors and the full list of collectors, teams, intune included," in action
+    assert action.startswith("Review the critical finding first.")
+    assert "--collectors" in action and "full list" in action and "teams, intune" in action
+    assert "this week" not in action
     titles = [banner["title"] for banner in _banners(False, {}, "live", coverage, "full")]
     assert titles == ['Limited run · preset "full"', "Partial run · 1 of 18 selected collectors not verified"]
 
@@ -114,12 +116,13 @@ def test_a_grade_set_by_unread_evidence_says_so_and_names_the_surface(grade: str
     gaps = [{"surface": "mail", "severity": gap_severity}, {"surface": "dns", "severity": "low"}]
     verdict, action = _verdict(grade, counts, [], [], _coverage(20, 20, 20), None, [], coverage_gaps=gaps)
 
-    assert f"No {grade}-severity finding is open. Evidence that could not be read sets this grade: Mail flow." in verdict
+    assert f"Missing evidence for Mail flow sets the {grade} grade." in verdict
+    assert f"No {grade}-severity finding is open." in verdict
     assert "2 other findings are open" in verdict and "needs the most work" not in verdict
     assert "Mail flow" in action and "0 " not in action
     # An open finding of the grade's own severity stays the first thing to do.
     _, action = _verdict(grade, {**counts, grade: 1}, [], [], _coverage(20, 20, 20), None, [], coverage_gaps=gaps)
-    assert action == f"Next: 1 {grade}-severity item."
+    assert action == f"Review the {grade}-severity finding first."
 
 
 def test_a_recorded_section_gap_reaches_the_conclusion(three_runs: dict[str, Path], tmp_path: Path) -> None:
@@ -135,7 +138,7 @@ def test_a_recorded_section_gap_reaches_the_conclusion(three_runs: dict[str, Pat
 
     data = build_explorer_data(run)
 
-    assert "Evidence that could not be read sets this grade: Devices." in data["verdict"]
+    assert "Missing evidence for Devices sets the medium grade." in data["verdict"]
     assert "0 medium" not in data["action"] and "Devices" in data["action"]
 
 
@@ -144,7 +147,24 @@ def test_a_configuration_finding_never_asserts_that_mail_was_sent() -> None:
     verdict, _ = _verdict("critical", {"critical": 1, "high": 0, "medium": 0, "low": 0, "info": 0}, [row], [], _coverage(20, 20, 20), None, [])
 
     assert "already being sent" not in verdict
-    assert "setting alone does not show that mail was sent" in verdict
+    assert "does not show whether any mail was sent" in verdict
+
+
+def test_the_overview_describes_a_possible_route_without_assuming_a_password_or_deadline() -> None:
+    counts = {"critical": 2, "high": 0, "medium": 0, "low": 0, "info": 0}
+    path = {"kind": "route", "severity": "critical", "foothold": "ordinary_user"}
+    verdict, action = _verdict("critical", counts, [], [path], _coverage(20, 20, 20), None, [])
+    assert "possible route from an ordinary user account to admin control" in verdict
+    assert "password" not in verdict
+    assert action == "Review the 2 critical findings first."
+
+
+def test_a_clear_run_does_not_set_a_review_schedule() -> None:
+    counts = dict.fromkeys(("critical", "high", "medium", "low", "info"), 0)
+    _, action = _verdict("clean", counts, [], [], _coverage(20, 20, 20), None, [])
+    assert action == ""
+    _, action = _verdict("clean", counts, [], [], _coverage(19, 19, 20), None, [], not_selected_names=["teams"])
+    assert "teams" in action and "--collectors" in action and "quarterly" not in action
 
 
 def test_open_distribution_excludes_accepted_risks_and_lists_them_separately(three_runs: dict[str, Path], tmp_path: Path) -> None:
@@ -176,7 +196,7 @@ def test_overview_legend_totals_the_open_findings_and_names_the_accepted_ones(th
     text = _render(tmp_path, bundle, "overview")["view-overview"]
 
     assert "2 High 0 Medium" in text and "0 Critical" in text
-    assert "Accepted risks, listed separately and not in this distribution: 1 (1 medium)." in text
+    assert "Accepted risks outside the open counts: 1 (1 medium)." in text
 
 
 def test_detection_shows_the_known_denominator_and_is_not_weighted(tmp_path: Path) -> None:
@@ -1020,7 +1040,7 @@ def test_ce_plus_without_an_age_reference_reports_freshness_as_undetermined() ->
 
     assert dict(_ce_plus_quality_lines(undated))["Stale evidence"] == "undetermined: no age reference date was given"
     assert dict(_ce_plus_quality_lines(fresh))["Stale evidence"] == "none"
-    assert dict(_ce_plus_quality_lines(stale))["Stale evidence"] == "1 requirement; 19 days old on 2026-11-20"
+    assert dict(_ce_plus_quality_lines(stale))["Stale evidence"] == "1 requirement; 19 days old on 20 Nov 2026"
     assert dict(_ce_plus_quality_lines(undated))["Missing evidence"] == "none", "other flags keep their wording"
 
 

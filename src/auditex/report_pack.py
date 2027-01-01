@@ -36,10 +36,11 @@ from azure_tenant_audit.run_files import UnsafeRunFileError, read_run_file
 
 from .report_ce_plus import ce_plus_practice_run, render_ce_plus_markdown
 from .report_handoff import (
-    _PACK_VERIFY_COMMAND,
+    _PACK_VERIFY_LINES,
     _audit_quality,
     _handoff_run_status,
     _integrity_line,
+    _pack_identity_lines,
     _pack_validation_reference,
     _validation_line,
     enterprise_handoff,
@@ -68,7 +69,6 @@ from .report_text import (
     _markdown_cell,
     _pack_safe,
     _plural_word,
-    _provider_label,
     _read_json,
     _sha256_file,
     _text,
@@ -336,7 +336,6 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
     sources = _dict_rows(manifest.get("source_artifacts"))
     included = [_text(row.get("source_path")) for row in sources if row.get("present")]
     has_ce_plus = any(_text(row.get("path")).endswith("ce-plus-practice.md") for row in generated)
-    platform = _text(tenant.get("platform")).strip()
     limitation_count = quality.get("coverage_gap_count")
     blocker_count = quality.get("blocker_count")
     stale_count = quality.get("stale_accepted_risk_count")
@@ -345,31 +344,18 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         "",
         REPORT_DISCLAIMER,
         "",
-        f"- Run ID: {_markdown_cell(tenant.get('run_id')) or DATA_NOT_RECORDED}",
-        f"- Run date: {_markdown_cell(tenant.get('created_utc')) or DATA_NOT_RECORDED}",
-        f"- Provider: {_provider_label(platform) if platform else DATA_NOT_RECORDED}",
-        "- Handling: customer pack profile (identifiers masked for sharing)",
+        *_pack_identity_lines(tenant),
         f"- Status: {_markdown_cell(manifest.get('handoff_status'))}",
         f"- Run status: {_markdown_cell(run_status)}",
         f"- Readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
-        f"- Known limitations: {_markdown_cell(_shown_data(limitation_count, count=True))}; blockers: "
-        f"{_markdown_cell(_shown_data(blocker_count, count=True))}; stale accepted risks: "
-        f"{_markdown_cell(_shown_data(stale_count, count=True))} (details in `handoff.md`)",
+        f"- Known limitations: {_markdown_cell(_shown_data(limitation_count, count=True))}",
+        f"- Blockers: {_markdown_cell(_shown_data(blocker_count, count=True))}",
+        f"- Stale accepted risks: {_markdown_cell(_shown_data(stale_count, count=True))}",
         "",
-        "## Verify This Pack First",
+        *_PACK_VERIFY_LINES,
         "",
-        f"1. Run `{_PACK_VERIFY_COMMAND}` (it needs only this pack, not the original run). It checks that the pack's own "
-        "files match their checksums in `checksums.sha256`; this is file verification and is separate from the audit outcome, and separate from the run "
-        "integrity line below, which rests on the run's `bundle-hashes.json`.",
-        "2. Optional independent check, also needing only this pack: compute the SHA-256 of a file yourself and compare it "
-        "with its line in `checksums.sha256`. The pack carries its own checksums, so where origin matters compare the "
-        "`digests` that command prints with values you received through a separate channel, or pass them as "
-        "`--expect-manifest-sha256`, `--expect-checksums-sha256` and `--expect-pack-manifest-sha256`.",
+        "## Audit outcome",
         "",
-        "## Audit Outcome",
-        "",
-        f"- Tenant: {_markdown_cell(tenant.get('name'))}",
-        f"- Platform: {_markdown_cell(tenant.get('platform'))}",
         f"- Validation: {_validation_line(validation_summary)}",
         f"- Validation result file: {_pack_validation_reference(included)}",
         f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(source.get('integrity'))))}",
@@ -377,22 +363,24 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         f"- Audit quality: {_audit_quality(quality)}",
         f"- Findings: {_markdown_cell(counts.get('findings'))}",
         *_handoff_call_lines(counts, safety, source.get("selected_collectors") or []),
-        f"- Reviewer prove-this rows: {_markdown_cell(_mapping(reviewer_summary.get('counts')).get('prove_this'))}",
+        f"- Evidence rows for review: {_markdown_cell(_mapping(reviewer_summary.get('counts')).get('prove_this'))}",
         "",
-        "## Read These Files",
+        "## File guide",
         "",
-        "1. Read `handoff.md`: limitations, blockers and stale accepted risks come before the file inventory.",
-        "2. Review `report.md` for the report and reviewer index.",
-        "3. Review `api-calls.md`: the declared calls and, where the run has a transport ledger, every Graph request and command the audit log observed, with any call outside the declared set.",
-        "4. Review `permissions.md` for required and missing scopes.",
-        "5. Review `proof-table.md` for finding-to-evidence rows.",
-        *(["6. Review `ce-plus-practice.md` for the CE+ practice run: evidence observed and proof still needed per "
-           "Cyber Essentials requirement (not an assessment)."] if has_ce_plus else []),
+        "| File | What to check |",
+        "| --- | --- |",
+        "| `handoff.md` | Limitations, blockers and stale accepted risks |",
+        "| `report.md` | Coverage, priorities, findings and the reviewer index |",
+        "| `proof-table.md` | The source file and record for each evidence reference |",
+        "| `api-calls.md` | Declared calls, observed requests and commands where logged, and any differences |",
+        "| `permissions.md` | Required and missing scopes |",
+        *(["| `ce-plus-practice.md` | Evidence and outstanding proof for each Cyber Essentials requirement "
+           "(practice only) |"] if has_ce_plus else []),
         "",
-        "Commands in `handoff.md` and `report.md` that name the run directory (`auditex report render`, `api-calls`, "
-        "`proof-table`, `handoff`) need the original run, which this pack does not contain.",
+        "The auditor keeps the original run directory. You need it for `auditex report render`, `api-calls`, "
+        "`proof-table` and `handoff`.",
         "",
-        "## Generated Files",
+        "## Generated files",
         "",
         "| File | SHA-256 |",
         "| --- | --- |",
@@ -402,9 +390,9 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         lines.append(f"| {_markdown_cell(_pack_relative(pack_dir, row.get('path')))} | {_markdown_cell(row.get('sha256'))} |")
     received = [row for row in sources if row.get("present")]
     withheld = [row for row in sources if not row.get("present")]
-    lines.extend(["", "## Source Artifacts Received", "",
-                  "Redacted derivatives of the run's own files (or, for the hash manifest, a verbatim copy), "
-                  "under `source-artifacts/`.", "", "| File | SHA-256 | Purpose |", "| --- | --- | --- |"])
+    lines.extend(["", "## Copies of run files", "",
+                  "These hashes identify the copies in `source-artifacts/`. Auditex masks the run files and copies "
+                  "the hash manifest unchanged when available.", "", "| File | SHA-256 in this pack | Purpose |", "| --- | --- | --- |"])
     for row in received:
         file_path = row.get("path") or row.get("source_path")
         lines.append(
@@ -413,10 +401,9 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         )
     if not received:
         lines.append("|  |  | No run artifacts were copied into this pack. |")
-    lines.extend(["", "## Not In This Pack", "", _pack_evidence_note(included)])
+    lines.extend(["", "## Outside this pack", "", _pack_evidence_note(included)])
     if withheld:
-        lines.extend(["", "These run files are unavailable here: they stay with the original run (or were refused), and "
-                      "nothing in this pack points to them as files you hold.", "",
+        lines.extend(["", "The following files were missing or excluded from the pack.", "",
                       "| File in the run | Why it is not here | Purpose |", "| --- | --- | --- |"])
         for row in withheld:
             lines.append("| " + " | ".join([
@@ -428,11 +415,9 @@ def _render_pack_readme(manifest: Mapping[str, Any], *, run_status: str = DATA_N
         lines.extend(
             [
                 "",
-                "The files under `source-artifacts/` are derivatives of the run's own files: `run-manifest.json` has the paths "
-                "of the machine that ran the audit made pack-relative and every other JSON file has its tenant identifiers "
-                "and free text redacted (the originals stay in the run). `pack-manifest.json` records the SHA-256 of the "
-                "run's own file as `source_sha256` (the value `bundle-hashes.json` lists); as copied, each file is covered "
-                "by `checksums.sha256`.",
+                "Auditex makes paths in `run-manifest.json` relative to the pack and masks tenant identifiers and "
+                "free text in the copied records. In `pack-manifest.json`, `source_sha256` identifies the original "
+                "file and `sha256` identifies the copy. `checksums.sha256` covers the copies.",
             ]
         )
     return "\n".join(lines) + "\n"

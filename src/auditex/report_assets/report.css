@@ -1,64 +1,122 @@
 /* Auditex HTML report. Names the magra-v1 tokens (magra-v1.css, embedded before this sheet);
    no raw colour, font file or URL. Laid out as one ruled sheet (W17): a band with the first-reader
    summary and four figures, then registers with rules and hairlines instead of boxes. */
+* { box-sizing: border-box; }
 html, body { background: var(--bg); color: var(--text); }
-body { margin: 0 auto; max-width: calc(var(--measure) * 3); padding: var(--s8) var(--pad); font-family: var(--font-sans); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--fw-regular); -webkit-font-smoothing: antialiased; overflow-wrap: break-word; }
+body {
+  margin: 0 auto; max-width: calc(var(--measure) * 2.5); padding: 0 var(--pad) var(--s8);
+  font: var(--fw-regular) var(--fs-body)/var(--lh-body) var(--font-sans);
+  -webkit-font-smoothing: antialiased; overflow-wrap: anywhere;
+}
+strong, th { font-weight: var(--fw-semibold); }
 h1 { margin: 0 0 var(--s2); font-size: var(--fs-title); line-height: var(--lh-title); font-weight: var(--fw-semibold); letter-spacing: var(--track-title); text-wrap: balance; }
 h2, h3 { margin: var(--s6) 0 var(--s2); font-size: var(--fs-body); line-height: var(--lh-body); font-weight: var(--fw-semibold); letter-spacing: var(--track-section); }
 h4 { margin: var(--s3) 0 var(--s1); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--fw-regular); letter-spacing: var(--track-kicker); text-transform: uppercase; color: var(--text-2); }
 p { margin: 0 0 var(--s2); }
-a { color: var(--accent); }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:hover { text-decoration-thickness: var(--focus-w); }
+tr:target, tr:has(th:target) { background: var(--tint-accent); }
+tr[id], .register-proof th[id] { scroll-margin-block-start: var(--hit); }
 :focus-visible { outline: var(--focus-w) solid var(--focus-ring); outline-offset: var(--focus-w); }
 code { font-family: var(--font-mono); }
 pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 
-/* Plain tables (the CE+ practice page) keep simple rules. */
+/* Tables share the sheet's rules and margins, including on the CE+ practice page. */
 table { border-collapse: collapse; width: 100%; margin: var(--s2) 0 0; }
 th, td { border-top: var(--hairline-w) solid var(--hairline); padding: var(--s3) var(--inset); text-align: left; vertical-align: top; }
 thead th { border-top: 0; border-bottom: var(--rule-w) solid var(--rule); font-size: var(--fs-caption); line-height: var(--lh-caption); font-weight: var(--fw-regular); letter-spacing: var(--track-kicker); text-transform: uppercase; color: var(--text-2); padding: var(--s2) var(--inset); }
 
-/* Band: title, disclaimer, the first-reader summary, the four figures and the facts line. */
-.band { padding-bottom: var(--s4); }
-.report-disclaimer { color: var(--text-2); max-width: var(--measure); text-wrap: pretty; }
-.first-reader { border-top: var(--rule-w) solid var(--rule); margin-top: var(--s4); }
-.first-reader h2 { margin: 0; padding: var(--s3) 0; }
-.first-reader ul { list-style: none; margin: 0; padding: 0; }
-.first-reader li { padding: var(--s2) 0; border-top: var(--hairline-w) solid var(--hairline); color: var(--text-2); max-width: calc(var(--measure) * 2); text-wrap: pretty; }
-.first-reader li strong { color: var(--text); font-weight: var(--fw-semibold); }
-.figures { display: flex; flex-wrap: wrap; gap: var(--rule-w); margin: var(--s4) 0 0; background: var(--lattice); border-block: var(--rule-w) solid var(--rule); print-color-adjust: exact; -webkit-print-color-adjust: exact; }
-.figure { flex: 1 1 calc(var(--measure) / 3); display: flex; flex-direction: column; gap: var(--s1); padding: var(--s3) var(--s4); background: var(--bg); }
+/* The run and its limits precede every figure, including on paper. */
+.masthead, .priorities { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); column-gap: var(--s8); }
+.masthead { margin-inline: calc(-1 * var(--pad)); padding: var(--s6) var(--pad); background: var(--frame); align-items: center; }
+.report-name { color: var(--accent); font-size: var(--fs-caption); letter-spacing: var(--track-kicker); text-transform: uppercase; margin-bottom: var(--s1); }
+.run-details, .facts { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s6); color: var(--text-2); }
+.run-details strong, .handling strong { color: var(--text); }
+.handling, .report-disclaimer { color: var(--text-2); max-width: var(--measure); text-wrap: pretty; }
+.handling p { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.handling p:last-child { margin: 0; }
+.first-reader { padding-block: var(--s4); }
+.first-reader p { margin: 0; }
+.first-reader p + p { margin-top: var(--s2); color: var(--text-2); }
+.first-reader strong { color: var(--text); }
+.first-reader .integrity, .integrity strong { color: var(--danger); }
+.first-reader a { display: inline-block; padding-block: var(--s3); margin-block: calc(-1 * var(--s3)); }
+.selection { margin-bottom: calc(-1 * var(--s3)); color: var(--text-2); }
+.selection[open] { margin-bottom: 0; }
+.selection summary { cursor: pointer; padding-block: var(--s3); color: var(--accent); width: fit-content; }
+.selection summary:hover { text-decoration: underline; text-underline-offset: .2em; }
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border-block: var(--rule-w) solid var(--rule); }
+.figure { padding: var(--s3) var(--s4); border-left: var(--rule-w) solid var(--lattice); }
+.figure:first-child { padding-left: 0; border-left: 0; }
 .figure-label { font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); }
-.figure-value { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1); }
+.figure-value { margin: var(--s1) 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s1); }
 .figure-metric { font-size: var(--fs-metric); line-height: var(--lh-metric); font-weight: var(--fw-semibold); letter-spacing: var(--track-title); font-variant-numeric: tabular-nums; }
 .figure-unit { font-size: var(--fs-body); line-height: var(--lh-body); color: var(--text-2); }
 .figure-unavailable { font-size: var(--fs-metric); line-height: var(--lh-metric); font-weight: var(--fw-semibold); color: var(--text-2); }
-.figure-note { margin: 0; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); }
-.facts { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s6); margin: var(--s3) 0 0; color: var(--text-2); }
-.facts strong { color: var(--text); font-weight: var(--fw-semibold); }
+.figure-note { margin: var(--s1) 0 0; font-size: var(--fs-caption); line-height: var(--lh-caption); color: var(--text-2); }
+.priorities { padding-block: var(--s4); }
+.priorities h2, .evidence h2 { margin: 0; padding-bottom: var(--s2); }
+.priorities ol { margin: 0; padding: 0; list-style: decimal inside; }
+.priorities li { display: flex; align-items: baseline; gap: var(--s3); border-top: var(--hairline-w) solid var(--hairline); counter-increment: list-item; }
+.priorities li::before { content: counter(list-item) "."; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.priorities li a { flex: 1; min-width: 0; padding-block: var(--s3); font-weight: var(--fw-semibold); }
+.priorities p, .evidence p { color: var(--text-2); margin: 0; }
+.priorities li .status { max-width: 35%; white-space: normal; }
+.evidence { padding-block: var(--s4); }
+.priorities .evidence { padding: 0; }
+.evidence h2 a { display: inline-block; padding-block: var(--s3); margin-block: calc(-1 * var(--s3)); }
+.evidence p { font: var(--fs-caption)/var(--lh-caption) var(--font-mono); }
+.facts { border-block: var(--rule-w) solid var(--rule); align-items: center; background: var(--bg); }
+.facts a { display: inline-flex; align-items: center; min-height: var(--hit); }
+/* Keep the section links in reach on long runs, with space for two lines on phones. */
+@media screen and (min-height: 36rem) and (min-width: 22rem) {
+  .facts { position: sticky; top: 0; z-index: 2; }
+  html:has(.facts) { scroll-padding-block-start: calc(var(--hit) + var(--s1)); }
+}
+@media screen and (min-height: 36rem) and (min-width: 22rem) and (max-width: 36rem) {
+  html:has(.facts) { scroll-padding-block-start: calc(2 * var(--hit) + var(--s2)); }
+}
+@media screen {
+  .facts + main > section:first-child { border-top: none; }
+}
 
 /* Sheet: each section opens with a rule; records sit in registers separated by hairlines. */
 main > section { border-top: var(--rule-w) solid var(--rule); margin-top: var(--s6); }
-main > section > h2 { margin: 0; padding: var(--s3) 0; }
-/* A register keeps its columns: when they need more room than the sheet, the register scrolls inside its own box
-   (a data table, the WCAG 1.4.10 exception) and the page never scrolls sideways. A labelled-facts register stays
-   full width with fixed columns, so a register nested in its cell scrolls inside that cell. Every cell keeps a
-   7rem floor, so an identifier is never squeezed to one character a line. */
+main > section:first-child { margin-top: 0; }
+main > section > h2 { margin: 0; padding-block: var(--s3); }
+main > section > p { max-width: calc(var(--measure) * 1.5); }
+.practice-facts { margin: 0; padding: 0; }
+.practice-facts li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--s4); padding-block: var(--s2); border-top: var(--hairline-w) solid var(--hairline); }
+.practice-facts strong { color: var(--text-2); }
+/* Wide reference tables can scroll within the sheet. On small screens each record becomes a list of labelled
+   values, including records nested inside a facts table. */
 .register { margin: 0; display: block; max-width: 100%; overflow-x: auto; }
 .register.register-facts { display: table; table-layout: fixed; overflow-x: visible; }
 .register th, .register td { min-width: 7rem; }
-.register td { overflow-wrap: break-word; }
-.register-facts > tbody > tr > td { overflow-wrap: anywhere; }
+.register td { overflow-wrap: anywhere; }
 .register td > p:last-child { margin-bottom: 0; }
 .register-facts th[scope="row"] { width: calc(100% / 3); font-weight: var(--fw-regular); color: var(--text-2); }
-.register .register { margin: 0; }
 .register .register th, .register .register td { padding: var(--s1) var(--s2); }
 .row-title { font-weight: var(--fw-semibold); }
 .register-findings th[scope="row"], .register-proof th[scope="row"] { font-weight: var(--fw-regular); text-align: left; }
 .register-findings tbody.finding { border-top: var(--rule-w) solid var(--rule); }
 .register-findings .finding-text td, .register-findings .ref-row td { padding-top: var(--s1); padding-bottom: var(--s1); }
-.register-findings .ref-row td:first-child { padding-left: var(--s4); }
+.register-findings .ref-row { color: var(--text-2); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+.register-findings .finding-text td { border-top: 0; padding-bottom: var(--s3); }
+.finding-text p, .finding-text div { display: grid; grid-template-columns: 8rem minmax(0, 1fr); max-width: calc(var(--measure) * 1.75); }
+.finding-text strong { color: var(--text-2); }
+.finding-text div { margin-bottom: var(--s2); }
+.register-actions td:first-child { width: 50%; }
+.register-proof a, .register .num a { display: inline-block; padding-block: var(--s3); margin-block: calc(-1 * var(--s3)); }
+.register :is(th, td):first-child { padding-left: 0; }
+.register :is(th, td):last-child { padding-right: 0; }
+.register-findings thead th, .register-actions thead th, .register-proof thead th { white-space: nowrap; }
+.register-findings thead th:last-child { text-align: right; }
+.register .finding-row th p { margin: 0; }
+.finding-ids { color: var(--text-2); margin: 0; }
+.register-actions .id, .register-proof .id { line-height: var(--lh-caption); }
+.register-proof p, .register-actions p { max-width: var(--measure); }
 .register-findings .ref-source, .register-actions .refs, .register-proof td, .register-proof th { overflow-wrap: anywhere; }
-.finding-ids { margin: 0; }
 .finding-ids .id { margin-right: var(--s2); }
 .register .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .register-findings th, .register-findings td, .register-actions th, .register-actions td,
@@ -68,37 +126,103 @@ main > section > h2 { margin: 0; padding: var(--s3) 0; }
 .register-scroll > thead > tr > th { position: sticky; top: 0; background: var(--bg); z-index: 1; }
 .register-groups > .register + .register { margin-top: var(--s3); }
 .unresolved-reason { margin: 0; overflow-wrap: anywhere; }
-@media print { .register.register-scroll { max-height: none; overflow: visible; } .register-scroll > thead > tr > th { position: static; } }
 .id { font-size: var(--fs-caption); line-height: var(--lh-caption); user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
 .refs { list-style: none; margin: 0; padding: 0; }
 .refs li + li { margin-top: var(--s1); }
 time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .register-facts > tbody > tr > td > time { white-space: normal; }
-.status { font-weight: var(--fw-semibold); white-space: nowrap; }
+.status { font-weight: var(--fw-semibold); }
 .status-success { color: var(--success); }
 .status-danger { color: var(--danger); }
 .status-warning { color: var(--warning); }
 .status-info { color: var(--info); }
 .status-neutral { color: var(--text-2); }
 .unavailable, .empty { color: var(--text-2); }
-.facts a { display: inline-flex; align-items: center; min-height: var(--hit); }
-
-/* Forced colours drop the lattice background that draws the rules between figures; outline each figure instead. */
-@media (forced-colors: active) {
-  .figure { outline: var(--rule-w) solid CanvasText; }
+@media screen and (max-width: 54rem) {
+  body { --pad: var(--s4); }
+  .masthead, .priorities { grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+  .masthead { padding-block: var(--s4); }
+  .run-details, .facts { gap: var(--s1) var(--s4); }
+  .figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .figure:nth-child(odd) { padding-left: 0; border-left: none; }
+  .figure:nth-child(n+3) { border-top: var(--hairline-w) solid var(--hairline); }
+  .figure:nth-child(even) { padding-right: 0; }
+  .figure-unavailable { font-size: var(--fs-body); }
+  .practice-facts li { display: block; }
+  .practice-facts strong { display: block; }
+  /* Keep the actual headings available to screen readers. Label each stacked cell with its column. */
+  .register thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .register, .register.register-facts, .register tbody, .register tr, .register th, .register td {
+    display: block; width: auto; min-width: 0; max-width: 100%;
+  }
+  .register tbody > tr { border-top: var(--rule-w) solid var(--rule); padding: var(--s3) 0; }
+  .register th, .register td, .register .register :is(th, td), .register-findings .finding-text td, .register-findings .ref-row td {
+    padding: 0; border-top: none;
+  }
+  .register td + td, .register th + td { margin-top: var(--s2); }
+  .register [data-label]::before { content: attr(data-label); content: attr(data-label) / ""; display: block; font-size: var(--fs-caption); color: var(--text-2); }
+  .register-actions td[data-label="Action"]::before { display: none; }
+  .register .num { text-align: left; white-space: normal; }
+  .register-facts th[scope="row"], .register-actions td:first-child { width: auto; }
+  .register-findings tbody.finding { border-top: none; }
+  .register-findings .finding-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s2) var(--s4); }
+  .register-findings .finding-row th { flex-basis: 100%; }
+  .register-findings .finding-row td { margin-top: 0; min-width: 0; }
+  .register .finding-text { border-top: 0; padding-top: 0; }
+  .register .ref-row { padding: var(--s2) 0; border-top-color: var(--hairline); }
+  .register .ref-row td + td { margin-top: var(--s1); }
+  .finding-text p, .finding-text div { display: block; }
+  .finding-text strong { display: block; }
+  time { white-space: normal; }
+  .register-proof a { margin: 0; padding: 0; min-height: var(--hit); }
+  .register .num a { margin-bottom: 0; }
+  .register, .register.register-scroll { max-height: none; overflow: visible; }
 }
 
 @media print {
   body { max-width: none; padding: 0; }
-  main > section > h2 { break-after: avoid; }
-  .register tr, .figure, .first-reader li { break-inside: avoid; }
+  .masthead { margin: 0; padding: 0 0 var(--s3); background: transparent; border-bottom: var(--rule-w) solid var(--rule); }
+  .facts { display: none; }
+  .selection { margin: var(--s2) 0 0; }
+  .selection summary { display: block; padding: 0; font-weight: var(--fw-semibold); color: var(--text); }
+  .selection::details-content { display: block; content-visibility: visible; }
+  .first-reader a { padding: 0; margin: 0; }
+  .priorities { break-inside: avoid; }
+  .priorities li a { padding-block: var(--s1); }
+  .evidence h2 a { padding: 0; margin: 0; }
+  .figure { padding: var(--s2); }
+  .figure-unavailable { font-size: var(--fs-body); }
+  tr:target, tr:has(th:target) { background: transparent; }
+  main > section > h2, main > section > h3 { break-after: avoid; }
+  .register tr, .register-findings tbody.finding, .figure, .first-reader p { break-inside: avoid; }
   /* A fact can contain a whole register. Let it span sheets while keeping individual records together. */
   .register-facts > tbody > tr { break-inside: auto; }
+  .register-groups > .register-facts { break-inside: avoid; }
   thead { display: table-header-group; }
   /* Paper cannot scroll: every register is a table again and wraps anywhere to fit the sheet. */
   .register, .register.register-facts { display: table; overflow-x: visible; }
+  .register.register-scroll { max-height: none; overflow: visible; }
+  .register-scroll > thead > tr > th { position: static; }
   .register th, .register td { overflow-wrap: anywhere; padding: var(--s1); min-width: 0; }
   .register thead th, .register time { white-space: normal; }
+  /* Reserve a whole word for the short headings, even when an ID has hundreds of characters. */
+  .register-findings thead th, .register-actions thead th, .register-proof thead th,
+  .register-baseline thead th, #executive-summary thead th { overflow-wrap: normal; }
+  .register-baseline thead th:first-child { width: 20%; }
+  #limitations > .register > thead th { min-width: 5rem; }
+  .register-actions td:first-child { width: 40%; }
+  .register-proof { table-layout: fixed; }
+  .register-proof thead th:first-child { width: 27%; }
+  .register-proof thead th:nth-child(2) { width: 16%; }
+  .register-proof td, .register-proof th { font-size: var(--fs-caption); line-height: var(--lh-caption); }
+  .register-proof td p { margin: 0; }
+  .register .status { font-size: var(--fs-caption); }
+  /* A CE+ action or assessor test can cite dozens of requirements. Give each field the width of the page. */
+  .register-practice, .register-practice tbody, .register-practice tr { display: block; }
+  .register-practice thead { display: none; }
+  .register-practice tr { padding-block: var(--s2); border-top: var(--rule-w) solid var(--rule); }
+  .register-practice td[data-label] { display: grid; grid-template-columns: 9rem minmax(0, 1fr); border: 0; padding: var(--s1) 0; }
+  .register-practice td[data-label]::before { content: attr(data-label); color: var(--text-2); font-weight: var(--fw-semibold); }
   /* Nested data registers cannot fit as wide tables inside a facts cell on paper. */
   .register .register:not(.register-facts),
   .register .register:not(.register-facts) > tbody,
@@ -110,5 +234,12 @@ time { white-space: nowrap; font-variant-numeric: tabular-nums; }
     content: attr(data-label) ": ";
     font-weight: var(--fw-semibold);
   }
-  .facts a { min-height: 0; }
+  .register-proof a, .register .num a { padding: 0; margin: 0; }
+}
+@page {
+  @bottom-right {
+    content: counter(page) " / " counter(pages);
+    font: var(--fs-caption)/var(--lh-caption) var(--font-sans);
+    color: var(--text-2);
+  }
 }

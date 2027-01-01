@@ -56,17 +56,14 @@ def _flag_text(value: Any, basis: str, safety: Mapping[str, Any] | None = None) 
     return f"{_markdown_cell(value)} ({qualifier})"
 
 
-def _basis_text(basis: str, safety: Mapping[str, Any] | None = None) -> str:
+def _basis_text(basis: str) -> str:
     if basis == _TRANSPORT_BASIS:
         return (
             "transport_audit_log: Graph requests and tenant commands only. DNS, exposure, Power Platform and Power BI "
             "lookups are outside the ledger."
         )
     if basis == _REPLAY_BASIS:
-        return (
-            f"offline_replay: the evidence was {_replay_text(safety or {})}. No transport ledger observed any "
-            "call, so the flags describe the replay and say nothing about how a tenant was read."
-        )
+        return "offline_replay. These flags describe the replay. There is no transport log of calls to a tenant."
     return (
         "coverage_ledger_only: the flags rest on declared collector rows and scopes. No transport ledger "
         "observed these calls."
@@ -78,7 +75,7 @@ def _safety_lines(safety: Mapping[str, Any]) -> list[str]:
     return [
         f"- Read-only: {_flag_text(safety.get('read_only'), basis, safety)}",
         f"- No content reads: {_flag_text(safety.get('no_content_reads'), basis, safety)}",
-        f"- Observation basis: {_basis_text(basis, safety)}",
+        f"- Observation basis: {_basis_text(basis)}",
         *[f"- {notice}" for notice in safety.get("collection_notices") or []],
     ]
 
@@ -734,16 +731,16 @@ def _handoff_call_lines(
             ]
         )
     else:
-        lines.append("- Observed calls: none recorded (the declared calls are declared, not observed)")
+        lines.append("- Observed calls: none recorded. Declared calls describe collector coverage.")
     return lines
 
 
 def _pack_evidence_note(included: Iterable[str]) -> str:
     """Why a pack reader cannot open the records that the proof rows cite, and how the auditor's copy can be checked."""
-    note = ("The proof rows cite records in `normalized/` of the original run. Those files stay with the auditor who holds "
-            "the run; this pack does not contain them.")
+    note = ("The proof rows cite records in `normalized/` of the original run. "
+            "Ask the auditor for those files if you need to inspect them.")
     if "bundle-hashes.json" in set(included):
-        note += " Their SHA-256 values are in `source-artifacts/bundle-hashes.json`, so a copy you ask for can be checked."
+        note += " Check any copies against the SHA-256 values in `source-artifacts/bundle-hashes.json`."
     return note
 
 

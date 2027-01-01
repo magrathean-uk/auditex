@@ -58,12 +58,12 @@ Reports written into the run after it was finalized (`reports/explorer.html`, `r
 
 The pack includes:
 
-- `README.md` - reviewer start point.
+- `README.md` lists the checks, the audit outcome and the file to open for each question.
 - `handoff.md` and `handoff.json` - audit status, contract status (including the validation recomputed when the handoff was built), bundle integrity, safety, quality gate, blockers, and review commands.
 - Accepted-risk review is part of handoff. Expired accepted risks are treated as stale and should block sharing until re-approved or removed.
-- `report.md` - report for customer review. It opens with "Read this first" (see "What The First Reader Sees").
+- `report.md` opens with the [run summary](#reading-the-report) and up to three priorities.
 - `reports/report-pack.json` inside `source-artifacts/` now carries both raw `citations` and typed `citation_summary`. Pack verify checks that those stay aligned with proof rows.
-- `reports/report-pack.json` also carries `reviewer_index` with `start_here`, `prove_this`, and `known_limits` so customer reviewers can jump from posture to proof fast.
+- `reports/report-pack.json` also carries `reviewer_index` with `start_here`, `prove_this`, and `known_limits` for the review guide, evidence to check and known limits.
 - Generated helper JSON files like `handoff.json`, `api-calls.json`, `permissions.json`, and `proof-table.json` also keep `citations` and `citation_summary`. Pack verify checks those too.
 - `api-calls.md` and `api-calls.json` - API call ledger: the declared calls and, for runs with a transport ledger, every Graph, Teams REST and SharePoint admin REST request and every command the audit log recorded and any call outside the declared set. For Google Workspace it says the list is declared, not observed. For an offline replay (the demo, a saved sample) it says the evidence was replayed from the named file with no tenant contact, and never that the flags were observed in a transport log.
 - `permissions.md` and `permissions.json` - required, observed, and missing permission ledger. A total of missing permissions stands alone only when every collector's permissions were checked. Otherwise the line says how many collectors were not checked, and a missing permission can still be found there.
@@ -73,61 +73,64 @@ The pack includes:
 - `checksums.sha256` - SHA-256 list of the pack's files. It is stored inside the pack and is not signed, so `verify-pack` detects corruption and edits that were not also re-hashed; it does not authenticate who produced the pack. When origin matters, send the SHA-256 of this file and the SHA-256 of `bundle-hashes.json` (the handoff's `integrity.manifest_sha256`) to the customer through a separate channel; `verify-pack` prints both as `digests` and takes the values received back with `--expect-checksums-sha256` and `--expect-manifest-sha256`; `expected_digests` in the result shows which values were compared. An empty or malformed value stops the command with status 2, so a missing variable in a script never passes as a check. Without them it can only say the pack agrees with itself; the manifest digest shows which run the pack came from, and the checksums digest is the one that covers the copies: a pack whose report or findings were rewritten and re-hashed passes with the manifest digest alone. Always send the checksums digest; `notices` in the result says when the copies were not covered by a value received separately.
 - `pack-manifest.json` - pack manifest with generated and source artifact hashes, plus figures copied from `handoff.json` and `permissions.json`. It is written last, so `checksums.sha256` has no line for it. `verify-pack` checks that every file it lists has such a line and that every copied figure equals its source. To cover the manifest itself, send its SHA-256 too and pass it back with `--expect-pack-manifest-sha256`.
 
-## Reviewer Order
+In `handoff.md`, **Original SHA-256** identifies the file in the auditor’s run. In `README.md`, **SHA-256 in this pack**
+identifies the copy you received. Masking can change the file and its hash. Use `checksums.sha256` to check the copy.
 
-1. Read `handoff.md`.
-2. Check `source-artifacts/validation.json` and contract status, and that the README and `handoff.json` show bundle integrity `verified`.
-3. Read `source-artifacts/data-handling.json` to confirm read-only and no-content-read assertions.
-4. Read `report.md`: "Read this first" at the top, then the reviewer index and executive summary.
-5. Read `proof-table.md` for evidence behind each finding.
-6. Read `api-calls.md`: the declared calls, then the calls the audit log recorded (and any outside the declared set). Google Workspace runs are declared, not observed.
-7. Read `permissions.md` to see missing scopes, roles, or licenses, and for how many collectors they were not checked.
-8. Use `checksums.sha256` or `auditex report verify-pack` to verify integrity, and check that `verify-pack` reports no `unexpected_file`.
+## Review order
 
-## What The First Reader Sees
+1. Run `auditex report verify-pack <pack-dir>` and check that it reports no issues, including `unexpected_file`.
+   To check the source of the pack, compare the printed digests with values received through a separate channel.
+2. Open `handoff.md` for the run status, limitations, blockers and stale accepted risks.
+3. Check the contract status in `source-artifacts/validation.json` and the bundle integrity in the README and
+   `handoff.json`. Look for `verified`.
+4. Check the read-only and content-read statements in `source-artifacts/data-handling.json`.
+5. Open `report.md` for the run summary, priorities and findings.
+6. Match findings to their evidence in `proof-table.md`.
+7. Compare the declared calls in `api-calls.md` with the requests and commands in the audit log, where available.
+   Google Workspace runs list declared calls only.
+8. Check `permissions.md` for missing scopes, roles or licences and the number of collectors left unchecked.
 
-`report.md`, and the HTML report rendered from the same run, open with a "Read this first" block, above the summary
-figures and any finding or remediation text. In the HTML report the block is followed by four labelled figures and
-then the findings register. The Markdown and HTML say the same thing in the same words:
+## Reading the report
 
-- **Integrity**: only when the run folder fails its integrity check: a file changed or is gone since the run was
-  finalized, or its hash manifest cannot be read. Do not rely on such a report before the cause is known.
-- **Result**: `complete` (the run status is `ok`, coverage per surface is recorded and every surface was read in
-  full), `complete, no findings` (an empty result from complete reads, not a skipped check), `complete for the selected
-  collectors` (the same, but the run selected only some of the collectors, which a **Not selected** line names; the
-  report is no clear result for the rest of the tenant), `complete for what was read` (the bundle does not record which
-  collectors were selected), `access check only` (a probe, which judges no rule), `all planned reads
-  finished, but some lists were read only up to a row limit` (each such list is named in a **Sampled list** line with
-  the rows read and the limit; records past the limit were not read), `all planned reads finished, but some policies
-  were not judged` (the run read Power Platform or Power BI, whose SCuBA policies only `auditex assess` judges; the
-  limitations name them too), `incomplete` (some reads
-  were blocked or skipped; every rule that could not be judged from complete data is reported as `not_assessed`, never
-  as a pass) or `unknown` (the bundle records no run status, or records `ok` without coverage per surface, as older
-  bundles do; treat every result as incomplete). Coverage is read from the summary, else from the run manifest, so
-  excluding the summary section does not turn a partial run into a complete one. "No findings" is said only from a
-  recorded finding count or an included, empty findings section. An incomplete or unknown run with no findings says
-  that this is not a clear result.
-- **Scope**: the platform, tenant, run id and, when recorded, whether it was a live or offline run.
-- **Date**: the evidence date for Google Workspace (`as_of`), otherwise when the run was created; "not recorded in
-  this bundle" when neither is there.
-- **Coverage**: how many surfaces were read in full, and each one that was not, with its status.
-- **Unavailable source**: on an incomplete run, each collector that could not be read in full, by its exact id (for
-  example `google_gmail_settings`), with its surface and error class. A collector of the same surface that finished is
-  not named, unless an older bundle does not record which ones finished. The first five are named; the rest are counted
-  and listed further down the report.
-- **Next action**: on an incomplete run, restore those reads and run the audit again; until then the rules that
-  depend on them stay `not_assessed`. It names the section of that report that gives the reason for each: Coverage
-  Gaps in Markdown, Summary (`coverage_gaps`) in HTML, or Blockers; no section is named when the report has none.
-- **Evidence**: one place to start checking, the first proof-table artifact and record, else the reviewer index's
-  first artifact, else `summary.json`.
+The Markdown run summary and the top of the HTML report identify the tenant, provider, run and handling profile.
+**Evidence as of** gives the recorded evidence date. Otherwise **Run created** and, where available, **Resumed**
+show when the run took place. A missing date reads “not recorded in this bundle”.
 
-Under "Baseline Alignment", both formats count the controls of each framework by status and list the controls that were
-not assessed, with the recorded reason. A finding accepted under a waiver shows the date on which the waiver ends; one
-whose waiver has ended reads `accepted_risk (waiver expired <date>)` and counts as open.
+Check the **Result** before reading the findings. If an integrity warning appears, establish why files changed,
+went missing or could not be checked before relying on the report.
 
-These states follow the evidence-eligibility table in `docs/reference/output-contract.md`. The block is rendered
-text only: it adds no key to any JSON artefact and changes no evidence hash, so `checksums.sha256` and
-`verify-pack` work as before.
+| Result | What the run establishes |
+| --- | --- |
+| Complete | Run status is `ok` and the run read every recorded surface in full. |
+| Complete for the selected collectors | The result applies to those collectors only. **Not selected** lists the others, including opt-in collectors. |
+| Complete for what was read | The bundle records coverage by surface but leaves the collector selection unknown. |
+| All planned reads finished | A **Sampled list** gives the row count and limit. Records past that limit remain unchecked. The report also flags any Power BI or Power Platform policies that still need `auditex assess`. |
+| Incomplete | Some reads failed, stopped early or were skipped. A check without enough evidence stays `not_assessed`. |
+| Unknown | The run status is missing, or an `ok` run lacks coverage by surface. Treat the results as incomplete. |
+| Access check only | A probe tested access. It judged no rules. |
+
+A count of zero requires a recorded count or a readable, empty findings section. If the report cannot read
+the findings file, it identifies any count taken from the summary. An incomplete run with zero findings
+gives no assurance about the missing evidence. If the count is unknown, the report says so.
+
+Coverage comes from the summary or, if omitted there, the run manifest. **Unavailable source** names up to five
+collectors with their surfaces and error classes and counts any others. A collector that finished on the same
+surface only appears here when an older bundle cannot distinguish it from the ones that failed. **Next action**
+links to the recorded gap or blocker in HTML when available. Expand **Not selected** to see the collectors
+outside the run. The print view includes the list. Check the affected reads before rerunning the audit.
+
+**Priorities** follows the order of Next Actions, falling back to Action Plan when there are no next actions.
+Where titles repeat, the report shows the affected account or object if that distinguishes the actions.
+In HTML, select a title to reach the full action. **Evidence for priority 1** points to a supported reference
+that resolves to a record for that finding. If there is no verified match, the report labels the reference
+as general coverage evidence. The original records stay with the auditor.
+
+Findings are ordered by severity, then title. Each shows the affected objects, impact, remediation and full
+identifiers where recorded. A waiver shows its expiry date. An expired waiver reads
+`accepted_risk (waiver expired <date>)` and the finding counts as open. **Baseline Alignment** counts controls
+by status and gives the recorded reasons for those left unassessed.
+
+The [output contract](../reference/output-contract.md) describes which evidence can support a result.
 
 ## Explaining Partial Runs
 

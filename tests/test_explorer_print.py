@@ -90,12 +90,13 @@ def test_foothold_filter_does_not_narrow_the_printed_paths(bundle_path: Path) ->
 @needs_node
 def test_cover_is_a_private_run_print_with_handling_scope_and_limits_and_no_blanket_claims(bundle_path: Path) -> None:
     cover = _drive(bundle_path, "fresh")["printing"]["cover"]
-    assert "Private run print" in cover and "not the customer pack" in cover
+    assert "Private print · local profile" in cover and "Keep this copy inside your organisation" in cover
     assert "Customer handoff pack" not in cover
-    assert "Handling: local profile" in cover and "auditex report customer-pack" in cover
+    assert "Names and identifiers are unmasked" in cover and "auditex report customer-pack" in cover
     assert "Run " in cover and "created" in cover
-    assert "whole selected run" in cover and "critical and high findings are expanded" in cover
-    assert "the run’s own records, not an independent check" in cover
+    assert "whole selected run" in cover and "Screen filters do not apply" in cover
+    assert "critical or high-severity findings" in cover and "whether the cited records were found" in cover
+    assert "the run’s own records" in cover and "Missing entries leave activity unknown" in cover
     for blanket in ("fully verified", "all evidence is proven", "guarantee"):
         assert blanket not in cover.lower()
 
@@ -104,6 +105,24 @@ def test_button_is_labelled_as_a_private_print_not_a_handoff() -> None:
     assert ">Print (private)<" in HTML.read_text(encoding="utf-8")
     assert "Prints the whole selected run for you, unmasked and not for sharing." in SCRIPT.read_text(encoding="utf-8")
     assert "Handoff PDF" not in SCRIPT.read_text(encoding="utf-8")
+
+
+@needs_node
+@pytest.mark.parametrize(("handling", "expected"), [
+    ({}, "Write activity was not recorded. Content reads were not recorded."),
+    ({"write_actions": False, "read_only": False}, "The run could not confirm read-only access."),
+    ({"write_actions": True, "content_reads": True}, "The run reports writes to the tenant. The run reports reading mail or file contents."),
+])
+def test_private_print_does_not_assume_no_activity_or_no_findings(
+    bundle_path: Path, tmp_path: Path, handling: dict, expected: str
+) -> None:
+    bundle = json.loads(bundle_path.read_text(encoding="utf-8"))
+    bundle["runs"][0].update(data_handling=handling, findings_source="missing", findings=[])
+    amended = tmp_path / "bundle.json"
+    amended.write_text(json.dumps(bundle), encoding="utf-8")
+    cover = _drive(amended, "fresh")["printing"]["cover"]
+    assert expected in cover and "no tenant writes" not in cover
+    assert "no finding count is known" in cover and "0 findings" not in cover
 
 
 @needs_node

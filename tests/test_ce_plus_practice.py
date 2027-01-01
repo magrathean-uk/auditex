@@ -856,7 +856,7 @@ def test_the_customer_pack_carries_the_practice_run_and_still_verifies(runs: dic
     jsonschema.validate(payload, SCHEMA)
     assert (payload["run"]["as_of"], payload["run"]["evidence_age_days"]) == (None, None)
     markdown = (first / "ce-plus-practice.md").read_text(encoding="utf-8")
-    assert "- Evidence age: age not established\n" in markdown
+    assert "- Evidence age: not established\n" in markdown
     _assert_clean_wording(markdown + json.dumps(payload))
     assert "ce-plus-practice.md" in (first / "README.md").read_text(encoding="utf-8")
     for name in ("ce-plus-practice.md", "ce-plus-practice.json"):

@@ -344,7 +344,7 @@
     return parts.length ? parts.join(', ') : 'none without full proof';
   }
   function findingsUnavailable(r) { return r.findings_source === 'missing' || r.findings_source === 'unreadable'; }
-  function findingsLostText(r) { return 'The findings source of this run is ' + r.findings_source + ', so no finding count is known. This is not a result without findings.'; }
+  function findingsLostText(r) { return 'The findings source is ' + r.findings_source + ', so no finding count is known.'; }
   function writeState(r) { var w = (r.data_handling || {}).write_actions; return w === true ? 'wrote' : w === false ? 'none' : 'unrecorded'; }
   function contentState(r) {
     var dh = r.data_handling || {}, pa = dh.provider_assertions || {};
@@ -369,8 +369,7 @@
 
     var sel = clear(document.getElementById('ax-run'));
     RUNS.forEach(function (run, i) {
-      var risk = run.risk || {};
-      sel.appendChild(h('option', { value: String(i), text: (run.run_id || run.run_name) + ' · created ' + run.collected_label + ' · ' + (SEV_LABEL[risk.grade] || SEV_LABEL.unknown) + ' ' + fmtNum(risk.score) }));
+      sel.appendChild(h('option', { value: String(i), text: (run.run_id || run.run_name) + ' · created ' + run.collected_label }));
     });
     sel.value = String(S.run);
     // One run has nothing to choose: compact metadata replaces the wide disabled selector. Several runs keep the selector.
@@ -436,9 +435,9 @@
     [['Run ID', r.run_id || 'Not recorded', true], ['Folder', r.run_name, true], ['Run created', r.collected_label], ['Mode', r.mode_label], ['Platform', r.platform_label + ' · ' + (RAW.generator || 'Auditex')]].forEach(function (row) {
       dl.appendChild(h('div', null, h('dt', { text: row[0] }), h('dd', { 'class': row[2] ? 'mono' : null, text: row[1] || '—' })));
     });
-    document.getElementById('ax-footer-version').textContent = 'Self-contained file, no network requests.';
+    document.getElementById('ax-footer-version').textContent = 'This file works offline.';
   }
-  
+
   // ------------------------------------------------------------------ navigation
   function go(view, extra) {
     if (extra) Object.keys(extra).forEach(function (k) { S[k] = extra[k]; });
@@ -487,9 +486,13 @@
     var verdict = r.verdict || '', scopeAt = verdict.indexOf(' ' + selectedOf(cov) + ' of ' + cov.all + ' collectors were selected and ');
     var lead = scopeAt > 0 ? verdict.slice(0, scopeAt) : verdict, scope = scopeAt > 0 ? verdict.slice(scopeAt + 1) : '';
     var said = h('section', { 'class': 'ax-lead', 'aria-label': 'Conclusion' },
-      h('div', null, h('p', { 'class': 'verdict', text: lead }), h('p', { 'class': 'ax-muted', text: r.action || '' })),
+      h('div', null, h('p', { 'class': 'verdict', text: lead }), r.action ? h('p', { 'class': 'ax-muted', text: r.action }) : null),
       m.routes.length ? h('button', { type: 'button', 'class': 'btn btn-secondary', 'data-noprint': '', onclick: function () { go('paths'); } }, 'View attack paths') : null);
-    var acceptedLine = !lost && r.accepted_count ? h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)', text: 'Accepted risks, listed separately and not in this distribution: ' + r.accepted_count + (SEVS.filter(function (k) { return acceptedCounts[k]; }).length ? ' (' + SEVS.filter(function (k) { return acceptedCounts[k]; }).map(function (k) { return acceptedCounts[k] + ' ' + SEV_LABEL[k].toLowerCase(); }).join(', ') + ')' : '') + '.' }) : null;
+    var acceptedBySeverity = SEVS.filter(function (k) { return acceptedCounts[k]; }).map(function (k) {
+      return acceptedCounts[k] + ' ' + SEV_LABEL[k].toLowerCase();
+    });
+    var acceptedLine = !lost && r.accepted_count ? h('p', { 'class': 'ax-muted', style: 'font-size:var(--fs-caption)',
+      text: 'Accepted risks outside the open counts: ' + r.accepted_count + (acceptedBySeverity.length ? ' (' + acceptedBySeverity.join(', ') + ')' : '') + '.' }) : null;
 
     // What the figures rest on: one row each, folded on screen.
     var scale = h('div', { 'class': 'ax-scale', role: 'img', 'aria-label': 'Score ' + score + ' of 100 on the scale ' + bands.map(function (b) { return b.grade + ' ' + b.from + '–' + b.to; }).join(', ') });
@@ -505,7 +508,7 @@
     var cs = contractState(r);
     var row = function (label, value, note) { return h('div', { 'class': 'ax-basis-row' }, h('dt', { text: label }), h('dd', null, value), h('dd', { 'class': 'ax-muted' }, note)); };
     var basis = fold('Evidence behind the figures', '', h('dl', { 'class': 'ax-basis' },
-      row('Risk score', hasScore ? scale : 'Unavailable', 'Calculated over the findings this run recorded.'),
+      row('Risk score', hasScore ? scale : 'Unavailable', 'Open findings and coverage gaps can affect the score.'),
       row('Proof', lost ? '—' : meter(m.supported, total, 'cite a full record', proofBreakdown(m)), 'Findings whose evidence references resolve.'),
       row('Collectors', meter(cov.verified, selectedOf(cov), 'verified', 'selected but not verified'), scope || scopeText(cov) + '.'),
       row('Detection', det ? h('strong', { text: det.counts.on + '/' + detKnown(det) }) : 'Not collected', det ? detText(det) + '. This is configuration, not proof that an attack would be seen.' : ''),
@@ -515,7 +518,7 @@
     var fix = open.slice().sort(function (a, b) { return SEVS.indexOf(a.severity) - SEVS.indexOf(b.severity) || proofRank(a) - proofRank(b) || ordinalOf(a) - ordinalOf(b); }).slice(0, 5);
     var caveat = scopeText(cov) + '.';
     var fixSec = h('section', { 'aria-labelledby': 'h-fixfirst', 'class': 'ax-col', style: 'min-width:0' },
-      h('h2', { id: 'h-fixfirst', 'class': 'ax-h2 ax-sec-h', title: 'Open findings by severity, then by strength of evidence', text: 'Fix first' }));
+      h('h2', { id: 'h-fixfirst', 'class': 'ax-h2 ax-sec-h', title: 'Open findings by severity, then by strength of evidence', text: 'Priority findings' }));
     if (fix.length) {
       var ol = h('ol');
       fix.forEach(function (f) {
@@ -525,7 +528,7 @@
       });
       fixSec.appendChild(ol);
     } else {
-      fixSec.appendChild(h('p', { 'class': 'ax-none', text: lost ? 'Findings not available. ' + findingsLostText(r) : 'Nothing to fix in what was checked. ' + caveat }));
+      fixSec.appendChild(h('p', { 'class': 'ax-none', text: lost ? findingsLostText(r) : 'No open findings in the areas checked. ' + caveat }));
     }
     var maxArea = Math.max.apply(null, [1].concat(m.areas.map(function (a) { return a.open; })));
     var areaSec = h('section', { 'aria-labelledby': 'h-areas', 'class': 'ax-col', style: 'min-width:0' },
@@ -1381,6 +1384,16 @@
 
   // ------------------------------------------------------------------ render loop
   var RENDER = { overview: viewOverview, findings: viewFindings, paths: viewPaths, detection: viewDetection, baselines: viewBaselines, access: viewAccess, compare: viewCompare };
+  function activityNote(r) {
+    var writes = writeState(r), reads = contentState(r);
+    var uncertain = writes === 'none' && r.data_handling.read_only === false;
+    if (writes === 'none' && !uncertain && reads === 'none') return 'The run reports no tenant writes and no reads of mail or file contents.';
+    var writeNote = writes === 'wrote' ? 'The run reports writes to the tenant.' : 'Write activity was not recorded.';
+    if (writes === 'none') writeNote = uncertain ? 'The run could not confirm read-only access.' : 'The run reports no tenant writes.';
+    var readNote = reads === 'none' ? 'The run reports no reads of mail or file contents.'
+      : reads === 'read' ? 'The run reports reading mail or file contents.' : 'Content reads were not recorded.';
+    return writeNote + ' ' + readNote;
+  }
   function renderCover() {
     var cover = clear(document.getElementById('ax-cover'));
     cover.hidden = !S.printing;
@@ -1388,13 +1401,16 @@
     var r = R(), m = M();
     var total = m.findings.length;
     var detailed = m.findings.filter(function (f) { return f.severity === 'critical' || f.severity === 'high'; }).length;
-    var shown = findingsUnavailable(r) ? 'The findings source is ' + r.findings_source + ', so no finding count is known. ' : 'All ' + total + ' recorded findings are listed; ' + detailed + ' critical and high findings are expanded with the evidence they cite and the rest are collapsed to their headings. ';
-    add(cover, [h('span', { 'class': 'ax-kicker', text: 'Private run print · not the customer pack' }),
+    var lost = findingsUnavailable(r);
+    var shown = lost ? findingsLostText(r) : plural(total, 'finding') + ' listed.';
+    if (!lost && detailed) shown += ' Details appear for ' + plural(detailed, 'critical or high-severity finding') + '.';
+    if (!lost && total) shown += ' Proof labels show whether the cited records were found.';
+    add(cover, [h('span', { 'class': 'ax-kicker', text: 'Private print · local profile' }),
       h('h1', { text: ((r.meta || {}).display_name || r.tenant || 'Tenant') + ' · security audit evidence' }),
-      h('p', { text: 'Run ' + (r.run_id || r.run_name) + ' (folder ' + r.run_name + ') · created ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') + '.' }),
-      h('p', { text: 'Handling: local profile. This page was made from the private Explorer and shows the run\u2019s own names and identifiers unmasked; keep it inside your organisation. To deliver to a customer, create the pack with auditex report customer-pack, which is masked and verified.' }),
-      h('p', { text: 'Scope: the whole selected run, whatever search or filter was set on screen. ' + shown + 'Each finding shows the evidence it cites; its proof label says whether those references resolved.' }),
-      h('p', { text: 'Limits: ' + (writeState(r) === 'none' ? 'the run recorded that nothing was written to the tenant. ' : writeState(r) === 'wrote' ? 'writes to the tenant were recorded. ' : 'write activity was not recorded. ') + (contentState(r) === 'none' ? 'The run recorded that no mail or file content was read. ' : contentState(r) === 'read' ? 'Mail or file content reads were recorded. ' : 'Content reads were not recorded. ') + 'These are the run\u2019s own records, not an independent check, and a missing record is not a negative.' })]);
+      h('p', { text: 'Run ' + (r.run_id || r.run_name) + (r.run_id && r.run_id !== r.run_name ? ' (folder ' + r.run_name + ')' : '') + ' · created ' + r.collected_label + ' · ' + r.mode_label + ' · ' + (RAW.generator || 'Auditex') }),
+      h('p', null, h('strong', { text: 'Names and identifiers are unmasked. ' }), 'Keep this copy inside your organisation. For a customer, use ', h('code', { text: 'auditex report customer-pack' }), '.'),
+      h('p', { text: 'This copy covers the whole selected run. Screen filters do not apply. ' + shown }),
+      h('p', { text: activityNote(r) + ' These statements rely on the run\u2019s own records. Missing entries leave activity unknown.' })]);
   }
   function renderAll(animate) {
     if (pendingFind) { clearTimeout(pendingFind); pendingFind = null; }

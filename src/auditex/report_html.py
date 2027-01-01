@@ -20,18 +20,25 @@ from .report_reader import (
     _SCORE_NOTES,
     _bundle_reference_paths,
     _disposition_at,
+    _executive_rows,
     _findings_count,
     _first_reader_coverage_rows,
+    _first_reader_evidence_line,
     _first_reader_lines,
+    _first_reader_reason_section,
     _first_reader_unavailable,
     _framework_rows,
+    _handling_lines,
     _not_assessed_rows,
+    _ordered_findings,
+    _priorities,
+    _run_details,
+    _severity_breakdown,
     _shown_data,
     _status_text,
 )
 from .report_text import (
     _HTML_STYLE,
-    _SEVERITY_RANK,
     REPORT_DISCLAIMER,
     _dict_rows,
     _display_data,
@@ -136,7 +143,7 @@ def _register_table(rows: Iterable[Mapping[str, Any]], css_class: str = "registe
     if len(shapes) > 1:
         return '<div class="register-groups">' + "".join(
             _register_table(group, css_class) for group in shapes.values()) + "</div>"
-    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS and css_class == "register" else ""
+    scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     css_class = css_class + scroll
     columns: list[str] = []
     for row in rows:
@@ -149,29 +156,48 @@ def _register_table(rows: Iterable[Mapping[str, Any]], css_class: str = "registe
     return f'<table class="{css_class}" tabindex="0"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>'
 
 
-def _render_register_section(title: str, payload: Any) -> str:
+def _render_register_section(title: str, payload: Any, anchor: str = "") -> str:
     """A reader section as a register: records as rows, a mapping as labelled facts, nothing as a named empty state."""
     if isinstance(payload, Mapping):
-        return _render_key_values(title, payload)
+        return _render_key_values(title, payload, anchor)
+    opening = f'<section id="{_html(anchor)}">' if anchor else "<section>"
     if isinstance(payload, list) and payload and all(isinstance(item, Mapping) for item in payload):
-        return f"<section><h2>{_html(title)}</h2>{_register_table(payload)}</section>"
+        # A blocker can have nine fields including a nested recommendation. Keep each record together
+        # and give its message the width of a facts row, even when the reader cannot scroll sideways.
+        if any(len(item) > 6 for item in payload):
+            tables = "".join(_labelled_facts((key, key, value) for key, value in item.items()) for item in payload)
+            return f'{opening}<h2>{_html(title)}</h2><div class="register-groups">{tables}</div></section>'
+        return f"{opening}<h2>{_html(title)}</h2>{_register_table(payload)}</section>"
     if isinstance(payload, list) and payload:
-        return f"<section><h2>{_html(title)}</h2><p>{_value_html('', payload)}</p></section>"
-    return f'<section><h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
+        return f"{opening}<h2>{_html(title)}</h2><p>{_value_html('', payload)}</p></section>"
+    return f'{opening}<h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
 
 
-def _facts_table(values: Mapping[str, Any]) -> str:
-    rows = "".join(f'<tr><th scope="row">{_html(key)}</th><td>{_value_html(str(key), values[key])}</td></tr>'
-                   for key in sorted(values, key=str))
-    return f'<table class="register register-facts"><tbody>{rows}</tbody></table>'
+def _facts_table(values: Mapping[str, Any], anchor: str = "") -> str:
+    fields = ((str(key), str(key), values[key]) for key in sorted(values, key=str))
+    return _labelled_facts(fields, anchor)
+
+
+def _labelled_facts(fields: Iterable[tuple[str, str, Any]], anchor: str = "") -> str:
+    rows = []
+    for key, label, value in fields:
+        marker = f' id="{anchor}-gaps"' if anchor in ("summary", "manifest") and key == "coverage_gaps" else ""
+        rows.append(f'<tr{marker}><th scope="row">{_html(label)}</th><td>{_value_html(key, value)}</td></tr>')
+    if not rows:
+        return ""
+    return f'<table class="register register-facts"><tbody>{"".join(rows)}</tbody></table>'
 
 
 def _render_key_values(title: str, values: Mapping[str, Any], anchor: str = "") -> str:
     opening = f'<section id="{_html(anchor)}">' if anchor else "<section>"
     if not values:
         return f'{opening}<h2>{_html(title)}</h2><p class="empty">Nothing recorded in this bundle.</p></section>'
+    if anchor == "executive-summary":
+        facts, top = _executive_rows(values)
+        findings = f"<h3>Top findings</h3>{_register_table(top)}" if top else ""
+        return f"{opening}<h2>{_html(title)}</h2>{_labelled_facts(facts)}{findings}</section>"
     note = f"<p>{_html(_SCORE_NOTES[title])}</p>" if title in _SCORE_NOTES else ""
-    return f"{opening}<h2>{_html(title)}</h2>{note}{_facts_table(values)}</section>"
+    return f"{opening}<h2>{_html(title)}</h2>{note}{_facts_table(values, anchor)}</section>"
 
 
 def _cell_or_missing(value: Any, render: Callable[[Any], str]) -> str:
@@ -254,8 +280,7 @@ def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor
     proof_rows = _proof_counts(links)
     body = []
     # Anchors and dispositions go by the position in the run, so each row keeps its own.
-    for position, item in sorted(enumerate(rows), key=lambda row: (
-            _SEVERITY_RANK.get(_text(row[1].get("severity")).strip().lower(), 99), _text(row[1].get("title")).casefold())):
+    for position, item in _ordered_findings(rows):
         evidence = item.get("evidence_refs")
         refs = []
         for ref in evidence if isinstance(evidence, list) else []:
@@ -281,12 +306,14 @@ def _render_findings_table(title: str, rows: Iterable[Mapping[str, Any]], anchor
             if item.get(key) not in (None, ""):
                 text.append(f"<p><strong>{label}:</strong> {_html(item.get(key))}</p>")
         marker = f' id="{_finding_anchor(position)}"' if links is not None else ""
+        severity = _cell_or_missing(item.get("severity"), lambda v: _status_word(v, severity=True))
+        status = _status_text(item, _disposition_at(item, position, dispositions))
         block = [
             f'<tr class="finding-row"{marker}>'
             f'<th scope="row">{"".join(identity) or _unavailable("Not recorded")}</th>'
-            f"<td>{_cell_or_missing(item.get('severity'), lambda v: _status_word(v, severity=True))}</td>"
-            f"<td>{_cell_or_missing(_status_text(item, _disposition_at(item, position, dispositions)), _status_word)}</td>"
-            f'<td class="num">{proof}</td></tr>'
+            f'<td data-label="Severity">{severity}</td>'
+            f'<td data-label="Disposition">{_cell_or_missing(status, _status_word)}</td>'
+            f'<td class="num" data-label="Proof">{proof}</td></tr>'
         ]
         if text:
             block.append(f'<tr class="finding-text"><td colspan="4">{"".join(text)}</td></tr>')
@@ -326,16 +353,6 @@ def _render_actions_table(title: str, rows: Iterable[Mapping[str, Any]], anchor:
     def supplied(key: str) -> bool:
         return any(item.get(key) not in (None, "", [], {}) for item in rows)
 
-    columns: list[tuple[str, Callable[[Mapping[str, Any]], str]]] = []
-    if supplied("id"):
-        columns.append(("ID", lambda item: _cell_or_missing(item.get("id"), _id_html)))
-    if supplied("severity"):
-        columns.append(("Severity", lambda item: _cell_or_missing(item.get("severity"), lambda v: _status_word(v, severity=True))))
-    if supplied("rule_id"):
-        columns.append(("Rule", lambda item: _cell_or_missing(item.get("rule_id"), _id_html)))
-    if supplied("status"):
-        columns.append(("Status", lambda item: _cell_or_missing(item.get("status"), _status_word)))
-
     def action(item: Mapping[str, Any]) -> str:
         text = [f'<p class="row-title">{_html(item.get("title"))}</p>'] if item.get("title") not in (None, "") else []
         for label, key in (("Impact", "impact"), ("Remediation", "remediation")):
@@ -343,9 +360,17 @@ def _render_actions_table(title: str, rows: Iterable[Mapping[str, Any]], anchor:
                 text.append(f"<p><strong>{label}:</strong> {_html(item.get(key))}</p>")
         return "".join(text) or _unavailable("Not recorded")
 
-    columns.append(("Action", action))
+    columns: list[tuple[str, Callable[[Mapping[str, Any]], str]]] = [("Action", action)]
+    if supplied("severity"):
+        columns.append(("Severity", lambda item: _cell_or_missing(item.get("severity"), lambda v: _status_word(v, severity=True))))
+    if supplied("status"):
+        columns.append(("Status", lambda item: _cell_or_missing(item.get("status"), _status_word)))
     if any(_scope_html(item) for item in rows):
         columns.append(("Scope", lambda item: _scope_html(item) or _unavailable("Not recorded")))
+    if supplied("id"):
+        columns.append(("ID", lambda item: _cell_or_missing(item.get("id"), _id_html)))
+    if supplied("rule_id"):
+        columns.append(("Rule", lambda item: _cell_or_missing(item.get("rule_id"), _id_html)))
     if any(_dict_rows(item.get("evidence_refs")) for item in rows):
         def references(item: Mapping[str, Any]) -> str:
             fallback = _finding_time(item)
@@ -361,10 +386,15 @@ def _render_actions_table(title: str, rows: Iterable[Mapping[str, Any]], anchor:
             return f'<ul class="refs">{"".join(parts)}</ul>' if parts else _unavailable("Not recorded")
         columns.append(("References", references))
     head = "".join(f'<th scope="col">{_html(label)}</th>' for label, _ in columns)
-    body = "".join("<tr>" + "".join(f"<td>{render(item)}</td>" for _, render in columns) + "</tr>" for item in rows)
+    body = []
+    for number, item in enumerate(rows, 1):
+        # The opening uses positions in this same list. A masked id may be shared by several actions.
+        marker = f' id="{anchor}-{number}"' if anchor else ""
+        cells = "".join(f'<td data-label="{label}">{render(item)}</td>' for label, render in columns)
+        body.append(f"<tr{marker}>{cells}</tr>")
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     return (f'{opening}<h2>{_html(title)}</h2><table class="register register-actions{scroll}" tabindex="0"><thead><tr>{head}'
-            f"</tr></thead><tbody>{body}</tbody></table></section>")
+            f"</tr></thead><tbody>{''.join(body)}</tbody></table></section>")
 
 
 def _render_proof_table(rows: Iterable[Mapping[str, Any]], links: Mapping[str, Any] | None = None) -> str:
@@ -396,18 +426,18 @@ def _render_proof_table(rows: Iterable[Mapping[str, Any]], links: Mapping[str, A
             observed += f'<p class="unresolved-reason">{_html(reason)}</p>'
         body.append(
             f"<tr{marker}>"
-            f"<th scope=\"row\">{finding}{rule}</th>"
-            f"<td>{_cell_or_missing(item.get('proof_status'), _status_word)}</td>"
-            f"<td>{source or _unavailable('Not recorded')}</td>"
-            f"<td>{keys or _unavailable('Not recorded')}</td>"
-            f"<td>{observed or _unavailable('Not recorded')}</td>"
+            f'<th scope="row" id="reference-{index + 1}">{finding}{rule}</th>'
+            f'<td data-label="Proof">{_cell_or_missing(item.get("proof_status"), _status_word)}</td>'
+            f'<td data-label="Source">{source or _unavailable("Not recorded")}</td>'
+            f'<td data-label="Key">{keys or _unavailable("Not recorded")}</td>'
+            f'<td data-label="Observed or reason">{observed or _unavailable("Not recorded")}</td>'
             "</tr>"
         )
     if not body:
-        return '<section><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>'
+        return '<section id="proof-table"><h2>Proof Table</h2><p class="empty">No proof rows recorded in this bundle.</p></section>'
     scroll = " register-scroll" if len(rows) > _SCROLL_ROWS else ""
     return (
-        f'<section><h2>Proof Table</h2><table class="register register-proof{scroll}" tabindex="0"><thead><tr>'
+        f'<section id="proof-table"><h2>Proof Table</h2><table class="register register-proof{scroll}" tabindex="0"><thead><tr>'
         '<th scope="col">Finding</th><th scope="col">Proof</th><th scope="col">Source</th>'
         '<th scope="col">Key</th><th scope="col">Observed or reason</th></tr></thead>'
         f"<tbody>{''.join(body)}</tbody></table></section>"
@@ -452,6 +482,8 @@ def _figure(label: str, metric: Any = None, unit: str = "", note: str = "", *, i
 def _render_figures(selected_sections: Mapping[str, Any], *, findings_available: bool = True,
                     states: Iterable[dict[str, Any]] = ()) -> str:
     """Four figures read from the same sources as the first-reader summary, so the two never disagree."""
+    if "summary" not in selected_sections and "manifest" not in selected_sections:
+        return ""
     summary = _mapping(selected_sections.get("summary"))
     count = _findings_count(selected_sections, findings_available)
     surfaces = _first_reader_coverage_rows(selected_sections, "surface_coverage")
@@ -462,15 +494,81 @@ def _render_figures(selected_sections: Mapping[str, Any], *, findings_available:
     score = risk.get("score")
     if isinstance(score, bool) or not isinstance(score, (int, float)):
         score = None
+    unit = "of 100" if score is not None and 0 <= score <= 100 else ""
     grade = _text(risk.get("grade")).strip()
+    breakdown = _severity_breakdown(summary, count)
     return (
         '<dl class="figures" aria-label="Key figures">'
-        + _figure("Findings", count, "recorded", included="findings" in selected_sections or "summary" in selected_sections)
+        + _figure("Findings", count, "recorded", breakdown, included="findings" in selected_sections or "summary" in selected_sections)
         + _figure("Surfaces complete", complete if surfaces else None, f"of {len(surfaces)}")
         + _figure("Unavailable sources", sources, "collector" if sources == 1 else "collectors")
-        + _figure("Risk score", score, note=f"Grade: {grade}; higher is worse" if grade else "")
+        + _figure("Risk score", score, unit, f"{grade} · Higher is worse" if grade else "Higher is worse",
+                  included="summary" in selected_sections)
         + "</dl>"
     )
+
+
+def _report_heading(sections: Mapping[str, Any], profile: str | None, temporary_key: bool) -> str:
+    tenant, details = _run_details(sections)
+    if tenant:
+        title = f'<p class="report-name">Auditex report</p><h1>{_html(tenant)}</h1>'
+    else:
+        title = "<h1>Auditex report</h1>"
+        if details:
+            details.insert(0, ("Tenant", "Not recorded"))
+    facts = "".join(f"<span><strong>{label}:</strong> {_html(value)}</span>" for label, value in details)
+    handling = "".join(f"<p><strong>{label}:</strong> {_html(value)}</p>"
+                       for label, value in _handling_lines(profile, temporary_key))
+    return (
+        f'<div class="masthead"><div>{title}<div class="run-details">{facts}</div></div>'
+        f'<div class="handling">{handling}<p class="report-disclaimer">{_html(REPORT_DISCLAIMER)}</p></div></div>'
+    )
+
+
+def _render_result(sections: Mapping[str, Any], opening: list[tuple[str, str]], scope: RunScope | None) -> str:
+    lines = []
+    for label, value in opening:
+        link = ""
+        if label == "Next action" and (source := _first_reader_reason_section(sections, "html")):
+            if source == "blockers":
+                link = ' <a href="#blockers">See blockers</a>'
+            else:
+                link = f' <a href="#{source}-gaps">See coverage gaps in {source.capitalize()}</a>'
+        lines.append(f'<p><strong>{label}:</strong> {_html(value)}{link}</p>')
+    if scope and scope.left_out and ("summary" in sections or "manifest" in sections):
+        lines.append(f'<details class="selection"><summary>Not selected ({len(scope.left_out)} of {scope.total} collectors)'
+                     f'</summary><p>{_html(scope.names_left_out)}</p></details>')
+    return "".join(lines)
+
+
+def _render_priorities(sections: Mapping[str, Any], resolved_priority_rows: frozenset[int] | None) -> str:
+    where, items, more = _priorities(sections)
+    if not items and "summary" not in sections and "manifest" not in sections:
+        return ""
+    label, text, index = _first_reader_evidence_line(sections, resolved_priority_rows)
+    if index is not None:
+        label = f'<a href="#reference-{index + 1}">{label}</a>'
+    evidence = f'<div class="evidence"><h2>{label}</h2><p>{_html(text)}</p></div>'
+    if not items:
+        return evidence
+    anchor = where.lower().replace(" ", "-")
+    rows = []
+    for number, (title, severity) in enumerate(items, 1):
+        tone = _status_word(severity, severity=True) if severity else ""
+        rows.append(f'<li><a href="#{anchor}-{number}">{_html(title)}</a>{tone}</li>')
+    remaining = f'<p>{more} more in {where.capitalize()}</p>' if more else ""
+    return (f'<div class="priorities"><div><h2>Priorities</h2><ol>{"".join(rows)}</ol>{remaining}</div>'
+            f'{evidence}</div>')
+
+
+def _report_links(sections: Mapping[str, Any]) -> str:
+    links = "".join(
+        f'<a href="#{key.replace("_", "-")}">{label}</a>'
+        for key, label in (("findings", "Findings"), ("proof_table", "Proof table"), ("next_actions", "Next actions"),
+                           ("action_plan", "Action plan"), ("executive_summary", "Executive summary"))
+        if key in sections
+    )
+    return f'<nav class="facts" aria-label="Report sections">{links}</nav>' if links else ""
 
 
 def _render_bundle_reference(key: str, citations: Iterable[Mapping[str, Any]], shown: str = "") -> str:
@@ -496,29 +594,24 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
     summary = _mapping(selected_sections.get("summary"))
     # Anchors come from relationships settled before masking; a renderer called on its own settles them here.
     links = _link_map(selected_sections) if links is None else links
-    status = summary.get("overall_status")
+    states = list(states)
+    opening = _first_reader_lines(selected_sections, "html", findings_available, sampled, unjudged, states, scope)
     sections = [
         "<!doctype html>",
         "<html lang=\"en\"><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>Auditex Report</title>",
         _HTML_STYLE,
         "</head><body><header class=\"band\">",
-        "<h1>Auditex Report</h1>",
-        f"<p class=\"report-disclaimer\">{_html(REPORT_DISCLAIMER)}</p>",
-        "<section class=\"first-reader\"><h2>Read this first</h2><ul>",
-        *([f"<li><strong>Integrity:</strong> {_html(integrity_warning)}</li>"] if integrity_warning else []),
-        *(f"<li><strong>{_html(label)}:</strong> {_html(text)}</li>" for label, text in _first_reader_lines(
-            selected_sections, "html", findings_available, profile, temporary_key, sampled, unjudged, states, scope, resolved_priority_rows)),
-        "</ul></section>",
+        _report_heading(selected_sections, profile, temporary_key),
+        '<section class="first-reader">',
+        f'<p class="integrity"><strong>Integrity:</strong> {_html(integrity_warning)}</p>' if integrity_warning else "",
+        _render_result(selected_sections, opening, scope),
+        "</section>",
         _render_figures(selected_sections, findings_available=findings_available, states=states),
-        "<p class=\"facts\">",
-        f"<span><strong>Tenant:</strong> {_html(summary.get('tenant_name') or 'unknown')}</span> ",
-        f"<span><strong>Status:</strong> {_status_word(status) if status else _unavailable('unknown')}</span>",
-        ' <a href="#findings">Findings register</a>' if "findings" in selected_sections else "",
-        ' <a href="#next-actions">Next Actions</a>' if "next_actions" in selected_sections else "",
-        ' <a href="#action-plan">Action Plan</a>' if "action_plan" in selected_sections else "",
-        ' <a href="#executive-summary">Executive Summary</a>' if "executive_summary" in selected_sections else "",
-        "</p></header><main>",
+        _render_priorities(selected_sections, resolved_priority_rows),
+        "</header>",
+        _report_links(selected_sections),
+        "<main>",
     ]
 
     local_answer = _mapping(selected_sections.get("local_answer"))
@@ -541,11 +634,11 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         sections.append(_render_actions_table("Action Plan", _dict_rows(selected_sections.get("action_plan")), "action-plan"))
     for key, title in (("limitations", "Limitations"), ("blockers", "Blockers")):
         if key in selected_sections:
-            sections.append(_render_register_section(title, selected_sections.get(key)))
+            sections.append(_render_register_section(title, selected_sections.get(key), key))
     if "attack_paths" in selected_sections:
         sections.append(_render_bundle_reference("attack_paths", citations))
     if "summary" in selected_sections:
-        sections.append(_render_key_values("Summary", summary))
+        sections.append(_render_key_values("Summary", summary, "summary"))
     for key, title in (
         ("executive_summary", "Executive Summary"),
         ("technical_appendix", "Technical Appendix"),
@@ -565,8 +658,8 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
         framework_rows, not_assessed = _framework_rows(alignment), _not_assessed_rows(alignment)
         sections.append(_render_bundle_reference(
             "baseline_alignment", citations,
-            (_register_table(framework_rows) if framework_rows else "")
-            + (f"<h3>Controls not assessed</h3>{_register_table(not_assessed)}" if not_assessed else "")))
+            (_register_table(framework_rows, "register register-baseline") if framework_rows else "")
+            + (f'<h3>Controls not assessed</h3>{_register_table(not_assessed, "register register-baseline")}' if not_assessed else "")))
     if ("policy_explanations" in selected_sections or _unexplained_policies(policy_heading)[0]
             or _assessment_unusable(policy_heading)):
         sections.append(_render_policy_explanations_html(_dict_rows(selected_sections.get("policy_explanations")),
@@ -584,7 +677,7 @@ def _render_html(selected_sections: dict[str, Any], *, policy_heading: Any = Non
     if "replay_context" in selected_sections:
         sections.append(_render_key_values("Replay Context", _mapping(selected_sections.get("replay_context"))))
     if "manifest" in selected_sections:
-        sections.append(_render_register_section("Manifest", selected_sections.get("manifest")))
+        sections.append(_render_register_section("Manifest", selected_sections.get("manifest"), "manifest"))
 
     sections.append("</main></body></html>\n")
     return "".join(sections)

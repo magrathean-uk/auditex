@@ -28,6 +28,7 @@ from .report_ledgers import (
     permissions_ledger,
     proof_table,
 )
+from .report_reader import _report_date
 from .report_render import _offline_live_readiness
 from .report_text import (
     DATA_NOT_RECORDED,
@@ -40,6 +41,7 @@ from .report_text import (
     _mapping,
     _markdown_cell,
     _markdown_code,
+    _plural_word,
     _provider_label,
     _provider_platform,
     _text,
@@ -93,11 +95,11 @@ def _integrity_line(integrity: Mapping[str, Any]) -> str:
     if status == "absent":
         return "unavailable (no bundle-hashes.json, the run manifest of hashes, was recorded for this run)"
     checked = integrity.get("checked_count")
-    covered = f"{checked} artifact(s) listed in it" if _is_count(checked) else "coverage not recorded"
-    text = f"{status} against bundle-hashes.json, the run manifest of hashes ({covered})"
+    covered = f"{_plural_word(checked, 'file')} listed" if _is_count(checked) else "coverage not recorded"
+    text = f"{status} against bundle-hashes.json ({covered})"
     unlisted = integrity.get("unlisted_count")
     if _is_count(unlisted) and unlisted:
-        text += f"; {unlisted} file(s) in the run are not covered by it"
+        text += f". The manifest omits {_plural_word(unlisted, 'other file')} in the run."
     return text
 
 
@@ -570,10 +572,27 @@ def _handoff_review_blocks(payload: Mapping[str, Any]) -> list[str]:
 
 
 _PACK_VERIFY_COMMAND = "auditex report verify-pack <pack-dir>"
-_PACK_FILE_CHECK_NOTE = (
-    "File verification only shows that the files of this pack still match `checksums.sha256`; it is not the audit "
-    "outcome. The outcome is the status, limitations and blockers in this document."
+_PACK_VERIFY_LINES = (
+    "## Verify this pack first",
+    "",
+    f"1. Run `{_PACK_VERIFY_COMMAND}`. It needs only this pack and checks that the pack's own files match their checksums.",
+    "2. To check a file yourself, compare its SHA-256 with the entry in `checksums.sha256`.",
+    "3. To confirm the source, compare the printed `digests` with values received through a separate channel. "
+    "You can pass those values to `--expect-manifest-sha256`, `--expect-checksums-sha256` and `--expect-pack-manifest-sha256`.",
+    "",
+    "File verification is separate from the audit outcome. The run integrity check uses the original `bundle-hashes.json`.",
 )
+
+
+def _pack_identity_lines(tenant: Mapping[str, Any]) -> list[str]:
+    platform = _text(tenant.get("platform")).strip()
+    return [
+        f"- Tenant: {_markdown_cell(tenant.get('name')) or DATA_NOT_RECORDED}",
+        f"- Provider: {_markdown_cell(_provider_label(platform)) if platform else DATA_NOT_RECORDED}",
+        f"- Run ID: {_markdown_cell(tenant.get('run_id')) or DATA_NOT_RECORDED}",
+        f"- Run date: {_markdown_cell(_report_date(_text(tenant.get('created_utc')))) or DATA_NOT_RECORDED}",
+        "- Handling: customer pack profile (identifiers masked for sharing)",
+    ]
 
 
 def _pack_validation_reference(included: Iterable[str]) -> str:
@@ -588,21 +607,12 @@ def _pack_opening_lines(payload: Mapping[str, Any], included: Iterable[str]) -> 
     tenant = _mapping(payload.get("tenant"))
     quality = _mapping(payload.get("quality"))
     return [
-        f"- Run ID: {_markdown_cell(tenant.get('run_id')) or DATA_NOT_RECORDED}",
-        f"- Run date: {_markdown_cell(tenant.get('created_utc')) or DATA_NOT_RECORDED}",
-        f"- Provider: {_provider_label(_text(tenant.get('platform')).strip()) if _text(tenant.get('platform')).strip() else DATA_NOT_RECORDED}",
-        "- Handling: customer pack profile (identifiers masked for sharing)",
+        *_pack_identity_lines(tenant),
         f"- Evidence: {_pack_evidence_note(included)}",
         f"- Readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
         f"- Validation result file: {_pack_validation_reference(included)}",
         "",
-        "## Verify this pack first",
-        "",
-        f"- `{_PACK_VERIFY_COMMAND}` (needs only this pack, not the original run). Add `--expect-manifest-sha256` and "
-        "`--expect-checksums-sha256` with values received through a separate channel when origin matters.",
-        "- Optional independent check (needs only this pack): compute the SHA-256 of each file yourself and compare it with "
-        "the line for that file in `checksums.sha256`.",
-        f"- {_PACK_FILE_CHECK_NOTE}",
+        *_PACK_VERIFY_LINES,
     ]
 
 
@@ -628,26 +638,26 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_inclu
         REPORT_DISCLAIMER,
         "",
         *(_pack_opening_lines(payload, included) if pack else []),
-        *(["", "## Pack Summary", ""] if pack else []),
+        *(["", "## Pack summary", ""] if pack else []),
         f"- Run: {_markdown_cell(payload.get('run_dir'))}",
         f"- Status: {_markdown_cell(payload.get('handoff_status'))}"
         + (f" ({_markdown_cell(', '.join(payload.get('status_reasons') or []))})" if payload.get("status_reasons") else ""),
         f"- Run status: {_markdown_cell(_handoff_run_status(payload))}",
-        f"- Tenant: {_markdown_cell(tenant.get('name'))}",
-        f"- Platform: {_markdown_cell(tenant.get('platform'))}",
+        *([] if pack else [f"- Tenant: {_markdown_cell(tenant.get('name'))}",
+                           f"- Platform: {_markdown_cell(tenant.get('platform'))}"]),
         f"- Contract valid: {_markdown_cell(_check_text(contract.get('valid'), passed='yes', failed='no'))}",
         f"- Validation: {_validation_line(validation_summary)}",
         f"- Recomputed validation: {_markdown_cell(_check_text(_mapping(contract.get('recomputed')).get('valid')))}",
         f"- Run integrity: {_markdown_cell(_integrity_line(_mapping(payload.get('integrity'))))}",
         *_safety_lines(safety),
         f"- Audit quality: {_audit_quality(quality)}",
-        *([f"- Not selected, so nothing here covers them: {_markdown_cell(', '.join(map(str, left_out)))}"]
+        *([f"- Not selected ({len(left_out)}): {_markdown_cell(', '.join(map(str, left_out)))}"]
           if (left_out := payload.get("unselected_collectors")) else []),
-        f"- Live readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}",
+        *([] if pack else [f"- Live readiness: {_markdown_cell(quality.get('live_readiness')) or 'not recorded'}"]),
         f"- Findings: {_handoff_findings_text(payload, counts)}",
-        f"- Proof reference rows (all rules; not findings): {_markdown_cell(counts.get('proof_rows'))}"
-        f", of which {_markdown_cell(counts.get('supported_proof_rows'))} supported",
-        f"- Findings with a proof row that is not supported: {_markdown_cell(quality.get('unsupported_claim_count'))}",
+        f"- Proof references across all rules: {_markdown_cell(counts.get('proof_rows'))}"
+        f" ({_markdown_cell(counts.get('supported_proof_rows'))} supported). A finding can have several references.",
+        f"- Findings with an unsupported reference: {_markdown_cell(quality.get('unsupported_claim_count'))}",
         *_handoff_call_lines(counts, safety, payload.get("selected_collectors") or []),
         f"- Accepted risks: {_markdown_cell(accepted_risks.get('count'))}",
         f"- Stale accepted risks: {_markdown_cell(accepted_risks.get('stale_count'))}",
@@ -659,20 +669,19 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_inclu
     if pack:
         lines.extend([
             f"- `{_PACK_VERIFY_COMMAND}`: needs only this pack.",
-            "- The commands below need the original run directory, which this pack does not contain; they are for the "
-            "operator who ran the audit, and a pack-only reader cannot run them:",
+            "- The auditor keeps the original run directory.",
         ])
     for key in ("render_report", "api_calls", "proof_table", "handoff"):
         if commands.get(key):
             lines.append(f"- {_markdown_code(commands.get(key))}" + (" (needs the original run)" if pack else ""))
     start_here = _dict_rows(reviewer_summary.get("start_here"))
     if start_here:
-        lines.extend(["", "## Start Here", ""])
+        lines.extend(["", "## Review guide", ""])
         for row in start_here:
             lines.append(f"- {_markdown_code(row.get('section'))}: {_markdown_cell(row.get('reason'))}")
     prove_this = _dict_rows(reviewer_summary.get("prove_this"))
     if prove_this:
-        lines.extend(["", "## Prove This", "", "| Finding | Severity | Proof | Artifact | Record |", "| --- | --- | --- | --- | --- |"])
+        lines.extend(["", "## Evidence to check", "", "| Finding | Severity | Proof | Artifact | Record |", "| --- | --- | --- | --- | --- |"])
         for row in prove_this:
             lines.append(
                 "| "
@@ -701,21 +710,22 @@ def render_enterprise_handoff_markdown(payload: Mapping[str, Any], *, pack_inclu
         lines.extend(artifact_row(artifact) for artifact in artifacts)
         lines.extend(_handoff_review_blocks(payload))
         return "\n".join(lines) + "\n"
-    received = [row for row in artifacts if _text(row.get("path")) in set(included)]
-    withheld = [row for row in artifacts if _text(row.get("path")) not in set(included)]
-    header = ["| Path in the run | Where in this pack | Present in the run | Purpose | SHA-256 |",
+    paths = set(included)
+    received = [row for row in artifacts if _text(row.get("path")) in paths]
+    withheld = [row for row in artifacts if _text(row.get("path")) not in paths]
+    header = ["| Path in the run | Where in this pack | Present in the run | Purpose | Original SHA-256 |",
               "| --- | --- | --- | --- | --- |"]
     lines.extend([
-        "", "## Files You Received", "",
-        "Redacted derivatives of the run's own files, copied under `source-artifacts/` (the original files stay with the run).",
+        "", "## Files in this pack", "",
+        "The hashes below identify the original run files. To check the masked copies under `source-artifacts/`, "
+        "use `checksums.sha256`.",
         "", *header,
     ])
     lines.extend(artifact_row(row, f"source-artifacts/{_text(row.get('path'))}") for row in received)
     if not received:
         lines.append("|  | No run artifacts were copied into this pack. |  |  |  |")
-    lines.extend(["", "## Original-Run Material And Unavailable Items", "",
-                  "Not in this pack: available only to the operator who holds the original run.", "",
-                  _pack_evidence_note(included), "", *header])
+    lines.extend(["", "## Outside this pack", "",
+                  "Ask the auditor for any file marked present in the original run.", "", *header])
     lines.extend(artifact_row(row, "not included (original run only)") for row in withheld)
     if not withheld:
         lines.append("|  | Nothing is withheld from the listed artifacts. |  |  |  |")

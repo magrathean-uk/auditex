@@ -147,7 +147,7 @@ def test_the_opening_names_only_the_collector_that_was_not_read() -> None:
     lines = _first_reader_lines(sections)
     assert [text for label, text in lines if label == "Unavailable source"] == [
         "conditional_access (identity: insufficient_permissions)"]
-    assert dict(lines)["Next action"].startswith("restore the read for conditional_access and run")
+    assert dict(lines)["Next action"].startswith("Check conditional_access before you rerun")
 
     # A report without its summary section reads the same collectors from the manifest.
     gap = sections["summary"]["coverage_gaps"][0]
@@ -162,6 +162,22 @@ def test_the_opening_names_only_the_collector_that_was_not_read() -> None:
     # Without collector statuses (an older bundle) nothing tells them apart, so every named collector stays.
     del sections["summary"]["collectors"]
     assert len([1 for label, _ in _first_reader_lines(sections) if label == "Unavailable source"]) == 2
+
+
+def test_the_opening_keeps_each_distinct_error_once_and_prioritises_failures_over_omissions() -> None:
+    from auditex.collector_scope import RunScope
+
+    sections = {
+        "summary": {"overall_status": "partial", "coverage_gaps": [
+            {"surface": "identity", "collectors": ["auth_methods"], "error_classes": ["denied", "cut"]}]},
+        "blockers": [{"collector": "auth_methods", "error_class": error} for error in ("denied", "cut", "timeout")],
+    }
+    scope = RunScope(selected=("auth_methods",), left_out=("teams",))
+    lines = _first_reader_lines(sections, covers=scope)
+    assert dict(lines)["Unavailable source"] == "auth_methods (identity: denied, cut; timeout)"
+    labels = [label for label, _ in lines]
+    assert labels.index("Unavailable source") < labels.index("Next action") < labels.index("Not selected (1)")
+    assert dict(lines)["Not selected (1)"] == "teams"
 
 
 # -- a findings source that cannot be read ---------------------------------------------------------------------------
