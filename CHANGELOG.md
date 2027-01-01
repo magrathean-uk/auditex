@@ -611,6 +611,17 @@ is listed under "Contract history" in `docs/reference/output-contract.md`.
 
 #### Reports and exports
 
+- The HTML and Markdown reports put the run result, missing evidence and priorities first. In HTML, priority
+  titles link to the full actions and verified evidence for the first priority links to its proof row. Tables
+  stack on narrow screens. Printed reports include the names of omitted collectors even when their list
+  is closed. They keep a finding with its remedy where space allows.
+- Markdown gives each finding a heading and lists the affected objects, impact and remedy before the IDs.
+  The customer pack README and handoff use the same verification steps and distinguish the hashes of the
+  original files from those of the masked copies.
+- The CE+ practice page links to the requirements and assessor tests. Printed actions and tests use the
+  full page width for long lists of evidence.
+- The explorer names the evidence behind a grade and no longer suggests weekly or quarterly deadlines.
+  On phones the run selector and section links use the full width of the page.
 - In the HTML report, Tab reaches scrollable tables so keyboard users can read the last row and the rightmost
   column. Long timestamps in the fixed tables wrap on narrow screens.
 - `ai_safe/run_summary.json` says that it holds no personal data, but its counts were named after the mailbox user or

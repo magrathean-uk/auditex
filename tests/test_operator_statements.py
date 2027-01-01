@@ -152,8 +152,8 @@ def test_the_explorer_claims_nothing_about_critical_issues_it_could_not_look_for
     counts = {"critical": 0, "high": 0, "medium": 1, "low": 0, "info": 0}
     coverage = {"selected": 34, "all": 34, "verified": 34, "not_verified": 0, "not_selected": 0}
     verdict, _ = _verdict("medium", counts, [], [], coverage, None, [])
-    assert verdict.startswith("No critical or high-severity finding is open in what was read.")
-    assert "No critical finding is open in what was read." in model
+    assert verdict.startswith("No critical or high-severity finding is open in the areas checked.")
+    assert "No critical finding is open in the areas checked." in model
     assert "Some areas were not checked" in model
 
 

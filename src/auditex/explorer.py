@@ -142,13 +142,13 @@ _FOOTHOLD_LABELS = {
     "long_lived_secret": "App with a long-lived secret",
 }
 _FOOTHOLD_PHRASES = {
-    "ordinary_user": "one ordinary user’s password",
-    "no_mfa": "the password of one user without MFA",
-    "guest": "one partner guest account",
-    "third_party_app": "control of one third-party app",
-    "multi_tenant_app": "control of one multi-tenant app",
-    "expired_secret": "one leaked app secret",
-    "long_lived_secret": "one leaked app secret",
+    "ordinary_user": "an ordinary user account",
+    "no_mfa": "a user account without MFA",
+    "guest": "a guest account",
+    "third_party_app": "a third-party app",
+    "multi_tenant_app": "a multi-tenant app",
+    "expired_secret": "an app with an expired secret",
+    "long_lived_secret": "an app with a long-lived secret",
 }
 _BREAK_TEMPLATES = {
     "owns": "Remove {from_} as owner of {to}",
@@ -1125,7 +1125,12 @@ def _scope_line(coverage: dict[str, Any], not_selected_names: Sequence[str] = ()
     return text
 
 
-_NO_ACTION = "Keep the quarterly re-audit."
+def _review_first(grade: str, count: int) -> str:
+    if not count:
+        return ""
+    severity = "critical" if grade == "critical" else f"{grade}-severity"
+    findings = f"{severity} finding" if count == 1 else _plural(count, f"{severity} finding")
+    return f"Review the {findings} first."
 
 
 def _route_sentence(state: str, route_count: int) -> str:
@@ -1161,19 +1166,22 @@ def _graded_verdict(
         gaps = [gap for gap in coverage_gaps if _text(gap.get("severity")).lower() == grade] or list(coverage_gaps)
         keys = dict.fromkeys(_text(gap.get("surface")) or "unknown" for gap in gaps)
         areas = ", ".join(_SURFACE_LABELS.get(key, _humanise(key)) for key in keys)
-        verdict = f"No {grade}-severity finding is open. Evidence that could not be read sets this grade: {areas}."
+        verdict = f"Missing evidence for {areas} sets the {grade} grade. No {grade}-severity finding is open."
         if total:
             verdict += f" {_plural(total, 'other finding')} {'is' if total == 1 else 'are'} open."
         if state == "routes":
             verdict += f" {_route_sentence(state, route_total)}"
-        return verdict, f"Next: resolve what stopped the reads, then re-run the audit for {areas}."
+        return verdict, f"Check why Auditex could not read {areas}, then rerun the audit."
     if grade == "critical":
-        critical_paths = [path for path in routes if path["severity"] == "critical"] or routes
+        critical_paths = [path for path in routes if path["severity"] == "critical"]
         if critical_paths:
-            phrase = _FOOTHOLD_PHRASES.get(critical_paths[0]["foothold"], "one compromised account")
-            verdict = f"The evaluated graph shows that someone with {phrase} could reach full control of this tenant."
+            phrase = _FOOTHOLD_PHRASES.get(critical_paths[0].get("foothold"))
+            verdict = (f"Auditex found a possible route from {phrase} to admin control." if phrase
+                       else "Auditex found a possible route to admin control.")
         else:
-            verdict = f"{_plural(counts['critical'], 'critical issue')} {'is' if counts['critical'] == 1 else 'are'} open in this tenant."
+            verdict = f"{_plural(counts['critical'], 'critical finding')} {'is' if counts['critical'] == 1 else 'are'} open."
+            if routes:
+                verdict += f" {_route_sentence(state, route_total)}"
             if any(path.get("kind") == "sequence" for path in paths):
                 verdict += " The related findings are not an evaluated route to admin control."
         if any(
@@ -1182,34 +1190,35 @@ def _graded_verdict(
             for row in findings
         ):
             # A rule name and a configuration finding show a setting, not that mail was sent.
-            verdict += " A mail forwarding or redirect setting is open; the setting alone does not show that mail was sent outside the company."
-        return verdict, f"{_plural(counts['critical'], 'critical issue')} need{'s' if counts['critical'] == 1 else ''} action this week."
+            verdict += " Mail settings allow forwarding or redirection. This does not show whether any mail was sent."
+        return verdict, _review_first(grade, counts[grade])
     if grade == "high":
-        lead = ("No critical finding is open in what was read." if not counts["critical"]
-                else f"{_plural(counts['critical'], 'critical issue')} remain{'s' if counts['critical'] == 1 else ''}.")
+        lead = ("No critical finding is open in the areas checked." if not counts["critical"]
+                else f"{_plural(counts['critical'], 'critical finding')} remain{'s' if counts['critical'] == 1 else ''}.")
         verdict = f"{lead} {_route_sentence(state, route_total)}"
         if nv_areas:
-            verdict += " Some areas were not checked, so this grade may be optimistic."
-        return verdict, f"Next: {_plural(counts['high'], 'high-severity item')}."
+            verdict += " Some areas were not checked, so the grade may change."
+        return verdict, _review_first(grade, counts[grade])
     if grade == "medium":
         areas: dict[str, int] = {}
         for row in findings:
             if row["status"] == "open":
                 areas[row["area_label"]] = areas.get(row["area_label"], 0) + 1
-        top = sorted(areas.items(), key=lambda item: (-item[1], item[0]))[0][0] if areas else "Configuration"
-        verdict = f"No critical or high-severity finding is open in what was read. {top} needs the most work."
+        verdict = "No critical or high-severity finding is open in the areas checked."
+        if areas:
+            top, count = min(areas.items(), key=lambda item: (-item[1], item[0]))
+            verdict += f" {top} has {_plural(count, 'open finding')}."
         if nv_areas:
-            verdict += " Some areas were not checked, so this grade may be optimistic."
-            return verdict, "Re-run with full coverage to confirm the grade."
-        return verdict, f"Next: {_plural(counts['medium'], 'medium-severity item')}."
-    lead = _route_sentence(state, route_total)
-    verdict = lead
+            verdict += " Some areas were not checked, so the grade may change."
+            return verdict, "Check the missing evidence before relying on this grade."
+        return verdict, _review_first(grade, counts[grade])
+    verdict = _route_sentence(state, route_total)
     if total:
-        verdict += f" {_plural(total, 'minor item')} to tidy up."
+        verdict += f" {_plural(total, 'finding')} {'is' if total == 1 else 'are'} open."
     if detection is not None:
         # Detection is stated with its own denominator, never as a general capability.
         verdict += f" Detection settings: {detection['summary']}."
-    return verdict, _NO_ACTION
+    return verdict, ""
 
 
 def _verdict(
@@ -1239,13 +1248,10 @@ def _verdict(
     if not coverage["not_selected"]:
         return verdict, action
     names = list(not_selected_names)
-    if coverage["not_selected"] > 1:
-        # No preset holds every collector, so the remedy names the option that can. It replaces the selection.
-        added = f", {', '.join(names)} included," if 0 < len(names) <= 5 else ""
-        remedy = f"Re-run with --collectors and the full list of collectors{added} before treating this as tenant-wide."
-    else:
-        remedy = f"Re-run with {names[0] if names else 'the unselected collector'} included before treating this as tenant-wide."
-    return f"{verdict} {_scope_line(coverage, names)}", remedy if action == _NO_ACTION else f"{action} {remedy}"
+    # --collectors replaces the selection, so the instruction must ask for the whole list.
+    added = f", including {', '.join(names)}" if 0 < len(names) <= 5 else ""
+    remedy = f"For a tenant-wide audit, pass the full list to --collectors{added}."
+    return f"{verdict} {_scope_line(coverage, names)}", f"{action} {remedy}".strip()
 
 
 def _banners(
@@ -1326,7 +1332,7 @@ def _banners(
             {
                 "kind": "partial",
                 "title": f'Limited run · preset "{preset}"' if preset else "Limited run",
-                "text": f"{coverage['selected']} of {coverage['all']} collectors were selected. Sections with no data say so rather than showing a pass.",
+                "text": f"{coverage['selected']} of {coverage['all']} collectors were selected. The Access page lists the others.",
             }
         )
     if coverage["not_verified"] or incomplete_sections or retired_unread:

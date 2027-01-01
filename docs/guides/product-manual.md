@@ -353,19 +353,27 @@ auditex export run html <run-dir> --output reports/client-report.html
 auditex export run json <run-dir> --output reports/client-report.json
 ```
 
-The HTML report is one ruled sheet that reads with no script and prints as it shows. The band opens with the
-"Read this first" summary, then four labelled figures (findings recorded, surfaces complete, unavailable sources,
-risk score), each with its unit apart from the number and "Unavailable" where the bundle does not record the value,
-never a zero. The findings, proof, next-action, limitation and blocker registers follow, then the summary facts and
-the reference sections. The raw records (Attack Paths, Baseline Alignment, API Calls and Normalized Evidence) are not
-printed in the HTML report: each of those sections names the run-bundle file that holds it
-(`reports/report-pack.json` for attack paths and baseline alignment, `api-inventory.json`, `normalized/`). Baseline
-Alignment also counts the controls of each framework by status and lists those not assessed, with the reason. The JSON
-report keeps all four and the explorer shows attack paths and baselines; excluding one with `--exclude-section` drops
-its section. The findings register lists the most severe findings first, then by title. Each finding row shows its full ID and rule ID (one click selects either whole), severity
-and status as words, the affected objects, its evidence references (artifact and record key) and the time each source was collected. Web
-addresses appear as links whose text is the destination. The JSON, Markdown and CSV outputs keep their own layout; the
-Markdown findings table has an "Affected" column, and its Normalized Evidence and Manifest sections name the run files too.
+Markdown and HTML start with the run result, scope, date and handling profile. If a read failed, check the
+collector name and reason before rerunning the audit. Collectors outside the selection are listed separately.
+An unavailable count stays unavailable. See [Reading the report](customer-handoff-guide.md#reading-the-report)
+for the meaning of each result.
+
+The HTML report works offline without JavaScript. Its four figures show findings, complete surfaces, unavailable
+sources and risk score. A severity breakdown appears when the counts add up to the total. A report limited to the
+action plan omits run figures. Up to three priorities follow the order in Next Actions, or Action Plan when there
+are no next actions. Select a priority to read its full action. If the first priority has verified evidence,
+select **Evidence for priority 1** to go to that record in the proof table.
+
+Both formats list findings by severity, then title. Markdown gives each finding its own heading, followed by
+severity, status, affected objects, impact, remediation and identifiers where recorded. In HTML, select an ID or
+rule ID to copy it in full. A proof count links to the matching proof rows, which link back to the finding.
+Evidence references give the source file, record key and collection time when available. On narrow screens
+each table row stacks its values under their labels. Printing expands long tables.
+
+For Attack Paths, Baseline Alignment, API Calls and Normalized Evidence, HTML points to the run files
+(`reports/report-pack.json`, `api-inventory.json` and `normalized/`). Baseline Alignment also gives counts by
+status and lists controls left unassessed with their reasons. Markdown points to the files for Normalized Evidence
+and Manifest. Use JSON for the full records or the explorer to inspect attack paths and baselines.
 
 `auditex export run` takes the same formats (`csv`, `html`, `json`, `md`, `oscal`, `sarif`) and the same
 `--include-section` and `--exclude-section` options. Both commands refuse an unknown section name with exit status 2:
@@ -384,7 +392,11 @@ auditex report explorer <run-dir> --compare <previous-run-dir> --output explorer
 
 The explorer is one self-contained HTML file (default `<run-dir>/reports/explorer.html`) for auditors, administrators and customer stakeholders. Under the header, one line on every page says what limits the run (an integrity problem, a partial or limited run, a replay) and what was checked: writes, content reads, proof, contract and collectors. Point at an entry for the full sentence. Explanations are folded behind links such as **About this page**; a print opens all of them. An integrity notice is never folded. It has seven views:
 
-- **Overview**: open findings by severity (press a figure to list them), the risk score (higher is worse) beside Microsoft's Secure Score when the run read it (higher is better), the conclusion with its next action, the five findings to fix first and findings by area. **Evidence behind the figures** holds the grade scale, proof, collector coverage, detection and bundle contract; **Run details** holds the run metadata.
+- **Overview** shows open findings by severity. Select a figure to list them. A higher Auditex risk score means
+  more risk. A higher Microsoft Secure Score means a better result. The conclusion names gaps that determined
+  the grade. **Priority findings** lists up to five open findings, ordered by severity and strength of evidence.
+  **Evidence behind the figures** shows the grade scale, proof, coverage, detection and bundle contract.
+  **Run details** gives the run metadata.
 - **Findings**: search by title, object, rule or control id; filter by area, framework, status and severity; findings page in groups of 20. Column headings sort the list; the first press on **Proof** brings the weakest proof to the top. A row shows severity, title, object, area and proof: a tick when every reference resolves, a word for any other state. Select a row to see its details. They open below the row when the main panel is less than 980 pixels wide, including on tablets, and beside the list when there is more room. Use the arrow keys to move through the list and Esc to close the details. They hold the finding ID, what was found, how to fix it, the impact, affected objects, framework controls, and the evidence record (source file and record key) that proves it, with a copy button.
 - **Attack paths**: each route from a foothold to tier-0 control, every hop with its relationship, ATT&CK technique and evidence record, and the single change that breaks the route.
 - **Detection**: the detection signals with their status. Not verified signals are never counted as off; the score is withheld when most signals are not verified.

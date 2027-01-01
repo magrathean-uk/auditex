@@ -5,6 +5,7 @@ Synthetic runs only; nothing here reads a live tenant.
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -41,7 +42,7 @@ def test_masked_placeholder_and_absent_are_explained_before_the_first_register(t
     content = _preview(run, "md", "shareable")["content"]
     line = next(row for row in content.splitlines() if row.startswith("- Reading masked values:"))
     assert "masked value" in line and "run-local placeholder" in line and "absent evidence" in line
-    assert content.index(line) < content.index("## ", content.index("## Read this first") + 4)
+    assert content.index(line) < content.index("## ", content.index("## Run summary") + 4)
 
 
 @pytest.mark.parametrize("fmt", ["md", "html"])
@@ -131,14 +132,26 @@ def pack(tmp_path: Path) -> Path:
 
 def test_readme_opens_with_identity_and_leads_with_pack_verification(pack: Path) -> None:
     text = (pack / "README.md").read_text()
-    head = text.split("## Generated Files")[0]
+    head = text.split("## Generated files")[0]
     for label in ("- Run ID: ", "- Run date: ", "- Provider: ", "- Handling: customer pack profile", "- Status: ",
                   "- Readiness: ", "- Known limitations: "):
         assert label in head, label
-    assert text.index("## Verify This Pack First") < text.index("## Audit Outcome") < text.index("## Read These Files")
+    assert text.index("## Verify this pack first") < text.index("## Audit outcome") < text.index("## File guide")
     assert "auditex report verify-pack <pack-dir>" in text and "needs only this pack" in text
     assert "separate from the audit outcome" in text
-    assert text.index("## Verify This Pack First") < text.index("## Generated Files")
+    assert text.index("## Verify this pack first") < text.index("## Generated files")
+
+
+def test_pack_readers_get_the_same_verification_steps_and_a_direct_file_index(pack: Path) -> None:
+    readme = (pack / "README.md").read_text(encoding="utf-8")
+    handoff = (pack / "handoff.md").read_text(encoding="utf-8")
+    steps = readme.split("## Verify this pack first", 1)[1].split("## Audit outcome", 1)[0]
+    assert steps == handoff.split("## Verify this pack first", 1)[1].split("## Pack summary", 1)[0]
+    for option in ("--expect-manifest-sha256", "--expect-checksums-sha256", "--expect-pack-manifest-sha256"):
+        assert option in steps
+    assert "separate channel" in steps and "checksums.sha256" in steps
+    assert "| File | What to check |" in readme
+    assert "Reviewer prove-this rows" not in readme and "Review `report.md` for the report" not in readme
 
 
 def test_every_file_named_by_an_instruction_is_in_the_pack_and_validation_resolves(pack: Path) -> None:
@@ -179,7 +192,7 @@ def test_omitted_validation_is_explicitly_unavailable_and_listed_apart(
     }
     readme = _render_pack_readme(manifest)
     assert "Validation result file: not included in this pack" in readme and "`source-artifacts/validation.json`" not in readme
-    assert "## Not In This Pack" in readme and "not_in_bundle_hashes" in readme
+    assert "## Outside this pack" in readme and "not_in_bundle_hashes" in readme
     assert [line for line in readme.splitlines() if line.startswith("- Provider: ")] == [f"- Provider: {provider}"]
 
 
@@ -188,17 +201,17 @@ def test_handoff_leads_with_verification_and_limitations_before_inventory(pack: 
     for label in ("- Run ID: ", "- Run date: ", "- Provider: ", "- Handling: customer pack profile", "- Readiness: "):
         assert label in text.split("## Verify this pack first")[0] or label in text[:1500], label
     verify = text.index("## Verify this pack first")
-    summary = text.index("## Pack Summary")
+    summary = text.index("## Pack summary")
     commands = text.index("## Commands")
-    received = text.index("## Files You Received")
+    received = text.index("## Files in this pack")
     assert verify < summary < commands < received
-    assert text.index("## Original-Run Material And Unavailable Items") > received
+    assert text.index("## Outside this pack") > received
     # Each command states whether it needs the original run.
     section = text[commands:received]
     assert "needs only this pack" in section
     original = [row for row in section.splitlines() if row.startswith("- `auditex report") and "verify-pack" not in row]
     assert original and all("(needs the original run)" in row for row in original)
-    assert "not the audit outcome" in text.split("## Pack Summary")[0]  # file verification is not the audit outcome
+    assert "separate from the audit outcome" in text.split("## Pack summary")[0]
 
 
 def test_pack_handoff_places_each_file_where_it_is_and_adds_no_evidence_files(tmp_path: Path) -> None:
@@ -209,11 +222,19 @@ def test_pack_handoff_places_each_file_where_it_is_and_adds_no_evidence_files(tm
     names = lambda root: sorted(str(p.relative_to(root)) for p in root.rglob("*") if p.is_file())  # noqa: E731
     assert names(first) == names(second)  # nothing new is written and the file set is stable
     handoff = (first / "handoff.md").read_text()
-    received = handoff.split("## Files You Received")[1].split("## Original-Run Material")[0]
+    received = handoff.split("## Files in this pack")[1].split("## Outside this pack")[0]
+    assert "Original SHA-256" in received
+    copies = (first / "README.md").read_text().split("## Copies of run files")[1].split("## Outside this pack")[0]
+    assert "SHA-256 in this pack" in copies
+    different = False
     for row in (r for r in received.splitlines() if r.startswith("| ") and "source-artifacts/" in r):
-        relative = row.split("|")[2].strip()
-        assert (first / relative).is_file(), relative
-    withheld = handoff.split("## Original-Run Material And Unavailable Items")[1]
+        original, relative, _, _, digest = (cell.strip() for cell in row.split("|")[1:-1])
+        assert digest == hashlib.sha256((run / original).read_bytes()).hexdigest()
+        copy_digest = hashlib.sha256((first / relative).read_bytes()).hexdigest()
+        assert f"| {relative} | {copy_digest} |" in copies
+        different |= copy_digest != digest
+    assert different  # the help must distinguish at least one transformed file from its original
+    withheld = handoff.split("## Outside this pack")[1]
     for row in (r for r in withheld.splitlines() if "not included (original run only)" in r):
         name = row.split("|")[1].strip()
         assert not (first / "source-artifacts" / name).exists(), name
@@ -238,7 +259,7 @@ def test_limitations_blockers_and_stale_risks_precede_the_inventory_in_the_pack_
     payload["accepted_risks"] = {"count": 1, "stale_count": 1, "stale": [{"id": "ar-1", "expires_on": "2026-01-01"}]}
     text = render_enterprise_handoff_markdown(payload, pack_included=["validation.json"])
     for heading in ("## Limitations", "## Blockers", "## Accepted Risk Review"):
-        assert text.index("## Verify this pack first") < text.index(heading) < text.index("## Commands") < text.index("## Files You Received")
+        assert text.index("## Verify this pack first") < text.index(heading) < text.index("## Commands") < text.index("## Files in this pack")
     assert "Stale: ar-1" in text
     operator = render_enterprise_handoff_markdown(payload)
     assert operator.index("## Review Artifacts") < operator.index("## Limitations")  # the operator document keeps its order
